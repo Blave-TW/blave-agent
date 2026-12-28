@@ -236,7 +236,9 @@ t("a sloped line: the same; not for a retest, not before the break, not once pri
   and not any((no_entry(old, gone, "long retest"), no_entry(old.iloc[:200], gone, "long break"), no_entry(back, gone, "long break"), no_entry(over, line(over, [(60, 126.5), (180, 110.5)]), "long break"))), no_entry(old, gone, "long break"))
 t("…nor of a line that is only got out on", "沒有進場" not in tell(old, gone, "long break", "exit")[1])
 _, both = tell(old, gone, said="long break")
-t("…after the sentence about the other line, where there is one", 0 < both.find("規則在最近的走勢裡找不到") < both.find("沒有進場"), both)
+_, newer = tell(path(*falls_, (270, 132), (282, 112), (300, 126), (327, 108)), gone, said="long break")
+t("…after the sentence about the other line, where there is one; with none now it is the backtest that knows what the chart shows",
+  0 < newer.find("規則現在用的是另一條線") < newer.find("沒有進場") and "ANOTHER LINE NOW" not in both and "找不到" not in both, (both, newer))
 _, unsaid = tell(tri, sym, said=None)
 t("not told what the user said: that comes first, no question yet", "ASK" not in unsaid and "said=…" in unsaid, unsaid)
 marks = drew(under, "mark", (40, 118), (41, 118))
@@ -442,7 +444,7 @@ unlike = D._ask_unlike({"kind": "shoulders", "like": "far", "use": {"DOWN": Fals
 t("…the one name that is longer gets its own words", D._fill(D.ASK_BUTTONS[unlike[2][0]][0], **unlike[1]) == ("測一般的頭肩底", "Test the usual pattern"), unlike)
 t("every text is used, every button has a text", {q["case"] for q in seen.values()} <= set(D.ASK_TEXT) and len({q["case"] for q in seen.values()}) >= 11, {q["case"] for q in seen.values()})
 none_ = D._fib_line({"use": {}}, asks=True), D._unlike_head({"kind": "double", "use": {"DOWN": True}, "off": None})
-t("before the question nothing says that it was tested", none_ == (("你畫的那段沒有明顯的漲跌。", "There is no clear move where you drew it."), ("你標的點不在明顯的高低點上。", "Your points are not on clear highs and lows."))
+t("before the question nothing says that it was tested", none_ == (("你畫的那段沒有明顯的漲跌。", "There is no clear move where you drew it."), ("你標記的點不在明顯的高低點上。", "Your points are not on clear highs and lows."))
   and not [q["zh"] for q in seen.values() if q["ask"] == "unlike" and "所以測" in q["zh"]], none_)
 
 # ── every sentence, for every thing that can be drawn ─────────────────────────
@@ -533,10 +535,12 @@ for kind, back in (("trend", 5), ("channel", 5), ("trend", 150), ("trend", None)
     b_ = len(df) - (back or 1) - 1
     v = float(df["Low"].iloc[b_]) * 0.9
     moved_on.append(D._another_now(df, [(b_ - 10, v), (b_, v * 1.01)] + ([(b_ - 10, v * 1.05)] if kind == "channel" else []), kind, {**D.RULE, "KIND": kind, "SIDE": "low", "SWING_K": 5, "LOOKBACK": 60}))
+t("the rule has no line on the last bar: it is not named as one it goes by now, `compare` says what fits", moved_on[3:] == [(None, None)] * 2 and all(m[0] for m in moved_on[:3]), moved_on)
+moved_on = [m if m[0] else D._none_now(kind) for m, kind in zip(moved_on, ("trend", "channel", "trend", "trend", "channel"))]
 t("the rule has gone on: the chart's heading says whether it has another, and a channel is not called a line", [m[1][0] for m in moved_on] == ["規則現在用另一條線", "規則現在用另一個通道", "規則現在用另一條線", "規則現在找不到這種線", "規則現在找不到這種通道"]
   and ["%" in m[0][0] for m in moved_on] == [True, True, False, False, False] and all("線" not in m[n][0] and "line" not in m[n][1] for m in (moved_on[1], moved_on[4]) for n in (0, 1)), moved_on)
 head_ = lambda kind, x: tuple(D._like_lines({"kind": kind, "like": "far", "off": 0.31, "use": {"DOWN": False}, **x})[1:])
-t("a figure the rule does not find: named as in the question, no share of its height", head_("double", {"on_turns": True})[0] == "照規則找不到你畫的這個雙底，所以測的是一般的雙底。" and head_("double", {})[0] == "你標的點不在明顯的高低點上，所以測的是一般的雙底。"
+t("a figure the rule does not find: named as in the question, no share of its height", head_("double", {"on_turns": True})[0] == "照規則找不到你畫的這個雙底，所以測的是一般的雙底。" and head_("double", {})[0] == "你標記的點不在明顯的高低點上，所以測的是一般的雙底。"
   and "%" not in "".join(head_("triangle", {}) + head_("flag", {"on_turns": True})), head_("double", {}))
 
 if os.environ.get("ASK_TABLE"):
@@ -564,6 +568,23 @@ if os.environ.get("ASK_TABLE"):
     guide = open(os.path.join(ROOT, "references", "drawn-lines.md"), encoding="utf-8").read()
     out += [f"| K 棒太密，{w} | {zh} | {en} |" for w, (zh, en) in zip(("斜線、斐波那契", "其他形狀"), re.findall(r'「(K 棒太密[^」]*)」 / "([^"]*)"', guide))]
     open(os.environ["ASK_TABLE"], "w", encoding="utf-8").write("\n".join(out) + "\n")
+
+# one mark: the six 20-bar buttons, word for word, and each counts as many bars as it says
+BUTTONS = {"closes_under_20_bar_low": ("收盤跌破前 20 根低點", "Close below the 20-bar low"), "dips_under_20_bar_low_and_closes_back": ("跌破前 20 根低點又收回", "Break 20-bar low, close back"),
+           "new_20_bar_low": ("創 20 根新低，影線也算", "New 20-bar low, wicks count"), "closes_over_20_bar_high": ("收盤突破前 20 根高點", "Close above the 20-bar high"),
+           "pokes_over_20_bar_high_and_closes_back": ("突破前 20 根高點又掉回", "Break 20-bar high, close back"), "new_20_bar_high": ("創 20 根新高，影線也算", "New 20-bar high, wicks count")}
+walk_ = 100 + np.random.default_rng(3).normal(0, 1, 600).cumsum()
+bars_ = pd.DataFrame({"Open": walk_, "High": walk_ + 1.5, "Low": walk_ - 1.5, "Close": walk_ + np.random.default_rng(4).normal(0, 0.8, 600), "Volume": 1.0}, index=pd.date_range("2026-01-01", periods=600, freq="4h"))
+seen_ = D.conditions(bars_)
+for fact_, (zh_, en_) in BUTTONS.items():
+    asked_ = D._ask_lines({"facts": [{"fact": fact_, "zh": D._SAY[fact_][0], "en": D._SAY[fact_][1], "marks": "1/1", "any_bar_pct": 5.0}], "ask": True, "rule": None})
+    n_ = {int(q) for q in re.findall(r"\d+", zh_ + en_)}
+    top_, low_ = (bars_["High"].rolling(max(n_)).max().shift(1), bars_["Low"].rolling(max(n_)).min().shift(1))
+    h_, l_, c_ = bars_["High"], bars_["Low"], bars_["Close"]
+    want_ = {"closes_under_20_bar_low": c_ < low_, "dips_under_20_bar_low_and_closes_back": (l_ < low_) & (c_ > low_), "new_20_bar_low": l_ < low_,
+             "closes_over_20_bar_high": c_ > top_, "pokes_over_20_bar_high_and_closes_back": (h_ > top_) & (c_ < top_), "new_20_bar_high": h_ > top_}[fact_]
+    t(f"one mark, {fact_}: question and button word for word, and the bars it counts", asked_[1:4] == ["這個位置，你想測哪一種？", "Which of these do you want to test?", f"- {zh_} / {en_}"]
+      and len(n_) == 1 and want_.any() and bool((seen_[fact_] == want_).all()), (asked_[1:4], n_, int(want_.sum())))
 
 print("ok" if not bad else "FAILED", bad)
 sys.exit(1 if bad else 0)

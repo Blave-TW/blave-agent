@@ -119,7 +119,7 @@ table = {}
 for kind in LINES + SHAPES:
     rng, got_n, tries = np.random.default_rng([7, sum(map(ord, kind))]), 0, 0
     gens = [Gen(df, rng, hand) for df in MARKETS.values() for hand in ("careful", "sloppy")]
-    row = table[kind] = {"same": [], "similar": [], "clear": [], "far": [], "elsewhere": [], "lost": [], "moved": [], "anew": [], "none": [], "today": [], "eye": [], "later": []}
+    row = table[kind] = {"same": [], "similar": [], "clear": [], "far": [], "elsewhere": [], "lost": [], "moved": [], "anew": [], "none": [], "today": [], "last": [], "eye": [], "later": []}
     while got_n < N and tries < 60 * N:
         tries += 1
         g = gens[tries % len(gens)]
@@ -144,7 +144,8 @@ for kind in LINES + SHAPES:
             continue
         row["clear" if c["use"].get("OFFSET") else "elsewhere" if once else c["like"]].append(off(df, d, m, c))
         if d["kind"] in ("level", "zone") and c["like"] == "similar":
-            row["today"].append(abs(float(lines_of(df, c["use"])[c["use"]["SIDE"] == "high"]["line"].iloc[-1]) - c["price"]) <= on_it(df, d))
+            ln = lines_of(df, c["use"])[c["use"]["SIDE"] == "high"]
+            row["today" if ln["id"].iloc[-1] > 0 else "last"].append(abs(float(ln["line"][ln["id"] > 0].iloc[-1]) - c["price"]) <= on_it(df, d))
         if c["k"] and c["use"]["KIND"] == d["kind"] and not keeps_anchors(df, c):
             row["lost"].append(c["use"])
         if d["kind"] == "trend":             # the same line drawn where it means nothing
@@ -160,6 +161,7 @@ for kind in LINES + SHAPES:
     t(f"{kind}: moved clear of the swings only a little, and then it is the drawn line", share(row["clear"], 1.02) >= 0.98, sorted(row["clear"])[-3:])
     t(f"{kind}: called similar only when it is", share(row["similar"], 1.02) >= 0.98, sorted(row["similar"])[-3:])
     t(f"{kind}: a level called similar is the one the rule goes by now", all(row["today"]), row["today"].count(False))
+    t(f"{kind}: …or, with none now, the last one it had", all(row["last"]), row["last"].count(False))
     t(f"{kind}: with those it goes by at other times, still that close", share(row["similar"] + row["elsewhere"], 1.02) >= 0.98, sorted(row["elsewhere"])[-3:])
     t(f"{kind}: matched by its shape → its turns are at the drawn ones, as high to each other as they are", all(q <= 1 for q in row["eye"]) and (not row["eye"] or kind in ("double", "shoulders", "flag")), sorted(row["eye"])[-3:])
     t(f"{kind}: …by the setting that knows it first", not row["later"], row["later"])
@@ -181,9 +183,9 @@ alike = {kind: (len(r["same"]) + len(r["eye"]) + len(r["similar"]) + len(r["else
 least = {"rise_lows": 0.7, "fall_highs": 0.7, "rise_highs": 0.6, "fall_lows": 0.7, "flat_highs": 0.65, "flat_lows": 0.65, "one_touch": 0.4, "level": 0.85, "zone": 0.85,
          "channel": 0.75, "triangle": 0.35, "fib_up": 0.75, "fib_down": 0.75, "double": 0.2, "shoulders": 0.2, "flag": 0.1}
 if N == 100:
-    t("a horizontal line in 60 of 100, a rectangle in 70, is the one the rule goes by now", len(table["level"]["similar"]) >= 60 and len(table["zone"]["similar"]) >= 70, [len(table[q]["similar"]) for q in ("level", "zone")])
+    t("a horizontal line in 60 of 100, a rectangle in 70, is the one the rule goes by now", len(table["level"]["today"]) >= 60 and len(table["zone"]["today"]) >= 70, [len(table[q]["today"]) for q in ("level", "zone")])
     t("how often the rule is like the drawing does not get worse", all(alike[q] >= least[q] for q in least), alike)
-print("levels the rule goes by now:", " ".join(f"{q} {len(table[q]['similar']) / N:.0%}" for q in ("level", "zone")))
+print("levels the rule goes by now:", " ".join(f"{q} {len(table[q]['today']) / N:.0%} (none now, theirs the last: {len(table[q]['last']) / N:.0%})" for q in ("level", "zone")))
 print("alike:", " ".join(f"{k} {v:.0%}+{len(table[k]['clear'])}" for k, v in alike.items()), "(+ those drawn clear of the swings)")
 print("ok" if not bad else "FAILED", bad)
 sys.exit(1 if bad else 0)

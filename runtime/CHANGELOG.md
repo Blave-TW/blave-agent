@@ -8,8 +8,9 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
-## 1.1.209 — 2026-12-28
+## 1.1.209 — 2026-12-29
 
+- **傳檔時的回覆語言只看用戶打的字(`agent_turn._typed`、`_lang_basis`)**:補在訊息尾端給 agent 的那行「[用戶傳了檔案…]」原本被算成用戶打的中文,短的英文句(「Test this line」)附一個檔就整則回中文。電腦版、雲端網頁、Telegram 同一處改;往回找前一則時也一樣。只有附件、沒打字照舊。測試 `tests/check_reply_lang_rule.py`。
 - **電腦版:用 Blave 的 AI、Claude Code 或自帶金鑰的回合,不再在用戶電腦上留 Claude Code 的對話紀錄(連 agent 看過的截圖)**:對話照舊存在 Blave 自己這邊,續聊與開舊對話不變;用戶自己開的 Claude Code、雲端與排程不變。以前留下的不動;工具取得的長篇文字 Claude Code 仍會另存。測試 `tests/check_sched_bash_guard.py`。
 - **照用戶畫的線做的策略可以先看訊號,`lib/drawings.py` 同時鎖住(`strategy_transfer._PREVIEW_LIB`、`agent_turn.PROTECTED_EDIT_RULES`;workspace `lib/venue_wiring._LIB_OK` 同一份清單)**:存金額之前先跑一次看目前方向,原本遇到 `lib.drawings` 就不跑;agent 不能改這支檔。用 OKX K 線的畫線策略也認得是 OKX 的。測試 `tests/check_signal_preview.py`。
 - **電腦版:用戶開著 TradingView 講進場想法、或說「這樣」「我畫的」,先看圖再做(`agent_turn._PAGE_CHART`)**:有畫就先講看到什麼,話和圖合成一條規則;`references/drawn-lines.md` 或 `tell` 要問的先問、那一輪不回測,其他只測一次;沒畫、講別的標的或現有策略照平常做。畫線那段拆成一條規則一行。測試 `tests/check_local_mcp_config.py`。

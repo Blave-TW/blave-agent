@@ -85,7 +85,8 @@
       const dedup = pts.filter(function (c, i) {
         return i === 0 || c.time !== pts[i - 1].time;
       });
-      if (dedup.length < (least || 2)) return;
+      const shapes = sanitizeShapes(p.shapes);
+      if (dedup.length < (shapes ? 0 : least || 2)) return;   // 標記類那一欄只有圖形,沒有線(lib/runner _mark_pane)
       const levels = [];
       if (Array.isArray(p.levels)) {
         p.levels.forEach(function (lv) {
@@ -103,7 +104,6 @@
       };
       // 一段一段的線(lib/runner PLOT_SERIES 的 piece):每一段第一個點的時間。沒帶就是照舊的一條連續線
       if (Array.isArray(p.breaks)) line.breaks = new Set(p.breaks.filter(function (x) { return typeof x === "number" && isFinite(x); }));
-      const shapes = sanitizeShapes(p.shapes);
       if (shapes) { line.shapes = shapes; line.breaks = line.breaks || new Set(); }
       if (shapes && FIGURES.indexOf(p.figure) >= 0) line.figure = p.figure;
       out.push(line);
@@ -115,7 +115,7 @@
   // 有這一欄的線只畫這些(沒進場的那幾段不上圖);壞的一筆丟掉;空的也算有(還沒進場過,什麼都不畫)
   // 圖形叫什麼(那條線的 figure 欄):只認這幾個,字在 tr.fig.*;沒帶(舊回測)或認不得 → 「進場線」
   const FIG_KEY = "tr.fig.", MARK_KEY = "tr.mark.";   // 每一個都有字由 tests/check_shell_trades_look.js 管
-  const FIGURES = ["resistance", "support", "trend", "channel", "triangle", "flag", "doubleBottom", "doubleTop", "hsBottom", "hsTop", "fib", "priorHigh", "priorLow"];
+  const FIGURES = ["resistance", "support", "trend", "channel", "triangle", "flag", "doubleBottom", "doubleTop", "hsBottom", "hsTop", "fib", "priorHigh", "priorLow", "mark"];
   // 上限遠高於 lib/drawings 會產的(最多 3 條線、一條 7 個點;stats.json 留 2000 筆,往左補的每塊也有自己的):超過就當沒有圖形、照原本的線畫
   const SHAPE_MAX = { shapes: 20000, lines: 8, points: 64 };
   function sanitizeShapes(raw) {
@@ -443,18 +443,22 @@
   const LEVELS = { "Exit line": "exitLine", Target: "target", Stop: "stop" };
   const isLevel = function (p) { return p.overlay && Object.prototype.hasOwnProperty.call(LEVELS, p.name); };
 
-  // 這筆持倉期間的那條線 → 折線的點:換價位的那根接一段垂直線,最後一個價位延到出場那根。停損停利只有平的,任何變動都是換價位;出場線可以是斜的,只在換線那根接
-  function levelPath(pane, t0, t1) {
+  // 這筆持倉期間的那條線 → 折線的點:換價位的那根接一段垂直線,最後一個價位延到出場那根。停損停利只有平的,任何變動都是換價位;出場線可以是斜的:有一邊是斜的,換線就斷開(gap = 從這點另起一筆),接起來像價格沒碰到卻跳上去。
+  // 中間有幾根沒有線(收盤到過它的另一側)也斷開,不補平
+  function levelPath(pane, t0, t1, candles) {
     const pts = pane.points.filter(function (p) { return p.time >= t0 && p.time <= t1; });
     if (!pts.length) return null;
     const cuts = new Set(pane.breaks);
     if (LEVELS[pane.name] !== "exitLine") pts.forEach(function (p, i) { if (i && p.value !== pts[i - 1].value) cuts.add(p.time); });
-    const out = [];
-    linePieces(pts, cuts).forEach(function (piece) {
-      if (out.length) out.push({ time: piece[0].time, value: out[out.length - 1].value });
-      out.push.apply(out, piece);
+    const out = [], pieces = linePieces(pts, cuts), sloped = function (p) { return p[p.length - 1].value !== p[0].value; };
+    const next = function (from, to) { return snapIndex(to, candles) - snapIndex(from, candles) <= 1; };
+    pieces.forEach(function (piece, k) {
+      const end = out[out.length - 1], cut = end && (sloped(pieces[k - 1]) || sloped(piece) || !next(end.time, piece[0].time));
+      if (cut && pieces[k - 1].length === 1) out.push({ time: candles[snapIndex(end.time, candles) + 1].time, value: end.value });   // 只有一根的也畫一根寬
+      if (end && !cut) out.push({ time: piece[0].time, value: end.value });
+      out.push.apply(out, cut ? [Object.assign({ gap: true }, piece[0])].concat(piece.slice(1)) : piece);
     });
-    if (out[out.length - 1].time < t1) out.push({ time: t1, value: out[out.length - 1].value });
+    if (out[out.length - 1].time < t1 && next(out[out.length - 1].time, t1)) out.push({ time: t1, value: out[out.length - 1].value });
     return out;
   }
 
@@ -473,7 +477,7 @@
     if (simple) v.pct = (px / first.price - 1) * side * 100;
     const by = {};
     panes.forEach(function (p) {
-      const path = isLevel(p) ? levelPath(p, candles[a].time, candles[b].time) : null;
+      const path = isLevel(p) ? levelPath(p, candles[a].time, candles[b].time, candles) : null;
       if (path) by[LEVELS[p.name]] = { kind: LEVELS[p.name], path: path };
     });
     let hit = null;
@@ -489,7 +493,7 @@
       else if (simple && hit === "stop" && v.pct < 0) v.word = "stop";   // 停損已經墊高、賺著出場的不叫停損
     }
     if (by.stop && by.exitLine) {   // 兩條都畫會分岔:留讓它出場的那條;還沒出場留離現價近的
-      const off = function (l) { return Math.abs(l.path[l.path.length - 1].value - px); };
+      const off = function (l) { const q = l.path[l.path.length - 1]; return q.time < candles[b].time ? Infinity : Math.abs(q.value - px); };
       delete by[(track.closed ? hit === "stop" : off(by.stop) <= off(by.exitLine)) ? "exitLine" : "stop"];
     }
     v.levels = ["target", "stop", "exitLine"].filter(function (k) { return by[k]; }).map(function (k) { return by[k]; });
@@ -501,11 +505,12 @@
     const p = path[k], q = path[k + 1];
     return p.time > time ? null : q && q.time > p.time ? p.value + ((q.value - p.value) * (time - p.time)) / (q.time - p.time) : p.value;
   }
-  // 還沒突破的圖形(live):只有圖形與它的名字;那就是用戶畫的那一段
+  // 還沒突破的圖形(live):只有圖形與它的名字;那就是用戶畫的那一段。規則用過、沒進場就換掉的,停在它最後那根再過去一點
   function liveView(g, panes, candles) {
-    const last = candles.length - 1;
+    const last = Math.min(candles.length - 1, snapIndex(g.at, candles) + PAST_TAIL);
     return { live: true, track: null, a: last, b: last, closed: false, entered: false, exited: false, side: g.down ? -1 : 1, shape: g, figure: figureOf(panes), own: true, start: shapeStart(g, candles), levels: [], word: null, pct: null };
   }
+  const PAST_TAIL = 12;   // 看得到規則換掉它之後價格往哪走
   function figureOf(panes) {
     const p = panes.find(function (x) { return x.shapes; });
     return (p && p.figure) || "none";
@@ -800,7 +805,7 @@
       sanitizePanes(data && data.panes, 1).forEach(function (p) {
         panes.forEach(function (mine, i) {
           if (mine.name !== p.name || mine.pane !== p.pane) return;
-          const cut = mine.points[0].time;
+          const cut = mine.points.length ? mine.points[0].time : 0;
           paneOlder[i] = paneOlder[i].concat(
             p.points.filter(function (pt) {
               return pt.time < cut;
@@ -1310,7 +1315,7 @@
       const xy = self._xy(points);
       if (!xy) return;
       ctx.beginPath();
-      xy.forEach(function (q, i) { if (i) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]); });
+      xy.forEach(function (q, i) { if (i && !points[i].gap) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]); });
       [[c.card, 4], [color, 2]].forEach(function (w) { ctx.strokeStyle = w[0]; ctx.lineWidth = w[1]; ctx.stroke(); });
     };
     ctx.save();
@@ -1361,8 +1366,22 @@
     if (v.word && on(xx)) {
       const bar = candles[v.b], gap = v.exited ? off : LABEL_STEP, parts = [[t(MARK_KEY + v.word), c.ink, bold]];
       if (v.pct !== null) parts.push([" " + fmtPct(v.pct), v.pct >= 0 ? c.win : c.loss, bold]);
-      const w = wide(parts);
-      end = { parts: parts, x: Math.max(4, Math.min(xx - 8, size.width - w - 4)), y: inside(up ? y(bar.high) - gap : y(bar.low) + gap), w: w, gap: LABEL_STEP };
+      const w = wide(parts), base = up ? y(bar.high) - gap : y(bar.low) + gap;
+      // 字蓋到的那幾根比出場那根還突出:往右寫和往左寫挑推得少的那邊,推到它們外面;要推超過三行就照原位
+      const sides = [xx - 8, xx + 4 - w].map(function (left) {
+        const x = Math.max(4, Math.min(left, size.width - w - 4));
+        let at = base;
+        [1, -1].forEach(function (step) {
+          for (let k = v.b + step; candles[k]; k += step) {
+            const near = self._x(candles[k].time);
+            if (near === null || near < x - 2 || near > x + w + 2) break;
+            at = up ? Math.min(at, y(candles[k].high) - LABEL_STEP / 2 - 2) : Math.max(at, y(candles[k].low) + LABEL_STEP / 2 + 2);
+          }
+        });
+        return { x: x, at: at, push: Math.abs(at - base) };
+      });
+      const to = sides[1].push < sides[0].push ? sides[1] : sides[0], far = to.push > 3 * LABEL_STEP;
+      end = { parts: parts, x: far ? sides[0].x : to.x, y: inside(far ? base : to.at), w: w, gap: LABEL_STEP };
     }
     if (v.entered && p.entry && on(xe)) {
       const parts = [[t("tr.mark.entry"), c.ink, bold]], x = xe - 6, at = inside(up ? y(candles[v.a].low) + off : y(candles[v.a].high) - off);
@@ -1382,7 +1401,17 @@
         const cut = xy[k][0] < 4, h = xy[k], q = xy[k + 1];
         const head = !cut ? h : q ? [4, h[1] + ((q[1] - h[1]) * (4 - h[0])) / (q[0] - h[0])] : null;
         const bar = candles[snapIndex(l[0].time, candles)], above = l[0].value >= (bar.high + bar.low) / 2;
-        if (head && head[0] <= size.width) put([[figureName(v), c.name, plain]], head[0], (cut ? head[1] : above ? Math.min(head[1], y(bar.high)) : Math.max(head[1], y(bar.low))) + (above ? -11 : 11), above ? -1 : 1);
+        const name = figureName(v);
+        // 標記:寫在短線靠進場的那一端,跟「進場」切齊,往外讓
+        if (v.figure === "mark") {
+          const ends = xy.map(function (e) { return e[1]; }), x = xy[0][0];
+          if (name && on(x)) put([[name, c.name, plain]], Math.max(4, Math.min(x - 6, size.width - widthOf(name, plain) - 4)), up ? Math.max.apply(null, ends) + 11 : Math.min.apply(null, ends) - 11, up ? 1 : -1);
+        } else if (name && head && head[0] <= size.width) {
+          const free = cut ? head[1] : above ? Math.min(head[1], y(bar.high)) : Math.max(head[1], y(bar.low)), left = head[0] - widthOf(name, plain) - 6;
+          // 讓開那根 K 棒要離線太遠:改貼在線的左端
+          if (Math.abs(free - head[1]) > 2 * LABEL_STEP && left >= 4) put([[name, c.name, plain]], left, head[1], above ? -1 : 1);
+          else put([[name, c.name, plain]], head[0], free + (above ? -11 : 11), above ? -1 : 1);
+        }
       }
       v.levels.forEach(function (l) {
         // 出場線可能一開始就在價格的另一側(通道的對邊、已經被站上的線):照它在哪一側放,字才貼著線
@@ -1403,8 +1432,9 @@
   function fmtPct(v) { return (v < 0 ? "\u2212" : "+") + Math.abs(v).toFixed(2) + "%"; }
   // 用戶自己畫的那一筆(還沒突破的也是)前面加「你畫的」;前高、前低是規則找的,不是他畫的
   function figureName(v) {
+    if (v.figure === "mark" && !v.own) return "";   // 別筆的標記只有線,不寫字
     const name = t(FIG_KEY + v.figure);
-    if (!v.own || v.figure === "priorHigh" || v.figure === "priorLow") return name;
+    if (!v.own || v.figure === "mark" || v.figure === "priorHigh" || v.figure === "priorLow") return name;
     return t("tr.fig.own", { name: v.figure === "fib" ? name : name.charAt(0).toLowerCase() + name.slice(1) });
   }
 
@@ -2272,7 +2302,7 @@
           built.series.setData(candles);
         }
         paneOlder.forEach(function (pts, i) {
-          if (!pts.length) return;
+          if (!pts.length && !paneShapes[i].length) return;
           built.panes[i].points = pts.concat(built.panes[i].points);
           built.paneLines[i].setData(built.panes[i].points);
           if (!built.panes[i].breaks) return;

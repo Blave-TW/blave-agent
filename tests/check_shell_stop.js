@@ -118,7 +118,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     && /const exitLine = code !== 0 && !stopped/.test(endCut) && /const probe = !stopped && \(cur === "claude"/.test(endCut) && /const faulted = !stopped && \(/.test(endCut));
   ok("turn-end:切回送出鈕、原句放回", /turnStopping = false; turnUiSync\(\);/.test(endCut) && /if \(stopped && lastUserTyped\) \{/.test(endCut) && /stopRestore\(lastUserText, lastUserAttachments\);/.test(endCut));
   // 只放回用戶自己打的:把 submitMessage 裡算來源的那一行切出來跑
-  const typedLine = /addMsg\("you", msg, attachments\.map\(\(a\) => a\.name\)\); (lastUserTyped = [^;]+;) lastUserText = msg;/.exec(appSrc);
+  const typedLine = /addMsg\("you", msg, attachments\.map\(attachSent\)\); (lastUserTyped = [^;]+;) lastUserText = msg;/.exec(appSrc);
   ok("來源那一行在 submitMessage 裡", !!typedLine);
   const origin = (seq) => { let lastUserTyped = false, lastUserText = "";
     return seq.map(([msg, opts]) => { eval(typedLine[1]); lastUserText = msg; return lastUserTyped; }); };

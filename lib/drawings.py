@@ -14,6 +14,7 @@ confirmed swings only; `line_events` says when price broke, retested or bounced 
 import hashlib
 import html
 import json
+import logging
 import os
 import re
 import sys
@@ -49,6 +50,7 @@ CHANNEL_OFF = 0.15    # how far the rule's edges may be from a drawn channel's, 
 TURNS = (2, 3, 4, 5, 6, 8, 10, 13)         # how far price came back, in usual bar heights, for a turn to count: tried on a shape
 SHAPE_OFF = 0.35      # a shape drawn on the bodies: how far a turn may stand from the rule's own, each as a share of its figure's height
 SHAPE_LEVEL = 0.1     # …one bottom drawn lower than the other by more than this is the market's lower one too
+PAST_TAIL = 12        # bars the chart shows after a figure the rule left: report-trades.js › PAST_TAIL
 SHAPE_NEAR = 3        # …the bars around a drawn point its turn is looked for in, or a sixteenth of the drawing's length
 WIDER = 2.5           # a figure whose turns lie this many times further apart than what was drawn is not the one they drew
 SHAPE_LEAST = 0.4     # …and how much of the height of the rule's figure the drawn one has at least: less is another, smaller one
@@ -266,6 +268,7 @@ class ReadAgain(ValueError):
 
 
 BAR_PX = 3.0          # a candle narrower than this in the picture: 1.5 pixels of reading error put an end on another one
+EDGE_PX = 20          # an end this near the chart's left or right edge may be cut off there; the gap before the price labels is about as wide
 
 
 def _with_future(idx):
@@ -291,7 +294,7 @@ def _axis(pairs, name, need):
 
 
 def from_picture(df, kind, points, times, prices, symbol=None, interval=None, utc_offset=None, high=None, low=None,
-                 tag_times=(), tag_prices=(), unchecked=False, drawn=()):
+                 tag_times=(), tag_prices=(), unchecked=False, drawn=(), chart=None):
     """A drawing, in the shape `parse` gives, from positions read off a picture of the user's chart.
 
     df         : bars of the chart's symbol and interval, from before the picture's left edge to now
@@ -308,12 +311,14 @@ def from_picture(df, kind, points, times, prices, symbol=None, interval=None, ut
     utc_offset : hours of the chart's clock (bottom right, UTC+8 → 8). Intraday bars need it, others ignore it
     high, low  : (x, y) of the tip of the highest and of the lowest candle in the picture. Both are looked up in df: a
                  month, a time zone, a symbol or a price scale that was misread puts them on bars with other prices.
+    chart      : (x where the chart's own area begins, x where the column of price labels begins). A line that runs out of the picture
+                 seems to end there: an end within EDGE_PX of either is refused. Not needed with tags, nor for a level, a rectangle or marks
     tag_times, tag_prices : what the coloured tags on the two axes say while the drawing is selected: one time and one
                  price for each of `points`, in any order. They are the drawing's exact values and replace what the
                  pixels give; they count as labels too, so `times` may be empty and `prices` needs one less for each
     drawn      : "double", "shoulders", "flag": every corner of what the user drew, left to right, the first and the last stroke included, when
                  there is more to it than `points`. Only the picture shows it (`show`), no rule reads it. A corner that cannot be read: leave it out
-    unchecked  : True = no such check, `high` and `low` are not looked at. Only for a picture to ask the user about, never for a backtest
+    unchecked  : True = `high` and `low` are not looked at, `chart` is. Only for a picture to ask the user about, never for a backtest
     A picture whose candles are narrower than BAR_PX is refused, `unchecked` or not, unless the tags say the times; a level or a rectangle goes by price alone.
     `checked` in the result is True when high and low were both given and agree. Not both → ReadAgain, unless `unchecked`, which is never `checked`:
     the tags say where the drawing is, not that these are the bars of the chart's symbol.
@@ -352,6 +357,18 @@ def from_picture(df, kind, points, times, prices, symbol=None, interval=None, ut
     checked = high is not None and low is not None and not unchecked
     if not checked and not unchecked:
         raise ReadAgain("high and low are missing: read the tips of the highest and of the lowest candle in the picture, they are how a misread month and bars of another symbol are caught")
+    if not tags and kind not in ("level", "zone", "mark"):      # `unchecked` too: they may say yes to a picture of an end that was cut off
+        try:
+            left, right = map(float, chart)
+        except (TypeError, ValueError):
+            raise ReadAgain("chart is missing: chart=(x where the chart's own area begins, x where the column of price labels begins)") from None
+        at = spots[:, 0]
+        if not left < right or at.min() < left - EDGE_PX or at.max() > right + EDGE_PX:
+            raise ReadAgain("chart does not hold every point: its two x, or a point, are misread")
+        if at.min() < left + EDGE_PX or at.max() > right - EDGE_PX:
+            raise ReadAgain(f"OFF THE PICTURE: a point is right at the {'left' if at.min() < left + EDGE_PX else 'right'} edge of the chart, so the drawing may go on where it cannot be seen. "
+                            "Drag the chart or zoom out until both ends stand clear of the edges, take a new picture and read that. A ray that still "
+                            "reaches the edge → two points on it well inside the picture")
     times = list(times) + [(points[n][0], v) for n, v in tags.items()]
     prices = list(prices) + [(points[n][1], v) for n, v in worth.items()]
     idx = _naive(df)
@@ -513,7 +530,7 @@ SPOT_ONLY = ("tw_stock", "hk_stock", "cn_stock", "jp_stock")      # cannot be so
 # Every word the user reads about a question, all of it here: (zh, en).
 ASK_TEXT = {
     "unlike": ("還是要測嗎？", "Test it anyway?"), "unlike_on": ("還是要測嗎？", "Test it anyway?"),      # …_on: their points are on turns already
-    "unlike_figure": ("你標的點不在明顯的高低點上。", "Your points are not on clear highs and lows."),
+    "unlike_figure": ("你標記的點不在明顯的高低點上。", "Your points are not on clear highs and lows."),
     "unlike_figure_on": ("照規則找不到你畫的這個{shape}。", "The rule can't find the {shape} you drew here."),      # their points are on turns
     "level": ("價格就在這條線上，你想什麼時候進場？", "Price is right on this line. When would you get in?"),
     "zone": ("價格還在框裡，你想什麼時候進場？", "Price is still inside the box. When would you get in?"),
@@ -791,6 +808,7 @@ def question(df, drawing, said="", asked=""):
        "own"     : True = they keep to a direction the figure does not have: tested by a rule of their own, on its points}
     ASK_MOST questions, then the default is taken and said. A direction against the user's own word is never taken unless they pick it or
     leave it to us: they are asked what they mean ("open", the same `ask`), and then it is tested their way."""
+    df, drawing = _as_tested(df, drawing)
     words, put = set((said or "").split()), set((asked or "").split())
     if words - set(SAID) or put - {*ASKED, "decide", "exit"}:
         raise ValueError(f"said takes words of {' '.join(SAID)}, asked words of {' '.join(ASKED)} decide exit, got {said!r}, {asked!r}")
@@ -885,6 +903,29 @@ def _question_lines(drawing, q, asked):
     return out + [f"  another rule in their own words → {own}", f'  「你決定」, "you decide" → said="{q["said"]}", asked="{then} decide"']
 
 
+_now = lambda: pd.Timestamp(time.time(), unit="s")
+
+
+def _as_tested(df, drawing):
+    """→ (the bars, the drawing) as the backtest will have them: without the bar that is still open, a point of the drawing on it so many bars
+    ahead of the last closed one, as the line runs on; a mark there is on the last closed one. The rule may not go by a swing that only the
+    open bar confirms. Fetchers drop it for bars that never pause (`lib.data.closed_bars_only`), and hand the others out closed."""
+    if df is None or len(df) < 4 or "read" in drawing:      # done before: within a minute of a close it would take the next bar too
+        return df, drawing
+    idx, market = _naive(df), market_of(drawing.get("symbol"))
+    if not (market == "crypto" or market == "us_stock" and (idx[-600:].dayofweek == 6).any()):      # its perpetual trades on Sundays
+        return df, drawing
+    step = pd.Series(idx[-100:]).diff().median()
+    n = len(idx) - 1
+    if step >= pd.Timedelta(days=7) or idx[-1] + step <= _now() - pd.Timedelta(minutes=1):      # closed a moment ago: it was fetched before that
+        return df, drawing
+    last, points = str(idx[n - 1]), []
+    for p, (i, _) in zip(drawing["points"], _positions(idx, drawing["points"])):
+        ahead = i - n + 1 if pd.Timestamp(p["time"]) <= idx[-1] + step else 0      # a time long after these bars stays one: `calibrate` says so
+        points.append(dict(p, time=last, bars_ahead=0 if drawing["kind"] == "mark" else ahead) if ahead > 0 else p)
+    return df.iloc[:n], dict(drawing, points=points, read=drawing.get("read") or drawing["points"])
+
+
 def tell(df, drawing, utc_offset=0, said=None, asked="", called=""):
     """The step between reading a drawing and building the strategy: sends it, on Blave's own candles, into the chat;
     prints the sentence that says what was read; → `calibrate`'s result.
@@ -906,32 +947,35 @@ def tell(df, drawing, utc_offset=0, said=None, asked="", called=""):
         return found
     if drawing["kind"] in ("trend", "channel") and drawing.get("utc_offset") is None:
         drawing = dict(drawing, utc_offset=utc_offset)      # a pasted one: the dates `another` names are on the user's own clock
+    seen, as_read = df, drawing              # the picture and the sentence about it show what is on their chart
+    df, drawing = _as_tested(df, drawing)
     q = question(df, drawing, said, asked)
     if said is None:                         # nothing to ask before that is known
         q = {**q, "ask": None, "said": "", "notes": [], "own": False}
     if q["own"]:
         print("THEIR OWN RULE: the figure goes the other way than they keep saying. No more questions: *Any other drawing*, their rule on its points.")
-        return tell(df, dict(drawing, kind="figure"), utc_offset, said)
+        return tell(seen, dict(as_read, kind="figure"), utc_offset, said)
     found = calibrate(df, drawing, said=q["said"])
-    if "say" not in drawing:
-        idx, daily = _naive(df), pd.Series(_naive(df)).diff().median() >= pd.Timedelta(days=1)
+    if "say" not in as_read:
+        idx, daily = _naive(seen), pd.Series(_naive(df)).diff().median() >= pd.Timedelta(days=1)
         cal, shift = _with_future(idx), 0 if daily else utc_offset
         pts = [dict(p, at=str((cal[min(i, len(cal) - 1)] if p["bars_ahead"] > 0 else pd.Timestamp(p["time"])) + pd.Timedelta(hours=shift)))
-               for p, (i, _) in zip(drawing["points"], _positions(idx, drawing["points"]))]
-        drawing = dict(drawing, points=pts, utc_offset=shift)
-        drawing["say"] = say_line(drawing)
-    report_photo_web(show(df, drawing))      # the line as it was read, not the swings the rule goes by
+               for p, (i, _) in zip(as_read["points"], _positions(idx, as_read["points"]))]
+        as_read = dict(as_read, points=pts, utc_offset=shift)
+        as_read["say"], drawing = say_line(as_read), dict(drawing, utc_offset=shift)
+    report_photo_web(show(seen, as_read))      # the line as it was read, not the swings the rule goes by
     print("The picture is in the chat. The one sentence about what was read, word for word (never the dates or prices of `anchors`):")
-    print("\n".join(drawing["say"].values()))
-    ask = q["ask"]
+    print("\n".join(as_read["say"].values()))
+    ask, told = q["ask"], "unlike" in asked.split()
     if found["kind"] == "mark" and found["why"] == "no_rule":
         more = _ask_lines(found, asked, not no_short(drawing, said))
         ask = "marks" if more[0].startswith("ASK") else None
     elif ask:
         more = _question_lines(drawing, q, asked) + [f'In each of these `tell` calls called="{called}" again.'] * bool(called)
     else:
-        more = _like_lines(found) + (["The reply says this too, word for word:", *("".join(n[0] for n in q["notes"]), " ".join(n[1] for n in q["notes"]))] if q["notes"] else [])
-    if not ask and said is not None and "exit" not in asked.split() and (gone := _missed_break(df, drawing, found, q["said"])):
+        more = _like_lines(found, told) + (["The reply says this too, word for word:", *("".join(n[0] for n in q["notes"]), " ".join(n[1] for n in q["notes"]))] if q["notes"] else [])
+    gone = None if ask or said is None or "exit" in asked.split() else _missed_break(df, drawing, found, q["said"])
+    if gone:
         more += ["The reply says this too, word for word" + (", right after the sentence about the other line:" if found.get("another") else ":"), *gone]
     if not ask and (other := _other_name(found, called)):
         more += ["They called it something else. The SECOND paragraph of the reply, the one about the line you read, says this, word for word:", *other]
@@ -941,7 +985,7 @@ def tell(df, drawing, utc_offset=0, said=None, asked="", called=""):
         print('MARKET = "swap" for this backtest: with "spot" every short is cut to nothing.')
     if found["why"] not in ("off_the_bars", "anchor_outside_data", "not_a_box"):
         own = None if said is None else _in_order(set(said.split()) & set(q["said"].split()))
-        name = _note_down(df, drawing, found, own, ask, q["said"])
+        name = _note_down(df, drawing, found, own, ask, q["said"], told, bool(gone))
         print("No DRAWING before they have answered: a backtest is refused." if ask else name)
         if not ask and found["use"] and "SIDE" in found["use"]:
             print(f'ENTRY = "{_entry(found["use"], set(q["said"].split()), found["rising"] is False)}"')
@@ -970,21 +1014,23 @@ def _other_name(found, called):
 
 
 def _name(drawing):
-    points = [{k: p[k] for k in ("time", "price", "bars_ahead")} for p in drawing["points"]]
+    points = [{k: p[k] for k in ("time", "price", "bars_ahead")} for p in drawing.get("read") or drawing["points"]]      # as read: the same drawing keeps its name when a bar closes
     return hashlib.sha256(json.dumps([drawing["kind"], drawing.get("symbol"), drawing.get("interval"), points], default=str).encode()).hexdigest()[:10]
 
 
-def _note_down(df, drawing, found, said, ask=None, held=None):
+def _note_down(df, drawing, found, said, ask=None, held=None, told=False, missed=False):
     """Keeps what was read for `compare`, on this machine only (state/ is never uploaded). → the line that names it.
     ask : the question the user has not answered yet; `compare` refuses a strategy built before that.
-    held : the words the first version is held to, where some of them were settled without the user; said has only their own."""
+    held : the words the first version is held to, where some of them were settled without the user; said has only their own.
+    told : they read how it differs from their drawing in the question, and chose to test it.
+    missed : the reply says already why there was no entry on their breakout."""
     points = [{k: p[k] for k in ("time", "price", "bars_ahead")} for p in drawing["points"]]
     pos, close = _positions(_naive(df), points), df["Close"].to_numpy(float)
     apart = "now" in found or (found.get("use") or {}).get("OFFSET")       # the closest line it ever had says nothing here
     rec = {"kind": drawing["kind"], "symbol": drawing.get("symbol"), "interval": drawing.get("interval"), "points": points,
            "close": [float(close[min(max(i, 0), len(close) - 1)]) for i, _ in pos], "use": found.get("use"), "like": found.get("like"),
-           "say": _like_lines(found)[1:] if found.get("like") == "far" else None, "off": None if apart else found.get("gap_pct"), "said": said,
-           "last": str(_naive(df)[-1]), "near": found.get("near"), "elsewhere": "now" in found, "utc_offset": drawing.get("utc_offset"), "ask": ask, "held": held}
+           "say": _like_lines({**found, "another": None})[1:] if found.get("like") == "far" else None, "off": None if apart else found.get("gap_pct"), "said": said,
+           "last": str(_naive(df)[-1]), "near": found.get("near"), "elsewhere": "now" in found, "utc_offset": drawing.get("utc_offset"), "ask": ask, "held": held, "told": told, "missed": missed}
     name = _name(drawing)
     os.makedirs(DRAWN_DIR, exist_ok=True)
     path = os.path.join(DRAWN_DIR, name + ".json")
@@ -1075,8 +1121,9 @@ def compare(df, position, c, rec, first=True, entry=True, quiet=False):
     entry : False = a second line, the one it gets out on: only how far the strategy's line on that side is from it.
     quiet : a restore runs it again: nothing is refused. Else a question of `tell` nobody answered refuses every version, not the first alone.
     → {"refuse": [what to put right], "say": (zh, en) that opens the reply or None, "head": (zh, en) for the chart's heading,
-    "compared": False when its lines could not be laid over the drawing}"""
-    refuse, open_, says, head, use, kind = [], [], [], None, rec.get("use"), rec["kind"]
+    "compared": False when its lines could not be laid over the drawing, "another": "say" has that the entry line is another one by now,
+    "unseen": `_unseen`'s "had" or "near" where nothing here says why the chart opens on another entry}"""
+    refuse, open_, says, head, use, kind, another, spoke, unseen = [], [], [], None, rec.get("use"), rec["kind"], False, False, None
     c = {**RULE, **{k: v for k, v in c.items() if k in RULE or k in ("KIND", "SIDE", "ENTRY", "SWING_K", "LOOKBACK")}}
     unlike, moved = ("跟你畫的不太一樣", "not much like your drawing"), ("線不在你畫的價位", "line not at the price you drew")
 
@@ -1084,11 +1131,12 @@ def compare(df, position, c, rec, first=True, entry=True, quiet=False):
         if why:
             says.insert(0, why)
         say = ("".join(q[0] for q in says), " ".join(q[1] for q in says)) if says else None
-        return {"refuse": refuse if first else [] if quiet else open_, "say": say, "head": (head if compared else ("沒跟你畫的線比對", "not compared with your drawing")) if says else None, "compared": compared}
+        return {"refuse": refuse if first else [] if quiet else open_, "say": say, "head": (head if compared else ("沒跟你畫的線比對", "not compared with your drawing")) if says or rec.get("told") else None, "compared": compared, "another": another and bool(says), "unseen": unseen}
 
+    told = lambda say: None if rec.get("told") else say      # how the rule differs from the drawing was in the question they answered
     pos, close = _positions(_naive(df), rec["points"]), df["Close"].to_numpy(float)
-    # bars adjusted for dividends run lower than the ones drawn on: the drawing moves with them
-    pos = [(i, p * close[min(max(i, 0), len(close) - 1)] / was) for (i, p), was in zip(pos, rec["close"])]
+    # bars adjusted for dividends run lower than the ones drawn on: the drawing moves with them. By the bar a point is counted from, `was` is its close
+    pos = [(i, v * close[min(max(i - max(0, p["bars_ahead"]), 0), len(close) - 1)] / was) for (i, v), p, was in zip(pos, rec["points"], rec["close"])]
     at, idx, level = [pd.Timestamp(p["time"]) for p in rec["points"]], _naive(df), kind in ("level", "zone")
     end = idx[-1] + 5 * pd.Series(idx[-100:]).diff().median()        # the bar that was still open when it was drawn is dropped later
     outside = bool(pos) and not level and (min(i for i, _ in pos) < 0 or max(at) > end or min(at) > idx[-1])
@@ -1104,10 +1152,28 @@ def compare(df, position, c, rec, first=True, entry=True, quiet=False):
         if not today or not level or not _is_level(c) or c.get("OFFSET"):
             return None
         scale = pos[0][1] / (rec["points"][0]["price"] or 1.0) or 1.0
-        v, on = _line_now(rule_lines(df, c)[side == "high"], sum(p for _, p in pos) / len(pos), max(limit, scale * (rec.get("near") or 0.0)))
+        price, near = sum(p for _, p in pos) / len(pos), max(limit, scale * (rec.get("near") or 0.0))
+        v, on = _line_now(rule_lines(df, c)[side == "high"], price, near)
+        if v is None:
+            lately, on = _lately(df, price, near, {**c, "SIDE": side}, rec.get("utc_offset"))
+            if lately:
+                return lately
         return None if on else _elsewhere(v and v / scale, [p["price"] for p in rec["points"]], side)
 
-    later = lambda c: _another_now(df, pos, kind, c, rec.get("utc_offset")) if first and today and not level else (None, None)      # said once, a later version need not repeat it
+    def later(c):
+        """Said once, a later version need not repeat it: `_another_now`, or with no line on the last bar the one of the latest entry, which the
+        chart opens on. Nothing where the rule had theirs: the chart opens there, and what it prints about that is enough."""
+        if not first or not today or level:
+            return None, None
+        ids = rule_lines(df, c)[c["SIDE"] == "high"]["id"].to_numpy()
+        if ids[-1] > 0:
+            return _another_now(df, pos, kind, c, rec.get("utc_offset"))
+        if theirs(df, position, c, rec)[0]:
+            return None, None
+        sign = np.sign(position.reindex(df.index).ffill().fillna(0.0).to_numpy(float))
+        into = np.flatnonzero((not entry or (sign != 0) & (sign != np.append(0.0, sign[:-1]))) & (ids > 0))      # the exit line: any bar it had one
+        got = _another_now(df, pos, kind, c, rec.get("utc_offset"), bar=int(into[-1]), entry=entry) if len(into) else (None, None)
+        return got if got[0] else _none_now(kind)
 
     if not entry:
         if use and not outside and kind in ("trend", "level", "zone") and {"SIDE", "SWING_K", "LOOKBACK"} <= set(c) and c.get("KIND") in ("trend", "level", "slope"):
@@ -1115,7 +1181,7 @@ def compare(df, position, c, rec, first=True, entry=True, quiet=False):
             there = elsewhere(c, use["SIDE"], limit) or (later({**c, "SIDE": use["SIDE"]})[0] if gap <= limit else None)
             if there or gap > limit:
                 zh, en = there or _far_line(pct(ends), level and _is_level(c), bars)
-                says = [("出場那條線：" + zh, "For the exit line: " + en)]
+                says = [("出場那條線：" + zh, "For the exit line: " + en[0].lower() + en[1:])]
                 head = ("出場線不在你畫的價位", "exit line not at the price you drew") if there else unlike
         return done()
     said, held = set((rec.get("said") or "").split()), position[position.notna() & (position != 0)]
@@ -1163,7 +1229,7 @@ def compare(df, position, c, rec, first=True, entry=True, quiet=False):
     if outside:                                    # the period may be the user's own wish: never changed, never refused for it
         if new:
             refuse.append("not the settings that come closest to the drawing: " + exact)
-        says += [tuple(rec["say"])] if not new and rec.get("like") == "far" else []
+        says += [tuple(rec["say"])] if not new and rec.get("like") == "far" and told(True) else []
         return done(False, ("這段回測期間沒有包含你畫的整段，所以沒有拿來比對。", "This backtest's period does not cover all of what you drew, so the two were not compared."))
     if use and line:
         gap, limit, ends = _measure(df, kind, pos, c)
@@ -1174,27 +1240,44 @@ def compare(df, position, c, rec, first=True, entry=True, quiet=False):
         elif new and there and not elsewhere(use, use["SIDE"], limit):
             refuse.append(f"the line it goes by now is not the drawn one, the closest rule's is: {exact}")
         off = None
-        if there:
+        if there and not rule_lines(df, c)[c["SIDE"] == "high"]["id"].iloc[-1] and theirs(df, position, c, rec)[0]:
+            say = None                             # it has no level now, and the chart opens on theirs
+        elif there:
             say, head = _join(there, _far_line(pct(ends), True, bars)) if gap > limit else there, head or moved
         elif not new and rec.get("like") == "far" and not (rec.get("elsewhere") and level and today):   # what `tell` measured and said holds
-            say, off, head = tuple(rec["say"]), rec.get("off"), head or (moved if rec.get("elsewhere") else None)
+            say, off, head = told(tuple(rec["say"])), rec.get("off"), head or (moved if rec.get("elsewhere") else None)
+            gone, title = later(c) if c.get("OFFSET") else (None, None)
+            if gone:
+                say, off, head = gone, None, title
         elif new and gap > limit:
             say, off = _far_line(pct(ends), level or c.get("PITCH") == 0, bars), round(100 * gap / mid, 1) if np.isfinite(gap) else None
         else:
-            say, (gone, title) = _offset_line(c) if new and abs(c["OFFSET"]) > OFFSET_BARS else None, later(c) if gap <= limit else (None, None)
+            say, (gone, title) = told(_offset_line(c)) if new and abs(c["OFFSET"]) > OFFSET_BARS else None, later(c) if gap <= limit else (None, None)
             if gone:
-                say, off, head = _join(gone, say) if say else gone, None, head or title
+                say, off, head = gone, None, head or title
+        another, spoke = bool(say and (there or "另一" in say[0])), bool(say)
         if say:
             says.append(say)
+        if say or off is not None or rec.get("told") and rec.get("like") == "far":
             head = head or (unlike if off is None else (f"線跟你畫的差 {off:g}%", f"line {off:g}% off your drawing"))
     elif use:
         if new:
             refuse.append("not the settings that come closest to the drawing: " + exact)
             return done(False, ("這一版改過圖形的設定，沒有再跟你畫的比對。", "This version changed the settings of the figure; it was not compared with your drawing again."))
         if rec.get("like") == "far":
-            says.append(tuple(rec["say"]))
+            says += [tuple(rec["say"])] if told(True) else []
             head = head or unlike
-    else:                                          # no line to lay beside it: did the rule act where they drew?
+    if use and today and not spoke and not rec.get("missed") and rec.get("like") in ("same", "similar"):
+        try:      # `tell` said the rule draws theirs: when the chart has none of it, never without a word
+            unseen = _unseen(df, position, c, rec) if theirs(df, position, c, rec)[0] is None else None
+        except Exception as e:      # an extra: the comparison itself stands
+            logging.warning("the user's own stretch not looked for: %s", e)
+        if unseen == "never":
+            if first and not line and rec["like"] == "same":      # of a similar one `tell` said it
+                says.append(_usual_one(_fill(ASK_TEXT["unlike_figure_on"], shape=_FIGURE[kind, bool(use["DOWN"])]), kind, use))
+                head = head or unlike
+            unseen = None
+    if not use:                                    # no line to lay beside it: did the rule act where they drew?
         a, e = min(i for i, _ in pos), max(i for i, _ in pos)
         e = min(len(df) - 1, e + max(3, (e - a) // 10))
         sign = np.sign(position.reindex(df.index).ffill().fillna(0.0).to_numpy(float))
@@ -1682,13 +1765,19 @@ def conditions(df):
 _SAY = {
     "closes_over_20_bar_high": ("收盤突破前 20 根高點", "a close above the last 20 bars' high"),
     "closes_under_20_bar_low": ("收盤跌破前 20 根低點", "a close below the last 20 bars' low"),
-    "new_20_bar_low": ("碰到 20 根新低", "a new 20-bar low"), "new_20_bar_high": ("碰到 20 根新高", "a new 20-bar high"),
+    "new_20_bar_low": ("創 20 根新低，影線也算", "a new 20-bar low, wicks count"), "new_20_bar_high": ("創 20 根新高，影線也算", "a new 20-bar high, wicks count"),
     "dips_under_20_bar_low_and_closes_back": ("跌破前 20 根低點又收回", "a dip below the last 20 bars' low that closes back above"),
-    "pokes_over_20_bar_high_and_closes_back": ("突破前 20 根高點又收回", "a poke above the last 20 bars' high that closes back below"),
+    "pokes_over_20_bar_high_and_closes_back": ("突破前 20 根高點又掉回", "a poke above the last 20 bars' high that closes back below"),
     "fell_3_usual_bars_in_5": ("5 根內急跌", "a sharp drop within 5 bars"), "rose_3_usual_bars_in_5": ("5 根內急漲", "a sharp rise within 5 bars"),
     "big_up_bar": ("一根大漲", "one big up bar"), "big_down_bar": ("一根大跌", "one big down bar"),
     "crosses_over_50_bar_average": ("站上 50 根均線", "a cross above the 50-bar average"), "crosses_under_50_bar_average": ("跌破 50 根均線", "a cross below the 50-bar average"),
     "volume_twice_usual": ("成交量是平常兩倍", "twice the usual volume"),
+}
+# …and in English as a button, short enough to be drawn as one; the Chinese is the same. The 20 is the one of `conditions`
+_MARK_BUTTON = {
+    "closes_over_20_bar_high": "Close above the 20-bar high", "closes_under_20_bar_low": "Close below the 20-bar low",
+    "new_20_bar_low": "New 20-bar low, wicks count", "new_20_bar_high": "New 20-bar high, wicks count",
+    "dips_under_20_bar_low_and_closes_back": "Break 20-bar low, close back", "pokes_over_20_bar_high_and_closes_back": "Break 20-bar high, close back",
 }
 # When marks give a rule without asking the user: three marks or more, all of them share it, and at most one bar in ten
 # has it. More common than that it trades all the time; with fewer marks, one of the 16 facts looked at often fits by
@@ -1749,10 +1838,12 @@ def _ask_lines(found, asked="", sells=True):
     pick = [f for f in facts if f["any_bar_pct"] <= 33][:3]
     if not pick:
         return ["ASK: no strategy file and no backtest in this turn. The marks have nothing in common that is rare. The question, word for word:",
-                "這幾個位置，你是看到什麼才標的？", "What did you see at these places?", _MARKS_THEN]
-    return ["ASK: no strategy file and no backtest in this turn. The marks are too few or too close together, or nothing rare holds at every one. One question, each line below it a button (its count goes under the question):",
-            "這些位置，你想測哪一種？", "Which of these do you want to test?"] + [
-            f"- {f['zh']}｜{many} 個標記裡有 {count(f)} 個 / {f['en']} | {count(f)} of {many} marks" for f in pick] + [_MARKS_THEN]
+                "這幾個位置，你是看到什麼才標記的？", "What did you see at these places?", _MARKS_THEN]
+    lone, name = many == "1", lambda f: (f["zh"], _MARK_BUTTON.get(f["fact"], f["en"][0].upper() + f["en"][1:]))
+    return ["ASK: no strategy file and no backtest in this turn. The marks are too few or too close together, or nothing rare holds at every one. One question, each line below it a button"
+            + ("; one mark, so no count:" if lone else " (its count goes under the question):"), f"{'這個' if lone else '這些'}位置，你想測哪一種？", "Which of these do you want to test?"] + [
+            f"- {name(f)[0]}" + f"｜{many} 個標記裡有 {count(f)} 個" * (not lone) + f" / {name(f)[1]}" + f" | {count(f)} of {many} marks" * (not lone) for f in pick] + [
+            "Which condition each one is, for the strategy (20 bars, as the button says):", *(f"  {f['zh']} = {f['fact']}: {f['en']}" for f in pick), _MARKS_THEN]
 
 
 _SHAPE = ("triangle", *SHAPES)
@@ -1775,23 +1866,33 @@ def _fib_line(found, asks=False):
     return zh + "。", en + "."
 
 
-def _like_lines(found):
-    """What `tell` prints on how close the rule's lines come to the drawn one: the agent does not judge that itself."""
+def _usual_one(head, kind, use):
+    """`_unlike_head`'s sentence, and what was tested instead."""
+    (zh, en), shape = head, _FIGURE[kind, bool(use["DOWN"])]
+    return f"{zh[:-1]}，所以測的是一般的{shape[0]}。", f"{en[:-1]}, so I tested the usual {shape[1]}."
+
+
+def _like_lines(found, told=False):
+    """What `tell` prints on how close the rule's lines come to the drawn one: the agent does not judge that itself. told: the question
+    they just answered said it."""
     like, kind, use, gap = found.get("like"), found["kind"], found.get("use") or {}, found.get("gap_pct")
     gone = ["ANOTHER LINE NOW: it drew theirs then, so test it. The FIRST sentence of the reply, word for word, the result after it:", *found["another"]] if found.get("another") else []
     if like not in ("similar", "far"):
         return gone
     far = like == "far"
+    if gone and use.get("OFFSET"):       # it says that the line is drawn clear of the swings, too
+        return gone + (["NOT ALIKE: never call it 「類似」 / \"similar\", and say nothing more on how it differs."] if far else [])
+    if far and told:
+        return gone + ["NOT ALIKE: test it now, and never call it 「類似」 / \"similar\". The question they answered said how it differs: not again, the reply opens with the result."]
     if kind == "fib":
         zh, en = _fib_line(found)
     elif kind in _SHAPE:
-        (zh, en), shape = _unlike_head(found), _FIGURE[kind, bool(use["DOWN"])]
-        zh, en = f"{zh[:-1]}，所以測的是一般的{shape[0]}。", f"{en[:-1]}, so I tested the usual {shape[1]}."
+        zh, en = _usual_one(_unlike_head(found), kind, use)
     else:
         level = use["KIND"] == "level" or use.get("PITCH") == 0
         name = (("水平壓力", "a horizontal resistance") if use["SIDE"] == "high" else ("水平支撐", "a horizontal support")) if level else ("類似的線", "a similar line")
         if "now" in found:
-            zh, en = _elsewhere(found["now"], found["drawn"], use["SIDE"])
+            zh, en = found.get("lately") or _elsewhere(found["now"], found["drawn"], use["SIDE"])
             if "gap_ends" in found:                # nor was it ever
                 zh, en = _join((zh, en), _far_line(found["gap_ends"] or (None, None), level, found.get("gap_bars")))
         elif use.get("OFFSET"):
@@ -1980,12 +2081,13 @@ def _past_drawn(df, kind, pos, c, last, since=None, up=True):
     return bool((over | under if since is None else over if up else under).any())
 
 
-def live_shape(df, position, c, rec):
+def live_shape(df, position, c, rec, left=False):
     """The figure the rule has on the last bar, when it is the one the user drew (`noted`'s rec) and price is still inside it: no entry on it
     yet, no close beyond an edge. For the chart alone, like `entry_shapes`; it knows the bars up to the last one and nothing else.
     → {"at": last bar, "lines": as there, "waits": "break" | "bounce", "down": traded short,
     "others": it got in on another line since the user's drawing starts, or holds a position now, "crossed": price closed past the
-    user's own line, or a level as the chart has it, the way the rule waits for} or None."""
+    user's own line, or a level as the chart has it, the way the rule waits for ("bounce": it was at the line since the last turn)} or None.
+    left: for `past_shape`, the rule has gone by another one since: price may have left it, but not the way a break is waited for."""
     c = {**RULE, "SIDE": None, "ENTRY": None, **{k: v for k, v in c.items() if k in RULE or k in ("KIND", "SIDE", "ENTRY", "SWING_K", "LOOKBACK")}}
     pos, kind, t, close = _drawn_there(df, c, rec), c["KIND"], len(df) - 1, df["Close"].to_numpy(float)
     if not pos:
@@ -2025,12 +2127,118 @@ def live_shape(df, position, c, rec):
     n = np.arange(turns[-1][0] + 1, t + 1)
     at = [_on(q, n) if q[1][0] > q[0][0] else np.full(len(n), q[0][1]) for q in edges]
     under = [v.sum() < sum(w.sum() for w in at) / 2 for v in at] if len(at) > 1 else [not over]
-    if any((close[n] < v).any() if low else (close[n] > v).any() for v, low in zip(at, under)):
+    if any((close[n] < v).any() if low else (close[n] > v).any() for v, low in zip(at, under) if not left or waits == "break" and low != over):
         return None
-    if _past_drawn(df, rec["kind"], pos, c, int(_naive(df).searchsorted(pd.Timestamp(rec["last"]))) if rec.get("last") else None):
+    if not left and _past_drawn(df, rec["kind"], pos, c, int(_naive(df).searchsorted(pd.Timestamp(rec["last"]))) if rec.get("last") else None):
         return None
     crossed = any(_past_drawn(df, rec["kind"], q, c, None, since=a, up=over) for q in ([pos, [(first, line)]] if kind == "level" else [pos]))
+    if waits == "bounce":                        # it waits for price at the line: was it there since the last turn, whatever it closed at
+        v = next(v for v, low in zip(at, under) if low != over)
+        crossed = bool((df["High"].to_numpy(float)[n] >= v if over else df["Low"].to_numpy(float)[n] <= v)[n > max(turns[-1][0], 0 if level else b) + SHAPE_NEAR].any())
     return {"at": t, "lines": lines, "waits": waits, "down": down, "others": bool((into >= min(a, first)).any() or sign[t]), "crossed": crossed}
+
+
+def past_shape(df, position, c, rec, most=12):
+    """The figure the user drew as the rule last had it, when it had it, got no entry on it and has left it since: what `live_shape` gives on
+    the last bar it stood, else None. For the chart alone: "at" is that bar, "crossed" and "others" are up to it."""
+    c = {**RULE, "SIDE": None, "ENTRY": None, **{k: v for k, v in c.items() if k in RULE or k in ("KIND", "SIDE", "ENTRY", "SWING_K", "LOOKBACK")}}
+    pos, kind = _drawn_there(df, c, rec), c["KIND"]
+    if not pos:
+        return None
+    a, e = min(i for i, _ in pos), max(i for i, _ in pos)
+    level, last = rec["kind"] in ("level", "zone"), int(_naive(df).searchsorted(pd.Timestamp(rec["last"]))) if rec.get("last") else e
+    if kind in FIGURES:
+        q, off = _figure(df, kind, c["SWING_K"], c["LOOKBACK"], c["DOWN"], **c["OPTIONS"])[0], None
+        ids = q["id"].to_numpy()
+    else:
+        both = rule_lines(df, c)
+        q = both[c["ENTRY"] != "bounce"]
+        ids = np.unique(np.array([w["id"].to_numpy() for w in (both if kind == "channel" else [q])]).T, axis=0, return_inverse=True)[1].reshape(-1)
+        line, slope = q["line"].to_numpy(float), q["slope"].to_numpy(float)
+        near = [[(0, sum(p for _, p in pos) / len(pos))]] if level else _edges(pos) if kind == "channel" else [pos[:2]]
+        off = lambda t: min(max(abs(line[t] + slope[t] * (0 if level else i - t) - p) for i, p in d) for d in near)
+    known, room = q["id"].to_numpy() > 0, _limit(df, rec["kind"], pos)
+    ends = np.flatnonzero(known[:-1] & (ids[:-1] != ids[1:]))      # the last bar each of them stood
+    for t in map(int, ends[ends >= (min(a, last) - 1000 if level else a)][::-1]):
+        if not level and min(t, e) - a < 0.5 * (e - a) or off and off(t) > room:
+            continue
+        got = live_shape(df.iloc[:t + 1], position.reindex(df.index).iloc[:t + 1], c, rec, left=True)
+        if got:
+            first = min(p[0] for w in got["lines"] for p in w)
+            return got if level or min(t, e) - max(a, first) >= 0.5 * (e - a) else None
+        most -= 1
+        if not most:
+            return None
+    return None
+
+
+def _unseen(df, position, c, rec):
+    """For a rule that draws theirs (`tell`: the same, or similar) where `theirs` finds none of it in the backtest: "had" = it had that figure and
+    got no entry on it, "near" = it got in on one as good as theirs, "never" = it had none, theirs was over the day the rule could know it. None = cannot tell."""
+    c = {**RULE, "SIDE": None, "ENTRY": None, **{k: v for k, v in c.items() if k in RULE or k in ("KIND", "SIDE", "ENTRY", "SWING_K", "LOOKBACK")}}
+    pos, kind = _drawn_there(df, c, rec), c["KIND"]
+    if not pos:
+        return None
+    level = rec["kind"] in ("level", "zone")      # where on the time axis it was clicked means nothing: the one it goes by now
+    a, room = len(df) - 1 if level else max(0, min(i for i, _ in pos)), _limit(df, rec["kind"], pos)
+    if kind in FIGURES:
+        frame, which, recs = _figure(df, kind, c["SWING_K"], c["LOOKBACK"], c["DOWN"], **c["OPTIONS"])
+        ids = np.asarray(which) + 1
+        shape = lambda t: {"lines": _outline(df, kind, recs[which[t]][1], bool(c["DOWN"]), t), "turns": _rests(kind, recs[which[t]][1], bool(c["DOWN"]))}
+    else:
+        both = rule_lines(df, c)
+        rows = list(both) if kind == "channel" else [both[c["ENTRY"] != "bounce"]]
+        ids = np.array([q["id"].to_numpy() for q in rows])
+        ids = np.where((ids > 0).all(axis=0), np.unique(ids.T, axis=0, return_inverse=True)[1].reshape(-1) + 1, 0)
+        shape = lambda t: {"lines": [[(int(n), float(q["line"].iloc[t] + q["slope"].iloc[t] * (n - t))) for n in (q["a1"].iloc[t], t)] for q in rows],
+                           "turns": [(int(rows[0][s].iloc[t]), None) for s in ("a1", "a2")]}
+    sign = np.sign(position.reindex(df.index).ffill().fillna(0.0).to_numpy(float))
+    into = (sign != 0) & (sign != np.append(0.0, sign[:-1]))
+    ends, got = np.flatnonzero((ids > 0) & (ids != np.append(ids[1:], 0))), None
+    for t in map(int, ends[ends >= a]):
+        if _off_drawn(df, rec["kind"], pos, shape(t)) <= room:
+            if into[(ids == ids[t]) & (level | (np.arange(len(ids)) >= a))].any():
+                return "near"
+            got = "had"
+    return got or "never"
+
+
+def _near_theirs(df, c, rec, got, shapes):
+    """Whether one of the entries (`entry_shapes`) the chart shows with the figure they left (`past_shape`'s) is on a line as good as the user's
+    own: as near as `_limit` asks or one usual bar height, as in `_another_now`, at their points or from where both lines run to the entry. Its arrow would speak against "never entered on it"."""
+    pos, kind = _drawn_there(df, c, rec), rec["kind"]
+    limit, a, on = max(_limit(df, kind, pos), float(_usual(df)[got["at"]])), min(i for i, _ in pos), lambda q, n: _on(q, n) if q[1][0] > q[0][0] else q[0][1]
+    start = min(a, min(p[0] for w in got["lines"] for p in w))
+    drawn = _edges(pos) if kind in ("channel", "triangle") else [pos[:2]] if kind == "trend" else None
+    for q in shapes:
+        if not start <= q["at"] <= got["at"] + PAST_TAIL:
+            continue
+        if _off_drawn(df, kind, pos, q) <= limit:
+            return True
+        edges = sorted(q["lines"], key=lambda w: w[-1][1])
+        if drawn and len(edges) == len(drawn) and all(max(abs(on(w, n) - _on(d, n)) for n in (max(w[0][0], min(d[0][0], d[-1][0])), q["at"])) <= limit for w, d in zip(edges, drawn)):
+            return True
+    return False
+
+
+def theirs(df, position, c, rec, shapes=None):
+    """Which figure of the rule is the one the user drew: ("own", its place in `entry_shapes`'s list), ("live", `live_shape`'s), ("past",
+    `past_shape`'s) or (None, None). "past" comes with what is known today: "newer": the rule has had another one since, "near": `_near_theirs`. A rule that is not like the drawing has none: nothing of it is called theirs."""
+    if rec and rec.get("like") == "far" and not rec.get("elsewhere"):      # elsewhere: a level it did have, and goes by another one now
+        return None, None
+    shapes = entry_shapes(df, position, c) if shapes is None else shapes
+    if shapes is None:
+        return None, None
+    own = own_shape(df, shapes, c, rec) if shapes else None
+    if own is not None:
+        return "own", own
+    for name, find in (("live", live_shape), ("past", past_shape)):
+        got = find(df, position, c, rec)
+        if got and name == "past":
+            got = {**got, "newer": bool(np.isfinite(df["LINE"].to_numpy(float)[got["at"] + 1:]).any()), "near": _near_theirs(df, c, rec, got, shapes)}
+        if got:
+            return name, got
+    return None, None
 
 
 def _broken_at(df, line, slope, side, breaks, t, within=20):
@@ -2240,9 +2448,10 @@ def _on_turns(df, pos, reach):
     return all(any(abs(q - i) <= reach and abs(v - p) <= room for q, v in turns) for i, p in pos)
 
 
-def _fit_triangle(df, pos, reach, cap, res):
+def _fit_triangle(df, pos, reach, cap, res, sell=False):
     """calibrate's part for a triangle: the largest k whose two lines run where the drawn ones do. First through the last two highs and
-    lows, then passing over the turns in between (`skip`), then turns by size, which is only a similar one."""
+    lows, then passing over the turns in between (`skip`), then turns by size, which is only a similar one. One the rule has while it
+    stands comes before one that was over the day it was known (`_held`); sell: traded short, so over at another price."""
     low, high = _edges(pos)
     a, b = min(i for i, _ in pos), max(i for i, _ in pos)
     size, bars = _on(high, max(low[0][0], high[0][0])) - _on(low, max(low[0][0], high[0][0])), b - a
@@ -2258,7 +2467,7 @@ def _fit_triangle(df, pos, reach, cap, res):
     backs = [min(lookback, int(q * bars) + reach + 1) for q in (1.5, 1.15, 1)]       # a shorter one sees less of what was there before the figure
     tries = [(k, None, lookback, {}) for k in range(min(cap, lookback - 1), 2, -1)] + [(k, None, back, {"skip": True, "slopes": way}) for way in (drawn_way, None) for back in dict.fromkeys(backs) for k in (30, 20, 15, 10, 8, 6, 5, 4, 3) if k < min(back, cap + 1)]
     for k, turn, back, opt in tries + [(10, q, lookback, {}) for q in TURNS]:
-        if best and best[0][0] is False and (turn or best[0][1] is False):
+        if best and best[0][0] is False and (turn or not any(best[0][1:3])):
             break
         # turns by size need a run-up to be the ones of the whole history, a usual bar height its 100 bars
         shift = max(0, a - (400 if turn else lookback + 100 if opt else bars // 2 + cap))
@@ -2272,13 +2481,16 @@ def _fit_triangle(df, pos, reach, cap, res):
             off = max(abs(p + m * (n - i - shift) - _on(q, n)) for (i, p, m), q in ((f["line"], high), (f["lower"], low)) for n, _ in q) / size
             # the strategy looks for one kind of triangle, so the kind has to be that of the lines that were matched
             way = tuple(_way(q[2], max(at) - min(at), f["reach"]) for q in (f["line"], f["lower"]))
-            rank = (off > CHANNEL_OFF, way != drawn_way, (-k if not turn else off) if off <= CHANNEL_OFF else off)
+            rank = (off > CHANNEL_OFF, way != drawn_way, bool(turn), (-k if not turn else off) if off <= CHANNEL_OFF else off)
             if best is None or rank < best[0]:
                 px = [float(df["High" if i < 2 else "Low"].iloc[q]) for i, q in enumerate(at)]
                 got = dict(k=k, lookback=back, drawn_at=str(_naive(df)[born + shift]), options={"slopes": way, **({"skip": True} if opt else {}), **({"size": turn} if turn else {})},
                            anchors=[{"bar": str(_naive(df)[q]), "price": v} for q, v in zip(at, px)])
-                if off > CHANNEL_OFF or turn or _figure_at(df, {**res, **got}, k, back) is not None:
+                if off > CHANNEL_OFF or turn:
                     best = rank, off, got
+                elif _figure_at(df, {**res, **got}, k, back) is not None:
+                    rank = (*rank[:2], not _held(df, {**res, **got}, k, back, sell), rank[3])
+                    best = (rank, off, got) if best is None or rank < best[0] else best
     if best and best[1] <= CHANNEL_OFF and "size" not in best[2]["options"]:
         res.update(best[2])
         return
@@ -2426,6 +2638,20 @@ def _line_now(ln, price, near):
     return v, v is not None and abs(v - price) <= near
 
 
+def _lately(df, price, near, c, utc_offset=0):
+    """A level whose rule has no line on the last bar: → (the sentence for the last line it had or None, whether that one was theirs).
+    (None, False) = it never had one."""
+    ln = rule_lines(df, c)[c["SIDE"] == "high"]
+    had = np.flatnonzero(ln["id"].to_numpy() > 0)
+    if not len(had):
+        return None, False
+    bar = int(had[-1])
+    if abs(float(ln["line"].iloc[bar]) - price) <= near:
+        return None, True
+    say = _another_now(df, [(bar - 1, price), (bar, price)], "level", c, utc_offset, bar=bar)[0]
+    return say, say is None
+
+
 def _elsewhere(now, drawn, side):
     """A level's rule goes by the newest line, and that is not the drawn one: the sentence that opens the reply."""
     px = _px
@@ -2438,9 +2664,19 @@ def _elsewhere(now, drawn, side):
             en + f"'s {en_} is now at {px(now)}. The rule only follows the newest one and won't stay at your price.")
 
 
-def _another_now(df, pos, kind, c, utc_offset=0):
+def _none_now(kind):
+    """The rule had no line like theirs to trade, and has none on the last bar: as `_another_now` gives."""
+    word = ("通道", "channel") if kind == "channel" else ("線", "line")
+    return ((f"規則在最近的走勢裡找不到你畫的這種{word[0]}。", f"The rule finds no {word[1]} like yours in the latest price action."),
+            (f"規則現在找不到這種{word[0]}", f"the rule finds no such {word[1]} now"))
+
+
+def _another_now(df, pos, kind, c, utc_offset=0, bar=None, entry=False):
     """A sloped line or a channel whose rule goes by another one on the last bar, though it drew theirs when they did: the sentence that
-    opens the reply and the words for the chart's heading, else (None, None). pos: the drawn points as `_positions` gives them; c: the constants."""
+    opens the reply and the words for the chart's heading, else (None, None), also when it has none there. pos: the drawn points as
+    `_positions` gives them; c: the constants. bar: look there instead; entry: it is the one of the latest entry."""
+    now, today = bar is None, _naive(df)[-1]
+    df = df if now else df.iloc[:bar + 1]
     last, first = len(df) - 1, max(0, len(df) - 2 * c["LOOKBACK"] - 4 * c["SWING_K"] - 200)      # more than any line of the last bar rests on
     drawn = _edges(pos) if kind == "channel" else [pos[:2] if pos[0][0] < pos[1][0] else [pos[0], (pos[0][0] + 1, pos[1][1])]]
     own = rule_lines(df.iloc[first:], c)
@@ -2456,23 +2692,24 @@ def _another_now(df, pos, kind, c, utc_offset=0):
     end = max(i for i, _ in pos)
     live = last - end <= max(10, (end - min(i for i, _ in pos)) / 4)      # theirs still means something today
     if not main["id"]:
-        return ((f"規則在最近的走勢裡找不到你畫的這種{word[0]}。", f"The rule finds no {word[1]} like yours in the latest price action."),
-                (f"規則現在找不到這種{word[0]}", f"the rule finds no such {word[1]} now"))
+        return None, None
     idx = _naive(df)
     at = [idx[first + int(main[q])] + (pd.Timedelta(hours=utc_offset or 0) if idx[-1] - idx[-2] < pd.Timedelta(days=1) else pd.Timedelta(0)) for q in ("a1", "a2")]
-    clock, year = any(t.hour or t.minute for t in at), at[0].year != idx[-1].year
+    clock, year = any(t.hour or t.minute for t in at), at[0].year != today.year
     day = list(dict.fromkeys(f"{t.year}/" * year + f"{t.month}/{t.day}" + f" {t:%H:%M}" * clock for t in at))
     n = max(range(len(apart)), key=lambda q: abs(apart[q]))
     far, up = _pct(100 * abs(apart[n]) / max(abs(was[n]), 1e-12)), apart[n] > 0
     edge = (("下緣", "上緣")[n], ("its bottom ", "its top ")[n]) if kind == "channel" else ("", "")
     other = "個通道" if kind == "channel" else "條線"
     of = ("高點", "highs" if len(day) > 1 else "high") if side else ("低點", "lows" if len(day) > 1 else "low")
-    zh = f"規則現在用的是另一{other}：從 {' 和 '.join(day)} 的{of[0]}畫的"
-    en = f"The rule now uses another {word[1]}, drawn from the {of[1]} of {' and '.join(day)}"
-    if live and min(was) > 0:
+    clear = c.get("OFFSET") or 0       # drawn clear of the swings: so is this one, by as much
+    when = ("現在", "The rule now uses") if now else ("上次進場", "The rule's last entry used") if entry else ("上次", "The rule last used")
+    zh = f"規則{when[0]}用的是另一{other}：從 {' 和 '.join(day)} 的{of[0]}{'上面一點' if clear > 0 else '下面一點' if clear else ''}畫的"
+    en = f"{when[1]} another {word[1]}, drawn {'just above' if clear > 0 else 'just below' if clear else 'from'} the {of[1]} of {' and '.join(day)}"
+    if live and now and min(was) > 0:
         zh, en = zh + f"，{edge[0]}比你畫的{'高' if up else '低'} {far}%", en + f", {edge[1]}{far}% {'above' if up else 'below'} yours"
-    return ((f"{zh}。規則只看最近的高低點，不會固定用你畫的那{other[0]}。", f"{en}. It follows the latest highs and lows, not the {word[1]} you drew."),
-            (f"規則現在用另一{other}", f"the rule now uses another {word[1]}"))
+    return ((f"{zh}。規則只看最近的高低點，不會固定用你畫的那{other[0]}。", f"{en}. {'It' if now else 'The rule'} follows the latest highs and lows, not the {word[1]} you drew."),
+            (f"規則{when[0]}用另一{other}", f"t{when[1][1:]} another {word[1]}"))
 
 
 def _missed_break(df, drawing, found, said):
@@ -2537,10 +2774,10 @@ def _join(a, b):
 
 
 def _offset_line(c):
-    """The line was drawn clear of the swings and the rule keeps that distance: how far, and that each new swing moves it."""
-    n, up, high, tilt = f"{abs(c['OFFSET']):.2g}", c["OFFSET"] > 0, c["SIDE"] == "high", bool(c.get("PITCH"))
-    return (f"你的線畫在最近{'高' if high else '低'}點的{'上' if up else '下'}面，隔了約 {n} 根 K 棒的高度。規則會從每個新{'高' if high else '低'}點，照這個距離{'和斜度' * tilt}重畫。",
-            f"Your line sits {'above' if up else 'below'} the latest {'high' if high else 'low'}, by about {n} bar height{'s' * (n != '1')}. The rule redraws it from each new {'high' if high else 'low'}, at that distance{' and slope' * tilt}.")
+    """The line was drawn clear of the swings and the rule keeps that distance. Where it goes by another line, `_another_now` says so instead."""
+    up, tilt, (zh, en) = c["OFFSET"] > 0, bool(c.get("PITCH")), ("高", "high") if c["SIDE"] == "high" else ("低", "low")
+    return (f"你的線畫在{zh}點{'上' if up else '下'}面一點，規則照這個距離{'和斜度' * tilt}畫。出現新的{zh}點，線就跟著移。",
+            f"Your line sits just {'above' if up else 'below'} the {en}s, and the rule keeps that gap{' and slope' * tilt}. Each new {en} moves the line.")
 
 
 def _side_said(said):
@@ -2669,8 +2906,9 @@ def _like(df, drawing, res, back=200, said=None):
     res.update(like="similar" if fits and abs(use.get("OFFSET", 0.0)) <= OFFSET_BARS else "far", side=use["SIDE"], use={**use, "SWING_K": k, "LOOKBACK": 200})
     if level:
         res["near"] = on
-        if not stands[0][1]:
-            res.update(like="far", now=stands[0][0], drawn=ps)
+        lately, own = _lately(part, res["price"], on, {**RULE, **res["use"]}, drawing.get("utc_offset")) if stands[0][0] is None else (None, False)
+        if not stands[0][1] and not own:       # own: theirs was the last one, and none has formed since
+            res.update(like="far", now=stands[0][0], drawn=ps, **({"lately": lately} if lately else {}))
     if not fits:
         both = rule_lines(part, res["use"])
         ends = _closest(list(zip(both, drawn)) if channel else [(both[use["SIDE"] == "high"], drawn[0])], a, e, k if use["KIND"] == "slope" and not level else None)[1]
@@ -2743,12 +2981,14 @@ def calibrate(df, drawing, reach=2, cap=60, said=None):
       `like`: "same" = the rule redraws this very drawing. Else `use` is the rule that comes closest to it, "similar" when it is
       within LIKE (a shape: CHANNEL_OFF of its size), "far" when it is not; `gap_pct` = how far, in percent of the price.
       "far" too: a line more than OFFSET_BARS clear of the swings, and a level the rule does not go by now (`now` = the price it
-      goes by instead, None = none; only there when it is another one). said: as for `tell`, a level's side goes by it.
+      goes by instead, None = none, `lately` the sentence for the last one it had; only there when it is another one). said: as for `tell`, a level's side goes by it.
       A line that is level to the eye goes by the newest high (low) alone, drawn level.
+      The bar that is still open is left out (`_as_tested`): the backtest has none.
       `another` = (zh, en), a sloped line or a channel the rule did draw and has left since: which one it goes by on the last bar.
     """
+    df, drawing = _as_tested(df, drawing)
     res = _rule_for(df, drawing, reach, cap, said)
-    if res["kind"] in ("trend", "channel") and res["use"] and res["like"] in ("same", "similar"):
+    if res["kind"] in ("trend", "channel") and res["use"] and (res["like"] in ("same", "similar") or res["use"].get("OFFSET")):
         res["another"] = _another_now(df, _positions(_naive(df), drawing["points"]), res["kind"], {**RULE, **res["use"]}, drawing.get("utc_offset"))[0]
     return res
 
@@ -2762,7 +3002,7 @@ def _rule_for(df, drawing, reach, cap, said):
         entry, stop, goal = drawing["points"]
         if (goal["price"] > entry["price"]) != ("long" in words):     # the other way than drawn, because they say so: the same two distances
             drawing = dict(drawing, points=[entry, *(dict(p, price=2 * entry["price"] - p["price"]) for p in (stop, goal))])
-    res = _calibrate(df, drawing, reach, cap)
+    res = _calibrate(df, drawing, reach, cap, "short" in words and "long" not in words)
     res["use"] = res["use_from"] = res["like"] = res["gap_pct"] = None
     if res["kind"] in ("level", "zone", "trend", "channel"):
         if res["why"] in ("crossed", "not_swings") or (res["side"] and not res["why"] and (not res["k"] or res["kind"] == "trend")):
@@ -2784,9 +3024,10 @@ def _rule_for(df, drawing, reach, cap, said):
             k = res["k"]
             if res["kind"] in SHAPES:        # rare: the smallest swings that still draw the user's own, for enough trades
                 k = next((q for q in range(3, k) if redraws(df, res, q, res["lookback"])), k) if k else 5
-            elif not k or (k > 10 and redraws(df, res, 10, res["lookback"])):
-                k = 10
             down = res["down"] or res["kind"] == "triangle" and "short" in words and "long" not in words
+            if res["kind"] not in SHAPES and (not k or k > 10 and redraws(df, res, 10, res["lookback"])
+                                              and (res["kind"] != "triangle" or _held(df, res, 10, res["lookback"], down) or not _held(df, res, k, res["lookback"], down))):
+                k = 10
             res["use"] = {"KIND": res["kind"], "DOWN": down, "SWING_K": k,
                           "LOOKBACK": res["lookback"] or max(20, int(1.5 * (min(at[-1], len(df) - 1) - at[0]))), "OPTIONS": drawing.get("options") or res.get("options") or {}}
             if res["k"]:
@@ -2809,7 +3050,7 @@ def _rule_for(df, drawing, reach, cap, said):
     return res
 
 
-def _calibrate(df, drawing, reach, cap):
+def _calibrate(df, drawing, reach, cap, sell=False):
     idx = _naive(df)
     hi, lo = df["High"].to_numpy(float), df["Low"].to_numpy(float)
     res = {"kind": drawing["kind"], "side": None, "anchors": [], "k": None, "lookback": None, "drawn_at": None, "rising": None, "poke": 0.0,
@@ -2858,7 +3099,10 @@ def _calibrate(df, drawing, reach, cap):
         _fit_box(df, pos, res)
         return res
     if drawing["kind"] != "trend":
-        {"channel": _fit_channel, "triangle": _fit_triangle}.get(drawing["kind"], _fit_figure)(df, pos, reach, cap, res)
+        if drawing["kind"] == "triangle":
+            _fit_triangle(df, pos, reach, cap, res, sell)
+        else:
+            (_fit_channel if drawing["kind"] == "channel" else _fit_figure)(df, pos, reach, cap, res)
         return res
     ahead = pos[1][0] >= len(df)         # drawn on into the empty space on the right, as most live lines are
 
@@ -2932,6 +3176,14 @@ def _figure_at(df, found, k, lookback):
         if tuple(i + first for i in f["at"]) == want:
             return born + first
     return None
+
+
+def _held(df, found, k, lookback, down=False):
+    """Has the rule with these settings the triangle on calibrate's anchors on any bar? Price can end one before its last turn is known."""
+    want = sorted(int(_naive(df).searchsorted(pd.Timestamp(a["bar"]))) for a in found["anchors"])
+    first = max(0, want[0] - int(lookback) - 2 * int(k) - 100)
+    _, which, recs = _figure(df.iloc[first:want[-1] + 2 * int(lookback)], "triangle", k, lookback, down, **found["options"])
+    return any(sorted(i + first for i in recs[j][1]["at"]) == want for j in set(which[which >= 0].tolist()))
 
 
 def redraws(df, found, swing_k, lookback):

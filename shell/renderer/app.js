@@ -3219,7 +3219,7 @@ function receiptFold(steps) {
 }
 /* 舊回合的使用者那句:尾端給引擎的附件行拆掉、畫回「迴紋針 + 檔名」(同送出當下) */
 function addHistoryYou(content, origin) {
-  const a = splitAttachNote(content), el = addMsg("you", a.text, a.attachments);
+  const a = splitAttachNote(content), el = addMsg("you", a.text, a.attachments.map(attachShown));
   // 「來自手機」:泡泡正下方靠右(.msg.you 改直排),圖示跟分頁上的手機記號同一顆;可見字接在泡泡後面念,圖示不念
   if (origin === "mobile") { el.classList.add("from-phone"); const f = document.createElement("span"); f.className = "msg-from"; f.innerHTML = PHONE_IC; const w = document.createElement("span"); w.dataset.i18n = "chat.fromPhone"; w.textContent = t("chat.fromPhone"); f.append(w); el.appendChild(f); }
   return el;
@@ -3275,7 +3275,7 @@ function csPaintHistory(T, turns, imgs, brs, xps, ress) {
   const keep = running ? { busy, liveBubble, blocks: typeof BR !== "undefined" ? BR.blocks : null, cur: typeof BR !== "undefined" ? BR.cur : null } : null;
   csClearChat();
   if (keep) { busy = keep.busy; liveBubble = keep.liveBubble; if (typeof BR !== "undefined") { BR.blocks = keep.blocks || []; BR.cur = keep.cur; } }
-  { const first = splitAttachNote((turns.find((x) => x.role === "user") || {}).content || ""); csTitle = first.text || first.attachments[0] || ""; }   // 標題不帶給引擎看的附件那行;純附件開頭的只留檔名(標題是純文字,不放圖示)
+  { const first = splitAttachNote((turns.find((x) => x.role === "user") || {}).content || ""); csTitle = first.text || (first.attachments[0] && attachShown(first.attachments[0])) || ""; }   // 標題不帶給引擎看的附件那行;純附件開頭的只留檔名(標題是純文字,不放圖示)
   // 舊回合只有文字(工具收據與思考過程沒有存),照角色畫回去;圖另外存在
   // state/chat-images/,照時間插回去——它落在那一輪的提問與回覆之間,跟當時看到的順序一樣
   turns.map((x) => ({ ts: x.ts, turn: x })).concat(imgs.map((x) => ({ ts: x.ts, img: x })), brs, xps, ress)
@@ -3712,6 +3712,9 @@ function replySnippet(raw) {
   return g.length > RS_MAX ? g.slice(0, RS_MAX).join("").trimEnd() + "…" : s;
 }
 /* 送出後泡泡末行的附件:迴紋針(複製輸入框那顆 .icon-attach,不另畫一個)+ 檔名。建 element,檔名走文字節點(不拼 HTML 字串) */
+/* 從檔名畫回來時,畫線那個檔寫「TradingView 畫線」:紀錄裡只有檔名,標的與種類只有送出當下知道 */
+const attachShown = (name) => (name === "tradingview-drawing.json" ? t("tv.d.plain") : name);
+const attachSent = (a) => (a.file.drawing ? tdText(a.file.drawing) : a.name);   // 剛送出的:同附件列那句
 function attachLine(name) {
   const s = document.createElement("span"); s.className = "msg-attach";
   s.append($("attach-btn").querySelector(".icon-attach").cloneNode(true), document.createTextNode(name));
@@ -4539,7 +4542,7 @@ async function submitMessage(msg, opts) {
   // opts.note:外殼給這一輪的指示(代號,例「新增報告」的 report_once);不進泡泡、不進訊息本文。重送同一句沿用那一輪存的,不從本文推回來
   lastUserNote = opts && typeof opts.note === "string" ? opts.note : msg === lastUserText ? lastUserNote : null;
   if (!(opts && opts.bubble) && typeof engDropHeld === "function") engDropHeld();   // 安裝失敗時留著等重試的那句:換送別句就不會再送了
-  const bubble = opts && opts.bubble && opts.bubble.isConnected ? opts.bubble : addMsg("you", msg, attachments.map((a) => a.name)); lastUserTyped = (opts && opts.typed === true) || (msg === lastUserText && lastUserTyped); lastUserText = msg;   // 重送同一句沿用原句的來源
+  const bubble = opts && opts.bubble && opts.bubble.isConnected ? opts.bubble : addMsg("you", msg, attachments.map(attachSent)); lastUserTyped = (opts && opts.typed === true) || (msg === lastUserText && lastUserTyped); lastUserText = msg;   // 重送同一句沿用原句的來源
   lastUserAttachments = attachments;
   // 自動組的固定句(轉出/範例)不塞回輸入框,跟暖機停止同一條規矩。這一句帶的檔放不回 chip(重送時用戶已另外掛了別的檔)→ 泡泡不收,
   // 不然那個檔連同純附件那一句無聲消失(同 turn-end 的 attBack)
@@ -4549,7 +4552,7 @@ async function submitMessage(msg, opts) {
   if (typeof rptTurnStart === "function") rptTurnStart(viewing);   // 這一輪寫出的報告,回合結束出結果卡(reports.js)
   if (typeof resTurnStart === "function") resTurnStart(viewing, !!(opts && opts.noBacktest === true));   // 這一輪動過的策略:回合開始的快照(results.js)
   if (typeof verBusy === "function") verBusy();   // 開跑那次重畫時這一輪的紀錄還沒建:還原鎖照看著的那支再判一次
-  if (!csTitle) { csTitle = msg || attachments[0].name; csRenderHead(); csRemember(); if (CS.loaded) CS.loaded.title = csTitle; tabsSave(); tabsPaint(); }   // 分頁記憶:送出第一句就記(馬上結束 app 重開也還在)   // 純附件開頭的對話:清單上用檔名當標題(純文字,不放圖示)
+  if (!csTitle) { csTitle = msg || attachShown(attachments[0].name); csRenderHead(); csRemember(); if (CS.loaded) CS.loaded.title = csTitle; tabsSave(); tabsPaint(); }   // 分頁記憶:送出第一句就記(馬上結束 app 重開也還在)   // 純附件開頭的對話:清單上用檔名當標題(純文字,不放圖示)
   liveBubble = null; faultShown = false; turnLimit = false; turnChanged = false; pendingErr = []; turnAiBubbles = []; turnFaultEl = null;
   const unlock = () => { if (typeof sugUnsend === "function") sugUnsend(); running = false; turnStopping = false; turnUiSync(); if (typeof formUnsend === "function") formUnsend(); if (typeof ansUnsend === "function") ansUnsend(); };
   // 送出那一刻的分頁:下面每一個 await 之後都換回它再動(用戶可能在等引擎、讀附件、等主行程回覆的時候切到別的分頁)

@@ -8,6 +8,7 @@ Run: cd blave-agent && .venv/bin/python tests/check_drawings.py
 import html
 import json
 import os
+import re
 import sys
 import tempfile
 
@@ -574,9 +575,24 @@ t("tell: a line redrawn swing by swing needs no word, a similar one says how far
   and "左端高 5.2%，右端低 0.3%" in says(like="far", gap_ends=[5.2, -0.3], use={"KIND": "slope", "SIDE": "high", "PITCH": 0.02})
   and "比你畫的低 3.2%" in says(like="far", gap_ends=[-3.2, -3.0]) and "規則畫不出線來" in says(like="far", gap_ends=None))
 clear_ = says(like="similar", use={"KIND": "slope", "SIDE": "low", "PITCH": 0.02, "OFFSET": -2.3})
-t("tell: a line drawn clear of the swings says so, never that it is 0% off", "約 2.3 根 K 棒的高度" in clear_ and "下面" in clear_ and "最多差" not in clear_, clear_)
+t("tell: a line drawn clear of the swings says so, never that it is 0% off", "你的線畫在低點下面一點，規則照這個距離和斜度畫。" in clear_ and "K 棒" not in clear_ and "最多差" not in clear_, clear_)
 off_ = says(like="far", use={"KIND": "slope", "SIDE": "low", "PITCH": 0.02, "OFFSET": -2.3})
-t("tell: one drawn too far off to be similar opens the reply with the distance", "NOT ALIKE" in off_ and "你的線畫在最近低點的下面，隔了約 2.3 根 K 棒的高度。規則會從每個新低點，照這個距離和斜度重畫。" in off_ and "by about 2.3 bar heights. The rule redraws it from each new low, at that distance and slope." in off_ and "類似" not in off_.split("\n", 1)[1], off_)
+t("tell: one drawn too far off to be similar opens the reply with that", "NOT ALIKE" in off_ and "你的線畫在低點下面一點，規則照這個距離和斜度畫。出現新的低點，線就跟著移。" in off_ and "Your line sits just below the lows, and the rule keeps that gap and slope. Each new low moves the line." in off_ and "類似" not in off_.split("\n", 1)[1], off_)
+flat_ = D._offset_line({"KIND": "slope", "SIDE": "high", "PITCH": 0.0, "OFFSET": -2.5}), D._offset_line({"KIND": "slope", "SIDE": "high", "PITCH": 0.0, "OFFSET": 2.5})
+t("…a level one has no slope, over or under", flat_[0] == ("你的線畫在高點下面一點，規則照這個距離畫。出現新的高點，線就跟著移。", "Your line sits just below the highs, and the rule keeps that gap. Each new high moves the line.") and "上面一點" in flat_[1][0] and "just above the highs" in flat_[1][1], flat_)
+both_ = says(like="far", use={"KIND": "slope", "SIDE": "high", "PITCH": 0.0, "OFFSET": -2.5}, another=("ZH-OTHER", "EN-OTHER"))
+t("…the rule goes by another one now: that sentence alone, not the distance too, and never called similar", "ZH-OTHER" in both_ and "你的線畫在" not in both_ and "NOT ALIKE" in both_, both_)
+# a level the rule has no line for on the last bar: which one it had last, never that it finds none
+def level_then(*ups):
+    """highs at 120 (drawn), then at `ups`, then a lone one higher up, later than any line stands"""
+    bars_ = path((0, 110), (15, 120), (30, 100), (45, 120), (60, 100), *(q for i, v in enumerate(ups) for q in ((75 + 30 * i, v), (90 + 30 * i, v - 20))), (340, 300), (360, 280), (380, 299))
+    d_ = {"kind": "level", "symbol": "BINANCE:BTCUSDT.P", "interval": "4h", "points": [{"time": str(bars_.index[45]), "price": 120.0, "bars_ahead": 0}], "utc_offset": 0}
+    got = D.calibrate(bars_, d_, said="long break")
+    return {**got, "none_now": not D.rule_lines(bars_, {**D.RULE, **got["use"]})[1]["id"].iloc[-1]}
+last_ = level_then(160, 160)
+t("a level: no line on the last bar, another one was the last → that is said, never 「找不到」", last_["none_now"] and "now" in last_ and last_["now"] is None and "規則上次用的是另一條線：從 " in "".join(D._like_lines(last_)) and "The rule last used another line, drawn from the high" in "".join(D._like_lines(last_)) and "找不到" not in "".join(D._like_lines(last_)), D._like_lines(last_))
+theirs_ = level_then()
+t("…theirs was the last → it is theirs, nothing about another", theirs_["like"] in ("same", "similar") and "now" not in theirs_ and theirs_["none_now"] and "找不到" not in "".join(D._like_lines(theirs_)), theirs_)
 other_ = says(like="far", kind="level", now=63210.0, drawn=[61800.0])
 t("tell: a level the rule does not go by now opens the reply with both prices, never with how close it once came", "NOT ALIKE" in other_ and "你畫在 61,800，規則現在用的水平壓力卻在 63,210。規則只看最近形成的那條，不會固定用你畫的價位。" in other_
   and "You drew it at 61,800, but the rule's horizontal resistance is now at 63,210. The rule only follows the newest one and won't stay at your price." in other_ and "3.2%" not in other_
@@ -619,7 +635,10 @@ t("marks: three share a rare fact → that is the rule, no question", got_["ask"
 asks_ = [with_facts(three, dips_under_20_bar_low_and_closes_back=(2, often_)), with_facts(three, dips_under_20_bar_low_and_closes_back=(2, rare_)), with_facts(three, new_20_bar_low=(3, often_)), with_facts(two, fell_3_usual_bars_in_5=(2, rare_)),
          with_facts([101], fell_3_usual_bars_in_5=(1, rare_)), with_facts(three)]
 t("marks: two of three, or common, or fewer than three marks, or nothing → the user is asked, no rule comes back", all(q_["ask"] is True and q_["rule"] is None and D._ask_lines(q_)[0].startswith("ASK: no strategy file and no backtest") for q_ in asks_), [(q_["ask"], q_["rule"]) for q_ in asks_])
-t("marks: the question has the facts seen as its buttons, each with its count; none seen → an open question", D._ask_lines(asks_[0])[3].startswith("- 跌破前 20 根低點又收回｜3 個標記裡有 2 個 / ") and len(D._ask_lines(asks_[-1])) == 4 and all('asked="marks"' in D._ask_lines(q_)[-1] for q_ in asks_) and "你是看到什麼才標的" in D._ask_lines(asks_[-1])[1], D._ask_lines(asks_[0]))
+t("marks: the question has the facts seen as its buttons, each with its count; none seen → an open question", D._ask_lines(asks_[0])[3].startswith("- 跌破前 20 根低點又收回｜3 個標記裡有 2 個 / ") and len(D._ask_lines(asks_[-1])) == 4 and all('asked="marks"' in D._ask_lines(q_)[-1] for q_ in asks_) and "你是看到什麼才標記的" in D._ask_lines(asks_[-1])[1], D._ask_lines(asks_[0]))
+lone_ = D._ask_lines(asks_[4])
+t("marks: one mark → no count, 「這個位置」; every button fits on one, each its own words", "這個位置" in lone_[1] and "個標記裡有" not in "".join(lone_) and " of 1 marks" not in "".join(lone_)
+  and all(len(D._MARK_BUTTON.get(q_, e_)) <= 32 for q_, (_, e_) in D._SAY.items()) and len({D._MARK_BUTTON.get(q_, e_) for q_, (_, e_) in D._SAY.items()}) == len(D._SAY) and any("fell_3_usual_bars_in_5: " in q_ for q_ in lone_), lone_)
 t("marks: the same bar marked three times is one mark", with_facts([101, 101, 101], fell_3_usual_bars_in_5=(3, rare_))["ask"] is True)
 hours_ = pd.date_range("2023-01-01", periods=n, freq="1h")
 on1h_ = df.set_axis(hours_)
@@ -812,6 +831,9 @@ def bars(index, seed=3):
     return pd.DataFrame({"Open": c, "High": c + 1, "Low": c - 1, "Close": c}, index=index)
 
 
+WIDE = (-1e6, 1e6)      # chart edges far from every point: for the tests that are not about them
+
+
 def picture(df, a, b, x0=50, per=7.3, top=400.0, bottom=20.0, log=False, future=0, labels=3, tz=0):
     """Where a chart 600 px high would put two (bar, price) points, its time labels and its price labels."""
     f = np.log if log else (lambda v: v)
@@ -819,7 +841,7 @@ def picture(df, a, b, x0=50, per=7.3, top=400.0, bottom=20.0, log=False, future=
     x = lambda n: x0 + per * n
     at = np.linspace(5, len(df) - 5, labels).astype(int)
     times = [(x(n) + 0.4, (df.index[n] + pd.Timedelta(hours=tz)).strftime("%Y-%m-%d %H:%M")) for n in at]
-    return dict(points=[(x(a[0]), y(a[1])), (x(b[0]), y(b[1]))], times=times, prices=[(y(p), p) for p in (top * 0.9, (top + bottom) / 2, bottom * 1.3)], unchecked=True)
+    return dict(points=[(x(a[0]), y(a[1])), (x(b[0]), y(b[1]))], times=times, prices=[(y(p), p) for p in (top * 0.9, (top + bottom) / 2, bottom * 1.3)], unchecked=True, chart=WIDE)
 
 
 day = bars(pd.bdate_range("2026-01-05", periods=150))          # weekends left out, like the chart
@@ -829,7 +851,7 @@ want = [day.index[20].strftime("%Y-%m-%d %H:%M"), day.index[90].strftime("%Y-%m-
 t("picture: ends land on the right bars across closed days, prices within 0.1%", [p["time"] for p in q["points"]] == want
   and all(abs(p["price"] / v - 1) < 1e-3 for p, v in zip(q["points"], (120, 90))) and all(p["bars_ahead"] == 0 for p in q["points"]), q)
 t("picture: same shape as a pasted line, so calibrate takes it", set(D.parse(clip(src("LineToolRay", [(T0, 0, 1.0), (T0 + 1, 0, 2.0)])))["drawings"][0]) - {"data"} <= set(q) | {"extend"} and isinstance(D.calibrate(day, q), dict), sorted(q))
-rev = D.from_picture(day, "trend", points=pic["points"][::-1], times=pic["times"], prices=pic["prices"], unchecked=True)
+rev = D.from_picture(day, "trend", points=pic["points"][::-1], times=pic["times"], prices=pic["prices"], unchecked=True, chart=WIDE)
 t("picture: the order the ends are given in does not matter", rev["points"] == q["points"])
 lg = D.from_picture(day, "trend", **picture(day, (20, 120), (90, 60), log=True))
 t("picture: a logarithmic price axis is worked out from the labels", all(abs(p["price"] / v - 1) < 1e-3 for p, v in zip(lg["points"], (120, 60))), lg["points"])
@@ -839,10 +861,10 @@ t("picture: an intraday chart on the user's clock comes out in UTC", [p["time"] 
 t("picture: a daily chart ignores the clock", D.from_picture(day, "trend", **pic, utc_offset=8)["points"] == q["points"])
 fut = picture(day, (100, 100), (160, 80)); fut["times"].append((5000, "2027-06-01"))
 t("picture: an end drawn past the last bar counts bars ahead; a label out there is not used", D.from_picture(day, "trend", **fut)["points"][1]["bars_ahead"] == 11, D.from_picture(day, "trend", **fut)["points"])
-lv = D.from_picture(day, "level", points=pic["points"][:1], times=pic["times"], prices=pic["prices"], unchecked=True)
+lv = D.from_picture(day, "level", points=pic["points"][:1], times=pic["times"], prices=pic["prices"], unchecked=True, chart=WIDE)
 zn = D.from_picture(day, "zone", **pic)
-cn = D.from_picture(day, "channel", points=pic["points"] + [(x_, y_ - 60) for x_, y_ in pic["points"][::-1]], times=pic["times"], prices=pic["prices"], unchecked=True)
-bx = D.from_picture(day, "box", points=[pic["points"][0], (400, 500), (400, 100)], times=pic["times"], prices=pic["prices"], unchecked=True)
+cn = D.from_picture(day, "channel", points=pic["points"] + [(x_, y_ - 60) for x_, y_ in pic["points"][::-1]], times=pic["times"], prices=pic["prices"], unchecked=True, chart=WIDE)
+bx = D.from_picture(day, "box", points=[pic["points"][0], (400, 500), (400, 100)], times=pic["times"], prices=pic["prices"], unchecked=True, chart=WIDE)
 t("picture: a position box keeps entry, stop and target in that order", bx["kind"] == "box" and bx["points"][0] == q["points"][0] and bx["points"][1]["price"] < bx["points"][2]["price"], bx)
 t("picture: a channel keeps its two lines apart, each from left to right", cn["kind"] == "channel" and cn["points"][:2] == q["points"] and [p["time"] for p in cn["points"][2:]] == want
   and raises(lambda: D.from_picture(day, "channel", **pic)), cn)
@@ -869,7 +891,7 @@ def tips(df, view, tz=0, x0=50, per=7.3, **k):
     hi, lo = a + int(np.argmax(df["High"].to_numpy()[a:b])), a + int(np.argmin(df["Low"].to_numpy()[a:b]))
     ends = picture(df, (hi, df["High"].iloc[hi]), (lo, df["Low"].iloc[lo]), tz=tz, **k)
     times = [(x0 + per * n, (df.index[n] + pd.Timedelta(hours=tz)).strftime("%Y-%m-%d %H:%M")) for n in (a + 5, (a + b) // 2, b - 5)]
-    return dict(picture(df, (a + 5, 100), (b - 5, 95), tz=tz, **k), times=times, high=ends["points"][0], low=ends["points"][1], unchecked=False)
+    return dict(picture(df, (a + 5, 100), (b - 5, 95), tz=tz, **k), times=times, high=ends["points"][0], low=ends["points"][1], unchecked=False, chart=(x0 + per * a, x0 + per * b))
 
 
 rng = np.random.default_rng(3)
@@ -889,6 +911,20 @@ t("picture: every month label off by the same number of months, which the labels
   and all(D.from_picture(real, "trend", **{**seen4, "times": m, "utc_offset": 8, "high": None, "low": None, "unchecked": True}) for m in months))
 t("picture: the third try, only to ask the user about: the same arguments with unchecked=True are read, and never count as checked", all(fit(times=m, unchecked=True)["checked"] is False for m in (seen4["times"], *months)))
 t("picture: another symbol's bars → ValueError", raises(lambda: D.from_picture(real * 1.1, "trend", **{**seen4, "utc_offset": 8})))
+# a line that runs out of the picture: its last visible point is at the edge, and is no end
+(xa, ya), (xb, yb) = seen4["points"]
+left_, right_ = seen4["chart"]
+def cut_off(**kw):
+    try:
+        fit(**kw)
+    except D.ReadAgain as e:
+        return str(e)
+t("picture: an end at the left or right edge of the chart → off the picture, the price labels taken for the edge included; clear of it → read",
+  all((cut_off(points=p, chart=c) or "").startswith("OFF THE PICTURE") for p, c in (([(xa, ya), (right_ - 1, yb)], (left_, right_)), ([(xa, ya), (right_ - 1, yb)], (left_, right_ + 18)), ([(left_ + 2, ya), (xb, yb)], (left_, right_)),
+      ([(xa, ya), (xb, yb), (right_ - 1, yb), (xa, ya)], (left_, right_)))[:3]) and cut_off() is None)
+t("picture: no edges given, turned round, or a point well outside them → read again; not for a level, nor with the tags", all("chart" in (cut_off(chart=c) or "") for c in (None, (right_, left_), (left_, xb - 60), "x"))
+  and D.from_picture(real, "level", **{**seen4, "points": [(right_ - 1, yb)], "chart": None, "utc_offset": 8})["checked"] and fit(chart=None, tag_times=[p["at"] for p in good["points"]], tag_prices=[p["price"] for p in good["points"]])["checked"])
+t("picture: only to ask about does not let a cut-off end through, nor one whose edges are not given", all((cut_off(points=p, chart=c, unchecked=True) or "").startswith(w) for p, c, w in (([(xa, ya), (right_ - 1, yb)], (left_, right_), "OFF THE PICTURE"), ([(left_ + 2, ya), (xb, yb)], (left_, right_), "OFF THE PICTURE"), ([(xa, ya), (xb, yb)], None, "chart is missing"))) and cut_off(unchecked=True) is None)
 # views of public bars, every position read with an error of 1.5 pixels (one standard deviation), candles from 1 to 25 pixels wide
 from _drawings_made import MARKETS
 
@@ -907,7 +943,7 @@ def read_view(rng, df, width, kind="trend", clock=0, select=False, err=1.5, newe
     try:
         got = D.from_picture(d, kind, [at(n, p) for n, p in ends_], times=[(at(a + int(q_ * many), hi_)[0], stamp(a + int(q_ * many))) for q_ in (0.1, 0.4, 0.7, 0.95)],
                              prices=[(at(a, p)[1], round(p, 6)) for p in np.linspace(lo_, hi_, 4)], utc_offset=0,
-                             high=at(a + int(seen_["High"].to_numpy().argmax()), hi_), low=at(a + int(seen_["Low"].to_numpy().argmin()), lo_), **kw, **more)
+                             high=at(a + int(seen_["High"].to_numpy().argmax()), hi_), low=at(a + int(seen_["Low"].to_numpy().argmin()), lo_), chart=(0, many * width), **kw, **more)
     except D.ReadAgain as e:
         return None, str(e)
     return max(abs(d.index.get_loc(pd.Timestamp(p["time"])) - n) for p, (n, _) in zip(got["points"], ends_)), ""
@@ -928,7 +964,7 @@ t("picture: a clock misread by 8 hours → sent back, on 4-hour bars too, where 
   and all(v[0] is None for v in views(20, (3.1, 25), "15m", clock=8)))
 # a line that is selected, its right end three bars after the last one: the tags on the axes cover most time labels
 eth = bars(pd.date_range("2025-04-10 00:00", "2025-09-02 12:00", freq="4h")) * 12
-sel = dict(points=[(600, 880), (1356, 510)], prices=[(300, 1500), (700, 1300), (1100, 1100)], utc_offset=8, unchecked=True)
+sel = dict(points=[(600, 880), (1356, 510)], prices=[(300, 1500), (700, 1300), (1100, 1100)], utc_offset=8, unchecked=True, chart=WIDE)
 axis = [(150, "2025-08-12 00:00"), (906, "2025-08-26 00:00")]
 tags = dict(tag_times=["2025-09-03 08:00", "2025-08-20 08:00"], tag_prices=[1209.8, 1395.35])
 ends = [("2025-08-20 00:00", 0, "2025-08-20 08:00"), ("2025-09-02 12:00", 3, "2025-09-03 08:00")]
@@ -1000,7 +1036,7 @@ with tempfile.TemporaryDirectory() as tmp:
         pasted = {**{k: v for k, v in tagged.items() if k not in ("say", "utc_offset")}, "points": [{k: v for k, v in p.items() if k != "at"} for p in tagged["points"]]}
         with contextlib.redirect_stdout(io.StringIO()) as told2:
             D.tell(eth, pasted, 8, said="long break")
-        shape = D.from_picture(day, "figure", points=pic["points"][::-1] + pic["points"][:1], times=pic["times"], prices=pic["prices"], unchecked=True)
+        shape = D.from_picture(day, "figure", points=pic["points"][::-1] + pic["points"][:1], times=pic["times"], prices=pic["prices"], unchecked=True, chart=WIDE)
         shape_found, both = D.calibrate(day, shape), D.calibrate(day, cn)
         pngs = [open(shown(day, d, None, os.path.join(tmp, d["kind"] + ".png")), "rb").read(4) for d in (shape, cn, lv, zn)]
     finally:
@@ -1014,7 +1050,7 @@ with tempfile.TemporaryDirectory() as tmp:
     said_all = {d["kind"]: d["say"]["zh"] for d in (q, lv, zn, cn, shape)}
     t("say: every kind has its sentence; a daily chart has no clock", said_all["level"].startswith("我讀到的水平線：價位 ") and said_all["zone"].startswith("我讀到的矩形：") and "另一邊" in said_all["channel"]
       and "最高" in said_all["figure"] and "時間" not in "".join(said_all.values()), said_all)
-    more = {k: D.say_line(D.from_picture(day, k, points=(pic["points"] + [(x_, y_ - 60) for x_, y_ in pic["points"]])[:m], times=pic["times"], prices=pic["prices"], unchecked=True)) for k, m in (("fib", 2), ("triangle", 4))}
+    more = {k: D.say_line(D.from_picture(day, k, points=(pic["points"] + [(x_, y_ - 60) for x_, y_ in pic["points"]])[:m], times=pic["times"], prices=pic["prices"], unchecked=True, chart=WIDE)) for k, m in (("fib", 2), ("triangle", 4))}
     more["long"], more["short"] = bx["say"], D.say_line(dict(bx, points=[bx["points"][n] for n in (0, 2, 1)]))
     copied = {"kind": "channel", "symbol": None, "interval": "4h", "points": tagged["points"] + [dict(tagged["points"][0], price=1300.0)]}
     copied["points"] = [{k: q_[k] for k in ("time", "price", "bars_ahead")} for q_ in copied["points"]]
@@ -1028,12 +1064,12 @@ with tempfile.TemporaryDirectory() as tmp:
     t("say: Fibonacci, triangle, long and short box, and a channel copied from TradingView (three points) have their sentence", more["fib"]["zh"].startswith("我讀到的斐波那契：") and more["triangle"]["zh"].startswith("我讀到兩條收攏的線：一條 ")
       and more["long"]["zh"].startswith("我讀到的多單框：進場 ") and more["short"]["zh"].startswith("我讀到的空單框：進場 ") and "另一邊經過 8/20 08:00 的 1,300" in told3.getvalue(), (more, told3.getvalue()))
     corners_ = lambda m: [pic["points"][0], (300, 200), (380, 420), (450, 240), (560, 380)][:m]
-    shapes_ = {k: D.from_picture(day, k, points=corners_(m)[::-1], times=pic["times"], prices=pic["prices"], unchecked=True) for k, m in (("double", 3), ("shoulders", 5), ("flag", 3), ("mark", 2))}
+    shapes_ = {k: D.from_picture(day, k, points=corners_(m)[::-1], times=pic["times"], prices=pic["prices"], unchecked=True, chart=WIDE) for k, m in (("double", 3), ("shoulders", 5), ("flag", 3), ("mark", 2))}
     t("say: double, head and shoulders, flag and marks have their sentence, their points from left to right", [shapes_[k]["say"]["zh"][:6] for k in shapes_] == ["我讀到的雙底", "我讀到的頭肩", "我讀到的旗形", "我讀到 2 "]
       and all(p_["points"] == sorted(p_["points"], key=lambda q_: q_["time"]) for p_ in shapes_.values()) and all(open(shown(day, d_, None, os.path.join(tmp, "s.png")), "rb").read(4) == b"\x89PNG" for d_ in shapes_.values()), {k: v["say"] for k, v in shapes_.items()})
     five_, ends_ = corners_(5), [(60, 90), (640, 60)]
-    t("picture: head and shoulders read with all 7 points of the tool is the same as its five turns", D.from_picture(day, "shoulders", points=[ends_[0], *five_, ends_[1]], times=pic["times"], prices=pic["prices"], unchecked=True)["points"] == shapes_["shoulders"]["points"])
-    read_ = lambda kind, pts, **k: D.from_picture(day, kind, points=pts, times=pic["times"], prices=pic["prices"], unchecked=True, **k)
+    t("picture: head and shoulders read with all 7 points of the tool is the same as its five turns", D.from_picture(day, "shoulders", points=[ends_[0], *five_, ends_[1]], times=pic["times"], prices=pic["prices"], unchecked=True, chart=WIDE)["points"] == shapes_["shoulders"]["points"])
+    read_ = lambda kind, pts, **k: D.from_picture(day, kind, points=pts, times=pic["times"], prices=pic["prices"], unchecked=True, chart=WIDE, **k)
     fall_, rise_ = (60, 90), (640, 60)
     whole_ = {"a start and an end": read_("double", corners_(3), drawn=[fall_, *corners_(3), rise_]), "a start only": read_("double", corners_(3), drawn=[fall_, *corners_(3)]),
               "five points, no drawn": read_("double", [fall_, *corners_(3), rise_]), "a corner read twice, 3 pixels apart": read_("double", corners_(3), drawn=[fall_, *((x_ + 3, y_ - 3) for x_, y_ in corners_(3)), rise_]),
@@ -1073,7 +1109,7 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         LN.report_photo_web, D.show = keep, shown
     t("tell: marks come with ASK or RULE, after the sentence", "\nASK: no strategy file and no backtest in this turn." in told4.getvalue() and told4.getvalue().index("我讀到 2 個標記") < told4.getvalue().index("ASK"), told4.getvalue())
-    t("picture: the tags of a shape with fewer tags than points are refused", all(raises(lambda k=k, m=m: D.from_picture(day, k, points=(pic["points"] * 2)[:m], times=pic["times"], prices=pic["prices"], unchecked=True, tag_prices=[1.0] * m)) for k, m in (("triangle", 4), ("box", 3))))
+    t("picture: the tags of a shape with fewer tags than points are refused", all(raises(lambda k=k, m=m: D.from_picture(day, k, points=(pic["points"] * 2)[:m], times=pic["times"], prices=pic["prices"], unchecked=True, chart=WIDE, tag_prices=[1.0] * m)) for k, m in (("triangle", 4), ("box", 3))))
     t("say: another clock, another year", D.say_line(dict(tagged, utc_offset=-5))["en"].endswith("(UTC-5).") and "2024/12/4" in D.say_line(dict(tagged, points=[dict(tagged["points"][0], at="2024-12-04 12:00"), tagged["points"][1]]))["zh"])
 
 guide = open(os.path.join(ROOT, "references", "drawn-lines.md"), encoding="utf-8").read()
@@ -1088,7 +1124,10 @@ _four = reply[reply.index("At most four short paragraphs"):reply.index("**Using 
 _say = [q[2:] for q in _four.split("`NOT ALIKE`")[0].splitlines() if q.startswith("> ") and len(q) > 2]
 t("guide: the reply is four paragraphs, the first one bold; no Sharpe, drawdown, cost or count in it; what must be kept has its place", len(_say) == 8 and _say[0].startswith("**") and _say[4].startswith("**") and _say[3] == "規則是看著圖挑的，不代表以後有效。要我加條件再試幾版嗎？"
   and not any(w in " ".join(_say) for w in ("Sharpe", "回撤", "drawdown", "成本", "cost", "來回", "round trip")) and "**Not in that reply unless they ask** (the one after *Iterating* is further down)**:** Sharpe, max drawdown, costs" in _four and "「只有 {n} 個來回，太少，看不準。」" in _four
-  and _four.index("2. **The line you read.**") < _four.index("你說旗形，但我讀到的是") < _four.index("`SIMILAR` with its sentence") < _four.index("3. **What it did") < _four.index("「你畫的這一段還沒突破，所以還沒有進場。」") < _four.index("4. **The doubt"), _say)
+  and _four.index("2. **The line you read.**") < _four.index("你說旗形，但我讀到的是") < _four.index("`SIMILAR` with its sentence") < _four.index("3. **What it did") < _four.index("The backtest printed `THE REPLY SAYS THIS TOO` → its sentence ends this paragraph, word for word") < _four.index("4. **The doubt"), _say)
+_texts = {q: open(os.path.join(ROOT, q), encoding="utf-8").read() for q in [os.path.join(d_, n_) for d_ in ("references", "examples") for d_, _, f_ in os.walk(os.path.join(ROOT, d_)) for n_ in f_ if n_.endswith((".md", ".py"))]}
+_pull = {q: re.findall("(?:價格|價位|股價|K 線)回測|回測(?:這條|那條|該|支撐|壓力|頸線|趨勢線|均線|缺口|前高|前低|不破|後站)", v.replace("never 「價格回測這條線」", "")) for q, v in _texts.items()}
+t("guides and examples: 回測 is a backtest, never price coming back to a line, and the agent is told so", len(_texts) > 20 and not any(_pull.values()) and "never 「價格回測這條線」" in _four, {q: v for q, v in _pull.items() if v})
 t("guide: buy-and-hold always comes with both dates; luck is said once in plain words, never as a p-value", "**Always with the two dates**" in reply and "on its `Benchmark … buy & hold` line (not `START`)" in reply
   and "said once in the reply: no p-value, no 「MCPT」" in reply and "made less than buy-and-hold → nothing about luck" in reply)
 _again = guide[guide.index("## The user brings in another line"):guide.index("## Iterating")]
@@ -1144,14 +1183,13 @@ t("guide: every kind from_picture and FIGURES know is in the picture section and
 t("guide: an idea told while the chart is open: the chart is looked at first, and words and drawing give one rule, tested once", "look at the chart before anything else" in guide[:guide.index("## A picture")] and "or a rule the drawing has no part in" in guide[:guide.index("## A picture")]
   and "one rule from both" in guide[guide.index("## Any other drawing"):] and "No second set of numbers, no scan" in guide
   and "The same drawing must give the same rule every time" in guide and "asks for **half** of it" in guide and "**No exit said or drawn** → stop at the low of the last 10 bars" in guide)
-import re
 from lib.runner import DRAWN_NOTE_RE
 t("guide: half of a drawn move is said as half, in the note and in the reply alike, and the chart heading knows every note the guide gives", "「照你畫的形狀，跌幅取一半」" in guide and "never 「照你畫的方式」" in guide and "照你畫的形狀，跌幅取一半來測" in guide
   and all(w in guide and re.search(DRAWN_NOTE_RE, f'VERSION_NOTE = "{w}"'.encode()) for w in ("照你畫的方式", "照你畫的形狀，跌幅取一半", "類似的畫法", "最接近的畫法", "The closest rule to what you drew", "As drawn", "The shape you drew, half the drop", "Similar to what you drew")))
 t("guide: half of a small move is not rounded away, as on 5-minute bars", "under 10% to one decimal (0.8% drawn → 0.4%), never 0" in guide and round(0.8 / 2, 1) == 0.4 and "17%" in guide)
 t("guide: the low a turn is counted from is known at that bar", "The low is the lowest Low up to that same bar, never one that later bars have to confirm" in guide)
 t("guide: marks with no side said are tested long and it is said, down arrows are asked about", "No side said → long" in guide and "你沒說方向，我先用做多測。" in guide and "Arrows pointing down → ask first" in guide)
-t("guide: a loss is put down to cost only when the rule makes money without it, and the example's own numbers are right; no number, no reason", "A reason comes with a number, or is not given" in reply and "makes money without the cost: (1 + total return) × e^(`Total cost paid`, 30% = 0.30) above 1" in reply
+t("guide: a loss is put down to cost only when the rule makes money without it, and the example's own numbers are right; no number, no reason", "**They ask why it lost: a reason comes with a number, or is not given.** Nobody asked → no reason." in reply and "makes money without the cost: (1 + total return) × e^(`Total cost paid`, 30% = 0.30) above 1" in reply
   and "0.40 × 1.35 = 0.54, still a loss of 46%" in reply and round((1 - 0.60) * np.exp(0.30), 2) == 0.54 and "Total cost paid:" in open(os.path.join(ROOT, "lib", "runner.py"), encoding="utf-8").read())
 t("guide: what was tested is said in one short sentence, and only when asked", "「我測的是這種畫法，不只這一條線。」" in guide and "Not asked → nothing about the method" in guide and "重畫一次" not in guide)
 t("guide: no shape is turned away", "Never say a shape is not supported" in part and '`kind="figure"`' in part and 'from_picture(df, "channel", [both ends of one line, then both ends of the other]' in part)

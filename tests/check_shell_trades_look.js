@@ -72,20 +72,29 @@ const view = (tr, panes, c = cs) => T.tradeView(tr, [fig([S1], "resistance"), ..
   ok("① 出場線與停損只留讓它出場的那條;還沒出場留離現價近的;停利都畫", kinds(view(long(1050, 1070, 100, 96), [ex, st, tg], hit)) === "target,stop" && kinds(view(long(1050, 1070, 100, 96), [ex, st], at(1069, bar(1069, 98, 99, 96, 96)))) === "exitLine"
     && kinds(view(long(1050, 1070, 100, 100), [ex, st])) === "exitLine" && kinds(view(long(1080, 0, 100), [level("Exit line", flat(1080, 1099, 97)), level("Stop", flat(1080, 1099, 90))])) === "exitLine" && kinds(view(long(1080, 0, 100), [level("Exit line", flat(1080, 1099, 80)), level("Stop", flat(1080, 1099, 90))])) === "stop");
   ok("① 沒有停損、停利那兩欄(舊回測):照樣有結果,只是叫出場", (() => { const v = view(long(1050, 1070, 100, 96), []); return v.word === "exit" && v.levels.length === 0 && Math.abs(v.pct + 4) < 1e-9; })());
-  const p = (q) => T.levelPath(q, 1050, 1070).map((x) => x.time + ":" + x.value).join(" ");
+  const p = (q) => T.levelPath(q, 1050, 1070, cs).map((x) => x.time + ":" + x.value).join(" ");
   ok("① 換價位接一段垂直線、延到出場那根;往下換也接", p(level("Stop", [...flat(1050, 1059, 95), ...flat(1060, 1069, 98)])) === "1050:95 1059:95 1060:95 1060:98 1069:98 1070:98" && p(level("Target", [...flat(1050, 1059, 98), ...flat(1060, 1069, 95)])).includes("1060:98 1060:95"), p(level("Stop", [...flat(1050, 1059, 95), ...flat(1060, 1069, 98)])));
-  ok("① 斜的出場線照斜的畫,只在換線那根接垂直", p(level("Exit line", [[1050, 90], [1051, 91], [1052, 92], [1053, 80], [1054, 81]], [1050, 1053])) === "1050:90 1052:92 1053:92 1053:80 1054:81 1070:81", p(level("Exit line", [[1050, 90], [1051, 91], [1052, 92], [1053, 80], [1054, 81]], [1050, 1053])));
-  ok("① 只畫這筆持倉期間的:別筆的點不進來", T.levelPath(level("Stop", [...flat(1000, 1010, 1), ...flat(1050, 1055, 95)], [1000, 1050]), 1050, 1070).every((x) => x.value === 95) && T.levelPath(level("Stop", flat(1000, 1010, 1)), 1050, 1070) === null);
+  const pg = (pts, breaks) => T.levelPath(level("Exit line", pts, breaks), 1050, 1070, cs).map((x) => (x.gap ? "/" : "") + x.time + ":" + x.value).join(" "), rise = (a, b, v) => flat(a, b, 0).map(([time], k) => [time, v + k]);
+  const two = pg([...rise(1050, 1052, 90), ...rise(1053, 1069, 80)], [1050, 1053]), mixed = pg([...flat(1050, 1055, 90), ...rise(1056, 1069, 80)], [1050, 1056]), one = pg([...rise(1050, 1052, 90), [1053, 70], ...rise(1054, 1069, 80)], [1050, 1053, 1054]);
+  ok("① 斜的出場線換成另一條:斷開,不用直線接起來;只有一邊是斜的也斷;最後一段連到出場那根", two === "1050:90 1052:92 /1053:80 1069:96 1070:96" && mixed === "1050:90 1055:90 /1056:80 1069:93 1070:93", two + " | " + mixed);
+  ok("① …只有一根 K 棒的那一段也畫一根寬", one === "1050:90 1052:92 /1053:70 1054:70 /1054:80 1069:95 1070:95", one);
+  const hole = pg([...flat(1050, 1055, 90), ...flat(1060, 1069, 95)], [1050, 1060]), gone = pg(flat(1050, 1055, 90));
+  ok("① 平的換價位照舊接階梯;中間有幾根沒有線就斷開,停在前面的不往後補", pg([...flat(1050, 1055, 90), ...flat(1056, 1069, 95)], [1050, 1056]) === "1050:90 1055:90 1056:90 1056:95 1069:95 1070:95" && hole === "1050:90 1055:90 /1060:95 1069:95 1070:95" && gone === "1050:90 1055:90", hole + " | " + gone);
+  ok("① 還沒出場、出場線早就沒有了:畫停損那條", kinds(view(long(1080, 0, 100), [level("Exit line", flat(1080, 1085, 99)), level("Stop", flat(1080, 1099, 90))])) === "stop");
+  ok("① 只畫這筆持倉期間的:別筆的點不進來", T.levelPath(level("Stop", [...flat(1000, 1010, 1), ...flat(1050, 1055, 95)], [1000, 1050]), 1050, 1070, cs).every((x) => x.value === 95) && T.levelPath(level("Stop", flat(1000, 1010, 1)), 1050, 1070, cs) === null);
   ok("① 進場早過載進來的 K 線:不標進場,也不給一個算錯的百分比", (() => { const v = T.tradeView({ points: [sell(1020, 100)], closed: true, partial: true }, [fig([S1])], cs); return !v.entered && v.exited && v.pct === null && v.side === 1; })()
     && (() => { const v = T.tradeView(long(900, 950, 1, 2), [fig([S1])], cs); return !v.entered && !v.exited && v.word === null; })());
 }
 { const name = (figure, own) => T.figureName({ figure, own });
   ok("① 圖形名:用戶畫的那筆加「你畫的」,英文接在後面的小寫、專有名詞不動;前高前低不加", name("resistance", true) === "tr.fig.own(tr.fig.resistance)" && name("fib", true) === "tr.fig.own(tr.fig.fib)" && name("priorHigh", true) === "tr.fig.priorHigh" && name("flag", false) === "tr.fig.flag");
+  ok("① 標記:他標的那一筆是「你標記的位置」,別筆不寫字", name("mark", true) === "tr.fig.mark" && name("mark", false) === "");
+  const mp = (o) => T.sanitizePanes([Object.assign({ name: "Marked bars", overlay: true, points: [[1050, 5]], breaks: [], figure: "mark", shapes: [{ at: 1049, own: true, lines: [[[1049, 103], [1049, 97]]] }] }, o)]);
+  ok("① 標記那一欄只有一個點、甚至沒有點也收(沒有線,只有圖形);沒有圖形的線照舊要兩個點", mp({}).length === 1 && mp({ points: [] })[0].shapes.length === 1 && mp({ shapes: undefined }).length === 0);
   ok("① figure 只認表裡的;沒帶、認不得、亂填 → 進場線;沒有圖形的策略不多這一欄", fig([S1], "hsTop").figure === "hsTop" && [undefined, "x", 5, "constructor", "<b>"].every((v) => !("figure" in fig([S1], v))) && view(long(1050, 1070, 1, 1), []).figure === "resistance" && T.tradeView(long(1050, 1070, 1, 1), [fig([S1])], cs).figure === "none"
     && !("figure" in T.sanitizePanes([{ name: "MA", overlay: true, points: [[1, 1], [2, 2]], figure: "flag" }])[0]));
   const sx = { window: {} }; vm.createContext(sx); vm.runInContext(fs.readFileSync(path.join(R, "strings.js"), "utf8") + ";window.S=STRINGS", sx);
   const keys = [...(/const FIGURES = \[([^\]]*)\]/.exec(SRC)[1].matchAll(/"(\w+)"/g))].map((m) => m[1]);
-  ok("① 每個圖形與每個字兩個語言都有", keys.length === 13 && ["en", "zh"].every((l) => [...keys, "none", "own"].every((k) => sx.window.S[l]["tr.fig." + k]) && ["entry", "exit", "stop", "target", "exitLine", "open"].every((k) => sx.window.S[l]["tr.mark." + k])));
+  ok("① 每個圖形與每個字兩個語言都有", keys.length === 14 && ["en", "zh"].every((l) => [...keys, "none", "own"].every((k) => sx.window.S[l]["tr.fig." + k]) && ["entry", "exit", "stop", "target", "exitLine", "open"].every((k) => sx.window.S[l]["tr.mark." + k])));
 }
 
 // ── ②
@@ -102,6 +111,8 @@ const view = (tr, panes, c = cs) => T.tradeView(tr, [fig([S1], "resistance"), ..
   ok("② 這筆的兩個箭頭原色、大小 1,永遠在;別筆淡、0.6,落在圖形起點到出場之間的不畫", got(true) === "1005R0.6,1008R0.6,1050I1,1070I1,1080R0.6,1090R0.6" && got(false) === "1050I1,1070I1", got(true));
   const lv = T.liveView(fig([{ at: 1099, live: "break", lines: [[[1010, 102], [1099, 102]]] }]).shapes[0], [fig([S1])], cs), lg = (rest) => T.tradeMarkers(mk, tracks, lv, cs, rest, { ink: "I", rest: "R" }).map((m) => m.time + m.color + m.size).join();
   ok("② 停在還沒突破的圖形:那一段裡的別筆箭頭也畫,全部是淡的;太密一樣收", lg(true) === [1005, 1008, 1020, 1030, 1050, 1070, 1080, 1090].map((x) => x + "R0.6").join() && lg(false) === "", lg(true));
+  { const at = (n) => T.liveView(fig([{ at: n, live: "break", past: true, lines: [[[1010, 102], [n, 102]]] }]).shapes[0], [fig([S1])], cs), left = at(1040), r = T.viewRange(left, 1000);
+    ok("② 規則用過、沒進場就換掉的那一段:停在它自己那裡(多看 12 根),不是拉到最後一根;還在的照舊到最後一根", left.b === 52 && left.live && left.own && r.to < 60 + 5 && at(1099).b === 99 && at(1095).b === 99, J([left.b, r, at(1099).b])); }
   ok("② 價格範圍:圖形與這筆的每條線都算", J(T.viewPrices(view(long(1050, 1070, 1, 1), [level("Stop", flat(1050, 1069, 90)), level("Target", flat(1050, 1069, 130))]))) === J({ minValue: 90, maxValue: 130 }));
 }
 
@@ -109,14 +120,27 @@ const view = (tr, panes, c = cs) => T.tradeView(tr, [fig([S1], "resistance"), ..
 { const C = { ink: "ink", name: "name", card: "card", why: "why", out: "out", win: "win", loss: "loss", font: "F" };
   const run = (v, bar = 5, scroll = 0, candles = cs, set) => {
     const strokes = [], texts = [];
-    const ctx = { save() {}, restore() {}, beginPath() { this.p = []; }, moveTo(x, y) { this.p.push([x, y]); }, lineTo(x, y) { this.p.push([x, y]); }, stroke() { strokes.push({ c: this.strokeStyle, w: this.lineWidth, p: this.p.slice() }); }, measureText: (s) => ({ width: [...s].length * 6 }),
+    const ctx = { save() {}, restore() {}, beginPath() { this.p = []; this.m = []; }, moveTo(x, y) { this.m.push(this.p.length); this.p.push([x, y]); }, lineTo(x, y) { this.p.push([x, y]); }, stroke() { strokes.push({ c: this.strokeStyle, w: this.lineWidth, p: this.p.slice(), moves: this.m.slice() }); }, measureText: (s) => ({ width: [...s].length * 6 }),
       strokeText(s) { texts.push("halo"); }, fillText(s, x, y) { texts.push({ s, x, y, c: this.fillStyle, f: this.font }); } };
     const art = new T.TradeArt({ timeScale: () => ({ options: () => ({ barSpacing: bar }), width: () => 600, timeToCoordinate: (x) => (x < 1000 || x > 1099 ? null : (x - 1000) * bar - scroll), getVisibleRange: () => ({ from: 1000, to: 1099 }) }) }, { priceToCoordinate: (p) => 500 - p * 2 }, candles, C);
     art.view = v; if (set) set(art); const target = { useMediaCoordinateSpace: (f) => f({ context: ctx, mediaSize: { width: 600, height: 400 } }) };
     [art.under, art.over].forEach((q) => q.paneViews().forEach((w) => { if (w.zOrder() !== "top") throw new Error("layer"); w.renderer().draw(target); }));
     return { art, strokes, texts: texts.filter((x) => x !== "halo"), halos: texts.filter((x) => x === "halo").length };
   };
+  const line2 = (p) => 500 - p * 2;
   const st = level("Stop", flat(1050, 1069, 95)), tg = level("Target", flat(1050, 1069, 110)), v = view(long(1050, 1070, 100, 96), [st, tg], at(1069, bar(1069, 97, 98, 94, 96))), a = run(v), say = (x) => x.texts.map((q) => q.s).join("|");
+  { const e = run(view(long(1050, 1070, 100, 96), [level("Exit line", [[1050, 90], [1051, 91], ...flat(1052, 1069, 0).map(([x], k) => [x, 80 + k])], [1050, 1052])])).strokes.find((q) => q.c === "out"), jumps = new Set(e.moves);
+    ok("③ 斜的出場線換線:另起一筆,兩段之間沒有連起來", e.moves.length === 2 && e.p[jumps.size ? e.moves[1] : 0][0] === 260, J(e)); }
+  { const m = run(view(long(1050, 1070, 100, 96), []), 5), far = cs.map((c) => (c.time === 1040 ? bar(1040, 101, 130, 60, 129) : c)), w = run(T.tradeView(long(1050, 1070, 100, 96), [fig([{ at: 1049, lines: [[[1040, 90], [1049, 90]]] }], "resistance")], far), 8, 0, far), name = w.texts.find((q) => q.s === "tr.fig.resistance");
+    ok("③ 線頭在一根很長的 K 棒裡:名字貼在線的左端,不掉到 K 棒外面", name.y === 500 - 90 * 2 && name.x === 320 - 17 * 6 - 6 && m.texts.find((q) => q.s === "tr.fig.resistance").x === 50, J(name)); }
+  // 標記:名字在短線靠進場的那一端
+  { const stroke = (n, o) => fig([Object.assign({ at: 1049, own: true, lines: [[[n, 106], [n, 94]]] }, o)], "mark"), at2 = (q, s) => q.texts.find((x) => x.s === s), M = "tr.fig.mark", E = "tr.mark.entry";
+    const lo = run(T.tradeView(long(1050, 1070, 100, 96), [stroke(1050)], cs), 10, 300), sh = run(T.tradeView(short(1050, 1070, 100, 96), [stroke(1050)], cs), 10, 300);
+    ok("③ 標記:跟「進場」切齊、接在它外側,做多在下、做空在上;不在結果那一側", at2(lo, M).x === at2(lo, E).x && at2(lo, M).y >= at2(lo, E).y + 14 && at2(sh, M).x === at2(sh, E).x && at2(sh, M).y <= at2(sh, E).y - 14, J([lo.texts, sh.texts]));
+    const lv = (o) => at2(run(T.liveView(stroke(1050, Object.assign({ live: "mark", own: undefined }, o)).shapes[0], [stroke(1050)], cs), 15, 550), M), a = lv({}), b = lv({ live: "mark down" });
+    ok("③ …還沒進場:貼著短線那一端,同一條規則", a.x === 194 && a.y === line2(94) + 11 && b.x === 194 && b.y === line2(106) - 11, J([a, b]));
+    const none = run(T.tradeView(long(1050, 1062, 100, 100.5), [stroke(1050)], cs), 14, 500), n = at2(none, M); ok("③ …不蓋到進場箭頭", n && n.x === 194 && n.y > line2(99) + 24, J(none.texts));
+    const edge = at2(run(T.tradeView(long(1080, 0, 100), [fig([{ at: 1079, own: true, lines: [[[1080, 106], [1080, 94]]] }], "mark")], cs), 12, 400), M); ok("③ …貼著右緣時往左推,留 4px", edge.x + M.length * 6 <= 596.001, J(edge)); }
   ok("③ 線:圖形橘、出場那幾條藍灰,都是 2px,底下先描 4px 卡面色", J(a.strokes.map((q) => q.c + q.w)) === J(["card4", "out2", "card4", "out2", "card4", "why2"]), J(a.strokes.map((q) => q.c + q.w)));
   ok("③ 字:進場、停損與賠的顏色、圖形名、停利、停損;每個字都有描邊", say(a) === "tr.mark.entry|tr.mark.stop| \u22124.00%|tr.fig.resistance|tr.mark.target|tr.mark.stop" && a.halos === a.texts.length && a.texts[2].c === "loss" && a.texts[1].f.startsWith("600 12px") && a.texts[3].c === "name", say(a));
   const y = Object.fromEntries(a.texts.map((q, i) => [i + q.s, q.y])), line = (p) => 500 - p * 2;
@@ -134,10 +158,18 @@ const view = (tr, panes, c = cs) => T.tradeView(tr, [fig([S1], "resistance"), ..
   const few = view(long(1055, 1062, 100, 96), [level("Stop", flat(1055, 1061, 95)), level("Target", flat(1055, 1061, 110))]); few.shape = { ...few.shape, lines: [[{ time: 1050, value: 105 }, { time: 1055, value: 105 }]] }; few.start = 1050 - 1000;
   const home = 600 / (T.viewRange(few, 600).to - T.viewRange(few, 600).from);
   ok("③ 本來就短的那筆:打開就有線名,拉遠一樣會收", home * 12 < 160 && say(run(few, home, home * 40)).includes("tr.fig.resistance|tr.mark.target|tr.mark.stop") && !say(run(few, home * 0.8, 100)).includes("tr.fig."), J([home, say(run(few, home, home * 40)), say(run(few, home * 0.8, 100))]));
+  // 結果那幾個字蓋得到的 K 棒:推到它們外面;兩邊挑推得少的;推太遠就留在原位
+  { const res = (q) => q.texts.find((x) => /^tr\.mark\.(stop|exit|target)$/.test(x.s)), base = (high) => 500 - high * 2 - 24;
+    const world = (left, right, step) => { const cs3 = Array.from({ length: 120 }, (_, i) => { const n = 1000 + i, h = n < 1062 ? left : n > 1062 ? right : 110; return bar(n, h - 2, h, h - 6, h - 3); });
+      const r = run(T.tradeView(long(1040, 1062, 100, 106), [fig([S1]), level("Stop", flat(1040, 1061, 80))], cs3), step || 10, 300, cs3); return { y: res(r).y, x: res(r).x, r }; };
+    const free = world(105, 105), right = world(105, 125), both = world(121, 118), high = world(160, 160);
+    ok("③ 結果不壓在旁邊的 K 棒上:右邊高就寫到左邊、兩邊都高就推到較矮那邊外面", free.y === base(110) && right.y === base(110) && right.x < free.x && both.x === free.x && both.y < base(110) && both.y + 7 <= 500 - 118 * 2, J([free.y, free.x, right.y, right.x, both.y, both.x]));
+    ok("③ …要推超過三行就留在箭頭旁", high.y === base(110) && high.x === free.x, J([high.y, high.x])); }
   // 抱沒幾根又跌下去出場:「進場」剛好落在出場箭頭與結果旁邊。碰得到就不寫「進場」,結果留在原位;拉近、碰不到就寫
   { const cs2 = at(1062, bar(1062, 80, 81, 78, 79)), o = T.tradeView(long(1055, 1062, 100, 79), [fig([S1]), level("Stop", flat(1055, 1061, 80))], cs2); o.shape = few.shape; o.start = 50;
     const tight = run(o, 5, 0, cs2, (q) => { q.pastOn = false; }), wideOut = run(o, 12, 400, cs2), res = (q) => q.texts.find((x) => x.s === "tr.mark." + o.word), has = (q) => say(q).includes("tr.mark.entry");
-    ok("③ 「進場」會碰到出場箭頭或結果就不寫,結果的位置不變;碰不到照寫", !has(tight) && has(wideOut) && res(tight).y === 500 - 81 * 2 - 24 && res(wideOut).y === res(tight).y, J([say(tight), say(wideOut), res(tight).y, res(wideOut).y]));
+    const alone = run({ ...o, entered: false }, 5, 0, cs2, (q) => { q.pastOn = false; });
+    ok("③ 「進場」會碰到出場箭頭或結果就不寫,結果的位置不變;碰不到照寫", !has(tight) && has(wideOut) && res(tight).y === res(alone).y && res(tight).x === res(alone).x, J([say(tight), say(wideOut), res(tight), res(alone)]));
     const edge = run(o, 5, -280, cs2), e = res(edge); ok("③ 結果靠右緣被往左推時不蓋進場箭頭,往外側讓開", e.x < 555 && 314 - e.y >= 19 && !has(edge), J([e.x, e.y]));
     const lower = at(1062, bar(1062, 85, 86, 78, 79)), arrowOnly = run(Object.assign({}, o), 5, 0, lower); ok("③ 只碰到出場箭頭、沒碰到結果,也不寫", !has(arrowOnly), say(arrowOnly)); }
   const lineAt = (p, dir = 1) => { const q = run(view((dir > 0 ? long : short)(1050, 1070, 100, 96), [level("Exit line", flat(1050, 1069, p))])).texts.find((x) => x.s === "tr.mark.exitLine"); return q.y - line(p); };
@@ -233,10 +265,10 @@ const view = (tr, panes, c = cs) => T.tradeView(tr, [fig([S1], "resistance"), ..
 (async () => {
   const N = 300, OLD = 200, ts = (k) => 3600 * (k + 1 + OLD), bars = (a, b) => Array.from({ length: b - a }, (_, k) => [ts(a + k), 100, 101, 99, 100, 1]);
   const tr = (k, d, p, pos) => ({ ts: ts(k), price: p, delta: d, direction: d > 0 ? "buy" : "sell", position: pos }), S = (k, o) => Object.assign({ at: ts(k - 1), lines: [[[ts(k - 40), 102], [ts(k - 1), 102]]] }, o);
-  const pane = (shapes, a, b) => ({ name: "Entry line", overlay: true, points: Array.from({ length: b - a }, (_, k) => [ts(a + k), 102]), breaks: [ts(a)], shapes, figure: "resistance" });
-  const go = async (shapes) => {
+  const linePane = (shapes, a, b) => ({ name: "Entry line", overlay: true, points: Array.from({ length: b - a }, (_, k) => [ts(a + k), 102]), breaks: [ts(a)], shapes, figure: "resistance" });
+  const go = async (shapes, pane = linePane, old = S(-150)) => {
     const w = world(SRC), box = w.node(), trades = [tr(50, 1, 100, 1), tr(60, -1, 104, 0), tr(150, 1, 100, 1), tr(170, -1, 97, 0)], older = [tr(-150, 1, 100, 1), tr(-140, -1, 104, 0)];
-    const chunk = { candles: bars(-OLD, 0), trades: older, trades_start_position: 0, panes: [pane([S(-150)], -OLD, 0)] };
+    const chunk = { candles: bars(-OLD, 0), trades: older, trades_start_position: 0, panes: [pane([old], -OLD, 0)] };
     let asked = 0; w.BR.renderTrades(box, { interval: "1h", trades, trades_start_position: 0, candles: bars(0, N), panes: [pane(shapes, 0, N)] },
       { chart: { manifest: async () => ({ code: "OK", manifest: { hash: "h", chunks: [{ id: 0, t0: ts(-OLD), t1: ts(-1), bars: OLD }] } }), chunk: async () => { asked++; return { code: "OK", data: chunk }; } } });
     const c = w.charts[0], find = (n, f, out = []) => { if (f(n)) out.push(n); (n.children || []).forEach((k) => find(k, f, out)); return out; };
@@ -248,6 +280,10 @@ const view = (tr, panes, c = cs) => T.tradeView(tr, [fig([S1], "resistance"), ..
   // 補進來的舊資料讓每一筆的編號位移:點淡線要換到線畫的那一筆,補進來的舊筆也點得到
   { const X = a.c.ts.timeToCoordinate = (t) => (t - ts(-OLD)) / 1800, find = (k) => { a.c.click({ point: { x: X(ts(k)), y: 102 }, paneIndex: 0, logical: 0 }); return a.mine(); }, got = [find(30), find(-170), find(130)];
     ok("⑤ 往左補完再點淡線:換到對的那筆", J(got) === J(["50,60", "-150,-140", "150,170"]), J(got)); }
+  // 標記類:那一欄只有一個點,舊的那幾塊一個點都沒有
+  { const M = (k, o) => Object.assign({ at: ts(k - 1), lines: [[[ts(k - 1), 103], [ts(k - 1), 97]]] }, o), marks = (shapes, a) => ({ name: "Marked bars", overlay: true, points: a < 0 ? [] : [[ts(149), 103]], breaks: [], shapes, figure: "mark" });
+    const m = await go([M(50, { own: true }), M(150)], marks, M(-150)), first = m.mine(); await m.left(); const same = m.mine(); m.c.ts.timeToCoordinate = (t) => (t - ts(-OLD)) / 1800; m.c.click({ point: { x: (ts(-151) - ts(-OLD)) / 1800, y: 100 }, paneIndex: 0, logical: 0 });
+    ok("⑤ 標記類:先停在他標記的那一筆;往左補完還在,補進來的那筆點得到", first === "50,60" && same === "50,60" && m.mine() === "-150,-140", J([first, same, m.mine()])); }
   const b = await go([S(50), S(150), { at: ts(N - 1), live: "break", lines: [[[ts(260), 105], [ts(N - 1), 105]]] }]), none = b.mine(); await b.left();
   const kept = b.mine() === "" && b.c.markers.length > 4, tap = (i) => { const r = b.rows()[i]; r["on:click"].forEach((f) => f({ target: r, currentTarget: r })); };
   tap(0); const moved = b.mine(); tap(0);

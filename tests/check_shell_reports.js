@@ -56,7 +56,7 @@ if (!process.versions.electron) {
   { const appSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "app.js"), "utf8"), mainSrc2 = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"), rt = fs.readFileSync(path.join(__dirname, "..", "runtime", "agent_turn.py"), "utf8");
     ok("① 接線:rptSend 送的是泡泡那一句 + 指示的代號;字串表不再有 msgOnce / msgRecur(沒有東西會把它接回訊息裡)", /const msg = rptCompose\(desc, LANG, t\("rpt\.new\.msgLead"\)\);/.test(src) && /csSendAway\(msg, \{ note: rptNote\(desc\), src: "form" \}\)/.test(src)
       && !("rpt.new.msgOnce" in STR.zh) && !("rpt.new.msgRecur" in STR.zh) && !("rpt.new.msgOnce" in STR.en) && !/msgOnce|msgRecur/.test(src));
-    ok("① 指示跟著那一輪存:重送同一句沿用(不從訊息本文推回來);泡泡畫的就是送出去的訊息本文", /lastUserNote = opts && typeof opts\.note === "string" \? opts\.note : msg === lastUserText \? lastUserNote : null;\s*[^\n]*engDropHeld\(\);[^\n]*\n\s*const bubble = opts && opts\.bubble && opts\.bubble\.isConnected \? opts\.bubble : addMsg\("you", msg, attachments\.map\(\(a\) => a\.name\)\);/.test(appSrc)
+    ok("① 指示跟著那一輪存:重送同一句沿用(不從訊息本文推回來);泡泡畫的就是送出去的訊息本文", /lastUserNote = opts && typeof opts\.note === "string" \? opts\.note : msg === lastUserText \? lastUserNote : null;\s*[^\n]*engDropHeld\(\);[^\n]*\n\s*const bubble = opts && opts\.bubble && opts\.bubble\.isConnected \? opts\.bubble : addMsg\("you", msg, attachments\.map\(attachSent\)\);/.test(appSrc)
       && /message: msg, handoff: opts && opts\.handoff, note: lastUserNote,/.test(appSrc));
     ok("① 主行程只認表上的代號,用環境變數交給 runtime(不進 argv、不進訊息);runtime 的表有同樣兩個代號", /const TURN_NOTES = \["report_once", "report_recur"\];/.test(mainSrc2) && /\.\.\.\(TURN_NOTES\.indexOf\(note\) >= 0 \? \{ BLAVE_TURN_NOTE: note \} : \{\}\),/.test(mainSrc2)
       && /"report_once": \(/.test(rt) && /"report_recur": \(/.test(rt)); }
@@ -223,11 +223,16 @@ const __fixed = {
   listStrategies: async () => [], listSessions: async () => [], loadSession: async () => [], loadSessionImages: async () => [], updateState: async () => ({ phase: "idle", current: "0.0.0" }),
   hasBlaveToken: async () => true, ensureEngine: async () => ({}), libraryList: async () => ({ strategies: [], signedIn: true, dataAccess: "included" }),
   reportsList: async () => { window.__r.calls.push("list"); return window.__r.list; }, reportLoad: async (id) => { window.__r.calls.push("load:" + id); return window.__r.docs[id] || null; },
+  cloudStatus: async () => window.__r.cloudSt,   // 看得見雲端時每 15 秒問一次:要回測試擺的那一份,不然跑得慢時雲端狀態會被蓋成空的、中欄換成開通頁
   cloudReports: async (force) => { window.__r.cloudCalls.push("list:" + force); return window.__r.cloudList; }, cloudReport: async (id) => { window.__r.cloudCalls.push("load:" + id); return window.__r.cloudDocs[id] || { code: "UNREACH", report: null, images: {} }; },
   sendMessage: async (p) => { window.__r.sent.push(p); return window.__r.sendResult; }, trackFeature: (n) => { window.__r.tracked.push(n); },
 };
-window.blave = new Proxy(__fixed, { get: (o, k) => (k in o ? o[k] : typeof k !== "string" ? undefined : k.startsWith("on") ? () => {} : k === "tradeLabels" ? () => {} : async () => undefined) });`;
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+window.blave = new Proxy(__fixed, { get: (o, k) => (k in o ? o[k] : typeof k !== "string" ? undefined : k.startsWith("on") ? () => {} : k === "tradeLabels" ? () => {} : async () => undefined) });
+/* 用頁面自己的時鐘等 ms(頁面慢,排在前面的計時器也已經先到),再等到畫面連續 3 幀沒有變動;最多 10 秒,到頂照樣往下、由斷言判紅 */
+window.__quiet = async (ms) => { await new Promise((r) => setTimeout(r, ms)); const t0 = performance.now(), left = () => 10000 - (performance.now() - t0);
+  let dirty = false; const mo = new MutationObserver(() => { dirty = true; }); mo.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  for (let same = 0; same < 3 && left() > 0;) { dirty = false; await new Promise((r) => { const k = setTimeout(r, Math.max(0, left())); requestAnimationFrame(() => { clearTimeout(k); setTimeout(r, 0); }); }); same = dirty ? 0 : same + 1; }
+  mo.disconnect(); };`;
 setTimeout(() => { console.log("FAIL  ④ 逾時(120 秒)"); process.exit(1); }, 120000).unref();
 
 app.whenReady().then(async () => {
@@ -235,8 +240,9 @@ app.whenReady().then(async () => {
   const preload = path.join(app.getPath("userData"), "stub.js"); fs.writeFileSync(preload, STUB);
   const w = new BrowserWindow({ width: 1280, height: 820, show: false, webPreferences: { offscreen: true, preload, contextIsolation: false, sandbox: false } });
   await w.loadFile(path.join(SHELL, "renderer", "index.html"));
-  await wait(1200);
   const js = (s) => w.webContents.executeJavaScript(s, true);
+  const wait = (ms) => js(`window.__quiet(${ms})`);
+  await wait(1200);
   const T = (k, v) => js(`t(${JSON.stringify(k)}, ${JSON.stringify(v || {})})`);
   const Q = `const q = (x) => [...document.querySelectorAll(x)], g = (id) => document.getElementById(id);`;
   const view = () => js(`(() => { ${Q} return { on: !g("rpt").hidden, cur: (amPaint(), g("side-menu").querySelector('.am-i[aria-current="page"]') ? "page" : null), lib: g("lib").hidden, tr: g("tr").hidden, empty: g("main-empty").hidden, headList: g("rpt-head-list").hidden, back: g("rpt-back").hidden, read: g("rpt-read").hidden,
@@ -402,7 +408,7 @@ app.whenReady().then(async () => {
   // 兩袋:本機在讀 new1;切到雲端(停機)→ 雲端清單照 api 順序、鈕 disabled + ho.gate.stopped;切回本機仍在讀 new1
   await js(`document.querySelector('#rpt-rows .rpt-row[data-id="new1"]').click();`); await wait(450);
   await js(`window.__r.cloudList = { code: "OK", reports: [{ id: "c-old", title: "雲端舊", type: "morning", created_at: 1, stored_at: 9 }, { id: "c-new", title: "雲端新", type: "research", created_at: 5, stored_at: 8 }] };
-    ENV.cur = "cloud"; TR_BAGS.cloud.st = { cloud: { code: "OK", machine: { state: "stopped" } } }; document.getElementById("cv-empty").hidden = true; envShowMain();`); await wait(60);
+    ENV.cur = "cloud"; TR_BAGS.cloud.st = window.__r.cloudSt = { cloud: { code: "OK", machine: { state: "stopped" } } }; document.getElementById("cv-empty").hidden = true; envShowMain();`); await wait(60);
   v = await view();
   ok("④ 切到雲端:雲端那袋沒開 → #rpt 收(本機那袋還記著在讀 new1)", !v.on && (await js(`rptBag("local").reading`)) === "new1" && (await js(`rptBag("cloud").open`)) === false, JSON.stringify(v));
   await js(`(async () => { await rptOpen(); await new Promise((r) => setTimeout(r, 120)); })()`); await wait(60); v = await view();
@@ -449,18 +455,19 @@ app.whenReady().then(async () => {
   a = await js(`(() => ({ poll: RPT.poll, pending: RPT.pending.cloud, reading: rptBag("cloud").reading, noNew: RPT.noNew }))()`);
   ok("④ 聊天發起:等到窗口結束都沒有新報告 → 收掉、不自動打開、不出「沒多出報告」灰字(那句只回應框送出的)", a.poll === null && a.pending === null && a.reading === null && a.noNew === null, JSON.stringify(a));
   // 雲端視角:送出時在雲端自動下單頁、等待期間沒動 → 也不打開、亮記號;等待期間切到策略庫 → 同樣只做記號
+  // (切到策略庫那一輪中間直接問一次雲端狀態:跑得慢時會剛好撞上每 15 秒那一次,這裡固定讓它撞上)
   const chatTurn = (id, during) => js(`(async () => { rptCloudPollStop(); RPT.pending.cloud = null; rptLeave("cloud"); envShowMain(); rptTurnStart({ env: "cloud" }); rptTurnTool({ type: "tool", tool: "Bash", status: "running", where: "cloud" });
     ${during} window.__r.cloudList = { code: "OK", reports: [{ id: "${id}", title: "晨報", created_at: ${nowS}, stored_at: ${nowS + 5} }] }; RPT.mark = false; rptTurnEnd(); })()`);
   await chatTurn("c-stay", ""); await wait(300);
   a = await js(`(() => ({ reading: rptBag("cloud").open ? rptBag("cloud").reading : null, mark: RPT.mark }))()`);
   ok("④ 聊天發起:送出時在雲端自動下單頁、等待期間沒切走 → 不打開、側欄「報告」出記號", a.reading === null && a.mark, JSON.stringify(a));
   await js(`document.getElementById("rpt-back").click();`);
-  await chatTurn("c-away", "await libOpen();"); await wait(300);
+  await chatTurn("c-away", "await libOpen(); ENV.cloudAt = 0; await trPoll();"); await wait(300);
   a = await js(`(() => ({ rptOpen: rptBag("cloud").open, lib: !$("lib").hidden, mark: RPT.mark }))()`);
   ok("④ 聊天發起:等待期間切到策略庫 → 不拉回、只亮側欄記號", !a.rptOpen && a.lib && a.mark, JSON.stringify(a));
   await js(`libLeave(); RPT.mark = false; envShowMain();`);
   // 切回本機:仍在讀 new1
-  await js(`ENV.cur = "local"; TR_BAGS.cloud.st = null; envShowMain();`); await wait(60); v = await view();
+  await js(`ENV.cur = "local"; TR_BAGS.cloud.st = window.__r.cloudSt = null; envShowMain();`); await wait(60); v = await view();
   ok("④ 切回本機:回到本機那袋——仍在讀 new1、article 畫出", v.on && v.headList && !v.back && v.article === 1 && (await js(`rptBag("local").reading`)) === "new1", JSON.stringify(v));
   // en:組句
   await js(`(async () => { setLang("en"); applyStatic(); document.getElementById("rpt-back").click(); RPT.pending.local = null; running = false; rptSync(); document.getElementById("rpt-ask").click(); await new Promise((r) => setTimeout(r, 100)); const d = document.getElementById("rpn-desc"); d.value = "market brief"; d.dispatchEvent(new Event("input")); document.getElementById("rpn-send").click(); })()`); await wait(250);

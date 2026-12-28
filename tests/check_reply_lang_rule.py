@@ -150,6 +150,24 @@ check("a short message in another script is evidence by itself (はい / 네 / s
 check("the basis is the latest earlier USER message that shows a language",
       at._lang_basis("ok", [("user", "show me the chart of it"), ("assistant", "Done."), ("user", ZH), ("assistant", "好"), ("user", "YES")]) == ZH)
 
+# the lines an attachment adds for the agent are ours, not what the user typed: word for word from the three places that write them
+notes = [re.search(r'const NOTE_OK = "(.+)";', open(os.path.join(ROOT, "shell", "attach.js"), encoding="utf-8").read()).group(1).replace("{name}", "a.json"),
+         re.search(r'const NOTE_FAIL = "(.+)";', open(os.path.join(ROOT, "shell", "attach.js"), encoding="utf-8").read()).group(1)]
+for f in ("web_bridge.py", "telegram_bridge.py"):
+    got = re.findall(r'note = f?"(\[用戶.+\])"', open(os.path.join(ROOT, "runtime", f), encoding="utf-8").read())
+    check(f"{f}: its attachment lines are found", got, got)
+    notes += [n.replace("{saved}", "圖 (1).png") for n in got]
+lang = lambda m, recent=(): "zh" if at._is_zh(at._lang_basis(m, recent)) else "en"
+for n in notes + ["\n".join(notes[:2])]:
+    check(f"typed words decide, with {n[:14]}… behind them",
+          all(lang(f"{m}\n{n}") == "en" for m in ("Test this line", "Check this", "test this on 台積電 please", "Go long on a break of this line"))
+          and all(lang(f"{m}\n{n}") == "zh" for m in ("測這條", "這條線怎麼做", "幫我 test this line 的突破"))
+          and lang(n) == "zh", [lang(f"Test this line\n{n}"), lang(n)])
+    check("…also when an earlier message is what shows the language",
+          lang("ok", [("user", f"Test this line\n{n}"), ("assistant", "Done.")]) == "en" and lang("ok", [("user", f"測這條線\n{n}")]) == "zh"
+          and lang(f"BTCUSDT\n{n}", [("user", ZH)]) == "zh")
+check("…the same words in the middle of what they typed stay theirs", at._lang_basis(notes[0] + "\n是什麼", []) == notes[0] + "\n是什麼")
+
 check("a reply-language setting wins over the message (English text, zh setting → 繁體中文)",
       "Traditional Chinese (繁體中文)" in at.reply_lang_rule("list the sources", "zh"))
 check("the tool reminder follows the setting: zh → 繁體, in Chinese, whatever the message",

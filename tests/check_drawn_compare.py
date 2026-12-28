@@ -109,7 +109,9 @@ refused, out, wrote = backtest("as_drawn", DRAWING=name, **use)
 check(refused is None and wrote and found["another"] and found["another"][0] in said.split("FIRST sentence", 1)[1] and found["another"][0] in out.split("FIRST sentence", 1)[1],
       "built with those constants: a result; the rule drew that line then and goes by another now, which opens the reply, from `tell` on", refused or out[-300:])
 check(re.match(r"規則現在用的是另一條線：從 [\d/]+ (和 [\d/]+ )?的高點畫的。規則只看", found["another"][0]) and heads[-1][0].endswith("規則現在用另一條線"), "…which one it is, and in the chart's heading", (found["another"], heads[-1:]))
+check("後來換成新的了" not in out and "FOR THE REPLY" in out and "After Iterating" not in out, "…said once, not again at the end; the first version's reply has its own numbers", out[-900:])
 refused, out, wrote = backtest("as_drawn", DRAWING=name, **use)
+check("FOR THE REPLY" in out and "After Iterating" in out, "…from the second version on, the reply after iterating has other ones", out[-900:])
 check(refused is None and wrote and "NOT LIKE" not in out, "…said once: the next version does not repeat it", refused or out[-300:])
 refused, out, wrote = backtest("as_drawn_then", bars=BARS.iloc[:a2 + 11], DRAWING=name, **use)
 check(refused is None and wrote and "NOT LIKE" not in out, "a period that ends while it still is their line: no word about a difference", refused or out[-300:])
@@ -256,13 +258,14 @@ height = D._height(BARS, [(a1, ends[0][1]), (a2, ends[1][1])])
 got = None
 for mult in (0.12, 0.2, 0.3, 0.45, 0.6):
     for lean in (1, -1):
-        got = tell([(a1, ends[0][1] + mult * height), (a2, ends[1][1] + mult * height * (1 - lean))], said="", asked="words way unlike")
+        got = tell([(a1, ends[0][1] + mult * height), (a2, ends[1][1] + mult * height * (1 - lean))], said="", asked="words way")
         if got[0]["like"] == "far" and not got[0]["use"].get("OFFSET"):
             break
     if got[0]["like"] == "far" and not got[0]["use"].get("OFFSET"):
         break
 found, far_name, said = got
 check(found["like"] == "far" and "FIRST sentence" in said, "a line no rule comes near is said to be far", (found["like"], found["why"], said))
+far_line = D.noted(far_name)["say"]
 pending = tell([(D._positions(BARS.index, D.noted(far_name)["points"])[n][0], D.noted(far_name)["points"][n]["price"]) for n in (0, 1)], said="")
 check("ASK: no strategy file" in pending[2] and pending[1] is None and D.noted(far_name)["ask"], "…the user is asked before it is tested", pending)
 const = dict(DRAWING=far_name, ENTRY="break" if found["use"]["SIDE"] == "high" else "bounce", **found["use"])
@@ -288,10 +291,17 @@ check(D.compare(BARS, pd.Series(0.0, index=BARS.index), {**D.RULE, **use}, {**D.
 tell([(D._positions(BARS.index, D.noted(name)["points"])[n][0], D.noted(name)["points"][n]["price"]) for n in (0, 1)], said="long break")
 check(backtest("as_drawn_then", **v_)[2], "…answered: it runs")
 heads.clear()
+far_at = [(D._positions(BARS.index, [p])[0][0], p["price"]) for p in D.noted(far_name)["points"]]
+tell(far_at, said="", asked="words way")         # asked twice about other things: not about this
 refused, out, wrote = backtest("far", note="最接近的畫法", DRAWING=far_name, ENTRY="break" if found["use"]["SIDE"] == "high" else "bounce", **found["use"])
-line = D.noted(far_name)["say"][0]
+line = far_line[0]
 check(refused is None and wrote and "FIRST sentence" in out and line in out and re.search(r"端|水平線|畫不出", line), "…tested all the same, and the backtest prints the sentence to open with", (refused, line))
 check(heads and "跟你畫的" in (heads[0][0] or ""), "…and the chart's heading says it too", heads)
+_, _, said = tell(far_at, said="", asked="words way unlike")
+heads.clear()
+refused, out, wrote = backtest("far_told", note="最接近的畫法", DRAWING=far_name, ENTRY="break" if found["use"]["SIDE"] == "high" else "bounce", **found["use"])
+check("NOT ALIKE" in said and line not in said and refused is None and wrote and line not in out and heads and "跟你畫的" in (heads[0][0] or ""),
+      "the question they answered said how it differs: not said again, the chart's heading still does", (said, out[-400:], heads))
 
 # a horizontal line the rule only used to go by: said first, with both prices; a period that ends inside the drawing
 low = D.swing_lines(BARS, "low", 10, 200, "slope")["line"]
@@ -307,6 +317,7 @@ flat = D.compare(moved_on.assign(LINE=D.rule_lines(moved_on, own)[lv["use"]["SID
 check(flat["say"] and flat["say"][0].startswith("你畫在 ") and flat["head"] == ("線不在你畫的價位", "line not at the price you drew"), "…called similar once, and the rule has moved on since: said too, in the heading as well", flat)
 out_ = D.compare(moved_on, pd.Series(0.0, index=moved_on.index), own, {**rec, "close": [float(moved_on["Close"].iloc[a1])]}, entry=False)
 check(out_["say"] and out_["say"][0].startswith("出場那條線：你畫在 ") and out_["head"] == ("出場線不在你畫的價位", "exit line not at the price you drew"), "…the line it gets out on: named so in both", out_)
+check(out_["another"] is False, "…that is about the exit: the end of the reply still says what the entry line did", out_)
 here, here_name, _ = tell([(a1, float(low.iloc[-1]))], kind="level", said="long bounce")
 own = {**D.RULE, **here["use"], "ENTRY": "bounce"}
 lined = BARS.assign(LINE=D.rule_lines(BARS, own)[here["use"]["SIDE"] == "high"]["line"])
@@ -333,11 +344,52 @@ stroke = tell([(500, 1.0), (520, 0.9), (540, 1.0)], kind="other", said="long")[1
 idx = BARS.index
 hold = lambda a, b: pd.Series(np.where((np.arange(len(idx)) >= a) & (np.arange(len(idx)) < b), 1.0, 0.0), index=idx)
 cmp = lambda pos: D.compare(BARS, pos, {}, D.noted(stroke))
-check(cmp(hold(530, 560)) == {"refuse": [], "say": None, "head": None, "compared": True}, "a rule that got in where they drew: nothing to say", cmp(hold(530, 560)))
+check(cmp(hold(530, 560)) == {"refuse": [], "say": None, "head": None, "compared": True, "another": False, "unseen": None}, "a rule that got in where they drew: nothing to say", cmp(hold(530, 560)))
 check(cmp(hold(700, 720))["say"] and cmp(-hold(530, 560))["refuse"], "one that never got in there says so; the wrong way round is refused")
 check(cmp(hold(700, 720))["head"] == ("跟你畫的不太一樣", "not much like your drawing"), "…under the heading that is not about a price", cmp(hold(700, 720)))
 
 os.chdir(cwd)
 shutil.rmtree(WS, ignore_errors=True)
+# `tell` called it the same, the backtest has none of it: the chart opens elsewhere, never without a word
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+from _drawings_made import MARKETS, Gen
+
+
+def unseen(kinds, want, seed=5, most=1500):
+    """The first made-up drawing the rule is the same as and `compare` finds `want` for: (its bars, the drawing's name, constants, `tell`'s text)."""
+    rng = np.random.default_rng(seed)
+    gens = [Gen(df, rng, hand) for market, df in MARKETS.items() if "USDT" in market for hand in ("careful", "sloppy")]
+    for n in range(most):
+        got = gens[n % len(gens)].make(kinds[n % len(kinds)])
+        if got is None:
+            continue
+        df = gens[n % len(gens)].df.iloc[:got[1]["last"] + 4 + n % 4]
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            f = D.tell(df, dict(got[0], symbol="BINANCE:BTCUSDT.P"), said="long break")
+        name = re.search(r'DRAWING = "(\w+)"', out.getvalue())
+        if f["like"] != "same" or not name:
+            continue
+        ex = importlib.util.module_from_spec(spec := importlib.util.spec_from_file_location("ex_unseen", os.path.join(ROOT, "examples", "drawn_line", "strategy.py")))
+        spec.loader.exec_module(ex)
+        vars(ex).update(f["use"], ENTRY="break")
+        x = ex._add_indicators(df, ex.SWING_K, ex.LOOKBACK)
+        s = ex.compute_signals(x, swing_k=ex.SWING_K, lookback=ex.LOOKBACK)
+        if (s != 0).any() and D.theirs(x, s, vars(ex), D.noted(name[1]))[0] is None and D._unseen(x, s, vars(ex), D.noted(name[1])) == want and "圖上那次" not in out.getvalue():
+            return df, name[1], f["use"], out.getvalue()
+
+
+for want, zh in (("never", "照規則找不到你畫的這個三角形，所以測的是一般的三角形。"), ("had", "規則用過你畫的這一段，但沒有照它進場。")):
+    got = unseen(("triangle", "triangle_turns"), want)
+    check(got is not None, f"a drawing of the kind that was silent: {want}")
+    df, name, use, said = got
+    refused, out, wrote = backtest("unseen_" + want, bars=df, DRAWING=name, **use)
+    check(refused is None and wrote and "opens on the latest" in out and out.count(zh) == 1 and zh not in said, f"{want}: the reply is given the sentence, once", refused or out[-1500:])
+    check(("FIRST sentence" in out) == (want == "never"), f"{want}: …where it belongs", out[-1500:])
+rec = D.noted(name)
+D._unseen, was = (lambda *a: 1 / 0), D._unseen
+refused, out, wrote = backtest("unseen_broken", bars=df, DRAWING=name, **use)
+D._unseen = was
+check(refused is None and wrote and "opens on the latest" in out, "it could not be looked for: the backtest still stands", refused or out[-600:])
+
 print("ALL PASS" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

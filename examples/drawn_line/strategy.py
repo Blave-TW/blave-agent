@@ -75,8 +75,9 @@ def _rule(df, swing_k, lookback):
         cols = {}
         if KIND != "channel":
             leave = line_events(df, low, "low", "break") < 0
-            if ENTRY != "bounce":
-                cols = {"EXIT": low["line"], "EXIT_ID": low["id"]}
+            if ENTRY != "bounce":                  # a line price is under already gets nobody out: it is not on the chart, the next one is
+                gone = (df["Close"] < low["line"]).groupby(low["id"]).cumsum() - leave
+                cols = {"EXIT": low["line"].where(gone == 0), "EXIT_ID": low["id"]}
         elif ENTRY == "bounce":                     # buy the lower edge, sell the upper one, out on a close below
             leave = (df["Close"] < low["line"]) | (df["High"] >= high["line"])
             cols = {"EXIT": high["line"], "EXIT_ID": high["id"]}

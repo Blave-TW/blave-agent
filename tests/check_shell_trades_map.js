@@ -187,7 +187,6 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "blave-trades-map-"));
 app.setPath("userData", tmp);
 app.on("window-all-closed", () => {});   // 兩個案例之間關掉第一個視窗時 app 不能跟著結束
 setTimeout(() => { console.log("FAIL  ② 逾時(90 秒)"); process.exit(1); }, 90000).unref();
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const document_has_partial = (tips) => tips.some((x) => /接續紀錄起點前/.test(x));
 
 const P = Array.from({ length: 60 }, (_, k) => [20 + k * 30, 35 + k * 30]);
@@ -197,19 +196,27 @@ const page = (stats) => `<!doctype html><html lang="zh-TW" data-theme="dark"><he
 <style>#host { width: 1100px; height: 800px; }</style></head><body><div id="host"></div>
 <script src="${path.join(SHELL, "node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js")}"></script>
 <script src="${path.join(R, "strings.js")}"></script><script src="${path.join(R, "i18n.js")}"></script>
-<script>setLang("zh"); window.__sent = []; function trackFeature(n) { window.__sent.push(n); }</script>
+<script>setLang("zh"); window.__sent = []; function trackFeature(n) { window.__sent.push(n); }
+/* 等到 cond() 成立、而且地圖講的範圍連續 5 幀沒再變;至少 min 毫秒(「不該動」的斷言要留時間給它動),最多 10 秒——到頂照樣往下,由斷言判紅。
+   範圍是畫的時候才寫上去的:機器慢、GPU 行程重啟時第一幀會晚到,等固定毫秒數會讀到還沒畫的那一刻 */
+window.__vt = () => { const m = document.querySelector(".tr-map"); return (m && m.getAttribute("aria-valuetext")) || ""; };
+window.__settle = async (cond, min) => { const t0 = performance.now(), left = () => 10000 - (performance.now() - t0);
+  const frame = () => new Promise((r) => { const k = setTimeout(r, Math.max(0, left())); requestAnimationFrame(() => { clearTimeout(k); setTimeout(r, 0); }); });
+  if (min) await new Promise((r) => setTimeout(r, min));
+  for (let same = 0, was = null; same < 5 && left() > 0;) { await frame(); const now = window.__vt(); same = cond() && now === was ? same + 1 : 0; was = now; } };</script>
 <script src="${path.join(R, "report-trades.js")}"></script>
 <script>window.BlaveReport.renderTrades(document.getElementById("host"), ${JSON.stringify(stats)});</script></body></html>`;
 
-async function open(stats) {
+async function open(stats, ready = "window.__vt()") {
   const f = path.join(tmp, "p" + Math.random().toString(36).slice(2) + ".html");
   fs.writeFileSync(f, page(stats));
   const win = new BrowserWindow({ show: false, width: 1200, height: 900, webPreferences: { offscreen: true, sandbox: true } });
   await win.loadFile(f);
-  await wait(800);
-  return { win, ev: (s) => win.webContents.executeJavaScript(s) };
+  const ev = (s) => win.webContents.executeJavaScript(s);
+  await ev(`window.__settle(() => ${ready}, 300)`);
+  return { win, ev };
 }
-const VT = `document.querySelector(".tr-map").getAttribute("aria-valuetext")`;
+const VT = `window.__vt()`;
 const day = (i) => { const d = new Date((T0 + i * DAY + 8 * 3600) * 1000); return d.getUTCFullYear() + "/" + String(d.getUTCMonth() + 1).padStart(2, "0") + "/" + String(d.getUTCDate()).padStart(2, "0"); };
 
 app.whenReady().then(async () => {
@@ -227,13 +234,13 @@ app.whenReady().then(async () => {
   ok("② 交易地圖在同一張卡裡、圖的正下方;role=slider、可 tab 到、canvas 有畫東西", s0.inCard && s0.role === "slider" && s0.tab === 0 && s0.lit > 1000, JSON.stringify(s0));
 
   // 點最新一段的平倉列(清單新的在上:第一列)
-  const s1 = await ev(`(async () => { const rows = [...document.querySelectorAll(".tr-row")]; rows[0].click(); await new Promise((r) => setTimeout(r, 300));
+  const s1 = await ev(`(async () => { const rows = [...document.querySelectorAll(".tr-row")]; const vt0 = ${VT}; rows[0].click(); await window.__settle(() => ${VT} !== vt0 && rows[0].classList.contains("is-sel"), 300);
     return { sel: rows.filter((r) => r.classList.contains("is-sel")).length, cur: rows.findIndex((r) => r.getAttribute("aria-current") === "true"), vt: ${VT}, tip0: rows[0].title, tip1: rows[1].title, sent: window.__sent.slice() }; })()`);
   const last = P[59];
   ok("② 點一列 → 同段兩列一起亮、aria-current 只在被點那列、圖框住那段(兩側留空)", s1.sel === 2 && s1.cur === 0 && s1.vt.split(" – ")[0] <= day(last[0]) && s1.vt.split(" – ")[1] >= day(last[1]) && s1.vt.split(" – ")[0] > day(last[0] - 30), JSON.stringify(s1));
   ok("② 列的 tooltip:已平倉 + 獲利/虧損約 N(同段兩列同一句)", /^此段倉位已平倉，(獲利|虧損)約 [\d,]+$/.test(s1.tip0) && s1.tip0 === s1.tip1, s1.tip0);
   ok("② 點列記 trades_row_pick", s1.sent.join() === "trades_row_pick", s1.sent.join());
-  const s2 = await ev(`(async () => { document.querySelector(".tr-row").click(); await new Promise((r) => setTimeout(r, 300));
+  const s2 = await ev(`(async () => { document.querySelector(".tr-row").click(); await window.__settle(() => !document.querySelector(".tr-row.is-sel"), 300);
     return { sel: document.querySelectorAll(".tr-row.is-sel").length, cur: document.querySelectorAll('.tr-row[aria-current="true"]').length, vt: ${VT}, sent: window.__sent.length }; })()`);
   ok("② 再點同一段 → 取消選取、範圍不動、不另記埋點", s2.sel === 0 && s2.cur === 0 && s2.vt === s1.vt && s2.sent === 1, JSON.stringify(s2));
 
@@ -244,9 +251,11 @@ app.whenReady().then(async () => {
       .observe(document.querySelector(".tr-list"), { subtree: true, attributes: true, attributeFilter: ["class"] }); })()`);
   const box = await ev(`(() => { const r = document.querySelector(".tr-chart").getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
   let hit = null;
-  // LWC 一幀只處理最後一個 mousemove:每一步都等一幀。步距 6×20 小於退路的命中框(水平 ±6、垂直 32)
+  const gotMouse = (x, y) => `new Promise((r) => { const t0 = performance.now(); (function f() { const m = window.__mx, late = performance.now() - t0 > 2000;
+    if (late) r(); else if (m && Math.abs(m[0] - ${x}) < 1 && Math.abs(m[1] - ${y}) < 1) requestAnimationFrame(() => r()); else setTimeout(f, 2); })(); })`;
+  // LWC 一幀只處理最後一個 mousemove:每一步都等到頁面收到這一點、再過一幀(收不到最多等 2 秒)。步距 6×20 小於退路的命中框(水平 ±6、垂直 32)
   for (let x = box.x + box.w * 0.08; x < box.x + box.w * 0.4 && !hit; x += 6) {
-    for (let y = box.y + box.h * 0.3; y < box.y + box.h * 0.9; y += 20) { win.webContents.sendInputEvent({ type: "mouseMove", x: Math.round(x), y: Math.round(y) }); await wait(20); }
+    for (let y = box.y + box.h * 0.3; y < box.y + box.h * 0.9; y += 20) { win.webContents.sendInputEvent({ type: "mouseMove", x: Math.round(x), y: Math.round(y) }); await ev(gotMouse(Math.round(x), Math.round(y))); }
     hit = await ev("window.__hit");
   }
   ok("② hover 箭頭 → 對應的列亮(is-hot)、游標變成可點", !!hit && hit.row >= 0 && hit.pointer, JSON.stringify(hit));
@@ -254,7 +263,7 @@ app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: "mouseMove", x: hit.at[0], y: hit.at[1] });
     win.webContents.sendInputEvent({ type: "mouseDown", x: hit.at[0], y: hit.at[1], button: "left", clickCount: 1 });
     win.webContents.sendInputEvent({ type: "mouseUp", x: hit.at[0], y: hit.at[1], button: "left", clickCount: 1 });
-    await wait(400);
+    await ev(`window.__settle(() => document.querySelector('.tr-row[aria-current="true"]'), 300)`);
     const s5 = await ev(`({ sel: [...document.querySelectorAll(".tr-row")].map((r, i) => r.classList.contains("is-sel") ? i : -1).filter((i) => i >= 0), cur: [...document.querySelectorAll(".tr-row")].findIndex((r) => r.getAttribute("aria-current") === "true"), sent: window.__sent.slice() })`);
     ok("② 點箭頭 = 點那一列:那段整段亮、aria-current 在那筆、記 trades_mark_pick", s5.sel.length === 2 && s5.sel.includes(hit.row) && s5.cur === hit.row && s5.sent.join() === "trades_row_pick,trades_mark_pick", JSON.stringify(s5));
     await ev(`document.querySelectorAll(".tr-row")[${JSON.stringify(hit.row)}].click()`);   // 取消選取,後面的地圖案例從乾淨狀態開始
@@ -263,11 +272,11 @@ app.whenReady().then(async () => {
 
   // 地圖:← 往回半個範圍;點地圖最左邊 → 範圍移到最前面
   const s3 = await ev(`(async () => { const m = document.querySelector(".tr-map"); const before = ${VT};
-    m.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })); await new Promise((r) => setTimeout(r, 300)); const afterKey = ${VT};
+    m.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })); await window.__settle(() => ${VT} !== before, 300); const afterKey = ${VT};
     const rc = m.querySelector("canvas").getBoundingClientRect();
     m.setPointerCapture = () => {};
     m.dispatchEvent(new PointerEvent("pointerdown", { clientX: rc.left + 2, clientY: rc.top + rc.height / 2, button: 0, pointerId: 1, bubbles: true }));
-    m.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, bubbles: true })); await new Promise((r) => setTimeout(r, 300));
+    m.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, bubbles: true })); await window.__settle(() => ${VT} !== afterKey, 300);
     return { before, afterKey, afterClick: ${VT}, sent: window.__sent.slice() }; })()`);
   ok("② 地圖 ← → 範圍往前移", s3.afterKey.split(" – ")[0] < s3.before.split(" – ")[0] && s3.afterKey.split(" – ")[1] < s3.before.split(" – ")[1], JSON.stringify(s3));
   ok("② 點地圖最左邊 → 範圍移到回測開頭", s3.afterClick.split(" – ")[0] === day(0), JSON.stringify(s3));
@@ -275,10 +284,10 @@ app.whenReady().then(async () => {
   // 在外框裡按下去:沒拖就不記;拖出位移才記一次(同一次拖曳不重記)
   const s3b = await ev(`(async () => { const m = document.querySelector(".tr-map"), rc = m.querySelector("canvas").getBoundingClientRect(), n0 = window.__sent.length;
     const at = (x) => ({ clientX: x, clientY: rc.top + rc.height / 2, button: 0, pointerId: 2, bubbles: true }), x0 = rc.left + 3;   // 外框貼著最左(上一步移到開頭了)
-    m.dispatchEvent(new PointerEvent("pointerdown", at(x0))); m.dispatchEvent(new PointerEvent("pointerup", at(x0))); await new Promise((r) => setTimeout(r, 200));
+    m.dispatchEvent(new PointerEvent("pointerdown", at(x0))); m.dispatchEvent(new PointerEvent("pointerup", at(x0))); await window.__settle(() => true, 200);
     const still = window.__sent.length - n0, vt0 = ${VT};
     m.dispatchEvent(new PointerEvent("pointerdown", at(x0))); m.dispatchEvent(new PointerEvent("pointermove", at(x0 + 40))); m.dispatchEvent(new PointerEvent("pointermove", at(x0 + 80)));
-    m.dispatchEvent(new PointerEvent("pointerup", at(x0 + 80))); await new Promise((r) => setTimeout(r, 300));
+    m.dispatchEvent(new PointerEvent("pointerup", at(x0 + 80))); await window.__settle(() => ${VT} !== vt0, 300);
     return { still, dragged: window.__sent.length - n0, moved: ${VT} !== vt0 }; })()`);
   ok("② 外框裡按了沒拖 → 不記;拖出位移 → 記一次", s3b.still === 0 && s3b.dragged === 1 && s3b.moved, JSON.stringify(s3b));
 
@@ -289,7 +298,7 @@ app.whenReady().then(async () => {
 
   // 沒有 K 棒(舊 runner)、最後一段未平倉:浮動損益算不出來,tooltip 講還持有,不誤用 partial 的文案
   { const noC = fixture(10, [[2, 4], [6, null]]); delete noC.candles;
-    const { win: w2, ev: e2 } = await open(noC);
+    const { win: w2, ev: e2 } = await open(noC, `document.querySelector(".tr-row")`);
     const tips = await e2(`[...document.querySelectorAll(".tr-row")].map((r) => r.title)`);
     ok("② 沒有 K 棒:未平倉段寫「仍持有」(不給數字、不是 partial 文案);平倉段照舊有損益", tips[0] === "此段倉位在回測結束時仍持有。" && /^此段倉位已平倉，/.test(tips[1]) && !document_has_partial(tips), JSON.stringify(tips));
     w2.destroy(); }

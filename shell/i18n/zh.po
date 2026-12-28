@@ -868,6 +868,9 @@ msgstr "前高"
 msgid "tr.fig.priorLow"
 msgstr "前低"
 
+msgid "tr.fig.mark"
+msgstr "你標記的位置"
+
 msgid "tr.fig.own"
 msgstr "你畫的{name}"
 

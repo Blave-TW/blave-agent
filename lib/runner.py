@@ -623,6 +623,8 @@ def _figure_name(config):
     """The key of what the entry line of a strategy built from a drawing is (`lib.drawings.figure_name`), None when there is none."""
     if not config.get('DRAWING'):
         return None
+    if _drawn_kind(config) == 'mark':
+        return 'mark'
     try:
         from lib.drawings import figure_name
         return figure_name(config)
@@ -631,27 +633,69 @@ def _figure_name(config):
         return None
 
 
-def _entry_shapes(config, data, signals):
-    """What a strategy built from a drawing had drawn at each entry → [{'at': ts of the entry signal's bar, 'lines': [[[ts, price], ...], ...]}],
-    'own': True on the one at the stretch the user drew; no entry there but the rule has that figure on the last bar, still unbroken → it comes last,
-    with 'live': what it waits for ('break' | 'break down' | 'bounce'), 'others': True when it got in on other lines meanwhile, 'crossed': True when price closed past the user's line. For the pane of its LINE column. Worked out after the signals, on bars they are done with: the figure is drawn back to its first turn,
-    where nobody knew it yet, so it is never a column of the df. None for every other strategy. `data` is what fetch_data gave, before WARMUP is cut."""
-    if not config.get('DRAWING') or not isinstance(data, pd.DataFrame) or 'LINE' not in data.columns or not isinstance(signals, pd.Series):
+def _mark_shapes(config, data, signals):
+    """`_entry_shapes` of a strategy built from marks (arrows, circles, vertical lines): one short stroke over the bar of every entry signal. 'own'
+    on the entry at each bar the user marked, one bar off at most (as `lib.drawings._facts` looks), the stroke over their bar; none there → the
+    newest marked bar comes last, 'live': 'mark' ('mark down': it only sells short), 'others': True when the position was held on that bar. None when the drawing is no mark."""
+    if _drawn_kind(config) != 'mark' or not isinstance(data, pd.DataFrame) or 'LINE' in data.columns or not isinstance(signals, pd.Series):
         return None
     try:
-        from lib.drawings import entry_shapes, live_shape, noted, own_shape
+        from lib.drawings import _naive, _positions, _usual, noted
+        name = config['DRAWING']
+        points = noted(name[0] if isinstance(name, (list, tuple)) else name)['points']
+        marked = sorted({i for i, _ in _positions(_naive(data), points) if 0 <= i < len(data)})
+        sign = np.sign(signals.reindex(data.index).ffill().fillna(0.0).to_numpy(float))
+        into = np.flatnonzero((sign != 0) & (sign != np.append(0.0, sign[:-1]))).tolist()
+        ts, high, low, room = _index_ts(data.index), data['High'].to_numpy(float), data['Low'].to_numpy(float), np.nan_to_num(_usual(data)) / 2
+
+        def over(i):
+            return [[[ts[i], round(float(high[i] + room[i]), 6)], [ts[i], round(float(low[i] - room[i]), 6)]]]
+
+        mine = {}      # entry signal → the mark it is at; the nearest one, two as near: the earlier, which is filled on the marked bar
+        for q in marked:
+            near = [i for i in into if abs(q - i) <= 1]
+            if near:
+                mine[min(near, key=lambda i: (abs(q - i), i))] = q
+        out = [{'at': ts[i], 'lines': over(mine.get(i, i)), **({'own': True} if i in mine else {})} for i in into]
+        if marked and not mine:
+            i = marked[-1]
+            out.append({'at': ts[i], 'lines': over(i), 'live': 'mark down' if sign.min(initial=0) < 0 == sign.max(initial=0) else 'mark', 'of': 'mark', **({'others': True} if sign[i] else {})})
+        return out
+    except Exception as e:      # the picture is an extra
+        logging.warning("marked bars skipped: %s", e)
+        return None
+
+
+def _mark_pane(shapes, df, capped):
+    """The pane that carries `_mark_shapes`: one point only, there is no line; a reader that knows no shapes drops it."""
+    first, last = int(df.index[0].timestamp()), int(df.index[-1].timestamp())
+    kept = [q for q in shapes if first <= q['at'] <= last][-PANES_MAX_SHAPES if capped else 0:]
+    return kept and {'name': 'Marked bars', 'overlay': True, 'points': [kept[-1]['lines'][0][0]], 'breaks': [], 'shapes': kept, 'figure': 'mark'}
+
+
+def _entry_shapes(config, data, signals):
+    """What a strategy built from a drawing had drawn at each entry → [{'at': ts of the entry signal's bar, 'lines': [[[ts, price], ...], ...]}],
+    'own': True on the one at the stretch the user drew; no entry there → the rule's own figure of that stretch comes last: the one it has on the
+    last bar, still unbroken, or with 'past': True the one it had and left. Its 'live': what it waits for ('break' | 'break down' | 'bounce'),
+    'of': the kind of drawing, 'others': True when it got in on other lines meanwhile, 'crossed': True when price closed past the user's line, or
+    was at it when the rule waits for that. A rule that is not like the drawing (`tell`: NOT ALIKE) has none of these. For the pane of its LINE column. Worked out after the signals, on bars they are done with: the figure is drawn back to its first turn,
+    where nobody knew it yet, so it is never a column of the df. None for every other strategy. `data` is what fetch_data gave, before WARMUP is cut."""
+    if not config.get('DRAWING') or not isinstance(data, pd.DataFrame) or 'LINE' not in data.columns or not isinstance(signals, pd.Series):
+        return _mark_shapes(config, data, signals) if config.get('DRAWING') else None
+    try:
+        from lib.drawings import entry_shapes, noted, theirs
         got, ts = entry_shapes(data, signals, config), _index_ts(data.index)
         name = config['DRAWING']
-        own = live = None
+        which = got_it = rec = None
         try:
             rec = noted(name[0] if isinstance(name, (list, tuple)) else name)
-            own = own_shape(data, got, config, rec) if got else None
-            live = live_shape(data, signals, config, rec) if got is not None and own is None else None
+            which, got_it = theirs(data, signals, config, rec, got) if got is not None else (None, None)
         except Exception as e:      # which one is theirs is not known: the entries still have their figures
             logging.warning("the user's own stretch not looked for: %s", e)
-        marks = [{'own': True} if n == own else {} for n in range(len(got or []))]
-        if live:
-            got, marks = got + [live], marks + [{'live': live['waits'] + (' down' if live['down'] else ''), **{k: True for k in ('others', 'crossed') if live[k]}}]
+        marks = [{'own': True} if (which, got_it) == ('own', n) else {} for n in range(len(got or []))]
+        if which in ('live', 'past'):
+            marks.append({'live': got_it['waits'] + (' down' if got_it['down'] else ''), 'of': rec['kind'], **{k: True for k in ('others', 'crossed', 'newer', 'near') if got_it.get(k)}, **({'past': True} if which == 'past' else {})})
+            got = got + [got_it]
         return got and [{'at': ts[q['at']], 'lines': [[[ts[max(0, i)], round(float(v), 6)] for i, v in line] for line in q['lines']], **mark}
                         for q, mark in zip(got, marks)]
     except Exception as e:      # the picture is an extra; the lines of the column are still there
@@ -659,48 +703,102 @@ def _entry_shapes(config, data, signals):
         return None
 
 
-def _chart_opens_on(shapes, trades, candles, interval):
+def _chart_opens_on(shapes, trades, candles, interval, another=False, unseen=None):
     """What the trade chart shows first, for the agent that writes the reply; None = there is no chart. shapes: the ones of `_entry_shapes`;
-    trades, candles: as stats.json has them, the newest only. report-trades.js opens by the same rule (openingTrack, liveShape)."""
-    own, live = (next((q for q in shapes if q.get(k)), None) for k in ('own', 'live'))
+    trades, candles: as stats.json has them, the newest only. another: the reply opens with the line the rule goes by now, not to be said twice. unseen: `lib.drawings.compare`'s. report-trades.js opens by the same rule (openingTrack, liveShape)."""
+    own, live = (next((q for q in reversed(shapes) if q.get(k)), None) for k in ('own', 'live'))
+
+    def said(zh, en):
+        return f"\n  THE REPLY SAYS THIS TOO, word for word, at the end of what it did, for a later version as well:\n  {zh}\n  {en}"
 
     def waiting():
+        if live['live'].startswith('mark'):
+            return ('The rule did not get in there' + (': it was in a trade from an earlier entry' if live.get('others') else '') +
+                    '. Say none of this on your own; they ask → answer with these facts.')
+        since = ' and has gone by newer ones since' if live.get('newer') else '; it has had none since'
+        if live.get('past') and live.get('near'):      # the chart shows that entry
+            return (f'The rule had that figure{since}. It got in on a line almost the same as theirs, from other highs or lows: never say that it did not get in there. '
+                    'Say none of this on your own; they ask → answer with these facts.')
+        if live.get('past') and live.get('crossed') and live.get('others'):      # it may have been in a trade of another line when price got there
+            return (f'The rule had that figure{since}; price got to that line, or closed past theirs, with no entry on it: the rule trades one line at a time. '
+                    'Say none of this on your own; they ask → answer with these facts.')
+        if live.get('past'):
+            return (f'The rule had that figure, got no entry on it{since}. Never say that theirs has not broken out.' +
+                    (said('規則用過你畫的這一段，但沒有照它進場，後來換成新的了。', 'The rule had the pattern you drew, never entered on it, then moved to a newer one.') if live.get('newer') and not another else
+                     said('規則用過你畫的這一段，但沒有照它進場。', 'The rule had the pattern you drew, but never entered on it.')))
         if live.get('others') or live.get('crossed'):
-            return (('Price closed past their line in between; the rule has had no entry on this line yet' if live.get('crossed') else 'Their line is not broken yet') +
+            at = 'was at' if live['live'].startswith('bounce') else 'closed past'
+            return ((f'Price {at} their line in between; the rule has had no entry on this line yet' if live.get('crossed') else 'Their line is not broken yet') +
                     ('; an entry on the chart over that stretch, or a position held now, is on other lines of the rule' if live.get('others') else '') +
                     '. Say none of this on your own, nor that there is no entry, nor that theirs has not broken out; they ask → answer with these facts.')
         if live['live'].startswith('bounce'):
-            return 'It waits for price to come back to the line: say there is no entry there yet, never that it has not broken out.'
+            if live.get('of') in ('box', 'fib', 'zone'):      # not one line
+                return said('價格還沒回到進場價位，所以還沒有進場。', "Price hasn't come back to the entry level yet, so there's no entry there.")
+            return said('價格還沒再碰到你畫的線，所以還沒有進場。', "Price hasn't come back to the line you drew yet, so there's no entry there.")
         zh, en = ('跌破', 'broken down') if live['live'] == 'break down' else ('突破', 'broken out')
-        return f"The reply says, word for word:\n  你畫的這一段還沒{zh}，所以還沒有進場。\n  The pattern you drew hasn't {en} yet, so there's no entry there."
+        return said(f'你畫的這一段還沒{zh}，所以還沒有進場。', f"The pattern you drew hasn't {en} yet, so there's no entry there.")
 
     if not trades:
-        return '  0 trades: the report has no trade chart, do not mention one.' + (' The rule has the figure the user drew now, with no entry in it. ' + waiting() if live else '') if shapes else None
+        return '  0 trades: the report has no trade chart, do not mention one.' + ((' ' if live.get('past') or live['live'].startswith('mark') else ' The rule has the figure the user drew now, with no entry in it. ') + waiting() if live else '') if shapes else None
     if not candles:
         return None
     bars, last = [q[0] for q in candles], candles[-1][0]
     kept = [q for q in shapes if q['at'] >= bars[0]][-PANES_MAX_SHAPES:]
 
     def filled(q):
-        """The bar its trade was filled on, that of the signal or the next one, as the list under the chart has it; None = not filled."""
+        """The bar its trade was filled on, that of the signal or the next one, as the list under the chart has it, never the exit before it; None = not filled."""
         till = bars[min(bisect.bisect_right(bars, q['at']), len(bars) - 1)]
-        return next((x['ts'] for x in trades if q['at'] <= x['ts'] <= till), None)
+        return next((x['ts'] for x in trades if q['at'] <= x['ts'] <= till and x.get('position', 1)), None)
 
     def when(ts):
         if str(interval)[-1:] in 'dDwWM':
             return f"{pd.Timestamp(ts, unit='s') + pd.Timedelta(hours=8):%Y-%m-%d}"      # report-trades.js › DAY_TZ_SHIFT
         return time.strftime('%Y-%m-%d %H:%M (UTC%z)', time.localtime(ts))
 
+    stroke = own['lines'][0] if own in kept and own.get('lines') else None
+    if stroke and stroke[0][0] == stroke[-1][0]:      # over one bar: marks
+        return f"  The trade chart opens on the bar the user marked, {when(stroke[0][0])}, and the rule's entry there" + (f', filled {when(filled(own))}.' if filled(own) else ', not filled yet.')
+    if live in kept and live['live'].startswith('mark'):
+        return f"  The trade chart opens on the bar the user marked, {when(live['at'])}. " + waiting()
     if own in kept and filled(own):
         return f'  The trade chart opens on the entry at the stretch the user drew, filled {when(filled(own))}.'
     if own in kept and own['at'] == last:
         return '  The trade chart opens on the stretch the user drew: its entry signal came on the last bar and is not filled yet.'
+    if live in kept and live.get('past'):
+        return f"  The trade chart opens on the stretch the user drew, up to {when(live['at'])}. The lines are the rule's, not the user's own. " + waiting()
     if live in kept:
         return "  The trade chart opens on the stretch the user drew: the rule has that figure there now, with no entry on it yet. The lines are the rule's, not the user's own. " + waiting()
     at = next((filled(q) for q in reversed(kept) if filled(q)), None)
-    why = ('the rule did get in at the stretch the user drew, but earlier than what the chart holds when it opens' if own else
+    if unseen == 'near' and not own:      # its arrow would speak against it
+        why = 'an entry is on a line almost the same as theirs: never say that the rule did not get in there'
+    else:
+        why = ('the rule did get in at the stretch the user drew, but earlier than what the chart holds when it opens' if own else
            'the rule did not get in on the figure the user drew, and does not have it unbroken now')
-    return f"  The trade chart opens on the latest {'entry, filled ' + when(at) if at else 'trades'} ({why}: never say this one is theirs, nor that theirs has not broken out yet)."
+    return f"  The trade chart opens on the latest {'entry, filled ' + when(at) if at else 'trades'} ({why}: never say this one is theirs, nor that theirs has not broken out yet)." + (
+        said('規則用過你畫的這一段，但沒有照它進場。', 'The rule had the pattern you drew, but never entered on it.') if unseen == 'had' and not own else '')
+
+
+def _drawn_kind(config):
+    """The kind of drawing the strategy was built from, None = not known here."""
+    try:
+        from lib.drawings import noted
+        name = config['DRAWING']
+        return (noted(name[0] if isinstance(name, (list, tuple)) else name) or {}).get('kind')
+    except Exception:      # a word for the reply, never a reason to stop
+        return None
+
+
+def _for_the_reply(ret, bench, first, last, rounds, marks=False, later=False):
+    """The numbers of a strategy built from a drawing as its reply gives them; the lines above them are for the agent.
+    marks: arrows, circles or vertical lines at bars: they marked places, they drew no line. later: not the first version."""
+    way = lambda v: ('made ' if round(v) >= 0 else 'lost ') + _pct_text(abs(v))
+    few = f'"only {rounds} round trips"' if rounds < 30 else 'nothing about how many trades there were, not that they are enough either'
+    day = lambda s: re.sub(r'-0?', '/', s)      # 2021/1/4, as the reply writes a date
+    return (f'  FOR THE REPLY: {day(first)} to {day(last)}, {way(ret)}, buy-and-hold {way(bench)}; {few}. '
+            'Whole percents, as here. Only for you, never in it unless they ask: Sharpe, MDD, cost, p-value, position changes'
+            f'{", round trips" if rounds >= 30 else ""}. It ends with the doubt and the one question, buttons too.' +
+            (' That is the reply on the version as drawn; on one made after it, by references/drawn-lines.md › After Iterating instead: Sharpe, MDD and round trips are in it.' if later else '') +
+            ('\n  It opens 「照你標記的位置測，」 / "Tested at the kind of place you marked, ", never 「照你這種畫法」.' if marks else ''))
 
 
 def _build_panes(plot_series, df, max_points=PANES_MAX_POINTS, shapes=None, figure=None):
@@ -725,9 +823,7 @@ def _build_panes(plot_series, df, max_points=PANES_MAX_POINTS, shapes=None, figu
     frontend aligns both against one axis. Non-finite points are skipped rather
     than zero-filled — a gap is honest, a fake 0 draws a misleading spike.
     """
-    if not isinstance(plot_series, dict):
-        return []
-    panes = []
+    panes, plot_series = [], plot_series if isinstance(plot_series, dict) else {}
     for name, spec in plot_series.items():
         if len(panes) >= PANES_MAX_SERIES:
             break
@@ -798,6 +894,9 @@ def _build_panes(plot_series, df, max_points=PANES_MAX_POINTS, shapes=None, figu
         if levels:  # optional field — absent (not empty) when nothing is declared/valid
             entry['levels'] = levels
         panes.append(entry)
+    if figure == 'mark' and shapes and len(panes) < PANES_MAX_SERIES and not any('shapes' in p for p in panes):
+        pane = _mark_pane(shapes, df, max_points)
+        panes += [pane] if pane else []
     return panes
 
 
@@ -1541,7 +1640,7 @@ def _against_drawing(config, src, out_dir, data, result):
         if lately and uses_lib:
             print(f'  NOT COMPARED: a drawing on this symbol was read today ("{lately}") and DRAWING is "none". {unsaid}')
         return None
-    out = None
+    out = unseen = None
     for i, one in enumerate(ids):
         rec = noted(one)
         if rec is None:      # a strategy moved here from another machine: its drawing stayed there
@@ -1560,12 +1659,13 @@ def _against_drawing(config, src, out_dir, data, result):
         if got['refuse']:
             raise SystemExit('❌ Backtest refused, this is not what the user drew:\n'
                              + '\n'.join(f"   - {w}" for w in got['refuse']) + '\n   Put it right and run again; nothing goes to the user before that.')
-        if got['say'] and out is None:
+        if got['say'] and not (out and out['say']) or got['head'] and out is None:
             out = got
-    if out and not quiet:
+        unseen = got.get('unseen') if i == 0 else unseen      # the line it gets in on: the chart opens on its entries
+    if out and out['say'] and not quiet:
         print(f"  {'NOT LIKE' if out['compared'] else 'NOT COMPARED WITH'} THE DRAWING. The FIRST sentence of the reply, word for word, the result after it:")
         print('\n'.join('  ' + s for s in out['say']))
-    return out
+    return {**(out or {'say': None, 'head': None}), 'unseen': unseen} if out or unseen else None
 
 
 def _chart_headline(stats, ver, state, title, zh=None, drawn=None):
@@ -1578,7 +1678,7 @@ def _chart_headline(stats, ver, state, title, zh=None, drawn=None):
         first = {'kept':  (f"留下第 {ver} 版", f"Kept v{ver}"),
                  'new':   (f"第 {ver} 版，還沒檢查完", f"v{ver}, checks not finished"),
                  'plain': (f"第 {ver} 版", f"v{ver}")}[state][0 if zh else 1]
-        if drawn:
+        if drawn and drawn['head']:
             first += f"，{drawn['head'][0]}" if zh else f", {drawn['head'][1]}"
     second = None
     ret = stats.get('Total Return [%]')
@@ -3635,6 +3735,8 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
             print(f"  Benchmark {config.get('SYMBOL') or ''} buy & hold: {bench_ret:.2f}%  "
                   f"({d_dates[0]} → {d_dates[-1]}, first to last bar computed"
                   f"{f'; {len(roll)} monthly roll gaps left out' if roll else ''})")
+            if mode == 'backtest' and config.get('DRAWING') and n_trades:
+                print(_for_the_reply(total_ret, bench_ret, str(d_dates[0]), str(d_dates[-1]), n_round, _drawn_kind(config) == 'mark', _version_counter(strategy_name) > 0))
         if n_trades == 0:
             print("  ⚠️ WARNING: 0 trades — the entry condition never fired; "
                   "all stats are meaningless. Check thresholds against the data's actual range.")
@@ -3707,7 +3809,7 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
         if candles:  # optional field — same absent-not-empty convention as panes
             stats['candles'] = candles
         if mode == 'backtest' and any('shapes' in p for p in panes):
-            print(_chart_opens_on(shapes, trades, candles, config.get('INTERVAL')) or '', end='\n' if shapes else '')
+            print(_chart_opens_on(shapes, trades, candles, config.get('INTERVAL'), bool(drawn and drawn.get('another')), (drawn or {}).get('unseen')) or '', end='\n' if shapes else '')
         if mode == 'backtest' and os.environ.get(SKIP_MCPT_ENV) == '1':
             logging.info("MCPT skipped: %s=1", SKIP_MCPT_ENV)
         elif mode == 'backtest':  # automatic MCPT — backtest only; a live tick carries it over below

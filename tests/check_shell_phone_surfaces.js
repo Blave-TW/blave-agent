@@ -65,7 +65,7 @@ const t = (k, v) => (v ? k + JSON.stringify(v) : TPL[k] || k);
 // ── 2. 「來自手機」標籤 ──
 {
   const added = [];
-  const env = { document: doc, PHONE_IC: "<svg/>", t, splitAttachNote: (c) => ({ text: c, attachments: [] }), addMsg: () => { const m = mk("div", "msg you"); added.push(m); return m; } };
+  const env = { document: doc, PHONE_IC: "<svg/>", t, splitAttachNote: (c) => ({ text: c, attachments: [] }), attachShown: (n) => n, addMsg: () => { const m = mk("div", "msg you"); added.push(m); return m; } };
   const add = new Function("env", "with (env) { " + fnOf(app, "addHistoryYou") + "\nreturn addHistoryYou; }")(env);
   const m1 = add("hi", "mobile"), m2 = add("hi", "desktop");
   const lab = byCls(m1, "msg-from")[0];

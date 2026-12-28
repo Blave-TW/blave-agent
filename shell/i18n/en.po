@@ -853,6 +853,9 @@ msgstr "Prior high"
 msgid "tr.fig.priorLow"
 msgstr "Prior low"
 
+msgid "tr.fig.mark"
+msgstr "Your mark"
+
 msgid "tr.fig.own"
 msgstr "Your {name}"
 

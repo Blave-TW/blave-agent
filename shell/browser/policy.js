@@ -55,7 +55,7 @@ const BROKERS = [
   "webull.com", "futuhk.com", "moomoo.com", "tdameritrade.com", "etrade.com",
 ];
 const BANKS = [
-  "sinopac.com", "ctbcbank.com", "esunbank.com", "esunbank.com.tw", "cathaybk.com.tw", "taishinbank.com.tw", "richart.tw",
+  "sinopac.com", "taipeifubon.com.tw", "ctbcbank.com", "esunbank.com", "esunbank.com.tw", "cathaybk.com.tw", "taishinbank.com.tw", "richart.tw",
   "megabank.com.tw", "bot.com.tw", "firstbank.com.tw", "hncb.com.tw", "landbank.com.tw", "tcb-bank.com.tw", "chb.com.tw",
   "scsb.com.tw", "kgibank.com.tw", "linebank.com.tw", "nextbank.com.tw", "rakuten-bank.com.tw", "citibank.com.tw",
   "hsbc.com.tw", "dbs.com.tw", "standardchartered.com.tw", "ipost.post.gov.tw", "feib.com.tw", "ubot.com.tw",

@@ -100,6 +100,9 @@ const clip = (...s) => `<span data-tradingview-clip="${JSON.stringify({ sources:
 
   // ── 接線 ──
   ok("貼上的線走附件那條路", /const lines = TV\.draw === true \? pasteDrawing\(e\.clipboardData\) : null;\n\s*if \(lines\) \{ e\.preventDefault\(\); tdTake\(lines\); return; \}/.test(app) && !/data-tradingview-clip/.test(src));
+  ok("送出後的泡泡用附件列同一句;從紀錄畫回來(只剩檔名)與對話標題寫「TradingView 畫線」,別的檔照檔名",
+    app.includes('addMsg("you", msg, attachments.map(attachSent))') && app.includes("const attachSent = (a) => (a.file.drawing ? tdText(a.file.drawing) : a.name);") && app.includes("a.attachments.map(attachShown)") && app.includes("attachShown(first.attachments[0])")
+    && ((f) => f("tradingview-drawing.json") === "tv.d.plain" && f("a.csv") === "a.csv")(new Function("t", (app.match(/const attachShown = [^\n]+/) || [""])[0] + "\nreturn attachShown")((k) => k)));
   ok("附件列用畫線的字", /if \(a\.file\.drawing\) n\.textContent = n\.title = tdText\(a\.file\.drawing\);/.test(app));
   ok("輸入框旁沒有這顆鈕;tv-draw.js 在 pine-install.js 之後載入", !/tv-open/.test(html + app + src) && html.indexOf('src="pine-install.js"') > 0 && html.indexOf('src="pine-install.js"') < html.indexOf('src="tv-draw.js"'));
   console.log(red ? `\n${red} FAILED` : "\nALL PASS"); process.exit(red ? 1 : 0);

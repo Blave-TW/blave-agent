@@ -1274,14 +1274,25 @@ def _no_lang_evidence(message):
     return len(words) <= 2 and not any(w.lower() in _EN_FUNCTION_WORDS for w in words)
 
 
+# 傳檔時補在訊息尾端給 agent 的那幾行(shell/attach.js、web_bridge.py、telegram_bridge.py 逐字同):不是用戶打的字
+_ATTACH_NOTES_RE = re.compile(r"(?:(?:^|\n)\[用戶(?:傳了檔案：tmp/inbound/[^\n\]]+，請先讀取檔案內容再回應|附了一個檔案但接收失敗，請告知用戶重傳)\]\s*)+\Z")
+
+
+def _typed(message):
+    """用戶自己打的那一段;只有附件、沒打字的照原樣(照舊當中文)。"""
+    text = _ATTACH_NOTES_RE.sub("", message)
+    return text if text.strip() else message
+
+
 def _lang_basis(message, recent):
-    """判回覆語言時看哪一則用戶訊息:這一則看不出語言,就沿用最近一則看得出來的。
+    """判回覆語言時看哪一則用戶訊息:這一則看不出語言,就沿用最近一則看得出來的。只看用戶打的字(_typed)。
     中文對話裡回一句「YES」確認,訊息尾端的錨、系統規則、工具後的提醒三處一起點名 English,
     整則回覆變英文(e2e 0.1.8 #65)——判定原本只看當則。找不到就照舊看當則。"""
+    message = _typed(message)
     if not _no_lang_evidence(message):
         return message
     for role, content in reversed(list(recent or [])):
-        if role == "user" and isinstance(content, str) and not _no_lang_evidence(content):
+        if role == "user" and isinstance(content, str) and not _no_lang_evidence(content := _typed(content)):
             return content
     return message
 
