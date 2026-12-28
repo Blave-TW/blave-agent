@@ -9456,15 +9456,17 @@ function trPaintOver() {
   const ae = document.activeElement, keep = ae && box.contains(ae) && ae.dataset && ae.dataset.fk ? ae.dataset.fk : null;
   if (keep && !TR.ov.focusFk) TR.ov.focusFk = { fk: keep, final: false, keep: true };
   const evOld = box.querySelector(".ev-list"), evTop = evOld ? evOld.scrollTop : 0, evOf = [TR.env, TR.scope, TR.ov.days].join("|"), evSame = box.dataset.ev === evOf;
-  box.textContent = "";
-  if (tbl) box.appendChild(trAcctTbl(tbl));   // 多帳戶、全部帳戶:最上面一張帳戶表
-  box.appendChild(trOvStats());
-  if (fee.length) box.appendChild(trHlFeeBox(fee));   // 還沒同意 Blave 費:請一次(設計 hl-fee-consent §3.1)
-  if (!one) box.appendChild(trOvPerf());   // 績效區:PnL 條與曲線之間(同網頁 mockup 序);這一邊沒有這一份就是空的
-  if (!one) box.appendChild(trOvCurve(z));   // 看著一個帳戶:績效、曲線、月報酬、出入金都是整台的,不畫(同網頁 acctOnly)
-  if (!one) box.appendChild(trOvMonthly());   // 月報酬、出入金表:曲線之下、事件之上(spec C-3、D-3.2)
-  if (!one) box.appendChild(trOvFlows());
-  box.appendChild(trOvEvents(r, z));
+  /* 先整塊組在外面、一次換上去,再放回原來捲到的地方:邊清邊接的話,中途一量版面(記號的字寬會),捲動位置就被夾到還沒接完的高度 */
+  const top = box.scrollTop, out = document.createDocumentFragment();
+  if (tbl) out.appendChild(trAcctTbl(tbl));   // 多帳戶、全部帳戶:最上面一張帳戶表
+  out.appendChild(trOvStats());
+  if (fee.length) out.appendChild(trHlFeeBox(fee));   // 還沒同意 Blave 費:請一次(設計 hl-fee-consent §3.1)
+  if (!one) out.appendChild(trOvPerf());   // 績效區:PnL 條與曲線之間(同網頁 mockup 序);這一邊沒有這一份就是空的
+  if (!one) out.appendChild(trOvCurve(z));   // 看著一個帳戶:績效、曲線、月報酬、出入金都是整台的,不畫(同網頁 acctOnly)
+  if (!one) out.appendChild(trOvMonthly());   // 月報酬、出入金表:曲線之下、事件之上(spec C-3、D-3.2)
+  if (!one) out.appendChild(trOvFlows());
+  out.appendChild(trOvEvents(r, z));
+  box.textContent = ""; box.appendChild(out); if (top && box.scrollTop !== top) box.scrollTop = top;
   trEvListFocus(box);
   // 事件清單自己會捲:重畫後回到原處;換了視角、帳戶或期間就是另一份清單,從頭看
   const evNew = box.querySelector(".ev-list"); box.dataset.ev = evOf; if (evNew && evSame && evTop) evNew.scrollTop = evTop;

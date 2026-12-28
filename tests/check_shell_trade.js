@@ -2273,7 +2273,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       ok("trLoadCurve:等回應的期間切了區間 → 這份不寫進來(curve 仍是 null,由新區間那一趟填)", o4.curve === null && o4.curveErr === false); }
     // 原文:一條畫圖路——總覽三支不看 TR.env(只有資料來源看);曲線一律畫、不再依視角跳過;讀不到那一句與資金異動那一句兩語都在
     ok("總覽的 trPaintOver / trOvStats / trOvCurve 原文裡沒有 TR.env 分支(一條路,TR.env 只決定資料來源)", ["trPaintOver", "trOvStats", "trOvCurve"].every((n) => !/TR\.env\s*[!=]==/.test(cutF(n).replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")))
-      && /box\.appendChild\(trOvStats\(\)\);\n\s*if \(fee\.length\) box\.appendChild\(trHlFeeBox\(fee\)\);[^\n]*\n\s*if \(!one\) box\.appendChild\(trOvPerf\(\)\);[^\n]*\n\s*if \(!one\) box\.appendChild\(trOvCurve\(z\)\);[^\n]*\n\s*if \(!one\) box\.appendChild\(trOvMonthly\(\)\);[^\n]*\n\s*if \(!one\) box\.appendChild\(trOvFlows\(\)\);\n\s*box\.appendChild\(trOvEvents\(r, z\)\);/.test(cutF("trPaintOver")) && /TR\.ov\.curveErr,/.test(cutF("trPaintOver")));
+      && /out\.appendChild\(trOvStats\(\)\);\n\s*if \(fee\.length\) out\.appendChild\(trHlFeeBox\(fee\)\);[^\n]*\n\s*if \(!one\) out\.appendChild\(trOvPerf\(\)\);[^\n]*\n\s*if \(!one\) out\.appendChild\(trOvCurve\(z\)\);[^\n]*\n\s*if \(!one\) out\.appendChild\(trOvMonthly\(\)\);[^\n]*\n\s*if \(!one\) out\.appendChild\(trOvFlows\(\)\);\n\s*out\.appendChild\(trOvEvents\(r, z\)\);/.test(cutF("trPaintOver")) && /TR\.ov\.curveErr,/.test(cutF("trPaintOver")));
     { const po = (l) => fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", l + ".po"), "utf8");
       const get = (l, k) => { const m = po(l).match(new RegExp('msgid "' + k.replace(/\./g, "\\.") + '"\\nmsgstr "([^\\n]*)"')); return m ? m[1] : null; };
       // spec C-10.1:作廢的七個字串兩語都拿掉(權益畫整段、hover 第三行拿掉);basisNote 留著(那是這台電腦口徑換過,不是資金異動)
@@ -3036,7 +3036,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         ok("§1.2 DOM:.ev-list(role=region、aria-labelledby 指向 label 的 id)> 一天一組 .ev-group > .ev-day + .ev-row…;列只 append 到當天那組", !!list && list.attrs.role === "region" && list.attrs["aria-labelledby"] === "tr-ev-label"
           && ev.some((n) => n.className === "label" && n.id === "tr-ev-label") && groups.length === 2 && groups[0].kids[0].className === "ev-day" && groups[0].kids.filter((k) => k.className === "ev-row").length === 2
           && groups[1].kids.filter((k) => k.className === "ev-row").length === 1 && !list.kids.some((k) => k.className === "ev-row" || k.className === "ev-day"), J(groups.map((g) => g.kids.map((k) => k.className)))); }
-      ok("§1.3 tabindex 只在溢出時加:trPaintOver 畫完事件後叫 trEvListFocus;scrollHeight > clientHeight 才 tabIndex 0,否則拿掉", /box\.appendChild\(trOvEvents\(r, z\)\);\n\s*trEvListFocus\(box\);/.test(src)
+      ok("§1.3 tabindex 只在溢出時加:trPaintOver 畫完事件後叫 trEvListFocus;scrollHeight > clientHeight 才 tabIndex 0,否則拿掉", /out\.appendChild\(trOvEvents\(r, z\)\);\n\s*box\.textContent = ""; box\.appendChild\(out\); if \(top && box\.scrollTop !== top\) box\.scrollTop = top;\n\s*trEvListFocus\(box\);/.test(src)
         && /if \(list\.scrollHeight > list\.clientHeight\) list\.tabIndex = 0; else list\.removeAttribute\("tabindex"\);/.test(cutF("trEvListFocus")));
       { const css = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8");
         ok("§1.2 CSS:.ev-list max-height 240 直向捲動、不 contain;.ev-group relative;.ev-day sticky top 0、底色 --bg-body、margin 改 padding;.ev-fills 12px ink-3", /\.ev-list \{ max-height: 240px; overflow-y: auto; \}/.test(css)

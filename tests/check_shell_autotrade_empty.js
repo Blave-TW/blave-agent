@@ -251,7 +251,7 @@ ok("選擇策略框:從導引開的,確定後焦點落在第一個金額格;取�
   && !/psRefocus\(\)/.test(cutF(src, "psApply")) && /psOpener = null; psToAmt = false;/.test(cutF(src, "psClose")));
 ok("頁首導引鈕:Z 時實心、沒路由／這家下不了描邊;id 不跟配置頁的 #tr-pick 撞", /u\.classList\.toggle\("btn-fill", !!fill\); u\.classList\.toggle\("btn-out", !fill\);/.test(cutF(src, "trPaintGoCfg"))
   && /u\.id = "tr-go-cfg"/.test(cutF(src, "trPaintGoCfg")) && /b\.id = "tr-pos-pick"/.test(psrc));
-ok("總覽:Z 時權益曲線、事件沒有資料整區不畫(連標題);讀不到、另一個模式畫得出來照舊", /const z = !!trZCase\(trReport\(\), trZRows\(r\), trZDraft\(\)\);/.test(over) && /box\.appendChild\(trOvCurve\(z\)\);/.test(over)
+ok("總覽:Z 時權益曲線、事件沒有資料整區不畫(連標題);讀不到、另一個模式畫得出來照舊", /const z = !!trZCase\(trReport\(\), trZRows\(r\), trZDraft\(\)\);/.test(over) && /out\.appendChild\(trOvCurve\(z\)\);/.test(over)
   && /z: !!z, other: Math\.max\(all\.length, srv \? srv\.pts\.length : 0\) >= 2 \}\);\n  const frag = document\.createDocumentFragment\(\); if \(plan\.hide\) return frag;/.test(cutF(src, "trOvCurve"))
   && (() => { const c = {}; require("vm").runInNewContext(cutF(src, "trOvPlan") + "\nthis.p = trOvPlan;", c); const h = (o) => c.p({ total: null, n: 0, now: false, loaded: true, err: false, z: true, other: false, ...o }).hide;
     return h({}) && h({ n: 1 }) && h({ total: 1, n: 1, now: true }) && !h({ err: true }) && !h({ loaded: false }) && !h({ other: true }) && !h({ total: 5 }) && !h({ z: false }); })()
