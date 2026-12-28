@@ -20,7 +20,7 @@ const { TV_CHART } = require("./pine");
 const tvg = require("./tvgate");
 
 const PARTITION = "persist:agent-browser";
-const LOAD_TIMEOUT_MS = 20000, WAIT_MAX_MS = 25000, AGENT_WINDOW_MS = 3000, SEARCH_LOAD_MS = 12000;
+const LOAD_TIMEOUT_MS = 20000, WAIT_MAX_MS = 25000, AGENT_WINDOW_MS = 3000, PRESS_MS = 5000 /* 按下去之後多久內開的視窗算他按的,同瀏覽器 */, SEARCH_LOAD_MS = 12000;
 /* 讀得到就算好,不等所有資源載完(實測 09-28:廣告多的新聞站永遠到不了 load,browser_wait 四次各等滿 20–25 秒)。
    READY_TEXT_MIN:主文件解析完之後,40 字以上的段落合計至少這麼多字,而且連續兩次量到的字數一樣(內容不再長)才算;每 EARLY_EVERY_MS 量一次。
    WAIT_STRAGGLER_MS:等好幾頁時,第一頁好了之後最多再等其他頁這麼久就先回。READ_WAIT_MS:browser_read 遇到還在載的頁自己短等的上限 */
@@ -161,7 +161,7 @@ function createBrowser(o) {
   /** agent 動手前開守門。回 false = 守門開不起來,這個動作不做(寧可不動,不要沒有後盾地動)。 */
   async function markAgent(t) {
     const v = views.get(t.id); if (!v) return false;
-    agentUntil.set(v.wc.id, Date.now() + AGENT_WINDOW_MS); backstop.delete(v.wc.id); v.agentInputAt = Date.now();
+    agentUntil.set(v.wc.id, Date.now() + AGENT_WINDOW_MS); backstop.delete(v.wc.id); v.agentInputAt = Date.now(); v.pressedAt = 0;
     const wcId = v.wc.id;
     if (own(t) && cur && !pine.busy()) cur.acted = t.id;
     return v.page.guard(AGENT_WINDOW_MS, (req) => {
@@ -209,7 +209,7 @@ function createBrowser(o) {
       safeDialogs: true, devTools: false, navigateOnDragDrop: false, autoplayPolicy: "document-user-activation-required",
     } });
     const wc = view.webContents;
-    const v = { view, wc, page: createPage(wc), pace: createPace(), loadTimer: null, lastReq: Date.now(), http: 0, agentInputAt: 0, navs: 0 };
+    const v = { view, wc, page: createPage(wc), pace: createPace(), loadTimer: null, lastReq: Date.now(), http: 0, agentInputAt: 0, pressedAt: 0, navs: 0 };
     views.set(t.id, v); wcTab.set(wc.id, t.id);
     win.contentView.addChildView(view); park(v, views.size);
     wc.setAudioMuted(true);
@@ -218,8 +218,9 @@ function createBrowser(o) {
     wc.setWindowOpenHandler(({ url, disposition }) => {
       if (views.get(t.id) !== v) return { action: "deny" };   // 這一格已經關了(close 延到下一輪):不開任何東西
       // 稽核 S7:頁面自己開的 popup(不在 agent 動作窗口內、也不是用戶在操作)一律不開,不能拿來佔滿 8 格
-      const by = agentActive(wc.id) ? "agent" : t.userControl ? "user" : null;
+      const pressed = t.visible && Date.now() - v.pressedAt < PRESS_MS, by = agentActive(wc.id) ? "agent" : t.userControl || pressed ? "user" : null;
       if (own(t) && by === "agent") return { action: "deny" };   // 用戶開著的那一頁:agent 的動作不替他開新視窗
+      if (by === "user") { v.pressedAt = 0; if (!own(t)) takeover(t.id); }   // 一下只開一個;agent 開的分頁照舊算他接手
       // OAuth 例外(Wei 實測 Google 登入沒反應):白名單身分提供者放行成受控視窗(oauth.js,
       // allow 路線保住 window.opener/postMessage——GSI 型流程要;did-create-window 下面接管)。
       // 只認用戶手勢(稽核 B-P3):agent 的 3 秒窗不開——走到這裡的多半是頁面腳本趁窗口 window.open
@@ -258,7 +259,7 @@ function createBrowser(o) {
         v.loadTimer = setTimeout(() => { v.loadTimer = null; if (t.status === "loading") { t.partial = true; tabs.loaded(t.id, C.scrub(wc.getTitle(), 300)); emit("page_loaded", { id: t.id, title: t.title, partial: true }); } }, LOAD_TIMEOUT_MS);
       }
     });
-    wc.on("did-navigate", (_e, url, code) => { if (priming(url)) return; t.url = url; v.http = code || 0; v.navs++; t.userTyped = false; emit("page_nav", { id: t.id, url: C.scrub(url, 2000), http: v.http }); early(t, v); tv.navigated(t.id).catch(() => {}); });
+    wc.on("did-navigate", (_e, url, code) => { if (priming(url)) return; t.url = url; v.http = code || 0; v.navs++; t.userTyped = false; v.pressedAt = 0; emit("page_nav", { id: t.id, url: C.scrub(url, 2000), http: v.http }); early(t, v); tv.navigated(t.id).catch(() => {}); });
     wc.on("page-favicon-updated", (_e, favs) => { if (priming(wc.getURL())) return; fetchFavicon(t, v, favs).catch(() => {}); });
     wc.on("page-title-updated", (_e, title) => { if (priming(wc.getURL())) return; t.title = C.scrub(title, 300); emit("page_title", { id: t.id, title: t.title }); });
     wc.on("did-stop-loading", () => {
@@ -282,6 +283,8 @@ function createBrowser(o) {
       if (t.status === "loading" || t.status === "ready") { emit("page_fail", { id: t.id, reason }); tabs.failed(t.id, reason); }
     });
     wc.on("render-process-gone", () => { if (t.status === "loading" || t.status === "ready") { emit("page_fail", { id: t.id, reason: "network" }); tabs.failed(t.id, "network"); } });
+    // 別的網站的 iframe(Google 的登入鈕就是)裡按的那一下不進下面的 input-event,只有這裡看得到。只記真的按下,agent 自己的不算
+    wc.on("before-mouse-event", (_e, m) => { if (m.type === "mouseDown" && t.visible && !agentActive(wc.id) && !v.agentInputting && Date.now() - v.agentInputAt > 1500) v.pressedAt = Date.now(); });
     // 接手:用戶在展開的那一頁點或打字(agent 自己的輸入 600ms 內不算)
     wc.on("input-event", (_e, inp) => {
       const users = /^(mouseDown|rawKeyDown|keyDown)$/.test(inp.type) && !expected(v, inp.type === "mouseDown" ? "down" : "key");

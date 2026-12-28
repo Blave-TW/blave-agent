@@ -4,7 +4,7 @@
 // 流程直接判 popup 被擋)、子視窗沒有 window.opener(靠 opener.postMessage 交 code 的流程必死)。
 // setWindowOpenHandler 回 {action:"allow", overrideBrowserWindowOptions},did-create-window 接管。
 // 邊界:
-//   - 只認「用戶手勢」(takeover 中的分頁;稽核 B-P3:agent 的 3 秒窗不開——gate.js 本來就不讓
+//   - 只認「用戶手勢」(takeover 中的分頁,或剛在頁上按了一下,含別的網站的 iframe 裡;稽核 B-P3:agent 的 3 秒窗不開——gate.js 本來就不讓
 //     agent 按登入鈕,走到這裡的多半是頁面腳本趁窗口 window.open)
 //   - 只有白名單身分提供者放行,其餘 window.open 照舊(分頁或 deny,index.js 原路)
 //   - 同 partition(allow 路線繼承 opener 的 session):cookie 落得回主頁;session 層政策
