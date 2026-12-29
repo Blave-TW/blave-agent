@@ -205,6 +205,33 @@ def import_args(args, local, workspace=None):
 
 _LOCAL_DATA_MODS = ("userdata", "collect")
 _LOCAL_DATA_FUNCS = ("fetch_userdata", "align_userdata")
+_MC_TEXT_RE = re.compile(r"(^|[/\\])mcdata([/\\]|$)|^lib\.mc_data(\.|$)|^fetch_mc_bars$")   # a path into it, or the names given as text
+
+
+def uses_mc_data(texts):
+    """True when one of these strategy files reads the user's MultiCharts history (lib.data.fetch_mc_bars, lib.mc_data,
+    a path into mcdata/). Anything else called mc_data (a column, a Monte Carlo frame, another module) is not it. Comments
+    and docstrings do not count; an unparseable file is left to the run."""
+    for text in texts:
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError, RecursionError):
+            continue
+        skip = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr)}           # docstrings
+        skip |= {id(n.slice) for n in ast.walk(tree) if isinstance(n, ast.Subscript)}      # df["mcdata"]
+        for n in ast.walk(tree):
+            if isinstance(n, ast.ImportFrom) and not n.level:
+                if n.module == "lib.mc_data" or any(a.name == "fetch_mc_bars" or (n.module == "lib" and a.name == "mc_data") for a in n.names):
+                    return True
+            elif isinstance(n, ast.Import) and any(a.name == "lib.mc_data" for a in n.names):
+                return True
+            elif isinstance(n, ast.Name) and n.id == "fetch_mc_bars":
+                return True
+            elif isinstance(n, ast.Attribute) and (n.attr == "fetch_mc_bars" or (n.attr == "mc_data" and isinstance(n.value, ast.Name) and n.value.id == "lib")):
+                return True
+            elif isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in skip and _MC_TEXT_RE.search(n.value):
+                return True
+    return False
 
 
 def missing_modules(texts, workspace, local=True):
@@ -228,6 +255,8 @@ def missing_modules(texts, workspace, local=True):
         return os.path.isfile(os.path.join(lib_dir, mod + ".py")) or os.path.isdir(os.path.join(lib_dir, mod))
 
     missing = set()
+    if not local and uses_mc_data(texts):   # the same: read from the MultiCharts on their computer
+        missing.add("lib.mc_data")
     for text in texts:
         try:
             tree = ast.parse(text)

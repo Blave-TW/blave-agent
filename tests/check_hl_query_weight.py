@@ -371,9 +371,10 @@ A.one_read = real_one
 fresh(local=False)
 MODES[MAIN2] = "portfolioMargin"
 one, two = ar.read_venue("hyperliquid", ENV1), ar.read_venue("hyperliquid", ENV2, key="hyperliquid__a2")
-check(one["ok"] and not two["ok"] and two["equity"] is None and two["positions"] is None
+check(one["ok"] and two["ok"] and two["equity"] is None and two["accounts"] is None and two["holdings"] is None
+      and two["positions"] == {} and (two["error"] or {}).get("stage") == "get_equity" and not one["error"]
       and (modes_asked(MAIN), modes_asked(MAIN2)) == (1, 1),
-      "R two accounts, the second in a mode whose balance we cannot read: its own answer, an error and no figures", (one, two))
+      "R two accounts, the second in a mode whose balance we cannot read: its own answer, the positions, an error and no figures", (one, two))
 MODES.clear()
 del SENT[:]
 ar.read_venue("hyperliquid", ENV1), ar.read_venue("hyperliquid", ENV2, key="hyperliquid__a2")

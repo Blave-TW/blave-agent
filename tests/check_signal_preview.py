@@ -385,8 +385,10 @@ check(doc and eval(doc.group(1), {"re": re}).pattern == ORDERS_RE.pattern, "W th
 from strategy_transfer import _PREVIEW_LIB  # noqa: E402
 wired = re.search(r"^_LIB_OK = frozenset\((\{.*?\})\)", Path(ROOT, "lib", "venue_wiring.py").read_text(encoding="utf-8"), re.M | re.S)
 check(wired and set(eval(wired.group(1))) == _PREVIEW_LIB, "W the lib modules a strategy computes with: the same list in lib/venue_wiring._LIB_OK")
+from secret_code import SECRET_CODE_FILES  # noqa: E402
 turn = Path(ROOT, "runtime", "agent_turn.py").read_text(encoding="utf-8").partition("PROTECTED_EDIT_RULES = [")[2].partition("\n]")[0]
-check('\n    "Edit(/lib/drawings.py)"' in turn, "W …lib/drawings.py is one of them and the agent cannot edit it")
+loose = sorted(m for m in _PREVIEW_LIB if f'\n    "Edit(/lib/{m}.py)"' not in turn and f"lib/{m}.py" not in SECRET_CODE_FILES)
+check(not loose, "W …and the agent can edit none of them: they run before the user saves an amount", loose)
 # Pinned so that whoever changes the rule or the templates sees what the pages do for a new strategy.
 shipped = sorted(Path(ROOT).glob("strategies/TEMPLATE_*.py")) + sorted(Path(ROOT).glob("examples/*/strategy.py"))
 held = {f.parent.name: preview_refusal(f.read_text(encoding="utf-8"), (str(at), str(WS))) for f in shipped}
@@ -442,6 +444,8 @@ strat("ok1")
 strat("late", extra="from lib.data import FeedNotPublished; raise FeedNotPublished('taker', idx[-1], end, end)")
 strat("boom", extra='raise ValueError("bad column")')
 strat("nodata", extra='raise ConnectionError("feed down")')
+strat("short", extra='from lib.data import TwHistoryShort; raise TwHistoryShort("x")')
+strat("nocal", extra='from lib.data import TwCalendarUnavailable; raise TwCalendarUnavailable("x")')
 strat("typeb")
 strat("direct")    # a Type A file that posts an order itself: lib/guard never sees it
 path("direct", "strategy.py").write_text(path("direct", "strategy.py").read_text()
@@ -457,16 +461,19 @@ strat("live1")
 path("live1").write_text('{"position": 1.0, "symbol": "BTCUSDT"}')
 (WS / "manager" / "portfolio_config.json").write_text(json.dumps({"amounts": {"live1": 0}, "exchanges": {}}))
 live_before = (path("live1").read_bytes(), os.stat(path("live1")).st_mtime_ns)
-ack = cl._cmd_signal_preview({"names": ["ok1", "late", "boom", "nodata", "typeb", "fx", "live1", "direct", "vialib"]})
-check(ack == {"started": ["ok1", "late", "boom", "nodata"], "ready": ["live1"],
+ack = cl._cmd_signal_preview({"names": ["ok1", "late", "boom", "nodata", "short", "nocal", "typeb", "fx", "live1", "direct", "vialib"]})
+check(ack == {"started": ["ok1", "late", "boom", "nodata", "short", "nocal"], "ready": ["live1"],
               "skipped": {"typeb": "NOT_RUNNABLE", "fx": "NO_PREVIEW", "direct": "NOT_RUNNABLE", "vialib": "NOT_RUNNABLE"}},
       "R ack: started / ready / skipped", ack)
 again = cl._cmd_signal_preview({"names": ["late"]})
 check(again["started"] == ["late"], "R asked again while in flight: one run", again)
 got = settle()
 check(not (WS / "DIRECT_RAN").exists() and not (WS / "VIALIB_RAN").exists(), "R a file that sends its own order is not run")
-check(got == {"ok1": ("ok", None), "late": ("failed", "BAR_NOT_READY"), "boom": ("failed", "EXIT"), "nodata": ("failed", "DATA")},
+check(got == {"ok1": ("ok", None), "late": ("failed", "BAR_NOT_READY"), "boom": ("failed", "EXIT"), "nodata": ("failed", "DATA"),
+              "short": ("failed", "DATA"), "nocal": ("failed", "BAR_NOT_READY")},
       "R each strategy's own outcome", got)
+check(pr.SIGNAL_PREVIEW["short"].get("why") == "HISTORY_SHORT" and "why" not in pr.SIGNAL_PREVIEW["nodata"],
+      "R too few days of a free series is told apart from no data access", pr.SIGNAL_PREVIEW["short"])
 check(any(p.get("ok1") == "ok" and p.get("late") in ("queued", "running", "failed") for p in PUSHES), "R a report after each one, not at the end")
 row = pr.backtest_previews({"amounts": {}}, {}).get("ok1")
 check(row and row["position"] == 0.75 and row["latest"] is True and "signal" not in row, "R its row is in backtest_previews", row)

@@ -81,6 +81,7 @@ fake = _FakeOrder()
 sys.modules["lib.order_binance"] = fake
 venue_wiring.read_env = lambda path=".env": {"BINANCE_API_KEY": "k"}
 venue_wiring.detect_venue = lambda env: "binance"
+venue_wiring._held_base = lambda env, vid, sym, direction: 0.0   # the account answers: an entry waits for one that does not
 
 
 # ── venue_wiring._entry_qty ────────────────────────────────────────────────
@@ -140,7 +141,7 @@ check(abs(min_slice - LOT_USD * 1.05) < 0.01,
 # ── execute._finish ────────────────────────────────────────────────────────
 logged, errors = [], []
 portfolio._append_reconciler_log = lambda e: logged.append(e)
-portfolio._record_order_error = lambda s, x, e, extra=None, repeat=False: errors.append((s, str(e)))
+portfolio._record_order_error = lambda s, x, e, extra=None, repeat=False: errors.append((s, str(e), repeat))
 
 
 def finish(**kw):
@@ -150,15 +151,19 @@ def finish(**kw):
             "style": "chase", "filled_usd": 0.0, "vwap": None, "aborted": False}
     args.update(kw)
     execute._finish(**args)
+    # the next round counts what the execution left for it (lib/portfolio.queue_async_result) and writes the row
+    portfolio._count_async_results(portfolio._RejectBackoff(False))
 
 
 finish(filled_usd=0.0, below_min=True)
 check(errors == [] and logged == [],
       "below-minimum no-op records NO order_error (the 32321 symptom)")
 
-finish(filled_usd=0.0, below_min=False)
-check(len(errors) == 1 and "no slices filled" in errors[0][1],
-      "a real zero-fill (window expired, nothing rested) still records an error")
+for nth in range(1, 4):   # each one is a row of the page; the user is told at the third in a row
+    finish(filled_usd=0.0, below_min=False)
+    check(len(errors) == 1 and "no slices filled" in errors[0][1] and errors[0][2] is (nth < 3),
+          f"a real zero-fill (window expired, nothing rested) still records an error (#{nth} in a row, "
+          f"{'told' if nth == 3 else 'not told yet'})")
 
 # uid 3149, 2026-09-16: the chase's crash path already recorded the venue's own
 # message (110017 reduce-only against an empty position side) — 7 rejections

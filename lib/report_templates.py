@@ -724,7 +724,7 @@ def _tw_market_foot(foot, used):
     if "TWSE" in used:
         foot.append(("src_twse", _data._TWSE_SOURCE_ZH))
     if "TAIFEX" in used:
-        foot.append(("src_taifex", _data._TAIFEX_SOURCE_ZH))
+        foot.append(("src_taifex", _data._TAIFEX_OPENDATA_SOURCE_ZH))
 
 
 def _calendar_rows(headers, notes, missing, countries=None):

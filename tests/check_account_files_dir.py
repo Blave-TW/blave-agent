@@ -39,8 +39,10 @@ if len(sys.argv) > 2:   # only the spot scope: the folder is not made by the rou
     sys.exit(0)
 portfolio.reconcile(lambda: dict(HELD), lambda *a, **k: None, threshold=1)
 prev = rec._last_actual()
-# the key now reads an empty account while the strategy still holds its target
-_, reason, fresh = rec.account_guard_decide({}, "binance", None, prev, portfolio.aggregate_portfolio(), {}, False)
+# the key now reads an empty account, three reads over a minute, while the strategy still holds its target
+state = {}
+for at in (1000, 1030, 1061):
+    state, reason, fresh = rec.account_guard_decide(state, "binance", None, prev, portfolio.aggregate_portfolio(), {}, False, now=at)
 # a spot strategy's coin stays in scope after the strategy leaves, until it is sold
 portfolio.spot_symbols = lambda: {"ETHUSDT"}
 portfolio.spot_scope(lambda s: 500.0)
@@ -73,7 +75,7 @@ for acct, folder in (("binance__a2", "manager/accounts/binance__a2"), ("binance"
     check(os.path.exists(os.path.join(ws, folder, "last_reconcile.json")) and "failed to write" not in r.stderr,
           f"{acct}: the round's snapshot is written", r.stderr[-600:])
     check((got["prev"].get("BTCUSDT") or {}).get("size") == 200.0, f"{acct}: the reconciler reads its last positions back", got["prev"])
-    check(got["tripped"], f"{acct}: an empty read while a target is held stops the account (the guard needs those)", got)
+    check(got["tripped"], f"{acct}: empty reads while a target is held stop the account (the guard needs those)", got)
     check(got["scope"] == ["ETHUSDT"], f"{acct}: a removed spot strategy's coin stays in scope until it is sold", got["scope"])
     shutil.rmtree(os.path.join(ws, "manager", "accounts"), ignore_errors=True)
     if os.path.exists(os.path.join(ws, "manager", "spot_scope.json")):

@@ -1,6 +1,7 @@
 """永豐, 群益, 統一 on a desktop with several exchange accounts: a key change, an unbind (with and without the close
 first) and a new login. A key change naming no account (an app from before accounts) or a wrong one is refused with
-everything as it was; one naming the broker's own account goes through, also on a machine whose certificate is gone. Real runtime modules and a real workspace; no network, no login, no worker process
+everything as it was; one naming the broker's own account goes through, also on a machine whose certificate is gone. On a machine that had
+finished connecting, 群益 and 統一 then log in once and bring their worker back by themselves; a refused bind leaves the old pair. Real runtime modules and a real workspace; no network, no login, no worker process
 (each broker's worker stop is recorded), certificates are stand-in bytes.
 
 Run: cd blave-agent && .venv/bin/python tests/check_tw_rekey_multi.py
@@ -38,6 +39,7 @@ socket.socket.connect = _no_network
 
 import capital_local as capl  # noqa: E402
 import command_listener as cl  # noqa: E402
+import local_daemon as ld  # noqa: E402
 import portfolio_reporter as pr  # noqa: E402
 import president_connect as pc  # noqa: E402
 import sinopac_connect as sc  # noqa: E402
@@ -266,6 +268,8 @@ for name, b in BROKERS.items():
     # close first, then unbind: the keys stay until the flatten's own result says flat
     machine(b)
     shutil.copy(os.path.join(ROOT, "manager", "flatten.py"), P("manager", "flatten.py"))
+    with open(P("manager", "orders.jsonl"), "w") as f:   # an account Blave never ordered on has nothing to close
+        f.write(json.dumps({"ts": "2026-12-01T00:00:00", "action": "BUY", "symbol": "TXF", "exchange": b["venue"]}) + "\n")
     launched = []
     real_launch, cl._launch_flatten = cl._launch_flatten, lambda prefix, argv=(): launched.append(argv) or prefix + "started"
     r = dispatch("close_then_unbind", {"account": b["venue"], "request_id": "rq1"})
@@ -310,6 +314,267 @@ for name, b in BROKERS.items():
         setattr(m, f, v)
     check(len(ran) == 2 and not any(isinstance(x, Exception) for x in out) and state(b) == before,
           f"{name}: a new login with the same set: the set, the login and the start all pass", (out, ran))
+
+# ── 群益, 統一: a key change on a machine that had finished connecting goes on by itself (login once, worker back up);
+# whatever happens it leaves the pause alone, and the login it could not pass is on record as stopped ──
+LOG = []
+
+
+def wire(b, login="ok", start="ok"):
+    """The login and the worker recorded; the start itself is the real one, fed by a fresh snapshot."""
+    m = b["mod"]
+
+    def probe(push=None):
+        LOG.append(("login", m._busy.locked(), status(b).get("busy")))
+        extra = {"env": "live"} if m is pc else {}
+        m._update("probe", status="ok" if login == "ok" else "failed", state=login, **extra)
+        return {"state": login}
+
+    def up():
+        LOG.append(("worker", m._busy.locked(), status(b).get("busy")))
+        if start != "ok":
+            raise RuntimeError("WORKER_FAILED")
+        snap = P("state", "president_account.json") if m is pc else capl._paths()["snapshot"]
+        with open(snap, "w") as f:
+            json.dump({"ok": True, "read_at": time.time() + 1}, f)
+    setattr(m, "run_probe" if m is pc else "probe_once", probe)
+    m._LOCAL["worker"].start = up
+    LOG.clear()
+
+
+def finished(b, **worker):
+    """machine(), and its connect flow walked to the end (on production)."""
+    machine(b)
+    m = b["mod"]
+    m._update("worker", reset=True, **dict({"status": "ok", "ok_at": 111, "wanted": True}, **worker))
+    if m is pc:
+        m._update(env="live")
+    m._LOCAL["resume"] = False
+
+
+def change(b, n="new", **bundle):
+    r = call(b["mod"].local_dispatch, {"op": b["op"], "account": own_id(b), "sealed": dict(
+        b["sets"][n], **({"src": SRC[n]} if b["src"] else {}), **bundle)})
+    settle(b)
+    return r
+
+
+def settle(b):
+    end = time.time() + 10
+    while b["mod"]._busy.locked() and time.time() < end:
+        time.sleep(0.01)
+
+
+def worker(b):
+    return status(b).get("worker") or {}
+
+
+def said(b, kind):
+    """How each one's login failure is written: president.js / capital_local.js read these very words."""
+    return "LOGIN_FAILED:" + (kind.upper() if b["mod"] is pc else kind)
+
+
+STARTS = []
+cl._ensure_reconciler_running = lambda: STARTS.append("ensure") or "ensured"
+Host.restart_reconciler = lambda self, why=None, account=None: STARTS.append("restart")
+
+for name in ("群益", "統一"):
+    b = BROKERS[name]
+    step = b["mod"].RESUME_STEP
+
+    finished(b)
+    wire(b)
+    r = change(b, resume=True)
+    w = worker(b)
+    check(isinstance(r, dict) and r.get("resume") is True and [x[0] for x in LOG] == ["login", "worker"]
+          and all(x[1:] == (True, step) for x in LOG) and w.get("status") == "ok" and w.get("ok_at", 0) > 111
+          and not w.get("resume") and status(b).get("busy") is None and not b["mod"]._busy.locked()
+          and b["mod"]._env_bound_to(b["sets"]["new"]),
+          f"{name}: a key change goes on by itself: one login, the worker back up, the lock held from the change to the end",
+          (r, LOG, w))
+
+    for label, bundle, over in (("an older app (no resume)", {}, {}), ("never finished connecting", {"resume": True}, {"ok_at": None}),
+                                ("switched off since", {"resume": True}, {"wanted": False})):
+        finished(b, **over)
+        wire(b)
+        r = change(b, **bundle)
+        check(isinstance(r, dict) and "resume" not in r and LOG == [] and worker(b).get("status") == "idle"
+              and not worker(b).get("ok_at"), f"{name}: {label}: nothing by itself, the box walks the steps", (r, LOG, worker(b)))
+    if name == "統一":
+        finished(b)
+        wire(b)
+        r = change(b, resume=True, live=False)
+        check(isinstance(r, dict) and "resume" not in r and LOG == [], f"{name}: on the test host: the box walks the steps", (r, LOG))
+
+    finished(b)
+    wire(b, login="unknown")
+    r = change(b, resume=True)
+    w = worker(b)
+    check([x[0] for x in LOG] == ["login"] and w.get("status") == "failed" and w.get("error") == said(b, "unknown")
+          and w.get("ok_at") == 111 and not w.get("wanted") and not w.get("resume") and status(b).get("busy") is None,
+          f"{name}: a login that did not pass: no second one, stopped on record, still a finished connection (ok_at)", (LOG, w))
+
+    finished(b)
+    wire(b, start="fails")
+    r = change(b, resume=True)
+    w = worker(b)
+    check([x[0] for x in LOG] == ["login", "worker"] and w.get("status") == "failed" and w.get("error") and w.get("ok_at") == 111
+          and not w.get("wanted") and not w.get("resume") and status(b).get("busy") is None,
+          f"{name}: the login passed, the worker did not start: stopped on record", (LOG, w))
+
+    if name == "統一":   # 統一 takes no login now: the worker does what it does every morning
+        finished(b)
+        wire(b, login="maintenance")
+        r = change(b, resume=True)
+        w = worker(b)
+        check([x[0] for x in LOG] == ["login", "worker"] and w.get("status") == "ok" and w.get("wanted") and w.get("ok_at") == 111
+              and not w.get("resume"), f"{name}: maintenance: the worker waits for the next window", (LOG, w))
+
+    # the app quit half way: the next hand-over goes on from where it was; a login whose answer was lost is not repeated
+    for at, runs in (("login", ["login", "worker"]), ("start", ["worker"]), ("asked", [])):
+        finished(b)
+        m = b["mod"]
+        m._update("probe", status="ok", state="ok", **({"env": "live"} if m is pc else {}))
+        m._update("worker", reset=True, status="idle", ok_at=111, resume=at)
+        m._update(busy=step)
+        m._LOCAL["secrets"] = None
+        wire(b)
+        r = call(m.local_dispatch, {"op": "secrets", "sealed": dict(b["sets"]["old"])})
+        settle(b)
+        w = worker(b)
+        good = w.get("status") == "ok" and w.get("wanted") if runs else (
+            w.get("status") == "failed" and w.get("error") == said(b, "unknown") and w.get("ok_at") == 111)
+        check(r == {"secrets": "ok"} and [x[0] for x in LOG] == runs and good and not w.get("resume")
+              and status(b).get("busy") is None, f"{name}: the daemon restarted at `{at}`: {runs or 'no login, stopped on record'}", (r, LOG, w))
+
+    # the reconciler gets the new pair only after that login, whatever it said; its rounds are held until then
+    for label, login, how in (("passed", "ok", "change"), ("refused", "unknown", "change"), ("after a restart", "ok", "secrets"),
+                              ("passed, on the app's own steps", "ok", "steps")):
+        finished(b)
+        wire(b, login=login)
+        m, sup = b["mod"], ld.ReconcilerSupervisor(WS, lambda **kw: dict(kw), lambda pid: "", lambda **kw: kw)
+        ask, hold, ths = "run_probe" if m is pc else "probe_once", P("state", "execution", "hold"), []
+        inner = getattr(m, ask)
+
+        def slow(push=None):
+            time.sleep(0.3)   # long enough for a respawn that did not wait
+            LOG.append(("held", os.path.exists(hold)))
+            return inner(push)
+        setattr(m, ask, slow)
+        sup.respawn_if_running = lambda why: LOG.append(("respawn", why))
+        m._LOCAL["on_secrets"] = lambda: ths.append(sup.respawn_when_idle("keys", wait_s=10, poll_s=0.02, after=m.login_pending))
+        if how == "secrets":
+            m._update("probe", status="ok", state="ok", **({"env": "live"} if m is pc else {}))
+            m._update("worker", reset=True, status="idle", ok_at=111, resume="login")
+            m._LOCAL["secrets"] = None
+            call(m.local_dispatch, {"op": "secrets", "sealed": dict(b["sets"]["old"])})
+            settle(b)
+        else:
+            change(b, resume=how == "change")
+        for th in ths:
+            th.join(10)
+        m._LOCAL["on_secrets"] = None
+        seen = [x[0] for x in LOG]
+        want = ["respawn"] if how == "steps" else ["held", "login", "respawn"]
+        check([x for x in seen if x != "worker"] == want and all(x[1] for x in LOG if x[0] == "held") and not os.path.exists(hold),
+              f"{name}: {label}: one login first, then one respawn with the new pair; rounds held meanwhile, released after", LOG)
+
+    # while it runs nobody else logs in or swaps the pair
+    finished(b)
+    wire(b)
+    m, during = b["mod"], []
+    inner = m.run_probe if m is pc else m.probe_once
+
+    def probe(push=None):
+        for op, args in (("probe", {"expect": dict(b["sets"]["new"])} if m is pc else {}), ("start", {"expect": dict(b["sets"]["new"])} if m is pc else {})):
+            during.append(call(m.local_dispatch, {"op": op, **args}))
+        during.append(call(m.local_dispatch, {"op": b["op"], "account": own_id(b), "sealed": dict(b["sets"]["old"], **({"src": SRC["old"]} if b["src"] else {}))}))
+        return inner(push)
+    setattr(m, "run_probe" if m is pc else "probe_once", probe)
+    change(b, resume=True)
+    check(len(during) == 3 and all(refused(x, "BUSY") for x in during) and [x[0] for x in LOG] == ["login", "worker"]
+          and worker(b).get("status") == "ok", f"{name}: another step while it runs: BUSY, the change ends as it would have", (during, LOG, worker(b)))
+
+    # paused before, paused after: byte for byte, on both outcomes; no reconciler started
+    for login in ("ok", "unknown"):
+        finished(b)
+        files = [P("state", "HALT"), cl._account_halt_path(own_id(b)), cl._account_halt_path("okx__a2")]
+        for f in files:
+            os.makedirs(os.path.dirname(f), exist_ok=True)
+            with open(f, "w") as h:
+                h.write('{"ts": "2026-12-01T00:00:00+00:00", "reason": "mine", "source": "web"}')
+        before = [text(f) for f in files]
+        STARTS.clear()
+        wire(b, login=login)
+        r = change(b, resume=True)
+        check(isinstance(r, dict) and r.get("resume") is True and [text(f) for f in files] == before and STARTS == [],
+              f"{name}: paused, a key change ({'passed' if login == 'ok' else 'login refused'}): every pause as it was, nothing started",
+              (r, STARTS, [text(f) for f in files]))
+    finished(b)
+    STARTS.clear()
+    wire(b)
+    change(b, resume=True)
+    check(not os.path.exists(P("state", "HALT")) and not os.path.exists(cl._account_halt_path(own_id(b))) and STARTS == [],
+          f"{name}: not paused: no pause appears either", STARTS)
+
+# 群益: the app also asks which pair is bound while the daemon holds one: the same one starts nothing over
+b = BROKERS["群益"]
+finished(b)
+wire(b)
+swaps, capl._LOCAL["on_secrets"] = [], lambda: swaps.append(1)
+r = [call(capl.local_dispatch, {"op": "secrets", "sealed": dict(CA[n])}) for n in ("old", "new")]
+capl._busy.acquire()
+capl._update(busy="capital_local:bind")
+r.append(call(capl.local_dispatch, {"op": "secrets", "sealed": dict(CA["old"])}))
+capl._end_and_release()
+capl._LOCAL["on_secrets"] = None
+check(r[0] == {"secrets": "ok"} and refused(r[1], "REBOUND") and refused(r[2], "BUSY") and swaps == []
+      and capl._LOCAL["secrets"] == CA["old"], "群益: asked which pair is bound: the bound one, REBOUND for another, BUSY while it binds; the reconciler is not respawned",
+      (r, swaps))
+
+# 統一's certificate and .env are two files: a refused bind leaves the old pair, never one of each
+b = BROKERS["統一"]
+finished(b)
+wire(b)
+before, doc, real = state(b), dict(status(b)["cert"]), cl.broker_bind
+
+
+def refuse(*a, **k):
+    raise ValueError("BUSY: another write is running")
+
+
+cl.broker_bind = refuse
+r = change(b, resume=True)
+cl.broker_bind = real
+after, c = state(b), status(b)["cert"]
+check(refused(r, "BUSY") and after["pfx"] == before["pfx"] == "PFX-old" and after["env"] == before["env"] and after["held"] == before["held"]
+      and c.get("status") == "ok" and c.get("not_after") == doc.get("not_after") and c.get("last_error") == "BUSY" and LOG == [],
+      "統一: a refused bind: the certificate, .env, the pair in memory and the certificate's row are the old ones", (r, after, c, LOG))
+
+
+def late(*a, **k):
+    real(*a, **k)
+    raise RuntimeError("after the write")
+
+
+cl.broker_bind = late
+r = change(b, resume=True)
+cl.broker_bind = real
+after = state(b)
+check(isinstance(r, dict) and after["pfx"] == "PFX-new" and pc._env_bound_to(PR["new"]) and pc._LOCAL["secrets"]["password"] == "new-pw",
+      "統一: a bind that broke after .env took the new pair counts as bound: all three are the new ones", (r, after))
+
+# the certificate password is not in .env's fingerprint: one that does not open the file here is another set
+finished(b)
+wire(b)
+kept, pc.inspect_pfx = pc.inspect_pfx, lambda data, pw: {"not_after": "2027-12-31"} if pw == "c" else pc._refuse("PFX_PASSWORD", "x")
+pc._LOCAL["secrets"] = None
+r = call(pc.local_dispatch, {"op": "secrets", "sealed": dict(PR["old"], ca_password="other")})
+held = pc._LOCAL["secrets"]
+r2 = call(pc.local_dispatch, {"op": "secrets", "sealed": dict(PR["old"])})
+pc.inspect_pfx = kept
+check(refused(r, "REBOUND") and held is None and r2 == {"secrets": "ok"} and pc._LOCAL["secrets"]["ca_password"] == "c",
+      "統一: a hand-over whose certificate password does not open the certificate here: REBOUND, the right one goes in", (r, r2))
 
 os.chdir(ROOT)
 shutil.rmtree(BASE, ignore_errors=True)

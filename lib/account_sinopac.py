@@ -31,6 +31,10 @@ except ImportError:  # loaded with lib/ itself on sys.path
     import venue_traits as _traits
     from winreplace import load_json
 try:
+    from lib import tw_clock
+except ImportError:   # lib/ itself on sys.path: this machine's own clock
+    tw_clock = None
+try:
     from lib import venue_errors
 except ImportError:
     venue_errors = None
@@ -114,6 +118,24 @@ def waiting():
     except RuntimeError:
         return None
     return str(snap["waiting"])
+
+
+QUERY_STOP = 1000   # = lib/sinopac_worker.QUERY_STOP (importing that module sets a worker up)
+
+
+def out_of_queries():
+    """When today (Taipei) is over, by this machine's clock, once its account queries have reached QUERY_STOP: until then the worker
+    asks 永豐 nothing and sends no close either. The day is the corrected clock's (lib/tw_clock), as the worker counts it: on a
+    clock that is ahead, its own midnight is minutes early. None: not so, or not known."""
+    try:
+        q = load_json(_SNAPSHOT, encoding="utf-8").get("queries") or {}
+        now = time.time()
+        off = now - tw_clock.corrected(now) if tw_clock else 0.0
+        local = now - off + 8 * 3600
+        used = q.get("date") == time.strftime("%Y-%m-%d", time.gmtime(local)) and float(q.get("total") or 0) >= QUERY_STOP
+        return (local // 86400 + 1) * 86400 - 8 * 3600 + off if used else None
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
 
 
 def waiting_info():

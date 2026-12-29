@@ -145,10 +145,12 @@ a, ca = web(FULL_BARE, answer_buttons=True)
 b, cb = web(FULL_NS, answer_buttons=True)
 ok("answers＋await＋suggest:有前綴與原標記的 chunk 序列相同", strip_sid(ca) == strip_sid(cb), (strip_sid(ca), strip_sid(cb)))
 ok("answers＋await＋suggest:有前綴與原標記的回傳值相同、答案鈕真的畫出", a == b and any(c.get("type") == "answers" for c in cb), (a, b))
-FORM_BARE = BODY + '\n<form id="txf_backtest" prod="mxf"/>\n<handoff dir="up" name="momo"/>'
-FORM_NS = BODY + "\n" + tag("form", ns=True, tail=' id="txf_backtest" prod="mxf"/>') + "\n" + tag("handoff", ns=True, tail=' dir="up" name="momo"/>')
-a, ca = web(FORM_BARE)
-b, cb = web(FORM_NS)
+FORM_Q = "\n? 標的\n- QQQ\n- SPY\n"
+FORM_BARE = BODY + "\n<form>" + FORM_Q + "</form>\n" + '<handoff dir="up" name="momo"/>'
+FORM_NS = (BODY + "\n" + tag("form", ns=True, tail=">") + FORM_Q + tag("form", close=True, ns=True) + "\n"
+           + tag("handoff", ns=True, tail=' dir="up" name="momo"/>'))
+a, ca = web(FORM_BARE, form_ask=True)
+b, cb = web(FORM_NS, form_ask=True)
 ok("form＋handoff:有前綴與原標記的 chunk 序列與回傳值相同", strip_sid(ca) == strip_sid(cb) and a == b
    and {"form", "handoff"} <= {c["type"] for c in cb}, (strip_sid(cb), b))
 os.makedirs(os.path.join(WS, "strategies", "momo", "exports"), exist_ok=True)

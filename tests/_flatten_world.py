@@ -1,6 +1,8 @@
 """The workspace the flatten checks run in: the real manager/flatten.py and lib/ on fake exchanges (sim/<account>.json
-holds the positions and how the exchange behaves). No network. Not a check itself."""
-import atexit
+holds the positions and how the exchange behaves). No network. Not a check itself.
+
+A workspace is some 10 MB and a check makes dozens: each is deleted once nothing refers to it, all of them when the run ends or
+is told to stop, and what a killed run left by the next one (_own_tmp)."""
 import json
 import os
 import re
@@ -8,10 +10,27 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import weakref
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BASE = tempfile.mkdtemp(prefix="flat-turn-")
-atexit.register(shutil.rmtree, BASE, True)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import _own_tmp  # noqa: E402
+
+BASE = _own_tmp.use()
+
+
+class _Workspace(str):
+    """The path of a workspace; the folder goes with the last reference to it."""
+
+
+def _copy(src, dst):
+    """Shares the blocks until one is written where the disk can (APFS). Never a link: the checks write into their lib/."""
+    if sys.platform != "darwin" or subprocess.run(["cp", "-Rc", src, dst], capture_output=True).returncode:
+        shutil.rmtree(dst, True)
+        shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.rmtree(os.path.join(dst, "__pycache__"), True)
+
 
 ACCOUNT = '''
 import json, os, time
@@ -24,6 +43,8 @@ def get_positions(env, book_months=None):
     st = _st()
     open(_path() + ".read", "w").close()   # past the pause, reading
     time.sleep(st.get("delay", 0))
+    while os.path.exists(_path() + ".hold"):   # until the check lets it on
+        time.sleep(0.05)
     if st.get("mode") == "hang":
         time.sleep(300)
     if st.get("mode") == "die":
@@ -75,6 +96,9 @@ def close_position_partial(env, symbol, direction, qty, client_order_id=None, bo
         raise OrderOutcomeUnknown("no answer", venue="{vid}", venue_symbol=symbol, client_order_id="x-" + str(client_order_id))
     if mode == "sent_only":     # accepted; its fill is not reported yet
         return {{"executed_qty": 0.0, "avg_price": None, "status": "sent"}}
+    if mode == "part":          # 2 filled so far; `said`: what it says of the rest
+        r = {{"executed_qty": 2.0, "avg_price": 100.0, "status": "filled"}}
+        return {{**r, **(st.get("said") or {{}})}}
     return {{"executed_qty": float(qty), "avg_price": 100.0, "status": "filled"}}
 def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, parked_at=None, now=None):
     st = _st()
@@ -92,10 +116,11 @@ def make(accounts, old=False, modes=None, max_s=None, seed=None, patch=None):
     """A workspace with these accounts bound, each long 5 BTCUSDT. modes = {account: sim fields}; seed = {venue: size}
     puts the bot's own book on; max_s = a short FLATTEN_ALL_MAX_S."""
     _n[0] += 1
-    ws = os.path.join(BASE, f"ws{_n[0]}")
+    ws = _Workspace(os.path.join(BASE, f"ws{_n[0]}"))
+    weakref.finalize(ws, shutil.rmtree, str(ws), True).atexit = False
     for d in ("manager", "state", "sim"):
         os.makedirs(os.path.join(ws, d))
-    shutil.copytree(os.path.join(ROOT, "lib"), os.path.join(ws, "lib"), ignore=shutil.ignore_patterns("__pycache__"))
+    _copy(os.path.join(ROOT, "lib"), os.path.join(ws, "lib"))
     for vid in VENUES:
         for kind, text in (("account", ACCOUNT), ("order", ORDER)):
             with open(os.path.join(ws, "lib", f"{kind}_{vid}.py"), "w") as f:
@@ -132,6 +157,7 @@ def put(ws, rel, doc):
 
 
 def get(ws, rel, default=None):
+    assert os.path.isdir(ws), f"{ws} is deleted: a check may not read what is missing there as the default"
     try:
         with open(os.path.join(ws, rel)) as f:
             return json.load(f)
@@ -142,6 +168,7 @@ def get(ws, rel, default=None):
 def press(ws, *argv, wait=True, env=None):
     p = subprocess.Popen([sys.executable, "manager/flatten.py", *(argv or ("--close-id", "ca1"))], cwd=ws, env={**ENV, **(env or {}), "BLAVE_AGENT_WORKSPACE": ws,
                          **({"BLAVE_ACCOUNT": argv[argv.index("--account") + 1]} if "--account" in argv else {})}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    p.ws = ws   # stays while the run does
     if not wait:
         return p
     p.out = p.communicate(timeout=120)[0]

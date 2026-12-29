@@ -56,18 +56,22 @@ check(guard.halted() and h.get("source") == "reconciler", "the first 40731 read 
 check(reason.endswith(acct.COPY_KEY_TAG) and len(reason) <= 200 and "copy-trading or elite-trader" in reason
       and "regular account" in reason,
       "HALT reason names the kind of key to bind, ends with the marker, ≤ 200 chars", f"{len(reason)} {reason}")
-check(len(sent) == 1 and "copy-trading or elite-trader" in sent[0] and acct.COPY_KEY_TAG not in sent[0]
-      and "fix or rebind" not in sent[0],
-      "Telegram says which key to bind, without the marker", sent)
+check(not sent, "the HALT is the notice (the platform's halt event): no machine Telegram", sent)
+
+guard.clear_halt("web")
+rec._on_read_failure("bitget", exc, kind, time.time())
+check(len(sent) == 1 and "copy-trading or elite-trader" in sent[0] and acct.COPY_KEY_TAG not in sent[0],
+      "started again with the same key: the machine says it itself, without the marker", sent)
 
 guard.clear_halt("test")
+os.remove(guard.AUDIT_PATH)  # the last start was long ago
 del sent[:]
 exc = acct.error_of(ENV, Reply("40006", "Invalid ACCESS_KEY"), "/api/v2/mix/position/all-position")
 rec._on_read_failure("bitget", exc, acct.classify(exc), time.time())
 h = guard.halt_info() or {}
 check(guard.halted() and h.get("reason") == "the exchange rejected the API key / permission (bitget 40006)"
-      and len(sent) == 1 and "fix or rebind the key" in sent[0],
-      "any other CREDENTIAL code keeps the generic reason and Telegram line", (h, sent))
+      and not sent,
+      "any other CREDENTIAL code keeps the generic reason, no machine Telegram either", (h, sent))
 
 print("all ok" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

@@ -386,13 +386,14 @@ def _fail(msg, code=2):
     sys.exit(code)
 
 
-def _atomic_json(path, obj):
+def _atomic_json(path, obj, default=str):
     """tmp + os.replace so a reader never sees a half-written file. default=str:
     a user allocator's PARAMS may hold a tuple / numpy scalar — failing here,
-    after the whole run, would throw the result away over a display value."""
-    tmp = path + '.tmp'
+    after the whole run, would throw the result away over a display value.
+    The live config passes None: a number written as text must fail, not trade."""
+    tmp = f'{path}.tmp'
     with open(tmp, 'w') as f:
-        json.dump(obj, f, indent=2, default=str)
+        json.dump(obj, f, indent=2, default=default)
     # Windows: os.replace fails while another process (the reporter, every
     # 10s during a run) has the target open — transient, retry briefly.
     for attempt in range(5):
@@ -556,8 +557,7 @@ def main():
     cfg.pop('daily_vol_usdt', None)
 
     if args.apply:
-        with open(CONFIG_PATH, 'w') as f:
-            json.dump(cfg, f, indent=2)
+        _atomic_json(CONFIG_PATH, cfg, default=None)
 
     if args.json:
         # The proposal the workspace page renders. Independent of --apply on

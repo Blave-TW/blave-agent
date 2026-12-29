@@ -112,7 +112,8 @@ def backtest(name, interval, fetch, compute):
             runner.run(config, fetch, compute, send_telegram_fn=None)
         except SystemExit as e:
             refused = str(e)
-    return refused, out.getvalue()
+    # the closing Timing line says `mcpt skipped` on every run here (MCPT = False); "skipped" below is the check's word
+    return refused, "".join(x for x in out.getvalue().splitlines(True) if not x.startswith("  Timing: "))
 
 
 def kline(interval):

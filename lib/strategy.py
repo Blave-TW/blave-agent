@@ -197,6 +197,71 @@ def ladder_position(entry, df, devs, mult=1.0, tp_pct=0.03, settle=None):
     return res
 
 
+TXF_SESSIONS = ((525, 825), (900, 1740))   # Taipei minutes: day 08:45–13:45, night 15:00–05:00
+
+
+def _txf_session(index):
+    """(Taipei wall clock of each trading minute's start, its session's open, its session's close, inside a session)
+    for END-labelled 1m bars."""
+    tpe = index.tz_convert('Asia/Taipei').tz_localize(None) if index.tz is not None else index + pd.Timedelta(hours=8)
+    start = tpe - pd.Timedelta(minutes=1)
+    m = start.hour * 60 + start.minute
+    (d0, d1), (n0, n1) = TXF_SESSIONS
+    day, night = (m >= d0) & (m < d1), (m >= n0) | (m < n1 - 1440)
+    base = start.normalize() - pd.to_timedelta(np.where(m < n1 - 1440, 1, 0), unit='D')
+    opened = base + pd.to_timedelta(np.where(day, d0, n0), unit='min')
+    closed = base + pd.to_timedelta(np.where(day, d1, n1), unit='min')
+    return start, opened, closed, day | night
+
+
+def session_bars(df, minutes):
+    """TAIFEX index futures 1m bars → bars of `minutes`, cut from each session's open (08:45, 15:00 Taipei) the way
+    MultiCharts cuts them, not on the clock like the 5m–60m bars lib.data serves.
+
+    `df` is END-labelled 1m bars (fetch_twfutures_ohlcv(…, '1m'), lib.data.fetch_mc_bars). Every bar is labelled at
+    its END, so the 60-minute bar 08:45–09:45 is labelled 09:45; a session's last bar is short when `minutes` does
+    not divide it. A bar still open at df's last minute is left out: what comes back never changes later.
+    lib.data's own 5m and longer bars group the END labels as if they were starts, so each holds a different minute
+    from the MultiCharts bar of the same time — signals moved from there need these. Place a result back on the 1m
+    index with `on_minutes`.
+    """
+    if isinstance(minutes, bool) or int(minutes) != minutes or not 1 <= minutes <= 840:
+        raise ValueError("session_bars: minutes must be a whole number from 1 to 840 (the night session)")
+    idx = df.index
+    if not isinstance(idx, pd.DatetimeIndex) or not idx.is_monotonic_increasing or idx.has_duplicates:
+        raise ValueError("session_bars: df needs a sorted time index without repeats")
+    cols = {c: how for c, how in (('Open', 'first'), ('High', 'max'), ('Low', 'min'), ('Close', 'last'), ('Volume', 'sum')) if c in df}
+    if df.empty:
+        return df[list(cols)].copy()
+    if len(idx) > 1 and (np.median(np.diff(idx.values)) != np.timedelta64(1, 'm')):
+        raise ValueError("session_bars: df must be 1m bars")
+    start, opened, closed, inside = _txf_session(idx)
+    if (~inside).mean() > 0.01:
+        raise ValueError("session_bars: more than 1% of the bars are outside 08:46–13:45 and 15:01–05:00 Taipei — "
+                         "not TAIFEX index futures, or labelled at the start of the minute")
+    step = pd.Timedelta(minutes=int(minutes))
+    end = np.minimum(opened + step * ((start - opened) // step + 1), closed)
+    late = end - (start + pd.Timedelta(minutes=1))          # how long after this minute its bar closes
+    label = idx + late
+    keep = inside & (label <= idx[-1])
+    out = df[keep].groupby(label[keep]).agg(cols)
+    out.index.name = idx.name
+    return out
+
+
+def on_minutes(values, df):
+    """`values` (one per session_bars bar, at its END label) → a Series on df's 1m index: each value on the first
+    minute at or after its bar closed, NaN on every other minute (a NaN signal holds the position). The runner fills
+    a signal at the next bar's Open, here the next minute's: the Open of the next `minutes` bar, MultiCharts'
+    `next bar at market`. When minutes are missing and two bars land on the same one, the newer value stands."""
+    values = pd.Series(values, dtype=float)
+    out = pd.Series(np.nan, index=df.index)
+    at = df.index.searchsorted(values.index, side='left')
+    ok = at < len(df)
+    out.iloc[at[ok]] = values.to_numpy()[ok]
+    return out
+
+
 def ladder_sizing(amount, devs, mult=1.0, min_order=None, lots=False, lot=None, lot_floor=False):
     """What live actually sends for a ladder_position strategy funded with `amount`.
 

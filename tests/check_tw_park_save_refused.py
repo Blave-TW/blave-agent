@@ -21,8 +21,8 @@ nine scenarios the side file is refused too (a full disk), so the row is only in
            claimed — book 2, account 2, one send in all. Once settled nothing is left in memory,
            and a row another process (flatten) then parks into the file is read.
   partial  entry of 2, the broker fills and reports 1, save refused: the reported lot is booked;
-           HALT; after 啟動下單 the unfilled lot (account unchanged) is cleared and sent once
-           more — book 2, account 2, never 3.
+           HALT; after 啟動下單 the unfilled lot (account unchanged) is waited for 16 minutes from its
+           send (永豐 said it was canceled: not at all), then sent once more — book 2, account 2, never 3.
   recover  entry of 2 the broker took and has not filled, save refused; the file then takes the
            next save: the row is in the file, nothing is left in memory, and the file is what
            is read from then on (another process's row over the same key).
@@ -332,6 +332,11 @@ def child(venue, sid, tmp, phase="1"):
         rounds(3)
         refuse["on"] = False               # the file takes saves again
         rounds(2)
+        out["waiting"] = log[-1]["halt"]   # the rest still waited for: held in this process alone, HALT came back as in `refused`
+        if out["waiting"]:
+            guard.clear_halt("test")
+            rounds(1)
+            rounds(2, gap=rec.QUEUED_HOLD_S)
         out["unsaved_at_end"] = unsaved()
         out["sees_other_process_row"] = other_process_writes()
     elif sid == "recover":
@@ -724,6 +729,8 @@ def verdict(sid, r):
               and not rows and not [n for x in rounds[1:3] for n in x["lots"]]
               and first["book"] == (0 if sid == "sent" else 1)
               and sent == ([2] if sid == "sent" else [2, 1])
+              and out["waiting"] == (sid == "partial" and r["venue"] != "sinopac")
+              and not [n for x in rounds[1:9] for n in x["lots"] if out["waiting"]]
               and last["broker"] == 2 and last["book"] == 2 and not last["halt"] and max(brokers) == 2
               and out["unsaved_at_end"] == {} and out["sees_other_process_row"])
         return ok, (f"{why}, halt after the send={first['halt']} reason={first['reason']!r}, order_errors rows "
@@ -930,7 +937,7 @@ def main():
                     if not os.path.exists(os.path.join(tmp, "carry.json")):
                         break
                 try:
-                    ok, why = verdict(sid, json.load(open(os.path.join(tmp, "result.json"))))
+                    ok, why = verdict(sid, {**json.load(open(os.path.join(tmp, "result.json"))), "venue": venue})
                 except (OSError, ValueError):
                     ok, why = False, "child crashed:\n" + p.stderr[-3000:]
             finally:

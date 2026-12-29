@@ -1,5 +1,5 @@
-"""Minimal check: the four Taiwan-stock fetchers added for the agent — per-stock margin
-trading, cash-flow statement, branch search and the whole-market quote snapshot. No network:
+"""Minimal check: three Taiwan-stock fetchers — per-stock margin trading,
+cash-flow statement and the whole-market quote snapshot. No network:
 lib.data._retry_get is stubbed and the cache dir is a temp dir.
 
   - fetch_twstock_margin: hits /twstock/margin/<sid>, every api column comes back as int lots
@@ -9,8 +9,6 @@ lib.data._retry_get is stubbed and the cache dir is a temp dir.
     21:05 publication time, while kind 'margin' is still the whole-market fetcher
   - fetch_twstock_cashflow: hits /twstock/cashflow/<sid>, long format indexed by date, cached
     under twstock_cf, which a quarterly filing deadline invalidates like twstock_fin
-  - fetch_twstock_broker_search: sends the stripped name as is (the api matches a plain
-    substring), returns the api's list, refuses an empty name without a request
   - fetch_twstock_quote_all: hits /twstock/quote/all, DataFrame indexed by stock_id, rows
     without stock_id raise
 
@@ -137,21 +135,6 @@ check(d._filing_due_since("twstock_cf", long_ago) == d._filing_due_since("twstoc
       "cashflow: a filing deadline since the write invalidates twstock_cf like twstock_fin")
 check(d.FEED_TIMING["twstock_cashflow"] is d.FEED_TIMING["twstock_financials"],
       "FEED_TIMING twstock_cashflow = twstock_financials")
-
-# ── broker search ────────────────────────────────────────────────────────────────
-calls.clear()
-stub({"query": "x", "data": [{"broker_id": "9217", "broker_name": "凱基-松山"}]})
-rows = d.fetch_twstock_broker_search(" 凱基(松山 ", {})
-check(rows == [{"broker_id": "9217", "broker_name": "凱基-松山"}], f"broker search: the api's list ({rows})")
-sent = calls[-1][1]["name"]
-check(calls[-1][0].endswith("/studio/market/twstock/broker/search") and sent == "凱基(松山",
-      f"broker search: the stripped name sent as is — the api matches a plain substring ({sent!r})")
-calls.clear()
-try:
-    d.fetch_twstock_broker_search("  ", {})
-    check(False, "broker search: empty name raises")
-except ValueError:
-    check(not calls, "broker search: empty name raises before any request")
 
 # ── whole-market quote ───────────────────────────────────────────────────────────
 calls.clear()

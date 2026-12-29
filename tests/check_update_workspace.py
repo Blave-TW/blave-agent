@@ -420,35 +420,60 @@ try:
             calls.append(argv[1:])
             return FakeRun(states.pop(0).encode("utf-16-le") if argv[1] == "status" else b"")
         return f
-    uw.subprocess.run = fake_nssm(["SERVICE_RUNNING", "SERVICE_RUNNING"])
-    ok_restart = uw.restart_capital_worker()
-    restarted_calls = list(calls)
-    calls.clear()
-    uw.subprocess.run = fake_nssm(["SERVICE_STOPPED"])
-    stopped = uw.restart_capital_worker()
-    check(ok_restart is True and restarted_calls == [["status", "blave-agent-capital"], ["restart", "blave-agent-capital"],
-                                                     ["status", "blave-agent-capital"]]
-          and stopped is None and calls == [["status", "blave-agent-capital"]],
-          "Windows: a running 群益 worker service is restarted (new lib reaches it); a stopped / missing one is left alone")
+    for svc in (uw.CAPITAL_SERVICE, uw.PRESIDENT_SERVICE):
+        calls.clear()
+        uw.subprocess.run = fake_nssm(["SERVICE_RUNNING", "SERVICE_RUNNING"])
+        ok_restart = uw.restart_read_worker(svc)
+        restarted_calls = list(calls)
+        calls.clear()
+        uw.subprocess.run = fake_nssm(["SERVICE_STOPPED"])
+        stopped = uw.restart_read_worker(svc)
+        check(ok_restart is True and restarted_calls == [["status", svc], ["restart", svc],
+                                                         ["status", svc]]
+              and stopped is None and calls == [["status", svc]],
+              f"Windows: a running {svc} service is restarted (new lib reaches it); a stopped / missing one is left alone")
     uw.subprocess.run = real_run
     uw.IS_WINDOWS = False
-    check(uw.restart_capital_worker() is None, "Linux: no 群益 worker service to restart")
+    check(uw.restart_read_worker(svc) is None, "Linux: no such worker service to restart")
 
     # 7f. the 永豐 worker (29026 11-26: the update landed, blave-agent-sinopac kept the old code)
-    import ast
-    seen, todo = set(), ["lib/sinopac_worker.py"]
-    while todo:
-        rel = todo.pop()
-        if rel in seen:
-            continue
-        seen.add(rel)
-        for n in ast.walk(ast.parse(read(os.path.join(ROOT, rel)))):
-            names = ([f"lib/{a.name}.py" for a in n.names] if isinstance(n, ast.ImportFrom) and n.module == "lib"
-                     else [n.module.replace(".", "/") + ".py"] if isinstance(n, ast.ImportFrom)
-                     and (n.module or "").startswith("lib.") else [])
-            todo += [x for x in names if os.path.exists(os.path.join(ROOT, x))]
-    check(seen <= set(uw.SINOPAC_WORKER_FILES) and "lib/secret_imports.py" in uw.SINOPAC_WORKER_FILES,
-          f"SINOPAC_WORKER_FILES holds every lib module the real worker imports ({sorted(seen - set(uw.SINOPAC_WORKER_FILES))})")
+    # what each worker runs: the files a start opens (imports, runpy), and every lib module those name anywhere (an import in a function)
+    import ast, re  # noqa: E401
+
+    def runs(worker):
+        code = """if True:
+            import ast, os, sys
+            path, lib, seen = sys.argv[1], os.path.dirname(sys.argv[1]), set()
+            tree = ast.parse(open(path, encoding="utf-8").read())
+            tree.body.pop()   # the `if __name__ == "__main__"` that starts it
+            sys.addaudithook(lambda e, a: seen.add(str(a[0])) if e == "open" and str(a[0]).startswith(lib + os.sep) else None)
+            sys.path[0] = lib
+            try:
+                exec(compile(tree, path, "exec"), {"__name__": "__main__", "__file__": path, "__package__": None})
+            finally:
+                print("RUNS", *sorted(seen))
+        """
+        r = subprocess.run([sys.executable, "-B", "-c", code, os.path.join(ROOT, worker)], capture_output=True, text=True, cwd=ROOT)
+        line = next((l for l in r.stdout.splitlines() if l.startswith("RUNS")), "")
+        todo = [worker] + ["lib/" + re.sub(r"\.cpython.*\.pyc$", ".py", os.path.basename(x)) for x in line.split()[1:]]
+        check(r.returncode == 0 and len(todo) > 2, f"{worker} loads here ({r.stderr[-200:]})")
+        seen = set()
+        while todo:
+            rel = todo.pop()
+            if rel in seen or not os.path.exists(os.path.join(ROOT, rel)):
+                continue
+            seen.add(rel)
+            for n in ast.walk(ast.parse(read(os.path.join(ROOT, rel)))):
+                if isinstance(n, ast.ImportFrom):
+                    todo += [f"lib/{a.name}.py" for a in n.names] if n.module == "lib" else ["lib/" + (n.module or "").removeprefix("lib.") + ".py"]
+                elif isinstance(n, ast.Import):
+                    todo += ["lib/" + a.name.removeprefix("lib.") + ".py" for a in n.names]
+        return seen
+
+    for worker, files in (("lib/sinopac_worker.py", uw.SINOPAC_WORKER_FILES), ("lib/capital_worker.py", uw.CAPITAL_WORKER_FILES),
+                          ("lib/president_worker.py", uw.PRESIDENT_WORKER_FILES)):
+        got = runs(worker)
+        check(got <= set(files) and "lib/secret_imports.py" in got, f"the restart list of {worker} holds every lib file it runs (missing: {sorted(got - set(files))})")
 
     real_open_builtin = open
     sp_ws = tempfile.mkdtemp(prefix="sp-ws-", dir=TMP)
@@ -681,6 +706,7 @@ try:
     # restarting the reconciler again for the VERSION gap that alone leaves
     repoS, v1s, _headS = make_official()
     write(os.path.join(repoS, "lib/sinopac_worker.py"), "w = 2\n")
+    write(os.path.join(repoS, "lib/president_vault.py"), "v = 2\n")
     write(os.path.join(repoS, "VERSION"), "2026-09-24\n")
     g(repoS, "add", "-A")
     g(repoS, "commit", "-qm", "v3")
@@ -692,6 +718,8 @@ try:
     sp_restarts = []
     uwS.sinopac_worker = lambda _ws: {"pid": 42, "started": None}
     uwS.restart_sinopac_worker = lambda w: sp_restarts.append(w) or "stopped"
+    reads = []
+    uwS.restart_read_worker = lambda svc: reads.append(svc) or True
     write(os.path.join(wsS, "state/sinopac_orders/r9.taken"), json.dumps({"expires_at": time.time() + 600}))
     unit("active")
     clear_sudo()
@@ -714,6 +742,8 @@ try:
           and ver1 == "2026-09-01-a"
           and st1["sinopac_worker"] == "busy" and st1["outcome"] == "restart_deferred",
           f"apply: reconciler restarted, 永豐 busy → restart_deferred, VERSION old ({r1.get('outcome')}, {r1.get('sinopac_worker')})")
+    check(reads == [uwS.CAPITAL_SERVICE, uwS.PRESIDENT_SERVICE] and r1.get("capital_worker") is r1.get("president_worker") is True and "capital_worker" not in r2,
+          f"apply: a file 群益's and 統一's workers share restarts both, once ({reads})")
     # S2: a debt recorded for another VERSION does not explain this run's VERSION gap
     write(os.path.join(wsS, "VERSION"), "2026-09-01-a\n")
     write(os.path.join(wsS, "state/sinopac_restart_pending.json"), json.dumps({"version": "2026-09-01-z"}))
@@ -748,6 +778,7 @@ try:
     # 8. the machine reports the new VERSION at once (config_version rides the strategy report)
     jobs = json.load(open(os.path.join(ROOT, "runtime", "jobs.json")))["linux_units"]
     unit_file = os.path.join(os.environ.get("BLAVE_API_DIR") or os.path.join(os.path.dirname(ROOT), "api"), "blave_agent", "systemd", "blave-agent-strategies.path")
+    check(os.path.exists(unit_file), f"the platform's systemd units are beside this repo, or BLAVE_API_DIR says where ({unit_file})")
     unit_txt = read(unit_file) if os.path.exists(unit_file) else ""
     check(jobs.get("blave-agent-strategies.path") == {"enable": True}
           and "PathModified=/opt/blave-agent/workspace/VERSION" in unit_txt

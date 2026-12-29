@@ -27,6 +27,8 @@ it by its bare id (capital, not capital__a2): for a hand-wired venue the bare id
 venue_wiring.hand_wired_venue. Those rows reach the account's view only through accounts.json
 (lib.accounts.owner_of), so its cases write that file.
 
+The same ids answer _settles_here (CoinW takes no order around a funding settlement): a second account is its venue.
+
 Run: cd blave-agent && python3 tests/check_reconciler_idle_gate.py
 """
 import json, os, sys, tempfile
@@ -139,6 +141,24 @@ with tempfile.TemporaryDirectory() as tmp:
         rec._env_venue_ids = real
         fails += got is not False
         print(f"{'ok  ' if got is False else 'FAIL'} idle       the check itself raises → idle this round")
+        pair = "{0}_API_KEY=x\n{0}_SECRET_KEY=y\n".format
+        for account, names, ids, expected in (
+                (None, ["COINW"], {"coinw"}, True), (None, ["COINW__A2"], {"coinw__a2"}, True), ("coinw__a2", ["COINW__A2"], {"coinw"}, True),
+                (None, ["BINANCE", "COINW__A2"], {"binance", "coinw__a2"}, True), ("binance", ["BINANCE", "COINW__A2"], {"binance"}, False),
+                (None, ["BINANCE"], {"binance"}, False), (None, ["BINANCE__A2"], {"binance__a2"}, False), (None, [], set(), False)):
+            os.environ.pop("BLAVE_ACCOUNT", None)
+            if account:
+                os.environ["BLAVE_ACCOUNT"] = account
+            with open(".env", "w") as f:
+                f.write("".join(map(pair, names)))
+            got = rec._env_venue_ids(), rec._settles_here()
+            fails += got != (ids, expected)
+            print(f"{'ok  ' if got == (ids, expected) else 'FAIL'} settles    " + (f"[{account}] " if account else "") + f"{names} → {expected}" + ("" if got == (ids, expected) else f"  → got {got}"))
+        os.environ.pop("BLAVE_ACCOUNT", None)
+        # one account per venue: venue_of changes no id, so the answer is the trait's as it stands
+        odd = [v for v in rec.venue_traits.TRAITS if rec.venue_of(v) != v]
+        fails += bool(odd)
+        print(f"{'ok  ' if not odd else 'FAIL'} settles    venue_of leaves every bare venue id as it is" + (f"  → {odd}" if odd else ""))
     finally:
         os.chdir(cwd)
 

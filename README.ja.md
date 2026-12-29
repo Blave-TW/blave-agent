@@ -15,7 +15,9 @@ Claude Code でも Codex でも内蔵の AI でも、ペーパートレード口
 
 </div>
 
-> この文書は英語版 README の commit [`b9d0878`](https://github.com/Blave-TW/blave-agent/blob/694e1df6/README.md) から翻訳したものです。食い違いがある場合は英語の原文が優先されます。
+> この文書は[英語版 README](README.md) から翻訳したものです。食い違いがある場合は英語の原文が優先されます。
+
+<!-- translated from README.md: (intro) ad8184569910; What You Get 198dd6e6637f; Quick Start 52e4fe602900; Safety 26d44877e9c9; Code Signing Policy 21609385cfbe; License a472d07d6144 -->
 
 https://github.com/user-attachments/assets/7b33edb7-9c65-4e19-854a-40295c6e8b74
 
@@ -26,7 +28,7 @@ https://github.com/user-attachments/assets/7b33edb7-9c65-4e19-854a-40295c6e8b74
 - **すべての戦略を 1 つのアプリに。** 戦略ごとにバックテスト、取引履歴、パラメータ探索、保存済みバージョン。
 - **新しい戦略は、すべて同じ物差しで検証。** 先読みチェック、MCPT の p 値（単一銘柄）、パラメータの平坦域、ウォークフォワード。
 - **手数料は最初から実費。** 手数料 0 には警告が出ます。
-- **自動売買はもう組み込み済み。** Binance、OKX、Bybit、BingX、Gate.io、Bitget、StockCoin、Bitunix、Hyperliquid、台湾指数先物も（永豐期貨は Mac・Windows、群益期貨・統一期貨は Windows）。
+- **自動売買はもう組み込み済み。** Binance、OKX、Bybit、BingX、Gate.io、Bitget、StockCoin、Bitunix、CoinW、Hyperliquid、台湾指数先物も（永豐期貨は Mac・Windows、群益期貨・統一期貨は Windows）。
 - **ペーパートレード。** キーは不要です。
 - **アイデアは Web から。** エージェントがいくつかのサイトを読み、バックテストできる案を 3 つ持ち帰ります。
 - **AI を選ぶ。** Claude Code、Codex、DeepSeek キー、または Blave AI。

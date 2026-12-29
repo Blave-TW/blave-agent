@@ -43,6 +43,9 @@ ALLOWED = {
     ("lib/account_sinopac.py", "<module>"): "永豐: TW broker, " + _ONE,
     ("lib/sinopac_worker.py", "creds"): "永豐 worker (stdlib-only process): TW broker, " + _ONE,
     ("lib/sinopac_worker.py", "_bound_key"): "永豐 worker (stdlib-only process): TW broker, " + _ONE,
+    ("lib/account_fubon.py", "<module>"): "富邦: TW broker, " + _ONE,
+    ("lib/fubon_worker.py", "creds"): "富邦 worker (stdlib-only process): TW broker, " + _ONE,
+    ("lib/fubon_worker.py", "_bound_key"): "富邦 worker (stdlib-only process): TW broker, " + _ONE,
     ("lib/capital_worker.py", "_parse_env"): "群益 worker (stdlib-only process): TW broker, " + _ONE,
     ("lib/president_vault.py", "<module>"): "統一: TW broker, " + _ONE,
     ("lib/hl_sign.py", "<module>"): "ENV_PATH for _marker_in_env: is a vault:0x<agent> marker still bound on any "

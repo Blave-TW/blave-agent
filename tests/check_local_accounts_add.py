@@ -169,9 +169,9 @@ ORDER = []
 real_gates, real_child, real_trip = cl._local_key_gates, cl._account_child, cl._trip_account_halt
 
 
-def rec_gates(writing, env):
+def rec_gates(writing, env, account=None):
     ORDER.append(("gates", sorted(writing), sorted(env)))
-    return real_gates(writing, env)
+    return real_gates(writing, env, account)
 
 
 def rec_child(code, doc, account=None):
@@ -435,6 +435,18 @@ class PlanHost(Host):
 
 
 cl._LOCAL_HOST = PlanHost(True, multi=True)
+SENT = P("state", "capital_pending_sent.json")   # an earlier 群益 connection's sent order: one file for whichever id it gets
+listed = open(P("manager", "accounts.json")).read()
+os.makedirs(SENT + ".unsaved")   # not removable, as a held file on Windows
+try:
+    r = capl._bind(B, None, "new")
+except Exception as e:
+    r = e
+check(isinstance(r, ValueError) and str(r).startswith("BOOK_NOT_RESET") and open(P(".env")).read() == before_env
+      and open(P("manager", "accounts.json")).read() == listed and not os.path.exists(P("state", "HALT")),
+      "D an earlier 群益 connection's sent orders cannot be cleared: BOOK_NOT_RESET, nothing added, nothing paused", r)
+os.rmdir(SENT + ".unsaved")
+write("state/capital_pending_sent.json", {"o1": {"root": "TMF", "lots": 1}})
 ORDER.clear()
 try:
     r = capl._bind(B, None, "new")
@@ -450,6 +462,7 @@ check(isinstance(cid, str) and cid.startswith("capital__a") and r.get("bind") ==
       and not os.path.exists(P("state", "accounts", cid, "USER_PAUSE")),
       "D 群益 added beside Binance and OKX: fixed names, nothing evicted, no machine HALT, no pause of its own; the ack "
       "carries its id", (r, env_text))
+check(not os.path.exists(SENT), "D …an earlier connection's sent order is not read as the new account's")
 check([o for o in ORDER if o[0] == "gates"] == [("gates", ["CAPITAL"], sorted(capl._bound_env(B)))],
       "D …through the desktop's gate (local_bind_gate with the step's own bundle)", ORDER)
 check(capl._LOCAL["pending"] is None, "D the pending bundle is cleared after the bind")
@@ -586,6 +599,10 @@ check(code == "ONE_PER_MACHINE" and isinstance(r, ValueError) and str(r).startsw
 check(code2 == "ACCOUNT_MISMATCH" and open(pfx_path, "rb").read() == pfx_before,
       "D 統一 cert naming an id that is not 統一's here: ACCOUNT_MISMATCH before the certificate is touched", code2)
 r = run("credentials_remove", {"account": pid_}) if pid_ else None
+env_text = open(P(".env")).read()
+check(not os.path.exists(pfx_path) and "president_" not in env_text and "BINANCE_API_KEY=b-key" in env_text,
+      "D 統一 added, then disconnected by its id: its login and certificate file are gone (what the box says), the "
+      "others' keys stay", (r, env_text))
 pc.inspect_pfx, pc._LOCAL["worker"].stop = real_inspect, real_pworker
 GOT = []
 real_jobs = pc._local_jobs

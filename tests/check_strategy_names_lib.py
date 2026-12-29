@@ -5,7 +5,7 @@
      api 那棵用 BLAVE_API_DIR 指定(預設 monorepo 的 ../api),找不到就 fail
   2. label() 從策略檔讀 DISPLAY_NAME;沒有、讀不到、解析失敗回代號
   3. 五個發送點:事件落檔了(emit 回 id)不送 TG;落不了檔(舊 runtime)才送,字寫名稱;
-     bar_stale computed=true 平台壓成 P3,照送
+     bar_stale computed=true 訊號已算出,平台壓成 P3 不送,機器也不送
 
 Run: cd blave-agent && .venv/bin/python tests/check_strategy_names_lib.py
 """
@@ -108,7 +108,10 @@ try:
            and "eth_ma" not in sent[0], sent)
     landed[0], sent[:] = 1762300000000000, []
     wfb._alert_stale("eth_ma", when, 7, "ETHUSDT", computed=True)
-    ok("bar_stale computed=true 平台不送,照送", len(sent) == 1 and "ETH 均線交叉(4h)" in sent[0], sent)
+    ok("bar_stale computed=true:訊號已算出,落檔了誰都不發(平台 level_for 是 P3)", sent == [], sent)
+    landed[0] = None
+    wfb._alert_stale("eth_ma", when, 7, "ETHUSDT", computed=True)
+    ok("bar_stale computed=true:落不了檔照送,寫名稱", len(sent) == 1 and "ETH 均線交叉(4h)" in sent[0] and "訊號已先用最新資料算出" in sent[0], sent)
 finally:
     os.chdir(cwd)
 

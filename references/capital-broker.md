@@ -76,7 +76,9 @@ prefer the near-month aliases, or the V2.13.54+ `bstrCIDTandem`(`FITX`) + `bstrS
       account, no NSSM, no schtasks; a PC missing Microsoft's VC++ 2010 runtime shows one Windows permission
       prompt while it installs, where a standard account needs an administrator password). Orders go out
       only while Blave is open and this Windows account is signed in; a sleeping or shut-down PC sends
-      nothing, stops included.
+      nothing, stops included. A later 「改交易密碼」 / "Change Password" with the same ID: the app logs in once and brings the account
+      reader back by itself, box closed or open; a failed login is not retried and the account row says so with
+      「繼續」. A pause that was on stays on.
     - The app installs only the 群益 component files Blave has pinned (each checked by SHA256). When the
       app says 「群益更新了元件，要等 Blave 更新後才能安裝。」 / "Capital updated its components. Install will
       work after Blave updates.", 群益 changed a pinned file or dropped that version's zip: retrying will not
@@ -348,12 +350,24 @@ lines and do not open the vault. Otherwise collect them as below.
 **After a 300 (wrong trading password) or 307 (locked)** every 群益 login path on this machine refuses
 to try the same credentials again (`state/capital_login_block.json`) — three wrong passwords lock
 the account. 300: ask the user for the correct password and re-save it. 307: the user unlocks at
-群益 first; if the password did not change, the app's 「繼續」 grants exactly ONE retry
+群益 first; if the password did not change, the page's 「我已解鎖」 grants exactly ONE retry
 (`capital_probe` with `after_unlock`) — if that fails too, only a changed password gets another
-try. Never delete or edit the block file to "retry", and never grant the retry yourself.
+try (a retry that ended before any login was made is given back). Never delete or edit the block file to "retry", and never grant the retry yourself.
 While the block stands only 群益 stops: the reconciler skips 群益's reads and orders (no HALT, other
 venues trade on), and a block hit by the worker or an order (not a probe) sends the user one P1
-(`venue_login_blocked`, reason `PASSWORD` for 300, `LOCKED` for 307).
+(`venue_login_blocked`, reason `PASSWORD` for 300, `LOCKED` for 307). The first login that gets through after it
+(certificate and accounts included; the confirmation on the page, the worker or an order) sends one `venue_login_recovered`.
+The report carries `capital_connect.login_stop` (`{reason, at}`, null when not stopped). It stays past a new password that
+is saved but not confirmed and past a confirmation that passed (`state/capital_login_hold.json`; never edit or delete it),
+until the worker is back, or, while the worker reads on, an order's login got through or 群益 took an order (not while
+`capital_finish` restarts the worker, nor after that failed). `reason` is `UNKNOWN` once
+something else than the password keeps it stopped (certificate, connection), or, with `at` null, the block file is broken or
+has not been readable. A confirmation then makes no login: `no_credentials` = broken, the same credentials entered again set it
+aside; `unknown` = not readable this time, try again. Confirming a login never lifts a pause.
+Only one 群益 login runs at a time on this machine (`state/capital_login.lock`): another one waits up to 50 s, then ends
+as "login not attempted: another login on this machine is still waiting for its answer" — no password was sent, the next
+round tries again. The order program logs in again by itself at the first order after the saved password changed; when that
+login fails for another reason than the password, the next attempt waits 30 s, then up to 2 min (a close the user presses does not, nor does any order once another password is saved).
 
 **Ask the user (in one message):**
 > 請提供你的身分證字號和群益交易密碼（跟登入群益下單軟體同一組）。
@@ -669,6 +683,12 @@ the lots sent can be claimed later, on an account read that moved by exactly tha
 close that did not report its whole fill (that `sent`, a plain `sent`, a short fill) in the
 reconciler's `state/capital_pending_sent.json` as a `reduce` leg, so the reconciler's claim settles
 it on an account read exactly as it does its own sends, and its close gate holds the next close.
+An entry whose outcome is not known (no report, only part of it reported, or a component error once the send
+had begun: `sent` or `unknown` with `error`, never an exception) holds that symbol's entries until the account
+shows the fill, 16 minutes from its send at most, through a pause and a start too; closes go on. A close
+whose component failed once the send had begun comes back as `unknown` with `error`, never an exception: that one, and a close reported
+only in part, holds the next automatic close 2 minutes (plus the 20 s a position read may lag); one 群益 took and reported nothing of,
+16 minutes. The user's own close does not wait those 2 minutes. An order 群益 refused (return code not 0) still raises.
 If the park record cannot be saved after a send, the row goes to the park file's side file
 (`<park file>.unsaved`) and HALT is tripped; a restart reads it back, and the next save the park
 file takes merges it in and removes the side file. Until the claim settles that row (its fill

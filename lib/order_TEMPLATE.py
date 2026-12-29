@@ -20,6 +20,9 @@
 #                    real reason in a nested field, e.g. OKX data[].sCode).
 #   CONFIRMED        poll orders to a terminal state; return what the EXCHANGE
 #                    says (avg price, executed qty, fees) — never the intent.
+#                    An ended order whose filled quantity is missing, blank, or 0
+#                    on a "filled" one is unknown, not empty: raise
+#                    lib.unconfirmed.OrderOutcomeUnknown, or it is sent again.
 #   IDEMPOTENT       client_order_id unique per intent; resubmits must not
 #                    double an order.
 #   HALTABLE+AUDITED every order-mutating request goes through lib/guard:
@@ -45,7 +48,9 @@ def get_contract_rules(env: dict, symbol: str) -> dict:
     e.g. 'BTCUSDT') — convert to the venue's own format inside this lib; callers
     never pass venue-specific symbols.
     Returns at least {'step': str, 'min_qty': float, 'min_notional': float,
-    'contract_value': float}. Cache per process — rules rarely change.
+    'contract_value': float}: step × contract_value = one step in base coin (step in contracts: contract_value
+    the coin in one; step in coin: 1), min_qty in base coin; add the venue to tests/check_lot_base.py. Cache per
+    process — rules rarely change.
     """
     raise NotImplementedError
 

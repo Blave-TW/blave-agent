@@ -68,6 +68,8 @@ KEY_TTL_S = 900             # = the api queue TTL: a key outliving its upload wi
 PFX_MAX_BYTES = 16 * 1024   # Wei's real one is 5,268 bytes with two CA certs
 VEHICLE_TASK = "BlaveCapitalImport"
 VEHICLE_TIMEOUT_S = 90
+SAME_ID_TASK = "BlaveCapitalSameId"
+BIND_CHECK_S = 15           # refuse_other_login, all of it: it holds the command thread, and a pause or a close-all waits behind it
 PROBE_TIMEOUT_S = 120
 SETUP_TIMEOUT_S = 1200
 SNAPSHOT_WAIT_S = 150       # worker login ~10s + first tick; NSSM start is seconds
@@ -108,6 +110,7 @@ def _paths():
         "vault": os.path.join(cred, "capital_vault.json"),
         "key": os.path.join(cred, "capital_pfx_key.json"),
         "stage": os.path.join(cred, "capital_stage"),
+        "same_id_stage": os.path.join(cred, "capital_same_id"),
         "admin_pw": os.path.join(cred, "rdp_password.txt"),
         "status": os.path.join(WORKSPACE, "state", "capital_connect.json"),
         "probe_ps1": os.path.join(WORKSPACE, "lib", "capital_probe.ps1"),
@@ -119,6 +122,13 @@ def _paths():
         # = lib/capital_vault.BLOCK: a login that answered 300/307, keyed on the
         # credential fingerprint; no login path retries until the user re-enters them
         "block": os.path.join(WORKSPACE, "state", "capital_login_block.json"),
+        # = lib/capital_vault.HOLD / .TOLD: a stop still reported after its block is gone; the user was told of one
+        "hold": os.path.join(WORKSPACE, "state", "capital_login_hold.json"),
+        "told": os.path.join(WORKSPACE, "state", "capital_login_told.json"),
+        # the last login_stop that could be read, for a report whose read fails (each report may be a new process)
+        "seen": os.path.join(WORKSPACE, "state", "capital_login_seen.json"),
+        # = lib/capital_worker.HEARTBEAT_PATH: touched only after a login that got through
+        "heartbeat": os.path.join(WORKSPACE, "state", "heartbeat", "capital_worker"),
         "env": os.path.join(WORKSPACE, ".env"),
     }
 
@@ -187,8 +197,8 @@ def _update(section=None, create=True, **fields):
 
 # ── Windows ACL helpers ──────────────────────────────────────────────────────
 
-def _icacls(path, *args):
-    r = subprocess.run(["icacls", path, *args], capture_output=True, timeout=30, **_kw())
+def _icacls(path, *args, timeout=30):
+    r = subprocess.run(["icacls", path, *args], capture_output=True, timeout=timeout, **_kw())
     if r.returncode != 0:
         raise OSError(f"icacls exit {r.returncode}")
 
@@ -206,11 +216,11 @@ def restrict_admins(path):
         return False
 
 
-def _restrict_dir(path):
+def _restrict_dir(path, **kw):
     os.makedirs(path, exist_ok=True)
     if IS_WINDOWS:
         _icacls(path, "/inheritance:r", "/grant:r",
-                "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F")
+                "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", **kw)
 
 
 # ── vault ────────────────────────────────────────────────────────────────────
@@ -275,6 +285,8 @@ def divert_credentials(env, local=False):
     cap = {k: v for k, v in env.items() if k.casefold() in _ID_KEYS + (_PW_KEY,)}
     if not cap:
         return env
+    if not local:
+        _carry_stop()
     _set_aside_broken_block()
     login_id = next((v for k, v in cap.items() if k.casefold() in _ID_KEYS), None)
     password = next((v for k, v in cap.items() if k.casefold() == _PW_KEY), None)
@@ -312,7 +324,78 @@ def drop_vault(names):
     """credentials_remove hook: unbinding capital deletes the vault too."""
     if not any(n.casefold() in _ID_KEYS + (_PW_KEY,) for n in names):
         return
-    for f in ("vault", "bars"):
+    sweep_same_id_stage()
+    for path in [_paths()[f] for f in ("vault", "bars", "hold", "told", "seen")] + [_book_restarted_path()]:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            print(f"[capital_connect] {os.path.basename(path)} not removed ({type(e).__name__})", file=sys.stderr)
+    try:
+        _update(create=False, vault=None)
+    except OSError:
+        pass
+
+
+def _left(until):
+    return max(0.1, until - time.monotonic())
+
+
+def _service_down(until):
+    """Whether the account worker's service is down, stopping it if it runs. An exit code from
+    `nssm status` = no such service (as in run_finish); False = still up, or no answer in time."""
+    def status():
+        return _run_quiet(["nssm", "status", WORKER_SERVICE], _left(until), "nssm status")
+
+    def stopped(r):
+        return b"SERVICE_STOPPED" in (r.stdout or b"").replace(b"\0", b"")  # nssm writes UTF-16
+
+    try:
+        r = status()
+        if r.returncode != 0 or stopped(r):  # no such service, or down already
+            return True
+    except RuntimeError as e:
+        return isinstance(e.__context__, FileNotFoundError)  # no nssm: no service of ours
+    try:
+        _run_quiet(["nssm", "stop", WORKER_SERVICE], _left(until - 3), "nssm stop")
+    except RuntimeError:
+        pass  # the status below decides
+    try:
+        for wait in (0, 1, 2):  # STOP_PENDING for a moment
+            if wait and _left(until) < wait:
+                break
+            time.sleep(wait)
+            if stopped(status()):
+                return True
+    except RuntimeError:
+        pass
+    return False
+
+
+def stop_worker(names, until=None):
+    """Unbinding 群益 stops its account worker too: a running one keeps the login it started with
+    and goes on writing that account's snapshot. The connect flow starts it again (run_finish), so
+    the status goes back to where that step is still ahead. Never raises: the keys are gone already.
+    Returns whether it is down. `until` (time.monotonic()) = asked before a bind: the wait ends
+    there, and with the worker still up nothing is touched; an unbind waits a minute.
+    The desktop's worker is its daemon's child (capital_local.drop_local)."""
+    if (not IS_WINDOWS or os.environ.get("BLAVE_AGENT_LOCAL") == "1"
+            or not any(n.casefold() in _ID_KEYS + (_PW_KEY,) for n in names)):
+        return True
+    down = _service_down(until or time.monotonic() + 60)
+    if not down:
+        print("[capital_connect] worker not stopped", file=sys.stderr)
+        if until:
+            return False
+    beat = _paths()["heartbeat"]
+    if down and os.path.exists(beat) and read_status() is None:
+        try:  # connected over RDP: the heartbeat was the only proof of the first two steps
+            _mark_in_use()
+        except OSError as e:
+            print(f"[capital_connect] steps not marked ({type(e).__name__})", file=sys.stderr)
+    # the heartbeat = a login got through on this connection (_ever_read)
+    for f in ("snapshot", "bars") + (("heartbeat",) if down else ()):
         try:
             os.remove(_paths()[f])
         except FileNotFoundError:
@@ -320,9 +403,190 @@ def drop_vault(names):
         except OSError as e:
             print(f"[capital_connect] {f} not removed ({type(e).__name__})", file=sys.stderr)
     try:
-        _update(create=False, vault=None)
-    except OSError:
-        pass
+        _update(create=False, worker={"status": "idle", "at": None})
+        _unregister_worker_deployment()
+    except (OSError, ValueError) as e:
+        print(f"[capital_connect] worker records not cleared ({type(e).__name__})", file=sys.stderr)
+    return down
+
+
+# ── one login per connection ────────────────────────────────────────────────
+
+# An app that does not know the code shows the text as it comes (the page's own sentences)
+_BIND_REFUSED = {
+    "ID_CHANGED": "雲端主機連的是另一個身分證字號。要換帳號，先解除連接再連。 (The cloud machine is connected with a "
+                  "different ID number. To switch accounts, disconnect first, then connect again.)",
+    "ID_UNREADABLE": "雲端主機讀不到存著的群益帳密。先解除連接再連。 (The cloud machine can’t read the saved Capital "
+                     "login. Disconnect first, then connect again.)",
+    "ID_NOT_CHECKED": "沒有存成，什麼都沒有改變。再按一次，還是不行就先解除連接再連。 (It wasn’t saved, and nothing "
+                      "changed. Try again. If it still fails, disconnect first, then connect again.)",
+    "WORKER_NOT_STOPPED": "沒有存成，什麼都沒有改變。再按一次，還是不行就聯絡客服。 (It wasn’t saved, and nothing "
+                          "changed. Try again. If it still fails, contact support.)",
+}
+_BIND_REFUSED["BOOK_NOT_RESET"] = _BIND_REFUSED["WORKER_NOT_STOPPED"]
+
+
+def _refuse_bind(code, why=""):
+    if why:
+        print(f"[capital_connect] {code}: {why}", file=sys.stderr)
+    _refuse(code, _BIND_REFUSED[code])
+
+
+def refuse_other_login(env):
+    """Cloud bind, before anything is written: while 群益 is connected only its own ID number is
+    taken — another login starts with an unbind. Refusals: ID_CHANGED; ID_UNREADABLE = the stored
+    login is gone or does not parse (an unbind needs neither); ID_NOT_CHECKED = the comparison did
+    not run, so nothing is known about the login and a retry may pass; WORKER_NOT_STOPPED = nothing
+    is connected, but the account worker of an earlier connection still runs.
+    Until a login has got through here the ID number can still be corrected: nothing traded on it.
+    All of it within BIND_CHECK_S."""
+    given = {v.strip().upper() for k, v in env.items() if k.casefold() in _ID_KEYS and v.strip()}
+    if not given:
+        return
+    until = time.monotonic() + BIND_CHECK_S
+    try:
+        vals = _env_vals()
+    except OSError as e:
+        _refuse_bind("ID_NOT_CHECKED", f".env unreadable ({type(e).__name__})")
+    pw = vals.get(_PW_KEY) or ""
+    if not login_in(vals):
+        if not stop_worker([_PW_KEY], until):
+            _refuse_bind("WORKER_NOT_STOPPED")
+        return
+    if not _ever_read():
+        return
+    if pw.startswith(VAULT_PW_PREFIX):
+        new_pw = next((v for k, v in env.items() if k.casefold() == _PW_KEY), "")
+        if len(given) == 1 and pw == VAULT_PW_PREFIX + vault_fingerprint(*given, new_pw):
+            return  # the very pair already stored
+        same = _vault_holds(given, until)
+    else:
+        held = (vals.get("capital_api_key") or vals.get("capital_id") or "").strip().upper()
+        same = not held or given == {held}
+    if same is None:
+        _refuse_bind("ID_UNREADABLE")
+    if not same:
+        _refuse_bind("ID_CHANGED")
+
+
+def connected():
+    """login_in(.env). OSError when .env is there and cannot be read."""
+    return login_in(_env_vals())
+
+
+def _book_restarted_path():
+    return os.path.join(WORKSPACE, "state", "capital_book_restarted.json")
+
+
+def note_book_restarted():
+    """command_listener._empty_capital_book emptied an earlier connection's book: the pages say so beside the pause
+    until trading is started. Best effort: the book is empty either way."""
+    try:
+        with atomic_file.replacing(_book_restarted_path()) as f:
+            json.dump({"at": int(time.time())}, f)
+    except OSError as e:
+        print(f"[capital_connect] book restart not noted ({type(e).__name__})", flush=True)
+
+
+def book_restarted(started=False):
+    """Is 群益 connected on a book that started from zero and has not traded since? `started` = trading is on (the
+    pause is off): with 群益 connected the note goes. Unbinding takes it too (drop_vault). Never raises: the pause
+    report and 啟動下單 ask here."""
+    path = _book_restarted_path()
+    try:
+        if not os.path.exists(path) or not connected():
+            return False
+        if started:
+            os.remove(path)
+    except Exception as e:
+        print(f"[capital_connect] book restart note: {type(e).__name__}", flush=True)
+        return False
+    return not started
+
+
+def refuse_book(why):
+    """command_listener._restart_capital_book: the book an earlier connection left was not emptied, nothing is bound."""
+    _refuse_bind("BOOK_NOT_RESET", why)
+
+
+def _ever_read():
+    """The worker has logged in on this machine: without its snapshots no order goes to 群益."""
+    worker = (read_status() or {}).get("worker")
+    return os.path.exists(_paths()["heartbeat"]) or bool(isinstance(worker, dict) and worker.get("ok_at"))
+
+
+def _vault_holds(ids, until):
+    """Whether the vault's login is `ids`; None = the vault is gone or does not parse."""
+    try:
+        return _holds(_paths()["vault"], ids)
+    except PermissionError:
+        return _holds_as_administrator(ids, until)  # its only reader (_write_vault)
+    except OSError as e:
+        _refuse_bind("ID_NOT_CHECKED", f"vault not read ({type(e).__name__})")
+
+
+def _holds(path, ids):
+    try:
+        with open(path, encoding="utf-8") as f:  # no retry: PermissionError here is the ACL
+            held = json.load(f)["capital_api_key"].strip().upper()
+    except (FileNotFoundError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return set(ids) == {held} if held else None
+
+
+def sweep_same_id_stage():
+    """The comparison's folder, left by a bridge killed during one: at the bridge's start and at an unbind."""
+    shutil.rmtree(_paths()["same_id_stage"], ignore_errors=True)
+
+
+def _holds_as_administrator(ids, until):
+    """The comparison runs in the Administrator vehicle and only its answer comes back. The ID goes
+    through a folder only SYSTEM and Administrators open, never the command line, and is deleted
+    with it; own task and folder, so a certificate import under way is left alone."""
+    p = _paths()
+    stage = p["same_id_stage"]
+    sweep_same_id_stage()
+    try:
+        me, py = os.path.abspath(__file__), sys.executable
+        if " " in me or " " in py or " " in stage:
+            _refuse("PATH_HAS_SPACE")
+        admin_pw = admin_password()
+        _restrict_dir(stage, timeout=_left(until - 5))
+        nonce = secrets.token_hex(8)
+        with atomic_file.replacing(os.path.join(stage, "ask.json"), encoding="utf-8") as f:
+            json.dump({"nonce": nonce, "vault": p["vault"], "ids": sorted(ids)}, f)
+
+        def done():
+            try:
+                res = atomic_file.load_json(os.path.join(stage, "result.json"), encoding="utf-8")
+            except (OSError, ValueError):
+                return None
+            return res if res.get("nonce") == nonce else None
+
+        res = _as_administrator(f"{py} {me} --vehicle-same-id {stage}", admin_pw, done,
+                                BIND_CHECK_S, SAME_ID_TASK, until)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
+        res = {"error": _code(e, type(e).__name__)}
+    finally:
+        sweep_same_id_stage()
+    if "same" not in res:
+        _refuse_bind("ID_NOT_CHECKED", str(res.get("error")))
+    return res["same"]
+
+
+def vehicle_same_id(stage):
+    """Runs AS Administrator inside the vehicle: result.json = same / not / None, never the ID.
+    The vault's path comes with the question: this process has no BLAVE_AGENT_WORKSPACE."""
+    ask_path = os.path.join(stage, "ask.json")
+    ask = atomic_file.load_json(ask_path, encoding="utf-8")
+    os.remove(ask_path)
+    result = {"nonce": ask["nonce"]}
+    try:
+        result["same"] = _holds(ask["vault"], ask["ids"])
+    except OSError as e:
+        result["error"] = type(e).__name__
+    with atomic_file.replacing(os.path.join(stage, "result.json"), encoding="utf-8") as f:
+        json.dump(result, f)
 
 
 # ── wrong-password guard ─────────────────────────────────────────────────────
@@ -331,14 +595,33 @@ def _cred_fp():
     """Fingerprint of the credentials .env points at now (the vault's is in the
     sentinel; plain ones are hashed the same way lib/capital_vault does)."""
     try:
-        with open(_paths()["env"], encoding="utf-8") as f:
-            lines = f.read().splitlines()
+        return _env_fp()
     except OSError:
         return None
+
+
+def _env_vals():
+    """.env's lines by casefolded name, {} without one; OSError when it is there and cannot be read."""
+    try:
+        # a comment in another encoding is not a reason to lose the credentials' lines
+        lines = atomic_file.read_bytes(_paths()["env"]).decode("utf-8", "replace").splitlines()
+    except FileNotFoundError:
+        return {}
     vals = {}
     for line in lines:
         k, _, v = line.partition("=")
         vals[k.strip().casefold()] = v.strip().strip("'\"")
+    return vals
+
+
+def login_in(vals):
+    """Is 群益 connected, by _env_vals()' lines? The desktop's sentinel leaves the ID number's line empty."""
+    return any(vals.get(k) for k in _ID_KEYS + (_PW_KEY,))
+
+
+def _env_fp():
+    """_cred_fp; OSError when .env is there and cannot be read."""
+    vals = _env_vals()
     pw = vals.get(_PW_KEY) or ""
     if pw.startswith(VAULT_PW_PREFIX):
         return pw[len(VAULT_PW_PREFIX):] or None
@@ -346,22 +629,32 @@ def _cred_fp():
     return vault_fingerprint(login_id, pw) if login_id and pw else None
 
 
-# = lib/capital_vault: a block file that is there but unreadable is a block. Shown as 300
-# (pw_wrong, 「重新輸入交易密碼」): re-entering the credentials sets a broken file aside.
-_UNREADABLE_BLOCK = {"code": 300, "unreadable": True}
+# = lib/capital_vault: a block file that is there but unreadable is a block, and not 群益's answer.
+# `unreadable` is the state a confirmation then ends in, without a login (block_state): broken =
+# the credentials are entered again (that sets the file aside); not read this time = tried again.
+_UNREADABLE_BLOCK = {"code": 300, "unreadable": "no_credentials"}
+_UNREAD_BLOCK = {"code": 300, "unreadable": "unknown"}
 
 
 def _read_block():
     try:
+        block = _load_block()
+    except OSError:
+        return dict(_UNREAD_BLOCK)
+    fp = _cred_fp() if block else None
+    return block if block and (block.get("unreadable") or fp and block.get("fp") == fp) else None
+
+
+def _load_block():
+    """The block file's record whoever it is on, None when there is none; one that does not parse is
+    _UNREADABLE_BLOCK. OSError when it is there and cannot be read."""
+    try:
         block = atomic_file.load_json(_paths()["block"], encoding="utf-8")
     except FileNotFoundError:
         return None
-    except (OSError, ValueError):
-        return dict(_UNREADABLE_BLOCK)
-    if not isinstance(block, dict):
-        return dict(_UNREADABLE_BLOCK)
-    fp = _cred_fp()
-    return block if isinstance(block, dict) and fp and block.get("fp") == fp else None
+    except ValueError:
+        block = None
+    return block if isinstance(block, dict) else dict(_UNREADABLE_BLOCK)
 
 
 def _set_aside_broken_block():
@@ -395,6 +688,20 @@ def pw_blocked():
     return block.get("code") if block else None
 
 
+def block_state():
+    """The probe state a confirmation of these credentials ends in without a login, None when it may
+    log in: pw_wrong / pw_locked = 群益's own answer, else _UNREADABLE_BLOCK."""
+    block = _read_block()
+    return (block.get("unreadable") or CODE_STATES.get(block.get("code"), "pw_wrong")) if block else None
+
+
+def unread_block_probe():
+    """probe_state's answer when the login-stop record is there and cannot be used, else None. No
+    login is made, and nothing is written as if 群益 had refused the password."""
+    state = block_state()
+    return None if state is None or state in PW_BLOCK_STATES else dict(probe_state(None, None), state=state)
+
+
 def block_login(code):
     fp = _cred_fp()
     if not fp:
@@ -417,20 +724,34 @@ def clear_block():
 
 
 def _close_unlock_window():
+    """The probe ended without 群益's answer on the password. A login that was made keeps the retry
+    spent. One that never was gives it back: only when this takes the grant's claim itself, which
+    lib/capital_vault.login_blocked must create to log in, so a probe still running cannot either."""
     block = _read_block()
-    if block and block.get("allow_once"):  # still spent: the retry is never handed out twice
-        _write_block(dict(block, allow_once=False))
+    if block and block.get("allow_once"):
+        _write_block(dict(block, allow_once=False, unlock_used=not _take_claim(block.get("grant"))))
+
+
+def _take_claim(grant):
+    if not isinstance(grant, str) or not grant.isalnum():
+        return False
+    try:
+        os.close(os.open(f"{_paths()['block']}.claim-{grant}", os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        return True
+    except OSError:
+        return False
 
 
 def grant_unlock_retry():
     """Spec w-pw-locked 「繼續」: the user unlocked at 群益 without changing the
     password. Exactly one login is allowed — spent here, before it happens, so a
-    probe that dies half-way does not hand out a second one. Only the probe
+    probe that dies half-way does not hand out a second one (_close_unlock_window
+    gives it back when no login was made). Only the probe
     (`capital_worker.py --once`) consumes `allow_once`; the NSSM worker and the
     order lib keep refusing throughout."""
     block = _read_block()
-    if not block:
-        return  # nothing blocks these credentials: an ordinary probe
+    if not block or block.get("unreadable"):
+        return  # nothing blocks these credentials: an ordinary probe; or it cannot be told, which the probe says
     if block.get("code") != 307:
         _refuse("PW_RECHECK_NEEDED", "群益 refused this trading password — re-enter it")
     if block.get("unlock_used"):
@@ -438,6 +759,129 @@ def grant_unlock_retry():
     # the grant id names the one claim file lib/capital_vault may create (O_EXCL):
     # two probes racing for the retry cannot both get it
     _write_block(dict(block, allow_once=True, unlock_used=True, grant=secrets.token_hex(8)))
+
+
+_STOP_UNREAD = {"reason": "UNKNOWN", "at": None}   # 群益 did not say so: a file could not be read, or is broken
+UNREAD_MAX_S = 600
+
+
+def login_stop():
+    """The report's `capital_connect.login_stop`: {reason, at} while 群益 refuses this machine's
+    login (300 PASSWORD, 307 LOCKED), else None. It goes on after the block is gone (a new password
+    saved but not confirmed, a confirmation that passed) until the order program is back: run_finish,
+    or lib/capital_vault.login_up. UNKNOWN: the password is no longer what keeps it stopped
+    (certificate, connection, the service), or, with no `at`, it is not known what does.
+    Never raises, and a read that failed is not "not stopped" (_last_stop). A file that reads but is
+    broken is a stop whatever came before (the last one's reason and time, when that was a stop): no
+    login goes past a broken block."""
+    try:
+        try:
+            stop = _login_stop_now()
+        except OSError as e:
+            print(f"[capital_connect] login stop not read ({type(e).__name__})", file=sys.stderr)
+            return _last_stop()
+        _keep_seen({"stop": stop})
+        return stop
+    except Exception as e:  # noqa: BLE001 — the report must not be lost over this field
+        print(f"[capital_connect] login stop not known ({type(e).__name__})", file=sys.stderr)
+        return dict(_STOP_UNREAD)
+
+
+def _login_stop_now():
+    block = _load_block()
+    if block and block.get("unreadable"):
+        return _last_stop() or dict(_STOP_UNREAD)
+    fp = _env_fp() if block else None
+    if fp and block.get("fp") == fp:
+        return {"reason": "LOCKED" if block.get("code") == 307 else "PASSWORD", "at": block.get("at")}
+    try:
+        hold = atomic_file.load_json(_paths()["hold"], encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except ValueError:
+        hold = None
+    if not isinstance(hold, dict):
+        return _last_stop() or dict(_STOP_UNREAD)
+    return {"reason": "UNKNOWN" if _other_cause(hold.get("since")) else hold.get("reason"), "at": hold.get("at")}
+
+
+def _other_cause(since):
+    """A step since the stop was held failed, and nothing blocks these credentials: not the password."""
+    st = read_status() or {}
+    return any(s.get("status") == "failed" and s.get("state") not in PW_BLOCK_STATES
+               and (s.get("at") or 0) >= (since or 0) for s in (st.get(n) or {} for n in ("probe", "worker")))
+
+
+def _load_seen():
+    try:
+        seen = atomic_file.load_json(_paths()["seen"], encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    return seen if isinstance(seen, dict) and "stop" in seen else None
+
+
+def _keep_seen(seen):
+    if _load_seen() == seen:
+        return
+    try:
+        with atomic_file.replacing(_paths()["seen"], encoding="utf-8") as f:
+            json.dump(seen, f)
+    except OSError as e:
+        print(f"[capital_connect] login stop not kept ({type(e).__name__})", file=sys.stderr)
+
+
+def _last_stop():
+    """The last value read. A stop when none ever was, and when it was "not stopped" but nothing has
+    been readable for UNREAD_MAX_S: the order program does not log in past a block it cannot read."""
+    seen, now = _load_seen(), time.time()
+    if not seen:
+        return dict(_STOP_UNREAD)
+    since = seen.get("unread_since")
+    if not isinstance(since, (int, float)) or since > now:
+        since = now
+        _keep_seen(dict(seen, unread_since=now))
+    return seen["stop"] or (dict(_STOP_UNREAD) if now - since > UNREAD_MAX_S else None)
+
+
+def _lib_ends_hold():
+    """A workspace older than this runtime never takes the hold away when its worker logs in by
+    itself: none is written then, and the report goes by the block alone."""
+    try:
+        return b"def login_up(" in atomic_file.read_bytes(os.path.join(WORKSPACE, "lib", "capital_vault.py"))
+    except OSError:
+        return False
+
+
+def _carry_stop():
+    """Before the credentials or a login can take the block away. Only a stop that was read, now or the
+    last time: one assumed because a file would not read must not be held on a machine that has none."""
+    if not _lib_ends_hold():
+        return
+    try:
+        try:
+            stop = _login_stop_now()
+        except Exception:  # noqa: BLE001 — saving the credentials must not fail over it
+            stop = (_load_seen() or {}).get("stop")
+        if stop:
+            _write_hold(dict(stop, since=int(time.time())))
+    except OSError as e:
+        print(f"[capital_connect] login stop not held ({type(e).__name__})", file=sys.stderr)
+
+
+def _write_hold(doc):
+    path = _paths()["hold"]
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with atomic_file.replacing(path, encoding="utf-8") as f:
+        json.dump(doc, f)
+
+
+def _drop_hold():
+    try:
+        atomic_file.read_retry(os.remove, _paths()["hold"])
+    except FileNotFoundError:
+        pass
+    except OSError as e:   # the worker takes it away at its next login
+        print(f"[capital_connect] login stop still held ({type(e).__name__})", file=sys.stderr)
 
 
 # ── one-time key + envelope ──────────────────────────────────────────────────
@@ -637,27 +1081,40 @@ def _run_quiet(argv, timeout, what, env=None):
         raise RuntimeError(f"{what} could not start ({type(e).__name__})")
 
 
-def _as_administrator(command, admin_pw, done, timeout):
+def _as_administrator(command, admin_pw, done, timeout, task=VEHICLE_TASK, until=None):
     """One-shot schtasks password vehicle (capital_probe.ps1's pattern). `done()`
-    returns the result or None while waiting."""
-    _run_quiet(["cmd", "/c", f"schtasks /delete /tn {VEHICLE_TASK} /f >nul 2>nul"], 30, "schtasks delete")
-    r = _run_quiet(["schtasks", "/create", "/tn", VEHICLE_TASK, "/tr", command, "/sc", "once",
-                    "/st", "00:00", "/ru", ADMIN_ACCOUNT, "/rp", admin_pw, "/rl", "HIGHEST", "/f"],
-                   30, "schtasks create")
+    returns the result or None while waiting. `until` (time.monotonic()) bounds the
+    whole of it, 2 s of that for each deletion of the task; without it each step has 30 s."""
+    def step():
+        return 30 if until is None else _left(until - 2)
+
+    def drop(timeout):
+        if until is None:
+            _run_quiet(["cmd", "/c", f"schtasks /delete /tn {task} /f >nul 2>nul"], 30, "schtasks delete")
+            return
+        try:  # not through cmd: a timeout ends cmd alone, and the wait goes on for the pipes its child holds
+            _run_quiet(["schtasks", "/delete", "/tn", task, "/f"], timeout, "schtasks delete")
+        except RuntimeError as e:  # the answer stands; the next comparison creates over it (/f)
+            print(f"[capital_connect] {e}", file=sys.stderr)
+
+    drop(min(2, step()))  # an old task is created over (/f) in any case
     try:
+        r = _run_quiet(["schtasks", "/create", "/tn", task, "/tr", command, "/sc", "once",
+                        "/st", "00:00", "/ru", ADMIN_ACCOUNT, "/rp", admin_pw, "/rl", "HIGHEST", "/f"],
+                       step(), "schtasks create")
         if r.returncode != 0:
             _refuse("IMPORT_FAILED", "could not schedule the Administrator task (password wrong?)")
-        if _run_quiet(["schtasks", "/run", "/tn", VEHICLE_TASK], 30, "schtasks run").returncode != 0:
+        if _run_quiet(["schtasks", "/run", "/tn", task], step(), "schtasks run").returncode != 0:
             _refuse("IMPORT_FAILED", "could not start the Administrator task")
         deadline = time.time() + timeout
-        while time.time() < deadline:
-            time.sleep(1)
+        while time.time() < deadline and (until is None or time.monotonic() < until - 2):
+            time.sleep(1 if until is None else 0.25)
             got = done()
             if got is not None:
                 return got
         _refuse("IMPORT_FAILED", f"no result after {timeout}s")
     finally:
-        _run_quiet(["cmd", "/c", f"schtasks /delete /tn {VEHICLE_TASK} /f >nul 2>nul"], 30, "schtasks delete")
+        drop(2)
 
 
 def run_detached_as_administrator(command, admin_pw, task):
@@ -885,9 +1342,23 @@ def _last_json(text):
 
 
 def run_probe(push=None):
+    _carry_stop()
     _update("probe", status="running")
     if push:
         push()
+    st = unread_block_probe() or _probe_login()
+    if st["state"] in PW_BLOCK_STATES:
+        block_login(st["code"])
+    elif st["state"] == "ok":
+        clear_block()
+        _mark_in_use()
+    else:
+        _close_unlock_window()
+    _update("probe", status="ok" if st["state"] == "ok" else "failed", **st)
+    return st
+
+
+def _probe_login():
     ps1 = _paths()["probe_ps1"]
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps1,
@@ -898,15 +1369,17 @@ def run_probe(push=None):
         rc, obj = 3, None
     except OSError:
         rc, obj = 1, {"ok": False, "stage": "setup"}
-    st = probe_state(obj, rc)
-    if st["state"] in PW_BLOCK_STATES:
-        block_login(st["code"])
-    elif st["state"] == "ok":
-        clear_block()
-    else:
-        _close_unlock_window()  # the retry never reached a login
-    _update("probe", status="ok" if st["state"] == "ok" else "failed", **st)
-    return st
+    return probe_state(obj, rc)
+
+
+def _mark_in_use():
+    """A machine connected before the status file existed (over RDP): the component and the
+    certificate its login already uses are marked done, or the page would start over from the
+    first step. Called on proof only: a probe that passed, or the worker's heartbeat."""
+    st = read_status() or {}
+    for s in ("setup", "cert"):
+        if (st.get(s) or {}).get("status") in (None, "idle"):
+            _update(s, status="ok")
 
 
 # ── setup / finish ───────────────────────────────────────────────────────────
@@ -974,6 +1447,18 @@ def _register_worker_deployment():
         json.dump(deps, f, indent=2)
 
 
+def _unregister_worker_deployment():
+    """manager/healthcheck.py alerts on a registered daemon that no longer beats."""
+    path = _paths()["deployments"]
+    try:
+        deps = atomic_file.load_json(path, encoding="utf-8")
+    except FileNotFoundError:
+        return
+    if isinstance(deps, dict) and deps.pop("capital_worker", None) is not None:
+        with atomic_file.replacing(path, encoding="utf-8") as f:
+            json.dump(deps, f, indent=2)
+
+
 def run_finish(push=None):
     st = read_status() or {}
     if (st.get("probe") or {}).get("state") != "ok":
@@ -1033,6 +1518,7 @@ def run_finish(push=None):
     except Exception as e:
         _update("worker", status="failed", error=_code(e, "NSSM_FAILED"))
         raise
+    _drop_hold()
     _update("worker", status="ok", error=None, ok_at=int(time.time()))   # ok_at outlives later failures (as president_connect)
     return {"worker": "ok"}
 
@@ -1053,9 +1539,9 @@ def run_pfx(args, push=None):
         _update("cert", status="failed", error=_code(e, "IMPORT_FAILED"))
         raise
     _update("cert", status="ok", error=None, not_after=meta["not_after"])
-    blocked = pw_blocked()
-    probe = ({"state": CODE_STATES.get(blocked, "pw_wrong"), "code": blocked, "skipped": True}
-             if blocked else run_probe(push))
+    state = block_state()
+    probe = ({"state": state, "code": 307 if state == "pw_locked" else 300, "skipped": True}
+             if state in PW_BLOCK_STATES else run_probe(push))
     return {"cert": {"not_after": meta["not_after"], "removed_old": imported["removed"]},
             "probe": probe}
 
@@ -1098,7 +1584,7 @@ def dispatch(cmd, args, deferred_cls, push=None, local=False):
         job = lambda: run_probe(push)  # noqa: E731
     elif args:
         _refuse("BAD_ARGS", f"{cmd} takes no arguments")
-    elif cmd in ("capital_probe", "capital_finish") and pw_blocked():
+    elif cmd == "capital_probe" and block_state() in PW_BLOCK_STATES or cmd == "capital_finish" and pw_blocked():
         _refuse("PW_RECHECK_NEEDED", "群益 refused this trading password — re-enter it before trying again")
     elif cmd == "capital_setup":
         job = lambda: run_setup(push)  # noqa: E731
@@ -1111,6 +1597,9 @@ def dispatch(cmd, args, deferred_cls, push=None, local=False):
     if not _busy.acquire(blocking=False):
         _refuse("BUSY", f"another 群益 step is running ({(read_status() or {}).get('busy')})")
     try:
+        # a first connection starts with capital_setup: these two without a status file = connected over RDP
+        if cmd in ("capital_probe", "capital_finish") and read_status() is None and os.path.exists(_paths()["heartbeat"]):
+            _mark_in_use()
         _update(busy=cmd)
         if cmd == "capital_probe" and args:
             grant_unlock_retry()
@@ -1132,3 +1621,5 @@ def dispatch(cmd, args, deferred_cls, push=None, local=False):
 
 if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--vehicle-import":
     vehicle_import(sys.argv[2])
+if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--vehicle-same-id":
+    vehicle_same_id(sys.argv[2])

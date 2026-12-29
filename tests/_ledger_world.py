@@ -11,6 +11,10 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import _own_tmp  # noqa: E402
+
+_own_tmp.use()
 SEED = "manager/ledger_seed.json"
 LOG = "manager/orders.jsonl"
 OLD = {"seeded_at": "2026-12-01T00:00:00", "own_only_basis": 1, "symbols": {}}

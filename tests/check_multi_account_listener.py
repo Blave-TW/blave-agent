@@ -83,12 +83,14 @@ import account_reader  # noqa: E402
 import portfolio_reporter as pr  # noqa: E402
 
 cl._workspace_python = lambda: sys.executable
+cl._cloud_key_check = lambda vid, env, account=None: None  # the exchange is never asked here (tests/check_cloud_key_check.py does)
 cl._sync_strategy_crons = lambda names: None
 cl._binance_bind_check = lambda env: {"checked": True, "code": "OK"}
 cl._ensure_reconciler_running = lambda: "reconciler already running"
 cl._push = lambda *a, **k: None
 LAUNCHED = []
 cl._launch_flatten = lambda prefix, argv=(): LAUNCHED.append(list(argv)) or prefix + "started"
+cl._nothing_closes = lambda *a, **k: None   # asked for real in tests/check_close_then_unbind.py
 
 fails = 0
 
@@ -146,6 +148,20 @@ write("manager/portfolio_config.json", {"amounts": {"s1": 100}, "exchanges": {"s
 write("manager/amounts.ui.json", {"amounts": {"s1": 100}, "exchanges": {"s1": "binance"}})
 
 # ── A credentials {account: "new"} ──────────────────────────────────────────────────────────────
+# the exchange is asked first, once, on the standard names; what it refuses adds nothing
+passed, ASKED, before = cl._cloud_key_check, [], snap()
+
+
+def _refuses(vid, env, account=None):
+    ASKED.append((vid, sorted(env)))
+    raise ValueError("IP_OR_KEY: refused — not saved")
+
+
+cl._cloud_key_check = _refuses
+r = run("credentials", {"venue": "okx", "env": OKX("o-key-1"), "account": "new", "name": "帶單 A"})
+check(str(r).startswith("IP_OR_KEY:") and ASKED == [("OKX", sorted(OKX("k")))] and snap() == before
+      and not os.path.exists(P("state", "accounts", "okx__a2")), "A0 a key the exchange refuses: no account added, .env as it was", (r, ASKED))
+cl._cloud_key_check = passed
 r = run("credentials", {"venue": "okx", "env": OKX("o-key-1"), "account": "new", "name": "帶單 A"})
 env_text = open(P(".env")).read()
 halt = read("state", "accounts", "okx__a2", "HALT") or {}
@@ -710,7 +726,10 @@ with open(P("manager", "amounts.ui.json"), "wb") as f:
 
 # ── E credentials_remove {account} ────────────────────────────────────────────────────────────────
 write("manager/order_errors.json", [{"account": "okx__a3", "inflight_id": "x1", "symbol": "BTCUSDT"},
-                                    {"account": "okx__a2", "inflight_id": "x2", "symbol": "BTCUSDT"}])
+                                    {"account": "okx__a2", "inflight_id": "x2", "symbol": "BTCUSDT"},
+                                    {"account": "okx__a3", "exchange": "okx", "kind": "book_unplaced", "symbol": "BTCUSDT"},
+                                    {"account": "okx", "exchange": "okx", "kind": "book_unplaced", "symbol": "BTCUSDT"},
+                                    {"exchange": "okx", "kind": "book_unplaced", "symbol": "BTCUSDT"}])
 write("state/unbind_after_close.json", {"env": [], "account": "okx__a2", "venues": ["okx__a2"], "held": False,
                                         "request_id": "r0", "at": time.time()})
 before = snap()
@@ -730,12 +749,19 @@ check("okx__a3" not in ((read("manager", "accounts.json") or {}).get("accounts")
       "E2 off the list and the manifest")
 check(mir.get("allocations") == {"s1": {"binance": 100.0, "okx__a2": 50.0}, "s2": {}},
       "E2 its allocation cells gone, the others kept", mir)
-check([r_.get("released") for r_ in rows] == [True, None], "E2 its unknown close rows released, the others' not (P3-2)", rows)
+check([r_.get("released") for r_ in rows] == [True, None, True, None, None], "E2 its unknown close rows and its book_unplaced row released, the others' not (P3-2)", rows)
 check(not os.path.exists(P("state", "accounts", "okx__a3")) and not os.path.exists(P("state", "HALT")),
       "E2 its pause and folder gone, no machine HALT")
 
 # ── F close_then_unbind {account} ───────────────────────────────────────────────────────────────
 del LAUNCHED[:]
+_as_before, ASKED = cl._nothing_closes, []
+cl._nothing_closes = lambda venues, args, account=None: ASKED.append((venues, args.get("close_state"), account)) or "key_rejected"
+r = run("close_then_unbind", {"account": "okx__a2", "request_id": "rq0", "close_state": True})
+check(r == "close_then_unbind=key_rejected" and ASKED == [(["okx__a2"], True, "okx__a2")] and not LAUNCHED
+      and read("state", "unbind_after_close.json") is None and not os.path.exists(P("state", "accounts", "okx__a2", "HALT")),
+      "F0 a key that closes nothing: asked as that account, no close, no marker, no pause", (r, ASKED, LAUNCHED))
+cl._nothing_closes = _as_before
 r = run("close_then_unbind", {"account": "okx__a2", "request_id": "rq1"})
 m = read("state", "unbind_after_close.json") or {}
 check(r == "close_then_unbind=started" and m.get("account") == "okx__a2" and LAUNCHED
@@ -925,6 +951,8 @@ check((ta.get("binance") or {}).get("deferred_close") == ["2330@spot"] and (ta.g
 # ── I deleting the original account ────────────────────────────────────────────────────────────
 run("amounts", {"allocations": {"s1": {"binance": 100, "okx__a4": 20}}})
 os.remove(P("state", "unbind_after_close.json"))
+write("manager/order_errors.json", [{"kind": "book_unplaced", "symbol": "BTCUSDT", "exchange": e_, **a_} for e_, a_ in (
+    ("binance", {"account": "binance"}), ("binance", {}), ("okx", {"account": "okx"}), ("okx", {}))])
 r = run("credentials_remove", {"account": "binance"})
 cfg = read("manager", "portfolio_config.json") or {}
 check(isinstance(r, str) and cfg.get("amounts") == {"s1": 0} and cfg.get("exchanges") == {"s1": ""}
@@ -932,6 +960,9 @@ check(isinstance(r, str) and cfg.get("amounts") == {"s1": 0} and cfg.get("exchan
       and "blave_api_key=data" in open(P(".env")).read(),
       "I1 the original account deleted: every amount 0, every route \"\", the added cells kept, data keys kept",
       (r, cfg))
+rows = read("manager", "order_errors.json") or []
+check([r_.get("released") for r_ in rows] == [True, True, None, None],
+      "I1 its book_unplaced rows released, with its id or without one; another original account's not", rows)
 
 real_write = cl._write_account_env
 cl._write_account_env = lambda lines, before=None: (_ for _ in ()).throw(OSError("disk full"))

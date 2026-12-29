@@ -1,5 +1,5 @@
 #!/bin/bash
-# Watchdog wrapper — restarts reconciler.py on crash and sends Telegram alert.
+# Watchdog wrapper — restarts reconciler.py on crash; one Telegram alert when it keeps exiting (exit_due).
 # Usage: cd $BLAVE_AGENT_HOME/workspace && bash manager/start_reconciler.sh
 # (when unset, $BLAVE_AGENT_HOME's default is runtime-dependent — /root/.openclaw on old
 # BlaveClaw machines, /opt/blave-agent on Blave Agent machines; resolve it per
@@ -198,6 +198,21 @@ sys.exit(1 if a is not None and a < limit else 0)
 EOF
 }
 
+# One exit heals itself in 10 s: only the third within an hour is told, then at most one an hour. The platform
+# cannot see this one (each new process writes a fresh heartbeat). Each account's loop counts its own.
+EXITS="" EXIT_TOLD=""
+exit_due() {
+    local now t kept="" n=0
+    now=$(date +%s)
+    for t in $EXITS $now; do
+        if [ $((now - t)) -lt 3600 ]; then kept="$kept $t"; n=$((n + 1)); fi
+    done
+    EXITS="$kept"
+    [ "$n" -ge 3 ] || return 1
+    if [ -n "$EXIT_TOLD" ] && [ $((now - EXIT_TOLD)) -lt 3600 ]; then return 1; fi
+    EXIT_TOLD="$now"
+}
+
 run_account() {
     # run_account <id>: one account's reconciler, restarted like the single one below
     local id="$1" child="" code stopping="" waited=0
@@ -234,7 +249,7 @@ run_account() {
         echo "$MSG"
         if hang_kill_recent "$id"; then
             echo "[$id] killed by the hang watch — the next reconciler sends the notice"
-        else
+        elif exit_due; then
             notify "$MSG"
         fi
         sleep 10
@@ -255,7 +270,7 @@ run_accounts() {
         if [[ "$want" == *"|"* ]]; then off="${want#*|}"; want="${want%%|*}"; fi
         if [ "$mode" = "single" ]; then
             for pair in $running; do kill -TERM "${pair#*:}" 2>/dev/null; wait "${pair#*:}" 2>/dev/null; done
-            BLAVE_WATCHDOG_REEXEC=1 exec bash "$0"
+            exec bash "$0"
         fi
         if [ "$mode" = "legacy" ]; then misses=$((misses + 1)); else misses=0; fi
         if [ "$mode" = "legacy" ] && [ "$misses" -lt "$ROLLBACK_MISSES" ]; then
@@ -324,9 +339,7 @@ run_accounts() {
     done
 }
 
-[ -z "$BLAVE_WATCHDOG_REEXEC" ] && notify "$(get_msg watchdog_started '✅ Auto-trading started')"
-unset BLAVE_WATCHDOG_REEXEC
-
+echo "auto-trading started"
 next_plan
 if [ "${PLAN_LINE%% *}" != "single" ]; then
     run_accounts
@@ -341,7 +354,7 @@ while true; do
         next_plan
         if [ "${PLAN_LINE%% *}" != "single" ]; then
             # an account was added while this machine ran one: one reconciler per account from here on
-            BLAVE_WATCHDOG_REEXEC=1 exec bash "$0"
+            exec bash "$0"
         fi
         # its marker (state/accounts_runtime_missing, reason unset) goes out as accounts_runtime_missing — the user's one notice
         sleep 60
@@ -357,7 +370,7 @@ while true; do
     echo "$MSG"
     if hang_kill_recent; then
         echo "killed by the hang watch — the next reconciler sends the notice"
-    else
+    elif exit_due; then
         notify "$MSG"
     fi
     sleep 10

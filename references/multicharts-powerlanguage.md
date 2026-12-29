@@ -1,5 +1,8 @@
 # MultiCharts PowerLanguage Export
 
+Blave → MultiCharts. The other way (a `.wsp`, `.el` or `.pla` to move here) is
+`references/multicharts-import.md`.
+
 Applies when the user asks for their strategy as MultiCharts / PowerLanguage /
 「MC 訊號」/「MultiCharts 策略」code. Target is **classic MultiCharts (PowerLanguage)**,
 the broker-distributed build Taiwan users run — NOT MultiCharts .NET, NOT TradeStation
@@ -203,8 +206,8 @@ Say these in the delivery text; do not try to express them in the script.
   drawdown, and Sharpe are therefore not comparable.
 - **Warm-up:** Blave trims `WARMUP` bars; MC's MaxBarsBack is user-set — a mismatch shifts
   the first trade.
-- **Rolls:** Blave's futures data is a back-adjusted continuous series with settlement
-  exits; the MC chart's continuous contract and roll rule are whatever the broker feed does.
+- **Rolls:** Blave's TXF series is the continuous near month, prices not adjusted, with
+  settlement exits from the strategy; the MC chart's continuous contract and roll rule are whatever the broker feed does.
 
 ## Cannot export — say so, offer two paths
 
@@ -212,7 +215,7 @@ No marker; explain which parts *would* translate and offer (a) drop the unsuppor
 and export the rest, or (b) keep running it on Blave. Triggers:
 
 - Any Blave-only data: alpha/holder concentration, whale hunter, taker intensity,
-  liquidation, funding, open interest, screener, institutional / margin / broker flows,
+  liquidation, funding, open interest, screener, institutional / margin flows,
   dividend points, economic calendar, anything from `fetch_*` other than plain OHLCV.
 - Cross-market or multi-symbol logic (Type C, pair/basis signals, TXF-vs-spot basis).
 - External APIs, web fetches, files, notifications inside the signal logic.

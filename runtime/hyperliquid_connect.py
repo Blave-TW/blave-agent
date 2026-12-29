@@ -550,8 +550,19 @@ def _bound_main(account):
     return None
 
 
-# exchanges whose account a user off the list need not unbind first: on a Linux cloud machine that holds nothing else,
-# Hyperliquid takes its place (Wei 2026-12-22)
+def renews(marker, main):
+    """True when the pending key `marker` ("vault:<agent>") names was made to renew the account .env binds to `main`
+    now. From this machine's own record and .env, never from what a command says; anything not read is no renewal."""
+    try:
+        meta = read_public()["pending"].get(marker[len("vault:"):].lower())
+        renewed = meta.get("renew_main")
+        return bool(renewed) and renewed == main.lower() == _bound_main(meta["account"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+# exchanges whose account a user off the list need not unbind first: on a Linux cloud machine or the desktop that holds
+# nothing else, Hyperliquid takes its place (Wei 2026-12-22, the desktop 12-24)
 CAN_ADD_IGNORES = frozenset(("paper",))
 
 
@@ -563,7 +574,7 @@ def _admit_add(bound, can_add):
     cl = _cl()
     if can_add is True or not bound:
         return False
-    if {cl.venue_traits.venue_of(a) for a in bound} <= CAN_ADD_IGNORES and not _local() and cl._accounts_platform_open() \
+    if {cl.venue_traits.venue_of(a) for a in bound} <= CAN_ADD_IGNORES and (_local() or cl._accounts_platform_open()) \
             and not cl._multi_account():
         return True
     raise ValueError("SINGLE_ONLY: this user keeps one exchange account — unbind the one here first")
@@ -659,6 +670,12 @@ def revoke_name(pub, account, signer=None, wanted=None):
     return name
 
 
+def _any_mode(renew_main):
+    """For the page, before it asks for a signature: this machine binds a renewal in any account mode (`renews`). One
+    that does not say so would refuse it after the user has signed."""
+    return {"renew_any_mode": True} if renew_main and _cl().venue_traits.verified_modes(HL) else {}
+
+
 REVOCABLE_MAX = 16   # per account; names are two per main address, so only failed connects by many wallets get there
 
 
@@ -744,7 +761,7 @@ def keygen(args, cmd_id):
     # weight a minute an IP gets); the page's confirm_now wakes it
     return {"phase": "pending", "pending_id": pid, "account": account, "agent_address": agent, "agent_name": name,
             "valid_until": valid_until, "expires_in": PENDING_TTL_S if purpose == "bind" else 0,
-            "network": network(), "short": short}
+            "network": network(), "short": short, **_any_mode(renew_main)}
 
 
 # ── confirm, commit ────────────────────────────────────────────────────────────────────────────────────────────
@@ -1326,7 +1343,7 @@ def _local_keygen(account, purpose, can_add=None):
         _save_vault(vault)
     return {"phase": "pending", "account": account, "agent_address": agent, "agent_name": name,
             "valid_until": valid_until, "expires_in": PENDING_TTL_S if purpose == "bind" else 0,
-            "network": network(), "short": short}
+            "network": network(), "short": short, **_any_mode(renew_main)}
 
 
 def _local_finish(agent, meta, phase, code=None):

@@ -452,6 +452,11 @@ check(summ == {"ok": False, "done_at": 2e9, "closed": ["BTCUSDT"], "unclosed": [
                "unconfirmed": []}, "C merged close-all: each account's summary by key (what it closed and left)", summ)
 check(len(json.dumps(rec["accounts"])) < 8 * 1024,
       "C …so the accounts part no longer grows with each account's messages", len(json.dumps(rec["accounts"])))
+kept = {"key": "BTCUSDT", "venue": "binance__a2", "side": "long", "qty": 1.0}
+write(flatten._account_last_path("binance__a2"), {**big, "left": [kept]})
+rec = flatten._merged_outcome(["binance", "binance__a2"], {}, 1e9, True)
+check(rec.get("left") == [kept] and rec["accounts"]["binance__a2"].get("left") == [kept] and "left" not in rec["accounts"]["binance"],
+      "C …what an account still holds after its close is in both", rec.get("left"))
 five = ["binance", "binance__a2", "okx__a3", "binance__a4", "okx__a5"]
 for a in five:
     write(flatten._account_last_path(a), big)

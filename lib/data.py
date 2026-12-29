@@ -2606,17 +2606,37 @@ class UnknownFetcher(ImportError):
     'fetch_<missing>') raises instead of answering False — no caller does that."""
 
 
+def _in_replaced_copy(name):
+    """The sentence naming the backup of this file that still defines `name` (updates replace
+    official files whole and keep the old one under .official-backup/<VERSION>-<time>/), newest
+    first; '' when none does or it cannot be read. The backup is only read, never run."""
+    root = Path(__file__).resolve().parent.parent
+    when = lambda d: re.sub(r'\D', '', (re.findall(r'\d{4}-?\d\d-?\d\dT[\d_]+', d.name) or [''])[-1])[:14]
+    try:
+        for d in sorted((root / '.official-backup').iterdir(), key=when, reverse=True):
+            old = d / 'lib' / 'data.py'
+            if old.is_file() and re.search(rf'^def {re.escape(name)}\s*\(',
+                                           old.read_text(encoding='utf-8', errors='replace'), re.M):
+                return (f" The lib/data.py from before an update still has {name!r}: "
+                        f"{old.relative_to(root).as_posix()} — updates replace this file whole. "
+                        f"Move that function into a new file under lib/ and import it from there.")
+    except OSError:
+        pass
+    return ''
+
+
 def __getattr__(name):
     if name.startswith('__') or not (name.startswith(('fetch_', 'get_'))
                                      or 'alpha' in name or 'indicator' in name):
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     import inspect
     sigs = '; '.join(f'{n}{inspect.signature(globals()[n])}' for n in _ALPHA_FETCHERS)
+    kept = _in_replaced_copy(name)
     raise UnknownFetcher(
         f"lib.data has no {name!r}. There is no generic alpha fetcher — each Blave alpha has "
         f"its own function (all return a DataFrame with an 'alpha' column; 'headers' is the "
         f"api-key/secret-key dict, see references/lib.md > 'Alpha fetchers - quick reference'): "
-        f"{sigs}", name=__name__)
+        f"{sigs}{'.' if kept else ''}{kept}", name=__name__)
 
 
 # ── CME / NYMEX / ICE futures (via /studio/market/db) ────────────────────────
@@ -3336,9 +3356,9 @@ _TW_CDN_SPEC = _CdnSpec(lambda: _tw_cdn_dir(), lambda key, etag=None: _tw_cdn_ge
 def _tw_cdn_manifest(spec=None):
     """The CDN manifest (`spec`, default the 台股 CDN), cached; re-asked (conditional GET) only
     while its `asof` is behind the expected day, at most every _TW_CDN_RECHECK_S. Raises
-    TwCdnUnavailable when there is none or Blave switched the CDN off (`enabled: false` sends
-    every desktop back to the exchange path within the hour — a fresh manifest is still
-    re-asked hourly)."""
+    TwCdnUnavailable when there is none or Blave switched the CDN off (`enabled: false` reaches
+    every desktop within the hour — a fresh manifest is still re-asked hourly: 台股 goes back to
+    the exchange path, the futures one has no other source and fails)."""
     spec = spec or _TW_CDN_SPEC
     path = spec.cache_dir() / 'manifest.json'
     meta = _tw_cdn_meta(path)
@@ -3366,7 +3386,7 @@ def _tw_cdn_manifest(spec=None):
             # remember the miss too, or every stock call of a backtest re-asks a dead CDN
             path.parent.mkdir(parents=True, exist_ok=True)
             path.with_name(path.name + '.meta.json').write_text(
-                json.dumps({**meta, 'checked_at': time.time()}))
+                json.dumps({**meta, 'checked_at': time.time(), 'unreachable': True}))
             if cached is None:
                 raise
     if cached is None:
@@ -3512,13 +3532,14 @@ def _fetch_twstock_daily_cdn(stock_id, start, end, adjust=False):
     return df
 
 
-def _tw_cdn_hashed(key, manifest, covered_from=None, spec=None):
+def _tw_cdn_hashed(key, manifest, covered_from=None, spec=None, keep=False):
     """A whole-market file (year/<YYYY>.parquet, recent.parquet, events.parquet) checked by the
     sha256 the manifest names for it: downloaded until the bytes match (an edge copy from
     before the publication does not), then served from the cache. covered_from (the open
     year): a cached copy whose own last day reaches it is kept even if the year has grown
     since — recent.parquet carries those days, so a whole-market user does not re-download
-    the open year every day."""
+    the open year every day. keep: a download that fails leaves the cached copy in use instead of
+    raising (its meta sha256 is then not the manifest's — _twfut_cdn_kept)."""
     spec = spec or _TW_CDN_SPEC
     want = manifest['files'].get(key)
     if want is None:
@@ -3528,9 +3549,14 @@ def _tw_cdn_hashed(key, manifest, covered_from=None, spec=None):
     if path.exists() and covered_from and meta.get('last', '') >= covered_from:
         return path
     if not path.exists() or meta.get('sha256') != want:
-        body, etag = spec.get(key, meta.get('etag') if path.exists() else None)
+        try:
+            body, etag = spec.get(key, meta.get('etag') if path.exists() else None)
+            table = None if body is None else _tw_cdn_parquet(key, body)
+        except TwCdnUnavailable:
+            if not (keep and path.exists()):
+                raise
+            return path
         if body is not None:
-            table = _tw_cdn_parquet(key, body)
             got = hashlib.sha256(body).hexdigest()
             if got != want:
                 print(f"  ⚠️  {key}: the CDN served a copy older than its manifest — using it, asking again next call")
@@ -4549,6 +4575,39 @@ def twstock_disposal_mask(stock_ids, dates, headers):
     return out
 
 
+# ── Taiwan broker-branch data (分點): discontinued from 2027-01-02 ────────────
+# From that day no request, and never the per-day files kept in cache/: they stop at the day the feed
+# did, and a signal from them would keep trading on that day.
+_BROKER_GONE_FROM = datetime(2027, 1, 2, tzinfo=timezone(timedelta(hours=8)))   # 00:00 in Taipei
+_BROKER_SOURCES = frozenset({
+    'twstock_broker', 'twstock_broker_sparse', 'twstock_all_broker_net', 'twstock_branch_daily_net',
+    'twstock_trader_flows', 'twstock_broker_net',
+})
+_BROKER_KINDS = frozenset({'broker_total', 'broker_branch'})   # join_tw_flow's
+_feed_gone = None   # the first FeedDiscontinued raised in this process; never cleared (lib/runner.py reads it)
+
+
+class FeedDiscontinued(RuntimeError):
+    """A feed that is no longer offered. Not FeedNotPublished: no later tick will have it."""
+
+
+def _broker_gone(name):
+    """From _BROKER_GONE_FROM on, raise FeedDiscontinued; before it, nothing. The clock is read on every call: a
+    process that runs over that midnight stops there. The refusal is remembered, so a strategy that swallows it is
+    refused anyway: by live_feeds() when fetch_data returns, by lib.runner after compute_signals (which also covers
+    a call at import)."""
+    global _feed_gone, _feed_refused
+    if datetime.now(timezone.utc) < _BROKER_GONE_FROM:   # an instant: the machine's own time zone does not matter
+        return
+    err = FeedDiscontinued(f"❌ {name}: 分點資料 2027-01-02 起停止提供，請改用別的資料。 "
+                           f"(Taiwan broker-branch data is discontinued from 2027-01-02 — use another feed.)")
+    if _feed_gone is None:
+        _feed_gone = err
+    if _live_feeds:
+        _feed_refused = err   # over a late row's refusal: waiting would not bring this one
+    raise err
+
+
 def _broker_day_cache_path(stock_id, date_str):
     """cache/twstock_broker_stock_<stock_id>/<date>.parquet"""
     d = _CACHE_DIR / f'twstock_broker_stock_{stock_id}'
@@ -4693,12 +4752,14 @@ def fetch_twstock_broker_net(stock_id, broker_id, start, end, headers,
                              max_workers=10, rate_limit=270, period=300,
                              max_retries=5):
     """台股特定分點每日淨買賣超 (buy - sell 股數).
+    Discontinued: raises FeedDiscontinued from 2027-01-02 (Taipei).
 
     broker_id: securities_trader_id, e.g. '9217' for 凱基-松山.
     Local cache: cache/twstock_broker_stock_<stock_id>/<YYYY-MM-DD>.parquet
     每天存全部分點完整資料，任何 broker_id 都可直接從 local cache 過濾，無需重抓。
     只 fetch 尚未 cache 的日期；concurrent requests + token bucket rate limit。
     """
+    _broker_gone('fetch_twstock_broker_net')
     from datetime import date as _date
 
     end_dt   = _date.fromisoformat(end)   if end   else _date.today()
@@ -4731,9 +4792,11 @@ def fetch_twstock_broker_net(stock_id, broker_id, start, end, headers,
 
 def fetch_twstock_broker_search(name, headers):
     """券商分點查詢: branch name → broker_id, for fetch_twstock_broker_net / trader_flows.
+    Discontinued: raises FeedDiscontinued from 2027-01-02 (Taipei).
     `name` is any part of the branch name, case-insensitive ('松山' → 凱基-松山 '9217').
     Returns a list of {'broker_id', 'broker_name'}; [] = no branch matches. ~1,000 branches,
     no local cache (the server holds the directory)."""
+    _broker_gone('fetch_twstock_broker_search')
     name = (name or '').strip()
     if not name:
         raise ValueError('fetch_twstock_broker_search: name must be a non-empty string')
@@ -4746,10 +4809,12 @@ def fetch_twstock_all_broker_net(stock_id, start, end, headers,
                                   max_workers=10, rate_limit=270, period=300,
                                   max_retries=5):
     """台股每日全市場所有分點合計淨買賣超 (sum of buy - sell across ALL broker branches).
+    Discontinued: raises FeedDiscontinued from 2027-01-02 (Taipei).
 
     Shares the same per-day parquet cache as fetch_twstock_broker_net.
     Returns pd.Series indexed by date (trading days only).
     """
+    _broker_gone('fetch_twstock_all_broker_net')
     from datetime import date as _date
 
     end_dt   = _date.fromisoformat(end)   if end   else _date.today()
@@ -4782,11 +4847,13 @@ def fetch_twstock_branch_daily_net(stock_id, start, end, headers,
                                     max_workers=10, rate_limit=270, period=300,
                                     max_retries=5):
     """台股每日各分點淨買賣超明細.
+    Discontinued: raises FeedDiscontinued from 2027-01-02 (Taipei).
 
     Returns DataFrame shape (dates, broker_ids): each cell = daily net (buy - sell)
     for that branch on that date. Missing branch-day pairs are 0.
     Shares the same per-day parquet cache as fetch_twstock_broker_net.
     """
+    _broker_gone('fetch_twstock_branch_daily_net')
     from datetime import date as _date
 
     end_dt   = _date.fromisoformat(end)   if end   else _date.today()
@@ -7299,7 +7366,7 @@ def _tw_feed_episode(broker, source, reason, now):
             return
         from lib.events import emit
         if emit("tw_feed_fallback", venue=broker, reason=str(reason)[:32]):
-            return
+            return   # a row on the page, no message (Wei 12-27); without the row this is the only word of it
         from lib import venue_traits
         from lib.notify import send_text
         venue_of = getattr(venue_traits, 'venue_of', None) or (lambda v: v)   # an older venue_traits: one account
@@ -7315,15 +7382,24 @@ def _tw_feed_episode(broker, source, reason, now):
 # manager/wait_for_bar asks it whether an expected bar that spans a session break is really whole
 # (_tw_data_behind) — internal: strategies do not call these. A 4h bar labelled 12:00 is "in" from its first minute, also when Blave's minutes
 # stop at 13:45 and the 15:00–16:00 night hour never came.
-_tw_bars = {'end': None}
+# daily_lag: how long after a trading date its daily bar is due (a timedelta from Taipei midnight) when the
+# TAIFEX daily bars this process fetched were the key-free ones; None = the Blave series.
+_tw_bars = {'end': None, 'daily_lag': None}
+# Did a fetch take its newest TXF daily bar from the key-free series? lib/runner clears it before a run's fetch
+# and writes it into stats.json (daily_lag cannot say: the free 股票期貨 rows set it too).
+_txf_daily_free = False
 
 
 def _tw_bars_reset():
-    _tw_bars['end'] = None
+    _tw_bars['end'] = _tw_bars['daily_lag'] = None
 
 
 def _tw_bars_end_at():
     return _tw_bars['end']
+
+
+def _tw_daily_lag():
+    return _tw_bars['daily_lag']
 
 
 def fetch_twfutures_ohlcv(symbol, schema, start, end, headers):
@@ -7676,10 +7752,10 @@ def fetch_twfutures_carrying_cost(identity, start, end, headers, scope='all'):
       cycle_start               the settlement day that opened the current cycle (Timestamp)
     identity: 'foreign' / 'investment_trust' / 'dealer' (外資 / 投信 / 自營商 accepted).
     start None = full history (from 2023-10-18 — TAIFEX keeps ~3 years); end None = latest.
-    Daily after TAIFEX publishes (Blave jobs 15:40 / 17:40 Taipei) — attach to intraday bars
+    A trading day's row arrives the next morning (Blave jobs 06:55 / 07:40 Taipei) — attach to intraday bars
     with join_tw_flow(..., 'carrying_cost', id=identity) or align_feed(...,
-    'twfutures_carrying_cost', ...). attrs['stale'] = True: the server's copy is behind the
-    last published day (the newest row may be missing). Method and limits:
+    'twfutures_carrying_cost', ...). attrs['stale'] = True: the newest
+    trading day's row is not in yet (normal from that afternoon to the next morning). Method and limits:
     references/twfutures.md › 法人持倉成本. No local cache: the whole history is one request."""
     ident = _TWFUT_CARRY_IDENTITY.get(str(identity).strip().lower(),
                                       _TWFUT_CARRY_IDENTITY.get(str(identity).strip()))
@@ -7707,8 +7783,8 @@ def fetch_twfutures_carrying_cost(identity, start, end, headers, scope='all'):
         df = df[_TWFUT_CARRY_NUMERIC + ['cycle_start']]
     df.attrs.update({'identity': ident, 'scope': scope, 'stale': bool(body.get('stale'))})
     if body.get('stale'):
-        print(f"  ⚠️  twfutures_carrying_cost: the server's copy is behind TAIFEX's last "
-              f"published day — the newest row may be missing")
+        print("  ⚠️  twfutures_carrying_cost: the newest trading day's row is not in yet "
+              "(it normally arrives the next morning)")
     return df
 
 
@@ -7863,20 +7939,29 @@ _TWSE_INDEX_HIST = 'https://www.twse.com.tw/indicesReport/MI_5MINS_HIST'
 _TWSE_FMTQIK     = 'https://www.twse.com.tw/exchangeReport/FMTQIK'
 _TWSE_BFI82U     = 'https://www.twse.com.tw/fund/BFI82U'
 _TWSE_MI_MARGN   = 'https://www.twse.com.tw/exchangeReport/MI_MARGN'
-_TAIFEX_FUT_INST = 'https://www.taifex.com.tw/cht/3/futContractsDateDown'
+# TAIFEX open data: the latest trading day only. Its site (www.taifex.com.tw) has refused programs
+# since 2026-12-25 and is not asked for anything here.
+_TAIFEX_OPENAPI_INST = ('https://openapi.taifex.com.tw/v1/MarketDataOfMajorInstitutionalTraders'
+                        'DetailsOfFuturesContractsBytheDate')
 # Not "開放授權": BFI82U (三大法人) is not in the TWSE open-data set, so the line names the site
-# the four series are read from and claims no licence. TAIFEX the same: its open-data set is the
-# latest day only, so _TAIFEX_SOURCE_ZH names the exchange and nothing else. The open-data
-# line (_TWSE_OPENDATA_SOURCE_ZH) is for what is read from openapi.twse.com.tw alone.
+# the four series are read from and claims no licence. TAIFEX daily bars the same: most of their
+# history is not from the open-data set, so _TAIFEX_SOURCE_ZH names the exchange and nothing else.
+# The open-data lines (_TWSE_/_TAIFEX_OPENDATA_SOURCE_ZH) are for what is read from openapi.twse.com.tw /
+# openapi.taifex.com.tw alone. Both spell the licence link out: the footnote merge keeps text only.
 _TWSE_SOURCE_ZH   = '資料來源:臺灣證券交易所網站'
 _TWSE_SOURCE_EN   = 'Source: Taiwan Stock Exchange website'
 _TAIFEX_SOURCE_ZH = '資料來源:臺灣期貨交易所'
 _TAIFEX_SOURCE_EN = 'Source: Taiwan Futures Exchange'
 # zh attribution line → its en twin, for a report published with lang="en".
-_TWSE_OPENDATA_SOURCE_ZH = '資料來源:臺灣證券交易所(政府資料開放授權)'
-_TWSE_OPENDATA_SOURCE_EN = 'Source: Taiwan Stock Exchange (Open Government Data License)'
+_TWSE_OPENDATA_SOURCE_ZH = '資料來源:臺灣證券交易所(政府資料開放授權) https://data.gov.tw/license'
+_TWSE_OPENDATA_SOURCE_EN = ('Source: Taiwan Stock Exchange (Open Government Data License) '
+                            'https://data.gov.tw/license')
+_TAIFEX_OPENDATA_SOURCE_ZH = '資料來源:臺灣期貨交易所(政府資料開放授權) https://data.gov.tw/license'
+_TAIFEX_OPENDATA_SOURCE_EN = ('Source: Taiwan Futures Exchange (Open Government Data License) '
+                              'https://data.gov.tw/license')
 PUBLIC_SOURCE_EN = {_TW_PUBLIC_SOURCE_ZH: _TW_PUBLIC_SOURCE_EN, _TWSE_SOURCE_ZH: _TWSE_SOURCE_EN,
-                    _TWSE_OPENDATA_SOURCE_ZH: _TWSE_OPENDATA_SOURCE_EN, _TAIFEX_SOURCE_ZH: _TAIFEX_SOURCE_EN}
+                    _TWSE_OPENDATA_SOURCE_ZH: _TWSE_OPENDATA_SOURCE_EN, _TAIFEX_SOURCE_ZH: _TAIFEX_SOURCE_EN,
+                    _TAIFEX_OPENDATA_SOURCE_ZH: _TAIFEX_OPENDATA_SOURCE_EN}
 # TWSE answers 200 + stat for everything: these mean "no rows for that date", anything
 # else non-OK (throttle, layout change) raises and is never cached as an empty day.
 _TWSE_NO_DATA = ('很抱歉', '沒有符合條件', '查詢日期大於', '查詢日期小於')
@@ -7888,7 +7973,7 @@ _TWSE_NO_DATA = ('很抱歉', '沒有符合條件', '查詢日期大於', '查�
 _BFI82U_BUCKET = {'外資': 'foreign', '外資及陸資': 'foreign', '外資及陸資(不含外資自營商)': 'foreign',
                   '外資自營商': None, '投信': 'investment_trust', '自營商': 'dealer',
                   '自營商(自行買賣)': 'dealer', '自營商(避險)': 'dealer', '合計': 'total'}
-_TAIFEX_INST_COMMODITY = {'TX': 'TXF', 'MTX': 'MXF', 'TMF': 'TMF'}
+_TAIFEX_INST_NAME = {'TX': '臺股期貨', 'MTX': '小型臺指期貨', 'TMF': '微型臺指期貨'}
 _TAIFEX_INVESTOR = {'外資及陸資': 'foreign', '外資': 'foreign', '投信': 'investment_trust', '自營商': 'dealer'}
 
 
@@ -8044,105 +8129,116 @@ def fetch_twmarket_margin_public(start, end):
     return _public_series('margin', raw, start, end, 'TWSE', month_by_month=True)
 
 
-def _tw_public_post(url, data, tries=3):
-    for attempt in range(tries):
-        _TW_PUBLIC_LIMITER.acquire()
-        try:
-            r = _tw_public_session().post(url, data=data, headers=_TW_PUBLIC_HEADERS, timeout=30)
-        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
-            if attempt == tries - 1:
-                raise
-            time.sleep(2 ** (attempt + 1))
-            continue
-        if (r.status_code == 429 or r.status_code >= 500) and attempt < tries - 1:
-            time.sleep(2 ** (attempt + 1))
-            continue
-        r.raise_for_status()
-        return r
-
-
-def _taifex_inst_raw(commodity, s, e):
-    """TAIFEX 三大法人-區分各期貨契約 CSV (cp950) for [s, e). TAIFEX answers an HTML page when
-    queryEndDate is past its last published day, so near today the end steps back a day at a
-    time (12 days covers the Lunar New Year closure); an HTML answer for a window that ended
-    longer ago than that is an error, not 'no data'."""
-    today = datetime.now(_TPE).date()
-    first = pd.Timestamp(s).date()
-    last = min(pd.Timestamp(e).date() - timedelta(days=1), today)
-    while last >= first:
-        r = _tw_public_post(_TAIFEX_FUT_INST, {'commodityId': commodity,
-                                               'queryStartDate': first.strftime('%Y/%m/%d'),
-                                               'queryEndDate': last.strftime('%Y/%m/%d')})
-        lines = [ln for ln in r.content.decode('cp950', errors='replace').splitlines() if ln.strip()]
-        if lines and '身份別' in lines[0]:
-            break
-        if (today - last).days >= 12:
-            raise TwPublicUnavailable(f'TAIFEX futContractsDateDown {commodity} {first}–{last}: not a CSV answer')
-        last -= timedelta(days=1)
-    else:
-        return pd.DataFrame(columns=_TWFUT_INST_COLUMNS)
-    rows = list(csv.reader(lines))
-    col = {name.strip(): i for i, name in enumerate(rows[0])}
-    need = ('日期', '身份別', '多方交易口數', '空方交易口數', '多方未平倉口數', '空方未平倉口數')
-    if any(n not in col for n in need):
-        raise TwPublicUnavailable(f'TAIFEX futContractsDateDown: unexpected header {sorted(col)[:6]}')
+def _taifex_inst_days(rows):
+    """{futures_id: one-row frame} from TAIFEX's open-data 三大法人-區分各期貨契約 (one trading day).
+    A contract without exactly its three investors, or with no open interest at all (not settled
+    yet), is left out: what is kept is never asked again."""
     out = {}
-    for x in rows[1:]:
-        who = _TAIFEX_INVESTOR.get(x[col['身份別']].strip())
-        if who is None:
-            continue
-        rec = out.setdefault(pd.Timestamp(x[col['日期']].strip().replace('/', '-')), {})
-        lo, so = _tw_num(x[col['多方未平倉口數']]), _tw_num(x[col['空方未平倉口數']])
-        rec[f'{who}_net_oi'], rec[f'{who}_long_oi'], rec[f'{who}_short_oi'] = lo - so, lo, so
-        rec[f'{who}_net_deal'] = _tw_num(x[col['多方交易口數']]) - _tw_num(x[col['空方交易口數']])
-    df = pd.DataFrame.from_dict(out, orient='index').reindex(columns=_TWFUT_INST_COLUMNS).sort_index()
-    df.index.name = 'date'
-    return df.astype(float)
+    for fid, name in _TAIFEX_INST_NAME.items():
+        rec, days = {}, set()
+        for x in rows:
+            if str(x['ContractCode']).strip() != name:
+                continue
+            who = _TAIFEX_INVESTOR[str(x['Item']).strip()]
+            lo, so = _tw_num(x['OpenInterest(Long)']), _tw_num(x['OpenInterest(Short)'])
+            rec[f'{who}_net_oi'], rec[f'{who}_long_oi'], rec[f'{who}_short_oi'] = lo - so, lo, so
+            rec[f'{who}_net_deal'] = _tw_num(x['TradingVolume(Long)']) - _tw_num(x['TradingVolume(Short)'])
+            days.add(x['Date'])
+        df = pd.DataFrame([rec], columns=_TWFUT_INST_COLUMNS, dtype=float)
+        if len(days) == 1 and not df.isna().to_numpy().any() and \
+                df.filter(regex='_(long|short)_oi$').to_numpy().sum() > 0:
+            df.index = pd.DatetimeIndex([pd.to_datetime(days.pop(), format='%Y%m%d')], name='date')
+            out[fid] = df
+    return out
 
 
-def fetch_twfutures_institutional_public(futures_id, start, end):
-    """fetch_twfutures_institutional from TAIFEX futContractsDateDown (same 12 columns, 口數).
+class TwHistoryShort(TwPublicUnavailable):
+    """The days this computer has collected do not reach back to the start asked for. Raised, not served
+    short: a rolling window over too few rows is NaN, which a signal reads as 0 — an exit."""
+
+
+class TwCalendarUnavailable(TwPublicUnavailable):
+    """The list of trading days did not load, so a missed day cannot be ruled out. Transient: the next run
+    asks again (wait_for_bar._source_did_not_answer)."""
+
+
+def _say(zh, en):
+    """The user's language of this turn (BLAVE_UI_LANG, as lib/runner._chart_zh); unset → Chinese."""
+    lang = (os.environ.get('BLAVE_UI_LANG') or '').strip().lower()
+    return zh if not lang or lang.startswith(('zh', 'cn')) else en
+
+
+def fetch_twfutures_institutional_public(futures_id, start, end, partial=False):
+    """fetch_twfutures_institutional (same 12 columns, 口數) from TAIFEX's open data, which serves the
+    LATEST trading day only (_TAIFEX_OPEN_DATA_LAG). Each day asked is kept in
+    cache/taifex_open_inst/, so the history is what this computer has collected, and the frame is
+    the unbroken run of trading days up to the newest one: a day missed (computer off) starts it
+    over. A run that does not reach back to `start` raises TwHistoryShort: a backtest stops with that
+    reason and a live tick leaves the position as it is. The trading days did not load → TwCalendarUnavailable. partial=True (reports only) returns what there is.
+    One request per _TW_CDN_RECHECK_S at most, failed ones included.
     'TX'/'TXF', 'MTX'/'MXF', 'TMF' only; attrs['source'] = 'TAIFEX'."""
+    _tw_market_public_gate()
     fid = _TWFUT_INST_ALIASES.get(futures_id.upper(), futures_id.upper())
-    commodity = _TAIFEX_INST_COMMODITY.get(fid)
-    if commodity is None:
+    if fid not in _TAIFEX_INST_NAME:
         raise TwPublicUnavailable(f'TAIFEX institutional: {futures_id} not supported on the key-free path')
-    return _public_series(f'futinst_{fid}', lambda s, e: _taifex_inst_raw(commodity, s, e), start, end, 'TAIFEX')
+    folder = _CACHE_DIR / 'taifex_open_inst'
+    folder.mkdir(parents=True, exist_ok=True)
+    asked = folder / 'asked'
+    path = lambda f: folder / f'{f}.parquet'
+    if not asked.exists() or time.time() - asked.stat().st_mtime > _TW_CDN_RECHECK_S:
+        asked.touch()
+        try:
+            for f, row in _taifex_inst_days(_tw_public_get(_TAIFEX_OPENAPI_INST, {}).json()).items():
+                df = pd.concat([_read_parquet(path(f)), row]) if path(f).exists() else row
+                _atomic_to_parquet(df[~df.index.duplicated(keep='last')].sort_index(), path(f))
+        except (requests.exceptions.RequestException, ValueError, KeyError, TypeError) as e:
+            print(f"  ⚠️  TAIFEX open data (期貨三大法人) not available ({type(e).__name__}: {str(e)[:120]})")
+    if not path(fid).exists():
+        raise TwPublicUnavailable('TAIFEX open data: no 期貨三大法人 day collected on this computer yet')
+    df = _read_parquet(path(fid))
+    want = pd.Timestamp(start)
+    ask_from = max(want, df.index[0] - pd.Timedelta(days=14))   # past the longest closure: short either way
+    try:
+        traded = fetch_twmarket_index_public(*(d.strftime('%Y-%m-%d') for d in (min(ask_from, df.index[0]), df.index[-1]))).index
+        missing = traded.difference(df.index)
+        df = df[df.index > missing[-1]] if len(missing) else df
+    except (TwPublicUnavailable, requests.exceptions.RequestException):
+        df, traded = df.tail(1), None   # the trading days are not known: no row that might not be the day before
+    first = df.index[0]
+    if not partial and want < first and \
+            (ask_from > want or traded is None or ((traded >= want) & (traded < first)).any()):
+        if traded is None and ask_from == want:
+            raise TwCalendarUnavailable(_say(
+                f'暫時不能算：這次抓不到台股交易日清單，不能確認期貨三大法人（{fid}）有沒有漏一天。這次沒有算，稍後再試。',
+                f"Can’t compute for now: the list of Taiwan trading days didn’t load, so a missing day in futures "
+                f"institutional data ({fid}) can’t be ruled out. Nothing was computed. Try again later."))
+        raise TwHistoryShort(_say(
+            f'資料不足：期貨三大法人（{fid}）在這台電腦只連續收到 {len(df)} 個交易日（{first:%Y-%m-%d} 起），'
+            f'策略要從 {want:%Y-%m-%d} 起。這次沒有算。以前的天數這台電腦補不回來，要接上 Blave 資料，'
+            '或讓策略不用這份資料。只把起點往後改，指標可能算不出來，變成空手。',
+            f'Not enough data: this computer has only {len(df)} trading day{"s" * (len(df) != 1)} in a row of futures '
+            f'institutional data ({fid}), from {first:%Y-%m-%d}. The strategy needs it from {want:%Y-%m-%d}. Nothing was '
+            'computed. Earlier days can’t be collected on this computer. Connect Blave data, or have the strategy stop '
+            'using this data. Only moving the start later can leave indicators empty, which reads as no position.'))
+    df = df[(df.index >= pd.Timestamp(start)) & (df.index <= pd.Timestamp(end or datetime.now(_TPE).date()))]
+    df.attrs['source'] = 'TAIFEX'
+    return df
 
 
-# ── TXF daily bars straight from TAIFEX (free, no key) ───────────────────────
-# The key-free twin of fetch_twfutures_ohlcv('TXF', '1d'): TAIFEX 期貨每日交易行情 (futDataDown,
-# one CSV row per contract month and session) stitched into a near-month continuous series of
-# the same shape. Desktop only, like the series above. Settlement day is the expiring month on
-# both; where it differs from the Blave series (holiday-eve evening session, spread-leg
-# volume): references/twfutures.md.
-_TAIFEX_FUT_DAILY = 'https://www.taifex.com.tw/cht/3/futDataDown'
+# ── TXF daily bars from TAIFEX's own numbers (free, no key) ──────────────────
+# The key-free twin of fetch_twfutures_ohlcv('TXF', '1d'): TAIFEX 期貨每日交易行情 stitched into a
+# near-month continuous series of the same shape, read from the Blave CDN. Desktop only, like the
+# series above. Settlement day is the expiring month on both; where it differs from the Blave
+# series (holiday-eve evening session, spread-leg volume): references/twfutures.md.
 _TXF_BLAVE_START = '2011-01-03'    # first bar of the Blave continuous series
-# First trading day on futDataDown per contract (MTX and TMF probed 2026-10-06): the key-free
+# First trading day TAIFEX lists per contract (MTX and TMF probed 2026-10-06): the key-free
 # bars are TX prices for all three, served only from the day the traded contract existed.
 _TAIFEX_INDEX_FUT_LISTED = {'TXF': '1998-07-21', 'MXF': '2001-04-09', 'TMF': '2024-07-29'}
 
 
-def _taifex_fut_daily_window(commodity, first, last):
-    """One futDataDown POST for the calendar window [first, last] (dates, both inclusive) →
-    (rows, col). TAIFEX caps a query at one month (an HTML alert past that — never a CSV); a
-    window before listing or past the last published day answers the header alone."""
-    r = _tw_public_post(_TAIFEX_FUT_DAILY, {'down_type': '1', 'commodity_id': commodity,
-                                             'queryStartDate': first.strftime('%Y/%m/%d'),
-                                             'queryEndDate': last.strftime('%Y/%m/%d')})
-    lines = [ln for ln in r.content.decode('cp950', errors='replace').splitlines() if ln.strip()]
-    if not lines or '交易日期' not in lines[0]:
-        raise TwPublicUnavailable(f'TAIFEX futDataDown {commodity} {first}–{last}: not a CSV answer')
-    rows = list(csv.reader(lines))
-    col = {name.strip(): i for i, name in enumerate(rows[0])}
-    need = ('交易日期', '到期月份(週別)', '開盤價', '最高價', '最低價', '收盤價', '成交量', '交易時段')
-    if any(n not in col for n in need):
-        raise TwPublicUnavailable(f'TAIFEX futDataDown: unexpected header {sorted(col)[:6]}')
-    return rows[1:], col
-
-
 def _taifex_near_month_bars(rows, col):
-    """Per-contract session rows → one bar per trading date on the near month: the lowest
+    """Per-contract session rows → one bar per trading date on the near month — how the CDN's
+    txf.parquet is built (the api job runs the same function; its test compares the two): the lowest
     outright month (YYYYMM — no weeklies, no calendar spreads) with a 一般 row that day, so on
     settlement day still the expiring month, holiday-shifted settlements included (the rule
     the Blave continuous series follows too). TAIFEX dates a 盤後 row by the business day it settles
@@ -8177,34 +8273,15 @@ def _taifex_near_month_bars(rows, col):
     return df.astype(float)
 
 
-def _taifex_txf_daily_raw(s, e):
-    """Bars for the dates [s, e], one POST per window of at most one month. A long-settled
-    window with no rows is an outage (TX has traded every month since listing), raised so it
-    is never cached as an empty month."""
-    today = datetime.now(_TPE).date()
-    first, last = pd.Timestamp(s).date(), pd.Timestamp(e).date()
-    rows, col, cursor = [], None, first
-    while cursor <= last:
-        w_end = min(last, (pd.Timestamp(cursor) + pd.DateOffset(months=1)).date())
-        chunk, col = _taifex_fut_daily_window('TX', cursor, w_end)
-        rows.extend(chunk)
-        cursor = w_end + timedelta(days=1)
-    if not rows and (last - first).days >= 12 and (today - last).days > 12:
-        raise TwPublicUnavailable(f'TAIFEX futDataDown TX {first}–{last}: no rows for a settled window')
-    return _taifex_near_month_bars(rows, col)
-
-
 # ── TXF and 股票期貨 daily bars from the Blave CDN (desktop) ─────────────────────
-# TAIFEX's own futDataDown numbers, fetched once a day by Blave for every contract and
-# published at download.blave.org: txf.parquet is the series _taifex_near_month_bars builds
-# (the server runs the same function), year/<YYYY>.parquet + recent.parquet are the 股票期貨
-# rows in the Blave API's columns. A cold 1998 → today TXF backtest is two GETs instead of ~340
-# throttled TAIFEX requests. Same numbers, same attribution (_TAIFEX_SOURCE_ZH). Desktop only;
-# a CDN that cannot serve (unreachable, enabled:false, id not on it) falls back to TAIFEX.
+# TAIFEX's own daily quotes, taken once a day by Blave from its open data for every contract and
+# published at download.blave.org: txf.parquet is the near-month series (_taifex_near_month_bars),
+# year/<YYYY>.parquet + recent.parquet are the 股票期貨 rows in the Blave API's columns. Same
+# attribution (_TAIFEX_SOURCE_ZH). Desktop only, and the only key-free source of the history:
+# TAIFEX's open data is the latest day alone, so a CDN that cannot serve and has nothing cached
+# here is an error, not a slower path.
 _TWFUT_CDN_BASE      = os.environ.get('BLAVE_TWFUTURES_CDN_BASE', 'https://download.blave.org/data/twfutures/daily/v1/')
 _TWFUT_CDN_SCHEMA    = 'twfutures-daily-v1'
-_TWFUT_CDN_PUBLISHED = (15, 35)    # Taipei: the job runs 15:20, after TAIFEX's day-session rows
-_TAIFEX_DAY_ROWS_OUT = (14, 50)    # TAIFEX futDataDown carries the day's 一般 rows by then
 _TWFUT_SF_COLS = ['date', 'futures_id', 'contract_date', 'open', 'max', 'min', 'close', 'spread',
                   'spread_per', 'volume', 'settlement_price', 'open_interest', 'trading_session']
 _TWFUT_SF_FROM = '2010-01-25'      # first 股票期貨 trading day
@@ -8220,62 +8297,57 @@ def _twfut_cdn_get(key, etag=None):
 
 _TWFUT_CDN_SPEC = _CdnSpec(lambda: _twfut_cdn_dir(), lambda key, etag=None: _twfut_cdn_get(key, etag),
                            _TWFUT_CDN_SCHEMA, ('asof', 'txf', 'stock_futures', 'years', 'files'),
-                           lambda: _tw_cdn_expected_asof(published=_TWFUT_CDN_PUBLISHED))
+                           lambda: _twfut_cdn_expected_asof())
 
 
-def _taifex_expected_day(now=None):
-    """The latest weekday whose TAIFEX day-session rows are out (holidays not known here)."""
-    now = now or datetime.now(_TPE)
-    d = now.date() if (now.hour, now.minute) >= _TAIFEX_DAY_ROWS_OUT else now.date() - timedelta(days=1)
+def _twfut_cdn_expected_asof(now=None):
+    """The latest weekday whose rows are out (_TAIFEX_OPEN_DATA_LAG; holidays not known here)."""
+    d = ((now or datetime.now(_TPE)) - _TAIFEX_OPEN_DATA_LAG).date()
     while d.weekday() >= 5:
         d -= timedelta(days=1)
     return d.strftime('%Y-%m-%d')
 
 
-def _txf_daily_taifex(start, end):
-    return _extend_cache_monthly('twfutures_public_1d', {'symbol': 'TXF'}, _taifex_txf_daily_raw,
-                                 start, end, month_by_month=True)
+def _twfut_cdn_kept(manifest, key):
+    """The last day of the cached `key` when that copy is served because the CDN did not answer
+    (manifest or file), else None."""
+    folder = _twfut_cdn_dir()
+    meta = _tw_cdn_meta(folder / key)
+    if _tw_cdn_meta(folder / 'manifest.json').get('unreachable') or meta.get('sha256') != manifest['files'].get(key):
+        return meta.get('last') or manifest['asof']
+    return None
 
 
 def _txf_daily_cdn(start, end):
-    """What _txf_daily_taifex returns for [start, end] (naive UTC, Taipei midnight − 8 h, sliced
-    the same way), from the CDN's txf.parquet; days after the CDN's asof that TAIFEX already
-    has come from TAIFEX (its monthly cache, one request). Raises TwCdnUnavailable."""
+    """The bars of the CDN's txf.parquet in [start, end], naive UTC (Taipei midnight − 8 h).
+    Raises TwCdnUnavailable."""
     manifest = _tw_cdn_manifest(_TWFUT_CDN_SPEC)
     try:
-        raw = _read_parquet(_tw_cdn_hashed('txf.parquet', manifest, spec=_TWFUT_CDN_SPEC))
+        raw = _read_parquet(_tw_cdn_hashed('txf.parquet', manifest, spec=_TWFUT_CDN_SPEC, keep=True))
     except TwCdnUnavailable:
         raise
     except Exception as e:
         raise TwCdnUnavailable(f'txf.parquet: unreadable cached file ({type(e).__name__})') from e
+    kept = _twfut_cdn_kept(manifest, 'txf.parquet')
+    if kept:
+        print(_say(f"  ⚠️  台指期日 K 這次沒拿到更新，先用這台電腦存的，只到 {kept}。",
+                   f"  ⚠️  TAIEX futures daily bars: no update this time. Using the copy on this computer, which ends {kept}."))
     idx = pd.DatetimeIndex(pd.to_datetime(raw['date']), name='time') - pd.Timedelta(hours=8)
     df = pd.DataFrame({'Open': raw['open'].values, 'High': raw['high'].values, 'Low': raw['low'].values,
                        'Close': raw['close'].values, 'Volume': raw['volume'].values}, index=idx).astype(float)
-    # an edge copy older than the manifest: its own last day is what we have
-    asof = min(manifest['asof'], (df.index.max() + pd.Timedelta(hours=8)).strftime('%Y-%m-%d')) \
-        if not df.empty else manifest['asof']
     end_str = end or datetime.utcnow().strftime('%Y-%m-%d')
-    if end_str > asof and _taifex_expected_day() > asof:
-        try:
-            # from `asof`, not the day after: a cache window [d, …) in naive UTC starts with d+1's bar
-            extra = _txf_daily_taifex(asof, end)
-            if not extra.empty:
-                df = pd.concat([df, extra[_TW_DAILY_COLS].astype(float)])
-        except (TwPublicUnavailable, requests.exceptions.RequestException) as e:
-            print(f"  ⚠️  TXF daily bars: days after the CDN's {asof} not available from TAIFEX "
-                  f"({type(e).__name__}: {str(e)[:120]}) — serving through {asof}")
     end_ts = pd.Timestamp(end_str) + pd.Timedelta(days=1)
     return df[(df.index >= pd.Timestamp(start)) & (df.index < end_ts)]
 
 
 def fetch_txf_daily_public(start, end=None, symbol='TXF'):
-    """fetch_twfutures_ohlcv('TXF', '1d') from TAIFEX futDataDown — the same frame (Open/High/
+    """fetch_twfutures_ohlcv('TXF', '1d') from TAIFEX's daily quotes — the same frame (Open/High/
     Low/Close/Volume in contracts, Asia/Taipei midnight index), no Blave key. Desktop only
-    (tw_market_public_allowed); attrs['source'] = 'TAIFEX'. From the Blave CDN (the same TAIFEX
-    bars, cache/twfutures_cdn/); when the CDN cannot serve, one TAIFEX request per month through
-    the monthly cache (cache/twfutures_public_1d_TXF/: a past month is fetched once and kept,
-    the current month is re-asked from its last bar) — ~340 requests at one per second for a
-    cold 1998→today. History from 1998-07-21; an earlier start is clamped.
+    (tw_market_public_allowed); attrs['source'] = 'TAIFEX'. From the Blave CDN, kept under
+    cache/twfutures_cdn/ (served from there, with a printed last day, while the CDN or that file is
+    unreachable); TwPublicUnavailable
+    when it cannot serve. A trading day's bar arrives the next morning (_TAIFEX_OPEN_DATA_LAG).
+    History from 1998-07-21; an earlier start is clamped.
     symbol 'MXF' / 'TMF': the same TX bars, from that contract's own listing day on."""
     _tw_market_public_gate()
     listed = _TAIFEX_INDEX_FUT_LISTED.get(symbol)
@@ -8288,9 +8360,11 @@ def fetch_txf_daily_public(start, end=None, symbol='TXF'):
         try:
             df = _txf_daily_cdn(start, end)
         except Exception as e:
-            print(f"  ⚠️  {symbol} daily bars: Blave CDN unavailable ({type(e).__name__}: {str(e)[:120]}) "
-                  f"— fetching from TAIFEX, one request per uncached month (~8 min from 1998)")
-            df = _txf_daily_taifex(start, end)
+            raise TwPublicUnavailable(f'{symbol} daily bars: Blave CDN unavailable '
+                                      f'({type(e).__name__}: {str(e)[:120]})') from e
+    global _txf_daily_free
+    _tw_bars['daily_lag'] = _TAIFEX_OPEN_DATA_LAG
+    _txf_daily_free = True
     df = _sanity_check_ohlc(df, 'TXF 1d taifex')
     if not df.empty:
         df = df.copy()
@@ -8312,14 +8386,18 @@ def _txf_daily_with_taifex_head(blave, traded, start, end):
     """The Blave daily series with the TAIFEX bars before its first bar in front (no price
     adjustment — both are unadjusted near-month prices). TAIFEX being unreachable leaves the
     Blave series as it was, with a printed warning, never a failed fetch."""
+    global _txf_daily_free
     first = blave.index[0] if not blave.empty else None
     head_end = (first - pd.Timedelta(days=1)).strftime('%Y-%m-%d') if first is not None else end
+    lag, free = _tw_bars['daily_lag'], _txf_daily_free
     try:
         head = fetch_txf_daily_public(start, head_end, traded)
     except (TwPublicUnavailable, requests.exceptions.RequestException) as e:
         print(f"  ⚠️  {traded} daily bars before {_TXF_BLAVE_START}: TAIFEX unavailable "
               f"({type(e).__name__}: {str(e)[:120]}) — returning the Blave series only")
         return blave
+    finally:
+        _tw_bars['daily_lag'], _txf_daily_free = lag, free   # the newest bar is still the Blave series' own
     if first is not None and not head.empty:
         head = head[head.index < first]
     if head.empty:
@@ -8473,16 +8551,6 @@ def fetch_stock_futures_batch_daily(futures_ids, start, end, headers):
     return results
 
 
-def _taifex_num0(value, as_int=False):
-    """A futDataDown cell as the Blave API's 股票期貨 rows carry it: '-' / blank → 0, '%' stripped."""
-    v = str(value or '').strip().replace(',', '').replace('%', '')
-    try:
-        x = float(v) if v not in ('', '-') else 0.0
-    except ValueError:
-        x = 0.0
-    return int(x) if as_int else x
-
-
 def _stock_futures_frame(rows):
     """Rows in _TWFUT_SF_COLS order → the frame pd.DataFrame(<Blave API rows>) gives: date
     'YYYY-MM-DD', prices float, volume / open_interest int, sorted by date, month, session."""
@@ -8490,47 +8558,6 @@ def _stock_futures_frame(rows):
     df = df.astype({c: float for c in ('open', 'max', 'min', 'close', 'spread', 'spread_per', 'settlement_price')})
     df = df.astype({'volume': 'int64', 'open_interest': 'int64'})
     return df.sort_values(['date', 'contract_date', 'trading_session'], kind='stable').reset_index(drop=True)
-
-
-def _taifex_stock_futures_rows(rows, col):
-    session_of = {'一般': 'position', '盤後': 'after_market'}
-    out = []
-    for x in rows:
-        cd, session = x[col['到期月份(週別)']].strip(), session_of.get(x[col['交易時段']].strip())
-        if '/' in cd or session is None:
-            continue    # calendar spreads are not on the CDN either
-        out.append((x[col['交易日期']].strip().replace('/', '-'), x[col['契約']].strip(), cd,
-                    *(_taifex_num0(x[col[k]]) for k in ('開盤價', '最高價', '最低價', '收盤價', '漲跌價', '漲跌%')),
-                    _taifex_num0(x[col['成交量']], True), _taifex_num0(x[col['結算價']]),
-                    _taifex_num0(x[col['未沖銷契約數']], True), session))
-    return out
-
-
-def _stock_futures_taifex(fid, start, end):
-    """One 股票期貨's rows straight from TAIFEX futDataDown, one request per month, cached per
-    contract-month under cache/twfutures_sf_taifex/<id>/ (a month written after it ended is
-    kept; the current one is re-asked). Not the monthly bar cache: a day has many rows here."""
-    today = datetime.now(_TPE).date()
-    end_str = end or today.strftime('%Y-%m-%d')
-    cache_dir = _CACHE_DIR / 'twfutures_sf_taifex' / fid
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    frames = []
-    for ym in _iter_months(max(start, _TWFUT_SF_FROM[:8] + '01'), end_str):
-        path = cache_dir / f'{ym}.parquet'
-        first = _date(int(ym[:4]), int(ym[5:7]), 1)
-        if first > today:
-            break
-        if path.exists() and not _written_before_month_end(path, ym):
-            frames.append(_read_parquet(path))
-            continue
-        last = min((pd.Timestamp(first) + pd.offsets.MonthEnd(0)).date(), today)
-        rows, col = _taifex_fut_daily_window(fid, first, last)
-        df = _stock_futures_frame(_taifex_stock_futures_rows(rows, col))
-        _atomic_to_parquet(df, path)
-        frames.append(df)
-    df = _stock_futures_frame(pd.concat(frames, ignore_index=True).values.tolist()) if frames \
-        else _stock_futures_frame([])
-    return df[(df['date'] >= start) & (df['date'] <= end_str)].reset_index(drop=True)
 
 
 def _stock_futures_cdn(ids, start, end, manifest):
@@ -8549,7 +8576,7 @@ def _stock_futures_cdn(ids, start, end, manifest):
         path = _tw_cdn_hashed(f'year/{y}.parquet', manifest,
                               None if info.get('immutable') else manifest.get('recent_from'), spec=_TWFUT_CDN_SPEC)
         frames.append(_read_table(path, filters=[('futures_id', 'in', known)]).to_pandas())
-    recent = _tw_cdn_hashed('recent.parquet', manifest, spec=_TWFUT_CDN_SPEC)
+    recent = _tw_cdn_hashed('recent.parquet', manifest, spec=_TWFUT_CDN_SPEC, keep=True)
     frames.append(_read_table(recent, filters=[('futures_id', 'in', known)]).to_pandas())
     rows = pd.concat(frames, ignore_index=True)
     rows['date'] = pd.to_datetime(rows['date']).dt.strftime('%Y-%m-%d')
@@ -8561,38 +8588,29 @@ def _stock_futures_cdn(ids, start, end, manifest):
 
 
 def _stock_futures_batch_free(futures_ids, start, end):
-    """fetch_stock_futures_batch_daily without Blave data (desktop only): the Blave CDN, else
-    TAIFEX per contract and month. Same columns and dtypes as the Blave API's rows; calendar
-    spreads (contract_date with '/') are not included. An id the CDN does not list is not a
-    股票期貨 TAIFEX knows: dropped with a printed line, as the Blave API refuses it. A day the
-    CDN has not published yet (TAIFEX ~14:50, CDN 15:35) is not in the frame;
-    attrs['asof'] names the last day it holds."""
+    """fetch_stock_futures_batch_daily without Blave data (desktop only), from the Blave CDN;
+    TwPublicUnavailable when it cannot serve. Same columns and dtypes as the Blave API's rows;
+    calendar spreads (contract_date with '/') are not included. An id the CDN does not list is not a
+    股票期貨 TAIFEX knows: dropped with a printed line, as the Blave API refuses it. A trading day
+    arrives the next morning (_TAIFEX_OPEN_DATA_LAG); attrs['asof'] names the last day held."""
     _tw_market_public_gate()
-    results, manifest = {}, None
     try:
         manifest = _tw_cdn_manifest(_TWFUT_CDN_SPEC)
         cdn = _stock_futures_cdn(futures_ids, start, end, manifest)
     except Exception as e:
-        print(f"  ⚠️  股票期貨 daily rows: Blave CDN unavailable ({type(e).__name__}: {str(e)[:120]}) "
-              f"— fetching from TAIFEX, one request per contract-month")
-        cdn = None
+        raise TwPublicUnavailable(f'股票期貨 daily rows: Blave CDN unavailable '
+                                  f'({type(e).__name__}: {str(e)[:120]})') from e
+    _tw_bars['daily_lag'] = _TAIFEX_OPEN_DATA_LAG
+    kept = _twfut_cdn_kept(manifest, 'recent.parquet')
+    if kept:
+        print(_say(f"  ⚠️  股票期貨日 K 這次沒拿到更新，先用這台電腦存的，只到 {kept}。",
+                   f"  ⚠️  Stock futures daily bars: no update this time. Using the copy on this computer, which ends {kept}."))
     for fid in futures_ids:
-        if cdn is not None:
-            if fid not in cdn:
-                print(f"  [fetch_stock_futures_batch_daily] {fid}: not a 股票期貨 on the Blave CDN — skipped")
-                continue
-            df = cdn[fid]
-            df.attrs['asof'] = manifest['asof']
-            df.attrs['via'] = 'Blave CDN'
-        else:
-            try:
-                df = _stock_futures_taifex(fid, start, end)
-            except (TwPublicUnavailable, requests.exceptions.RequestException) as e:
-                print(f"  [fetch_stock_futures_batch_daily] {fid}: TAIFEX failed ({type(e).__name__}: {str(e)[:120]}) — skipped")
-                continue
-        df.attrs['source'] = 'TAIFEX'
-        results[fid] = df
-    return results
+        if fid not in cdn:
+            print(f"  [fetch_stock_futures_batch_daily] {fid}: not a 股票期貨 on the Blave CDN — skipped")
+            continue
+        cdn[fid].attrs.update(asof=min(kept or manifest['asof'], manifest['asof']), via='Blave CDN', source='TAIFEX')
+    return cdn
 
 
 def fetch_stock_futures_ohlcv_symbols(headers):
@@ -8752,12 +8770,14 @@ def _trader_day_cache_path(trader_id, date_str):
 def fetch_twstock_trader_flows(trader_id, start, end, headers,
                                rate_limit=270, period=300, max_retries=5, **_kwargs):
     """分點對所有股票每日淨買賣超 (buy - sell).
+    Discontinued: raises FeedDiscontinued from 2027-01-02 (Taipei).
 
     trader_id: securities_trader_id, e.g. '9217' for 凱基-松山.
     Local cache: cache/twstock_broker_trader_<trader_id>/<YYYY-MM-DD>.parquet
     每天存全部股票完整資料，只 fetch 沒有的日期（90-day range chunks）。
     Returns long-format DataFrame indexed by (date, stock_id) with 'net' column.
     """
+    _broker_gone('fetch_twstock_trader_flows')
     from datetime import date as _date
 
     end_dt   = _date.fromisoformat(end)   if end   else _date.today()
@@ -9812,6 +9832,10 @@ def _next_day_start(stamps):
     return stamps.normalize() + pd.Timedelta(days=1)
 
 
+def _taifex_open_data_out(stamps):
+    return stamps.normalize() + _TAIFEX_OPEN_DATA_LAG
+
+
 # align_feed calendars that are "the weekdays the bars span" → the ⚠️ wording for a weekday without a row
 _WEEKDAY_CALENDARS = {
     'us_trading_days': "no US row for weekday(s) {names}: most likely a US market holiday (align_feed "
@@ -9958,6 +9982,15 @@ def _tw_daily(available, basis, fresh='raise'):
             'calendar': 'tw_trading_days', 'fresh': fresh, 'basis': basis}
 
 
+# TAIFEX open data (openapi.taifex.com.tw) holds one file, the latest trading day's, regenerated
+# ~06:36 Taipei; Blave archives it 06:45, imports 06:55, and once more at 07:30 / 07:40; + api or CDN
+# cache → the next calendar day 07:50. Counted from the trading date's Taipei midnight. The one place to
+# change when the real time is known: FEED_TIMING, the futures CDN and wait_for_bar's daily bar all read
+# it. A daily bar landing later is computed when it arrives (wait_for_bar _tw_free_daily_ready).
+# Unconfirmed: whether a trading day also gets an afternoon file.
+_TAIFEX_OPEN_DATA_LAG = pd.Timedelta(days=1, hours=7, minutes=50)
+
+
 FEED_TIMING = {
     **{name: _alpha() for name in (
         'holder_concentration', 'funding_rate', 'taker_intensity', 'whale_hunter',
@@ -10017,12 +10050,11 @@ FEED_TIMING = {
         _same_day_at(18, 5), f"FinMind TaiwanFuturesInstitutionalInvestors 18:00 ({_FINMIND_DERIV}); "
         "TAIFEX itself ~15:00 (api tw/twfutures/services.py _DAILY_PUBLISH_HOUR_TWN); + api cache 5 min"),
     'twfutures_pcr': _tw_daily(
-        _next_day_start, "TAIFEX pcRatio page, fetched on request (+ api cache 5 min); TAIFEX publishes "
-        "no time for it — unconfirmed, next day 00:00 kept"),
+        _taifex_open_data_out, "TAIFEX open data, written by Blave's openapi_import job the next morning "
+        "(_TAIFEX_OPEN_DATA_LAG)"),
     'twfutures_carrying_cost': _tw_daily(
-        _same_day_at(17, 50), "Blave's carrying_cost_backfill job writes the day at 15:40 Taipei with a "
-        "17:40 retry (api scripts/deploy/apijob@tw.twfutures.carrying_cost_backfill.timer; TAIFEX "
-        "publishes ~15:00); + api cache 5 min + the job's own run time → the retry's 17:50 kept"),
+        _taifex_open_data_out, "computed from TAIFEX open data by Blave's openapi_import job the next "
+        "morning (_TAIFEX_OPEN_DATA_LAG)"),
     'cme_cot': {'tz': _US_TZ, 'period': pd.Timedelta(days=7), 'available': _cot_available,
                 'calendar': None, 'fresh': 'warn',
                 'basis': "CFTC: 'generally published each Friday at 3:30 pm Eastern Time (US), using the "
@@ -10130,7 +10162,7 @@ class FeedNotPublished(RuntimeError):
 
 _live_feeds = 0   # >0 while a LIVE tick's fetch_data runs (runner / wait_for_bar)
 _feed_trims = None   # a list while lib.runner's look-ahead replay listens: the bars align_feed cut
-_feed_refused = None   # the first FeedNotPublished raised in the current live scope
+_feed_refused = None   # the first FeedNotPublished raised in the current live scope, or a FeedDiscontinued
 
 
 class live_feeds:
@@ -10209,6 +10241,8 @@ def _feed_times(frame, source, default_period=None):
 def feed_available_at(frame, source):
     """Per-row availability time (tz-aware) of a FEED_TIMING feed frame — what align_feed
     attaches by, and what the runner's look-ahead replay truncates a recorded feed by."""
+    if source in _BROKER_SOURCES:   # a table saved earlier is as stale as the feed
+        _broker_gone(f'feed_available_at {source}')
     return _feed_times(frame.to_frame() if isinstance(frame, pd.Series) else frame, source)[1]
 
 
@@ -10232,6 +10266,8 @@ def align_feed(bars, feed, source, interval, bar_tz=None, columns=None):
     FeedNotPublished. Monthly / quarterly / weekly filings only warn: a late or delinquent
     filer must not halt a strategy, and the previous filing is what was actually known.
     """
+    if source in _BROKER_SOURCES:   # a table saved earlier is as stale as the feed
+        _broker_gone(f'align_feed {source}')
     if source not in FEED_TIMING:
         raise ValueError(f"align_feed: unknown source {source!r} — one of {sorted(FEED_TIMING)}")
     spec = FEED_TIMING[source]
@@ -10426,6 +10462,50 @@ def align_userdata(bars, frame, interval, bar_tz=None, columns=None):
     return out
 
 
+# ── the user's MultiCharts history (lib/mc_data.py reads it into mcdata/) ──
+_mc_used = None   # {id: attrs} while lib.runner's backtest listens
+
+
+_mc_refused = False   # a live tick was refused: lib.runner stops there even when the strategy caught the error
+
+
+class McDataNotLive(RuntimeError):
+    """A live tick asked for the user's MultiCharts history, which does not move on by itself."""
+
+
+def _mc_refuse():
+    global _mc_refused
+    _mc_refused = True
+    raise McDataNotLive("This live tick may not read MultiCharts history: it does not update itself. The position "
+                        "is left as it is. Stop here and tell the user in one sentence: "
+                        "這支策略用到 MultiCharts 的歷史資料，不會自動更新，只能回測。")
+
+
+def _mc_live_gate():
+    if _us_live_tick():
+        _mc_refuse()
+
+
+def fetch_mc_bars(symbol):
+    """1-minute bars of a product in the user's own MultiCharts, as `python3 -m lib.mc_data import` read them
+    (local file, no request, no headers; the Blave desktop app's own computer only). → DataFrame Open / High / Low /
+    Close / Volume on the bars' END labels, naive UTC index `time`: the same labels as fetch_twfutures_ohlcv('TXF',
+    '1m', …), so join on the index (`mc['Close'].reindex(df.index)`), never through align_feed.
+
+    symbol: the name in MultiCharts ('TWF.TA'), or '#<id>' when two products share one.
+    Not adjusted for contract rolls, nothing filled in: attrs['refused'] = the 30-day blocks that could not be read.
+    Raises when the product has not been imported; the data does not move on by itself, so a live tick is refused."""
+    _mc_live_gate()
+    try:
+        from lib import mc_data as _mc
+    except ImportError:
+        raise RuntimeError("lib/mc_data.py is missing — update the workspace")
+    df = _mc.read_frame(symbol)
+    if _mc_used is not None:
+        _mc_used[df.attrs['mc_id']] = dict(df.attrs)
+    return df
+
+
 # kind → (fetcher name, FEED_TIMING source, needs an id, default column prefix)
 TW_FLOWS = {
     'futures_institutional': ('fetch_twfutures_institutional', 'twfutures_institutional', True, 'fut_'),
@@ -10457,6 +10537,7 @@ def join_tw_flow(df, kind, interval, start, end, headers, id=None, prefix=None):
     per                    stock id        dividend_yield, PER, PBR
     broker_total           stock id        net (all branches summed)
     broker_branch          stock id        one column per branch id
+    (both broker kinds are discontinued: FeedDiscontinued from 2027-01-02)
 
     Bars from any TW price fetcher work as they come: a naive intraday index is UTC
     (fetch_twfutures_ohlcv / fetch_twstock_ohlcv minute bars), a naive daily index is the
@@ -10464,6 +10545,8 @@ def join_tw_flow(df, kind, interval, start, end, headers, id=None, prefix=None):
     fetch_kline '1d' is naive UTC and would be read as Taipei dates — use align_feed. A row missing on a
     day it should exist is NaN on the bars it covers — never the previous day's value — and
     live, the tick refuses (FeedNotPublished) until it lands."""
+    if kind in _BROKER_KINDS:
+        _broker_gone(f'join_tw_flow {kind}')
     if kind not in TW_FLOWS:
         raise ValueError(f"join_tw_flow: kind must be one of {sorted(TW_FLOWS)}")
     fetcher, source, needs_id, default_prefix = TW_FLOWS[kind]
@@ -10515,6 +10598,7 @@ _NON_PRICE_FETCHERS = frozenset({
     'fetch_taker_intensity', 'fetch_top_trader_exposure', 'fetch_unusual_movement',
     'fetch_whale_hunter',
     'fetch_userdata',   # the user's own data (資料頁): signal side only, never a trading price
+    'fetch_mc_bars',    # the user's MultiCharts history: any product, so no market of its own
     'fetch_tw_announcements_public', 'fetch_tw_breadth_public', 'fetch_tw_sector_breadth',
     'fetch_twfutures_bid_ask_vol', 'fetch_twfutures_carrying_cost', 'fetch_twfutures_touchance_chips',
     'fetch_twfutures_institutional', 'fetch_twfutures_institutional_public',

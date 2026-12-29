@@ -20,7 +20,8 @@ And:
   S1  disabled / default: entries, closes and the reversal as before; an entry asks the mode, a close does not
   S2  the mode cannot be read: no entry, the close goes out
   S3  locked here (verified_modes empty): no read, no close, nothing signed
-  S4  what the account page shows: positions in every mode; Unified's equity is the USDC total, Portfolio Margin's an error
+  S4  what the account page shows: positions in every mode; Unified's equity is the USDC total, Portfolio Margin has
+      none and says why
 
 Run: cd blave-agent && .venv/bin/python tests/check_hl_close_any_mode.py
 """
@@ -129,9 +130,10 @@ def desk(mode="disabled", own=0.0, **usd):
     guard.clear_halt("test")
     LATER[0] = 0
     for path in ("manager/order_errors.json", "manager/orders.jsonl", unconfirmed.PATH, portfolio.REJECT_BACKOFF_PATH,
-                 "state/last_flatten.json", hl.SENT_PATH):
+                 "state/last_flatten.json", hl.SENT_PATH, portfolio._BOOK_CHECK_PATH):
         if os.path.exists(path):
             os.remove(path)
+    portfolio._book_check = None
     with open("manager/ledger_seed.json", "w") as f:
         json.dump({"seeded_at": "2026-01-01T00:00:00", "own_only_basis": 1, "symbols": {}}, f)
     v = hf.Venue()
@@ -296,8 +298,19 @@ for mode in OTHERS:
     if mode == "unifiedAccount":
         check(page["ok"] and page["equity"] == 300 and page["accounts"] == {"unified": 300} and page["positions"], f"S4 {mode}: equity and positions shown", page)
     else:
-        check(page["equity"] is None and page["error"]["stage"] == "get_equity" and len(acct.get_positions(dict(hf.ENV))) == 1,
-              f"S4 {mode}: no equity rather than a wrong one; the positions read", page)
+        check(page["equity"] is None and page["error"]["stage"] == "get_equity" and page["holdings"] is None,
+              f"S4 {mode}: no equity rather than a wrong one, and why", page)
+        check(page["ok"] and page["currency"] == "USDC" and list(page["positions"]) == ["ETHUSDT"]
+              and page["positions"]["ETHUSDT"]["side"] == "long", f"S4 {mode}: the positions are shown all the same", page)
+        whole, acct._state = acct._state, lambda env: (_ for _ in ()).throw(acct.HyperliquidError("x", "info_failed"))
+        page = reader.read_venue("hyperliquid", dict(hf.ENV))
+        acct._state = whole
+        check(not page["ok"] and page["positions"] is None, f"S4 {mode}: the positions not read either → a failed read, never flat", page)
+        asked_mode, acct.account_mode = acct.account_mode, lambda env: (_ for _ in ()).throw(acct.HyperliquidError("x", "info_failed"))
+        page = reader.read_venue("hyperliquid", dict(hf.ENV))
+        acct.account_mode = asked_mode
+        check(not page["ok"] and page["error"]["stage"] == "get_equity" and page["positions"] is None,
+              f"S4 {mode}: the mode itself not read → a failed read as before", page)
 
 # T1
 v = desk(ETH=0)
@@ -306,9 +319,10 @@ place = v.place
 v.place = lambda w: (place(w), len(v.sent()) == 2 and setattr(v, "mode", "unifiedAccount"))[0]
 rounds()
 was = held(v), len(v.sent()), asked(v, "userAbstraction")
-check(was[:2] == (book(), 2) and was[0] > 0 and was[2] == 4 and [n.split(" ")[0] for n in notes] == ["TWAP"] * 3 and WORDS in notes[1]
-      and "stopped" in notes[2], "T1 the mode changes after two of five slices: the third is refused and the rest not tried; the reason once, then the summary",
+check(was[:2] == (book(), 2) and was[0] > 0 and was[2] == 4 and not notes, "T1 the mode changes after two of five slices: the third is refused and the rest not tried; nothing said yet",
       (was, book(), notes))
+rounds()
+check(len(v.sent()) == 2 and [WORDS in r["error"] for r in errors()] == [True], "T1 …the next round is refused before a slice: the reason is a row", (len(v.sent()), errors()))
 target("twap", ETH=0)
 rounds(3)
 check(held(v) == 0 == book(), "T1 …what was bought is closed", (held(v), book(), notes))

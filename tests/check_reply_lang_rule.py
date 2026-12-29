@@ -154,7 +154,10 @@ check("the basis is the latest earlier USER message that shows a language",
 notes = [re.search(r'const NOTE_OK = "(.+)";', open(os.path.join(ROOT, "shell", "attach.js"), encoding="utf-8").read()).group(1).replace("{name}", "a.json"),
          re.search(r'const NOTE_FAIL = "(.+)";', open(os.path.join(ROOT, "shell", "attach.js"), encoding="utf-8").read()).group(1)]
 for f in ("web_bridge.py", "telegram_bridge.py"):
-    got = re.findall(r'note = f?"(\[用戶.+\])"', open(os.path.join(ROOT, "runtime", f), encoding="utf-8").read())
+    src = open(os.path.join(ROOT, "runtime", f), encoding="utf-8").read()
+    wsp = re.search(r'^WSP_READ = "(.+)"$', src, re.M).group(1)   # the .wsp line; shell/attach.js NOTE_WSP is held to it by check_shell_attach.js
+    got = [n.replace("{WSP_READ}", wsp) for n in re.findall(r'note = f?"(\[用戶.+\])"', src)]
+    check(f"{f}: the .wsp line is one of them", any(wsp in n for n in got), got)
     check(f"{f}: its attachment lines are found", got, got)
     notes += [n.replace("{saved}", "圖 (1).png") for n in got]
 lang = lambda m, recent=(): "zh" if at._is_zh(at._lang_basis(m, recent)) else "en"

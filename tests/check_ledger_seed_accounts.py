@@ -136,8 +136,14 @@ now = w.seed(ws)
 check(sorted(now["symbols"]) == ["SOLUSDT", f"{B}|ETHUSDT"] and list(now["pending"]) == [f"{B}|XRPUSDT"]
       and now["venue_account"] == s["venue_account"] and now["venue_reset"] == s["venue_reset"],
       "② only the reseeded account's rows and waiting symbols go", now)
-check(r["book"] == {} and w.run(ws, B, "pass")["book"] == {"BTCUSDT": 300.0, "ETHUSDT": 7.0, "SOLUSDT": 9.0},
-      "② a row from before books were per venue is read by the other only", r)
+got = w.run(ws, B, "pass")
+check(r["book"] == {} and got["book"] == {"BTCUSDT": 300.0, "ETHUSDT": 7.0},
+      "② a row from before books were per venue: not the reseeded account's any more, and never the added one's", [r, got])
+ws = opened()
+w.put(ws, w.SEED, s)
+w.run(ws, B, "pf.seed_ledger(None)")
+got = w.run(ws, A, "pass")
+check(got["book"] == {"BTCUSDT": 100.0, "ETHUSDT": 5.0, "SOLUSDT": 9.0}, "② the added account reseeded: the original one reads it still", got)
 
 # an old `seeded_at` nobody marked (a newer runtime beside an older lib): each migrates on its own
 ws = opened()
@@ -226,7 +232,7 @@ for account in (None, A):
         check(quiet(r, 100.0) and "awaiting_baseline" not in s and s["seeded_at"], f"⑤ okx before, now one account, {how} "
               f"(BLAVE_ACCOUNT={account}): nothing bought, nobody left waiting", (r, s))
         r = w.run(ws, account, "result = pf.ledger_positions('okx')")
-        check(r["result"] == ({"BTCUSDT": {"side": "long", "size": 40.0, "qty": 0.0004, "netted": 0.0}} if how == "reseed" else {}),
+        check(r["result"] == ({"BTCUSDT": {"side": "long", "size": 40.0, "qty": 0.0004, "netted": 0.0, "owed": 0.0}} if how == "reseed" else {}),
               f"⑤ its old book there reads: kept beside a reseed, empty after a lost file ({how})", r)
 ws = w.make(accounts=(A, "okx"), seed=None)
 w.put(ws, w.LOG, OKX)
@@ -253,14 +259,16 @@ def place(symbol, signed_diff, asset_spec, reduce_only=False, exchange=None, con
     return {"avg_price": PX, "executed_qty": fill / PX, "exchange": exchange, "writeoff": "below the minimum"}
 rounds.__globals__['place'] = place
 first = rounds(1)
+left = {k: v["size"] for k, v in pf.ledger_positions().items()}
 lines = open(pf._ORDERS_LOG_PATH).read().count('"SELL"')
 del on[:]
 pf.load_json = real
 
-result = [first, lines, rounds(2)]
+result = [first, lines, rounds(2), left]
 ''')
-check(r["result"][1] == 1 and r["sent"] == [-96.0] and not any(r["result"][2]) and r["book"] == {"BTCUSDT": r["acct"]},
+check(r["result"][1] == 1 and r["sent"] == [-96.0] and not any(r["result"][2]) and r["result"][3] == {"BTCUSDT": r["acct"]},
       "③ locked in the middle of a round, at a write-off: the fill is in the log, one order, the book is what is held", r)
+check(r["acct"] == 4.0 and r["book"] == {}, "③ …and the next round writes the rest off", r)
 
 # locked for good: said once
 ws = opened()

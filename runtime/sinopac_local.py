@@ -435,28 +435,35 @@ def _bind(b, push=None, account=None):
         sinopac_connect._update("cert", error=code, not_after=na)
         raise Refused(code, f"not_after {na}" if na else "")
     # WANTED = the connect flow had finished (run_finish), read before store() drops it: a key change,
-    # not a first connect (which still walks setup / sign / start in the app's box)
-    rekey = os.path.exists(os.path.join(WORKSPACE, sinopac_service.WANTED))
+    # not a first connect (which still walks setup / sign / start in the app's box). So is the next set after
+    # a key change whose login did not pass: ok_at says it had finished, and nobody switched it off since
+    was = (sinopac_connect.read_status() or {}).get("worker") or {}
+    ok_at = was.get("ok_at") or (was.get("at") if was.get("status") == "ok" else None)
+    rekey = os.path.exists(os.path.join(WORKSPACE, sinopac_service.WANTED)) or bool(ok_at and was.get("status") != "ok")
     _W.stop_now("rebinding")
     out = sinopac_connect.store_cert(data, b, local=True, account=account)
     _set_secrets(dict(b, ca_password=b["ca_password"] or b["person_id"]))
     if rekey:
-        _resume_after_rebind(push)
+        _resume_after_rebind(push, ok_at)
     return out
 
 
-def _resume_after_rebind(push=None):
+def _resume_after_rebind(push=None, ok_at=None):
     """A key change (Wei 11-24): the new set's 確認登入 and the worker's start run here, so orders
     come back with the app's box closed. Held as the one 永豐 step (sinopac_connect._busy, `busy` =
     RESUME_STEP): the app sends no probe / start of its own while `busy` is set, and one it sends
     anyway is refused BUSY. A login that got no answer or a 451 is tried once more; one that still
     does not pass stays on that row (probe.state) with the worker not wanted, as a box-driven one
-    would. False = another step holds the lock: the app's box walks it as before."""
+    would. worker.ok_at goes back in (store_cert cleared it): the account row reads a resume that did not
+    come back as 「登入已停止」, not as 「開通中」. False = another step holds the lock: the app's box walks it
+    as before."""
     import sinopac_connect as sc
     if not sc._busy.acquire(blocking=False):
         return False
     try:
         sc._update(busy=RESUME_STEP)
+        if ok_at:
+            sc._update("worker", ok_at=ok_at)
         if push:
             push()
         threading.Thread(target=_resume_job, args=(push,), name="sinopac-resume", daemon=True).start()

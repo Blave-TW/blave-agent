@@ -8,11 +8,11 @@ infrastructure called the same sender. Measured: uid 8232's run died on a 429;
 a legacy machine's live strategy aborted every tick for 24h on "chat not found".
 
 Asserts: the raw sender raises on 400 and 429 (the strict path is unchanged);
-reconcile() with two symbols writes both fills to orders.jsonl and places the
-second symbol while every send is rejected, and an order error on the first
-still records order_errors.json and places the second; a flip whose close leg
+reconcile() with two symbols writes both fills to orders.jsonl and sends
+nothing for them, and an order error on the first records order_errors.json and
+places the second while every send is rejected; a flip whose close leg
 fills and entry leg fails is in orders.jsonl with failed: true; a broken
-custom messages template neither raises nor loses the fill; the reconciler's
+custom messages template neither raises nor loses a row; the reconciler's
 send_telegram and _halt never raise and HALT still lands; a failed account-id
 read is recorded without the exception message; run_twap keeps slicing when
 the start notify is rejected and a rejected per-slice notify is not a slice
@@ -107,13 +107,13 @@ def ledger():
         return []
 
 
-sender = notify.make_sender()
+sender, strict = notify.make_sender(), len(tg_calls)
 e = raises(lambda: portfolio.reconcile(lambda: {}, place_ok, threshold=10,
                                        send_telegram_fn=sender))
 check(e is None, f"no exception escapes reconcile ({e})")
 check(sorted(placed) == ["AAAUSDT", "BBBUSDT"], f"second symbol still placed ({placed})")
 check(ledger() == placed, f"both fills in orders.jsonl ({ledger()})")
-check(len(tg_calls) >= 2, "the sends were attempted (and rejected)")
+check(len(tg_calls) == strict, f"fills send nothing ({len(tg_calls) - strict})")
 
 FIRST, SECOND = placed if len(placed) == 2 else sorted(TARGET)  # round order is not fixed
 if os.path.exists("manager/orders.jsonl"):
@@ -134,6 +134,14 @@ errs = (json.load(open("manager/order_errors.json"))
 check(e is None and placed == [SECOND], "order error + rejected notify: next symbol placed")
 check(errs and errs[-1]["symbol"] == FIRST, "order_errors.json recorded independently of TG")
 check(ledger() == [SECOND], "the fill after it is in orders.jsonl")
+NOW = [2e9]
+portfolio._backoff_clock = lambda: NOW[0]
+for i in (1, 2, 3):   # the third in a row is told; no runtime here, so this machine tries to
+    NOW[0] += 3600
+    del placed[:]
+    e = raises(lambda: portfolio.reconcile(lambda: {}, place_first_fails, threshold=10, send_telegram_fn=sender))
+    check(e is None and placed == [SECOND] and (len(tg_calls) > strict) == (i == 3),
+          f"rejection {i}: next symbol placed, {'the send was attempted (and rejected)' if i == 3 else 'nothing sent'} ({e}, {placed})")
 
 
 def ledger_rows():
@@ -167,22 +175,23 @@ check(e is None and len(rows) == 1 and rows[0].get("failed") is True
 # broken custom template: KeyError from .format must not raise or drop the fill
 if os.path.exists("manager/orders.jsonl"):
     os.remove("manager/orders.jsonl")
-json.dump({"self_ledger": False, "messages": {"order_buy": "Bought {sym} {oops}"}},
+json.dump({"self_ledger": False, "messages": {"order_error": "Failed {sym} {oops}"}},
           open("manager/portfolio_config.json", "w"))
-portfolio.aggregate_portfolio = lambda: {"AAAUSDT": TARGET["AAAUSDT"]}
-e = raises(lambda: portfolio.reconcile(lambda: {}, place_ok, threshold=10,
-                                       send_telegram_fn=lambda m: None))
-check(e is None and [r["symbol"] for r in ledger_rows()] == ["AAAUSDT"],
-      f"broken messages template: no exception, fill still in orders.jsonl ({e})")
+portfolio.aggregate_portfolio = lambda: TARGET
+plain = []
+for later in (30 * 86400, 3600, 3600):   # a new spell, up to its notice
+    NOW[0] += later
+    e = raises(lambda: portfolio.reconcile(lambda: {}, place_first_fails, threshold=10, send_telegram_fn=plain.append))
+check(e is None and {r["symbol"] for r in ledger_rows()} == {SECOND} and len(plain) == 1 and FIRST in plain[0],
+      f"broken messages template: Blave's own wording goes out ({plain}), no exception, the other symbol's fill still in orders.jsonl ({e})")
 open("manager/portfolio_config.json", "w").write('{"self_ledger": false}')  # account-read opt-out
 
 # ── 3. reconciler: sender and HALT never raise ─────────────────────────────
 check(raises(lambda: rec.send_telegram("⚠️ round failed")) is None,
       "reconciler.send_telegram swallows the rejection (main-loop error handler)")
 guard.clear_halt("test")
-r = raises(lambda: rec._halt("test reason", "🚨 HALT engaged"))
-check(r is None and guard.halted() and os.path.exists(guard.HALT_PATH),
-      "_halt trips HALT and does not raise when the notify is rejected")
+r = raises(lambda: rec._halt("test reason"))
+check(r is None and guard.halted() and os.path.exists(guard.HALT_PATH), "_halt trips HALT and does not raise")
 guard.clear_halt("test")
 
 

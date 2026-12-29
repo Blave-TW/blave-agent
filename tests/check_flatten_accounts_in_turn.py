@@ -66,18 +66,20 @@ check(r.returncode == 1 and len(errs(ws)) == 2 and get(ws, "state/last_flatten.j
 
 # ── the user starts trading again while the second one waits ──
 for who, flat in (("整台", False), ("只有第一家", True)):
-    ws = make([B, O, "okx__a2"], modes={B: {"delay": 3}})
+    ws = make([B, O, "okx__a2"])
+    put(ws, f"sim/{B}.json.hold", 1)   # the first one's turn lasts until the start below, however late the two began
     p = press(ws, wait=False)
-    end = time.time() + 20
-    while not os.path.exists(os.path.join(ws, f"sim/{B}.json.read")) and time.time() < end:
+    end = time.time() + 60
+    while not (began := all(os.path.exists(os.path.join(ws, f"sim/{a}.json.read")) for a in (B, "okx__a2"))) and time.time() < end:
         time.sleep(0.05)
     if flat:   # as the listener starts one account: the others get their own pause first
         put(ws, f"state/accounts/{O}/HALT", {"ts": "2026-12-22T00:00:00+00:00", "reason": "close all positions", "source": "web"})
     os.remove(os.path.join(ws, "state/HALT"))
+    os.remove(os.path.join(ws, f"sim/{B}.json.hold"))
     p.communicate(timeout=60)
-    check((left(ws, O) == 0) is flat and [e.get("account") for e in errs(ws)] == ([] if flat else [O])
+    check(began and left(ws, B) == left(ws, "okx__a2") == 0 and (left(ws, O) == 0) is flat and [e.get("account") for e in errs(ws)] == ([] if flat else [O])
           and (flat or not os.path.exists(os.path.join(ws, f"state/accounts/{O}/HALT"))),
-          f"② 等的時候用戶又啟動{who}:第二家{'還停著,照平' if flat else '不平、不再被停住,寫一列'}", (left(ws, O), errs(ws)))
+          f"② 等的時候用戶又啟動{who}:第二家{'還停著,照平' if flat else '不平、不再被停住,寫一列'}", (began, [left(ws, a) for a in (B, O, "okx__a2")], errs(ws)))
 
 # ── all fail at the same instant: order_errors.json is written over by one another, none may be missing ──
 bad = []
@@ -134,7 +136,11 @@ rec = get(ws, "state/last_flatten.json")
 check(rec["accounts"][O]["ok"] is True and rec["accounts"]["okx__a2"]["ok"] is True and rec["accounts"][B]["ok"] is False and left(ws, O) == 0
       and [e.get("account") for e in errs(ws)] == [B] and "p1" in get(ws, "state/order_unconfirmed.json"),
       "⑤ 第一家有一筆結果不明的單:只算它的,第二家算平完", (rec, errs(ws)))
-SHORT = [("manager/flatten.py", "return 2 * (15.0 + float(LATE_REPORT_S))", "return 3.0")]
+# who waits for an execution under way, and for how long at most: written down, the clock of a busy machine says nothing of it
+SHORT = [("manager/flatten.py", "return 2 * (15.0 + float(LATE_REPORT_S))", "return 3.0"),
+         ("manager/flatten.py", "    while remaining and time.time() < deadline:\n",
+          "    if remaining:\n        with open('sim/waits', 'a') as f:\n            print(os.environ.get('BLAVE_ACCOUNT'), timeout_s, file=f)\n"
+          "    while remaining and time.time() < deadline:\n")]
 for name, original, blamed in (("知道是哪家在交易", O, [O]), ("不知道是哪家", None, [B, O])):
     ws = make([B, O, "okx__a2"], patch=SHORT)
     if original:
@@ -142,18 +148,31 @@ for name, original, blamed in (("知道是哪家在交易", O, [O]), ("不知道
     put(ws, "state/execution/inflight/ETHUSDT_market.json", {"key": "ETHUSDT#market", "style": "market", "signed_diff": 10.0, "started_ts": "2026-12-22T00:00:00+00:00"})
     r = press(ws)
     rec = get(ws, "state/last_flatten.json")
+    with open(os.path.join(ws, "sim/waits")) as f:
+        waits = sorted(f.read().splitlines())
     check(sorted(a for a, x in rec["accounts"].items() if not x["ok"]) == blamed and sorted({e.get("account") for e in errs(ws)}) == blamed
-          and not any(left(ws, a) for a in (B, O, "okx__a2")) and rec["done_at"] - rec["started_at"] < 4 * len(blamed) + 2,
-          f"⑤ 有一筆還在送的單卡住、{name}:只算到、只等到 {blamed},部位都平掉", (rec, errs(ws)))
-ws = make([B, O, "okx__a2"], modes={B: {"delay": 4}}, patch=[("lib/guard.py", "CLOSE_ALL_PASS_TTL_S = 120", "CLOSE_ALL_PASS_TTL_S = 2")])
+          and not any(left(ws, a) for a in (B, O, "okx__a2")) and waits == [f"{a} 3.0" for a in blamed],
+          f"⑤ 有一筆還在送的單卡住、{name}:只算到、只等到 {blamed},部位都平掉", (rec, waits, errs(ws)))
+ws = make([B, O, "okx__a2"], patch=[("lib/guard.py", "            _relayed[account] = ts\n",
+                                    "            _relayed[account] = ts\n            with open('sim/passes', 'a') as f:\n                print(account, ts, file=f)\n")])
 put(ws, "state/restart_stopped.json", {"at": time.time()})
 sys.path.insert(0, ROOT)
 from lib import guard  # noqa: E402
 os.replace(os.path.join(ws, "state/restart_stopped.json"), os.path.join(ws, guard.RESTART_STOP_PATH))
 put(ws, guard.CLOSE_ALL_PASS_PATH, {"ts": time.time()})
-r = press(ws)
-check(r.returncode == 0 and not any(left(ws, a) for a in (B, O, "okx__a2")) and not errs(ws) and not os.path.exists(os.path.join(ws, "state/HALT")),
-      "⑤ 主機重開後:第一家平得比通行的期限久,第二家照樣拿得到自己的通行", (r.returncode, errs(ws), r.out[-500:]))
+put(ws, f"sim/{B}.json.hold", 1)
+r = press(ws, wait=False)
+end = time.time() + 60
+while not os.path.exists(os.path.join(ws, f"sim/{B}.json.read")) and time.time() < end and r.poll() is None:
+    time.sleep(0.05)
+let_on = time.time()
+os.remove(os.path.join(ws, f"sim/{B}.json.hold"))
+r.out = r.communicate(timeout=120)[0]
+with open(os.path.join(ws, "sim/passes")) as f:
+    passes = dict(x.split() for x in f)
+# however long the first one takes, the second one's pass is as fresh as its start
+check(sorted(passes) == [B, O, "okx__a2"] and float(passes[O]) >= let_on and r.returncode == 0 and not any(left(ws, a) for a in (B, O, "okx__a2")) and not errs(ws) and not os.path.exists(os.path.join(ws, "state/HALT")),
+      "⑤ 主機重開後:第一家平得比通行的期限久,第二家照樣拿得到自己的通行", (r.returncode, passes, let_on, errs(ws), r.out[-500:]))
 r = press(ws)
 check(r.returncode == 1 and "machine restarted" in errs(ws)[-1]["error"], "⑤ …通行只有一次", (r.returncode, errs(ws)))
 ws = make([B, O, "okx__a2"], modes={B: {"mode": "reject"}})

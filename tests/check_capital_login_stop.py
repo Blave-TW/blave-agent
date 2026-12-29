@@ -8,6 +8,8 @@ block (only the broker session is faked; World: check_capital_ledger_paths):
   O  blocked: a flipped signal sends nothing, closes included, never a HALT however many rounds;
      place_order(exchange='capital') skips. Block gone with the snapshot still ok=false: counted
      failed rounds, never a HALT (Wei 12-15; the outage clock speaks at 30 min).
+  H  paused before the stop: a login that gets through ends the stop, not the pause (nothing goes, the
+     HALT record is the same bytes); once the user starts, the next round sends.
   N  venue_login_blocked: one event per automatic block (worker loop, order lib), class only
      (300 PASSWORD, 307 LOCKED) plus the held rows; never for a probe's (explicit) block or a
      runtime-rewritten one; a block whose own notice failed is sent from the reconciler's round
@@ -149,6 +151,46 @@ cv.clear_block("A1", "trade-pw")
 check(not rec._capital_login_stopped(), "a block for these credentials gone: not stopped")
 open(cv.BLOCK, "w").write(json.dumps({"fp": cv.fingerprint("A1", "old-pw"), "code": 300, "at": 1, "auto": True}))
 check(not rec._capital_login_stopped(), "a block on other credentials (the user re-entered the password) does not stop")
+
+# ── H: the stop ends, the pause does not ─────────────────────────────────────
+cv.clear_block("A1", "trade-pw")
+if os.path.exists(cv.BLOCK):
+    os.remove(cv.BLOCK)
+EMITS.clear()
+rec._consecutive_failures = 0
+w.signal(1)
+skew[0] += 60
+snapshot()
+round_()
+check(w.rows == {"TX2610": 2} and not guard.halted(), "H: 2 long again before the stop", w.rows)
+guard.trip_halt("user", "web")
+paused = open(os.path.join(TMP, "state", "HALT"), "rb").read()
+cv.record_login("A1", "trade-pw", 307, auto=True)
+w.signal(-1)
+check(round_()[1] == [], "H: stopped and paused: nothing is sent")
+cv.record_login("A1", "trade-pw", 0)   # the user's confirming login
+cv.login_up(time.time(), "probe")
+check([e[0] for e in EMITS] == ["venue_login_blocked", "venue_login_recovered"], "H: one notice each way", EMITS)
+
+
+def rounds(n):
+    sent = []
+    for _ in range(n):
+        skew[0] += 60
+        snapshot()
+        sent += round_()[1]
+    return sent
+
+
+check(rounds(3) == [] and open(os.path.join(TMP, "state", "HALT"), "rb").read() == paused,
+      "H: the login got through: still paused, nothing is sent", w.rows)
+guard.clear_halt("test")
+check([s["intent"] for s in rounds(3)][:2] == ["reduce", "entry"] and w.net() == -2, "H: started by the user: the next round sends", w.rows)
+w.signal(1)
+cv.record_login("A1", "trade-pw", 307, auto=True)
+check(rounds(2) == [], "H: not paused, stopped again: nothing is sent", w.rows)
+cv.record_login("A1", "trade-pw", 0)
+check(len(rounds(3)) == 2 and w.net() == 2, "H: …a login that got through: the next round sends by itself", w.rows)
 
 print("\ncheck_capital_login_stop: " + ("all ok" if not fails else f"FAILED ({fails})"))
 sys.exit(1 if fails else 0)

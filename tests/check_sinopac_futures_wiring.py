@@ -41,6 +41,7 @@ import sys
 import tempfile
 import time
 import types
+from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _REPO_ENV = os.path.join(ROOT, ".env")
@@ -208,8 +209,12 @@ def pending():
 def reset():
     if os.path.exists(reconciler.SINOPAC_PENDING_PATH):
         os.remove(reconciler.SINOPAC_PENDING_PATH)
-    if guard.halted():
-        guard.clear_halt("test")
+    if guard.halted():   # started again 10 minutes ago: a close right after a start waits (check_tw_start_after_hand_close.py)
+        now, guard._now = guard._now, lambda: datetime.fromtimestamp(time.time() - 600, timezone.utc).isoformat()
+        try:
+            guard.clear_halt("test")
+        finally:
+            guard._now = now
     for b in (ROWS_ERR, BOOKED, RELEASED, SENDS, NEXT, MONTHS):
         b.clear()
     reconciler._closes_deferred.clear()
@@ -484,7 +489,7 @@ flatten._wait_for_inflight = lambda *a, **k: []
 flatten._wait_snapshot_settled = lambda *a, **k: None
 flatten._reconciler = lambda: types.SimpleNamespace(
     _sinopac_nets=lambda root=None: {"TXFL6": 2.0}, SINOPAC_PENDING_PATH="x",
-    PendingUnreadable=RuntimeError, _pending_sent=lambda path: {},
+    PendingUnreadable=RuntimeError, _pending_sent=lambda path: {}, _unanswered=reconciler._unanswered,
     _sinopac_park=lambda *a, **k: parks.append(a) or "p")
 flatten.load_portfolio_config = lambda: {"self_ledger": False}
 flatten._load_ledger_seed = lambda: {"seeded_at": "2026-01-01T00:00:00", "symbols": {}}
@@ -497,6 +502,8 @@ flatten.guard = types.SimpleNamespace(
     TurnMoneyBusy=type("TurnMoneyBusy", (RuntimeError,), {}))
 flatten._read_env = lambda path=".env": {"sinopac_api_key": "k", "sinopac_secret_key": "s"}
 tw_clock.skew = tw_clock.gross_skew = lambda now=None: 0.0   # measured: _tw_clock_probe asks nothing
+# what a close with no result is told as goes by the session: in session here whatever the hour this runs at
+_real_queued, tw_clock.queued_until = tw_clock.queued_until, lambda now=None: None
 POS = {}
 OUTCOME = []
 _acct = types.ModuleType("lib.account_sinopac")
@@ -659,6 +666,36 @@ check(parks and parks[0][0] == "TXF" and parks[0][2] == -2 and parks[0][3] == {"
       "flatten: a 'sent' close is parked for the reconciler's claim (baseline read before it) and noted "
       "unconfirmed", (parks, last))
 
+
+def told():
+    """(reason, about 2 minutes, part filled, over with lots left, park id, the words say the 2 minutes) of the one row."""
+    rows = [x for x in errors if x[0] == "TXF"]
+    text, e = rows[0][2:] if len(rows) == 1 and rows[0][3] else ("", {})
+    return (e.get("reason"), e.get("close_waits_short"), e.get("part_filled"), e.get("still_open"), e.get("park_id"), "約 2 分鐘" in text)
+
+
+check(told() == ("no_report", None, None, None, "p", False),
+      "…the broker took it: its row does not say about 2 minutes", errors)
+NO_ANSWER = {"status": "unknown", "executed_qty": 0.0, "resolved_symbol": "TXFL6"}
+res, last = run(TXF, [dict(NO_ANSWER)])
+check(len(fsends) == 1 and parks and parks[0][1]["broker_ack"] and last.get("unconfirmed") and "TXF" not in zeroed
+      and told() == ("no_report", True, None, None, "p", True),
+      "flatten: a close 永豐 never answered is parked, unconfirmed, and its row says about 2 minutes", (parks, last, errors))
+tw_clock.queued_until = lambda now=None: time.time() + 600
+res, last = run(TXF, [dict(NO_ANSWER)])
+check(len(fsends) == 1 and parks and last.get("unconfirmed") and told()[1] is None and not told()[5],
+      "…the same before the open: not about 2 minutes", (parks, last, errors))
+tw_clock.queued_until = lambda now=None: None
+for ended, held in (("PartFilled", True), ("unknown", True), ("Cancelled", False)):
+    res, last = run(TXF, [{"status": "filled", "broker_status": ended, "executed_qty": 1.0,
+                           "resolved_symbol": "TXFL6", "avg_price": 23000.0}])
+    check(parks and parks[0][1]["fill_qty"] == 1.0 and bool(parks[0][1]["broker_ack"]) is held and "TXF" not in zeroed,
+          f"flatten: 1 of 2 known filled, 永豐's status {ended}: the rest parked, the next close {'waits for it' if held else 'free to go'}",
+          (parks, last))
+    check(told() == (("no_report", True, True, None, "p", True) if held else ("no_report", None, True, True, "p", False)),
+          f"…its row ({ended}): {'the rest is known in about 2 minutes' if held else 'over, the rest still open'}", errors)
+tw_clock.queued_until = _real_queued
+
 # ── 5. account reader ────────────────────────────────────────────────────────
 os.chdir(TMP)
 sys.modules["lib.account_sinopac"] = acct_mod   # flatten's stand-in took that name above
@@ -690,5 +727,39 @@ with open(vault.LAST_ORDER_PATH, "w") as f:
 entry = account_reader.read_venue(SJ, {})
 check(entry["ok"] is True and entry["positions"] == {}, "…and a settled read of a flat account reads flat", entry)
 
+# ── the day's 1,000 queries used up: until when, by the count of the snapshot (what is said of it: check_flatten_tw_parked_book_sinopac.py) ──
+from lib import sinopac_worker as _worker  # noqa: E402
+check(acct_mod.QUERY_STOP == _worker.QUERY_STOP, "the account lib's limit is the worker's", (acct_mod.QUERY_STOP, _worker.QUERY_STOP))
+_real_time, _today = acct_mod.time.time, _worker._taipei_day
+
+
+def _until(total, at, day=None):
+    with open(acct_mod._SNAPSHOT, "w") as f:
+        json.dump({"ok": True, "queries": {"date": day or _today(at), "total": total}}, f)
+    acct_mod.time.time = lambda: at
+    try:
+        return acct_mod.out_of_queries()
+    finally:
+        acct_mod.time.time = _real_time
+
+
+_midnight = 1798300800.0   # 2026-12-27 00:00 in Taipei
+check([_today(_midnight - 1), _today(_midnight)] == ["2026-12-26", "2026-12-27"], "the fixture is that midnight")
+check([_until(n, _midnight - s) for n, s in ((999, 60), (1000, 86400), (1000, 60), (1000, 1))] == [None] + [_midnight] * 3,
+      "1,000 queries today: until the next Taipei midnight, not at 999")
+check([_until(1000, _midnight, "2026-12-26"), _until(1000, _midnight)] == [None, _midnight + 86400], "…and another day's count is not today's")
+_real_skew = acct_mod.tw_clock.skew
+try:   # the day is 永豐's: on a clock 5 minutes ahead it ends 5 minutes past this machine's midnight, for the count too
+    for _off in (300.0, -300.0):
+        acct_mod.tw_clock.skew = lambda now=None: _off
+        _worker._SKEW["at"] = None
+        check([_today(_midnight + _off - 1), _today(_midnight + _off)] == ["2026-12-26", "2026-12-27"]
+              and [_until(1000, _midnight + _off - s) for s in (600, 1)] == [_midnight + _off] * 2 and _until(1000, _midnight + _off, "2026-12-26") is None,
+              f"a clock {_off:+.0f} s off: the day ends at 永豐's midnight", _off)
+finally:
+    acct_mod.tw_clock.skew = _real_skew
+    _worker._SKEW["at"] = None
+os.remove(acct_mod._SNAPSHOT)
+check(acct_mod.out_of_queries() is None, "…no snapshot: not known")
 print(f"\n{'FAILED: ' + str(fails) if fails else 'all passed'}")
 sys.exit(1 if fails else 0)

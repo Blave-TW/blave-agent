@@ -214,6 +214,14 @@ f = fake(main_role={"role": "missing"})
 check(code(A.confirm_check(marked())) == "NO_ACCOUNT", "A2 the main address has no Hyperliquid account → NO_ACCOUNT")
 f = fake(userAbstraction="unifiedAccount")
 check(code(A.confirm_check(marked())) == "MODE_UNSUPPORTED", "A2 a mode not verified → MODE_UNSUPPORTED")
+# runtime/command_listener lets a renewal past MODE_UNSUPPORTED alone: every other refusal has to come out before it
+for mode in ("unifiedAccount", "portfolioMargin"):
+    for by_type, want in (({"main_role": {"role": "subAccount"}}, "NOT_MAIN_ACCOUNT"), ({"main_role": {"role": "missing"}}, "NO_ACCOUNT"),
+                          ({"main_role": TimeoutError("t")}, "UNKNOWN"), ({"agent_role": {"role": "missing"}}, "AGENT_MISSING"),
+                          ({"agent_role": {"role": "agent", "data": {"user": "0x" + "1" * 40}}}, "AGENT_FOREIGN"),
+                          ({"agent_role": TimeoutError("t")}, "UNKNOWN")):
+        f = fake(userAbstraction=mode, **by_type)
+        check(code(A.confirm_check(marked())) == want, f"A2 {mode} and {str(by_type)[:60]} → {want}, never the mode")
 A.VERIFIED_MODES = frozenset()
 f = fake()
 check(code(A.confirm_check(marked())) == "MODE_UNSUPPORTED", "A2 locked (verified_modes empty) → MODE_UNSUPPORTED")
@@ -437,6 +445,7 @@ import command_listener as cl  # noqa: E402
 import hyperliquid_connect as hc  # noqa: E402
 
 cl._workspace_python = lambda: sys.executable
+cl._cloud_key_check = lambda vid, env, account=None: None  # the exchange is never asked here (tests/check_cloud_key_check.py does)
 cl._sync_strategy_crons = lambda names: None
 cl._binance_bind_check = lambda env: {"checked": True, "code": "OK"}
 cl._ensure_reconciler_running = lambda: "reconciler already running"

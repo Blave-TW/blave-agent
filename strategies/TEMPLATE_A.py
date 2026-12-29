@@ -1,4 +1,3 @@
-# Strategy: [strategy name]
 # Type:     A (single symbol, signal-based)
 # Symbol:   BTCUSDT
 # Market:   swap | spot — ask the user at creation; fixed once deployed

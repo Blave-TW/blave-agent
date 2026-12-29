@@ -1,4 +1,4 @@
-# Watchdog wrapper — restarts reconciler.py on crash and sends Telegram alert.
+# Watchdog wrapper — restarts reconciler.py on crash; one Telegram alert when it keeps exiting (Test-ExitDue).
 # Windows equivalent of manager/start_reconciler.sh.
 #
 # Usage (manual, mirrors Linux's tmux-based start):
@@ -80,7 +80,19 @@ function Test-HangKillRecent {
     }
 }
 
-Notify (Get-Msg 'watchdog_started' '✅ Auto-trading started')
+# Same as start_reconciler.sh exit_due: the third exit within an hour is told, then at most one an hour.
+$script:Exits = @()
+$script:ExitTold = $null
+function Test-ExitDue {
+    $now = Get-Date
+    $script:Exits = @($script:Exits | Where-Object { ($now - $_).TotalSeconds -lt 3600 }) + $now
+    if ($script:Exits.Count -lt 3) { return $false }
+    if ($script:ExitTold -and ($now - $script:ExitTold).TotalSeconds -lt 3600) { return $false }
+    $script:ExitTold = $now
+    return $true
+}
+
+Write-Output 'auto-trading started'
 
 while ($true) {
     python manager\reconciler.py
@@ -102,7 +114,7 @@ while ($true) {
     Write-Output $Msg
     if (Test-HangKillRecent) {
         Write-Output 'killed by the hang watch - the next reconciler sends the notice'
-    } else {
+    } elseif (Test-ExitDue) {
         Notify $Msg
     }
     Start-Sleep -Seconds 10

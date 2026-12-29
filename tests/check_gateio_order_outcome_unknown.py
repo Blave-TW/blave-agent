@@ -16,7 +16,7 @@ GateioError; a poll that fails throughout ends in OrderNotConfirmed with the ord
 X-Gate-Channel-Id attribution rides every request; resolve_unknown_order through
 venue_wiring.query_parked_order reads a fill / a no-fill by id or text, falls back to the
 account's fills matched on text / order id (another text's fills not counted), and keeps an
-order it cannot find unknown; spot and limit unknowns are not parkable.
+order it cannot find unknown; a futures limit unknown is parkable as a limit, a spot one is not.
 
 Run: cd blave-agent && .venv/bin/python tests/check_gateio_order_outcome_unknown.py
 """
@@ -369,7 +369,7 @@ wire([accepted()], [NOT_FOUND], trades=TRADES)
 check(query(parked_at=None) is None, "not found and no park time: unknown (no window to search)")
 check(not CALLS["POST"], "resolve sends no order")
 
-# ── outside this batch: spot / limit unknowns are not parked as futures orders ──
+# ── a spot unknown is not parked as a futures order; a futures limit is, as a limit (its rounds: check_lost_limit_parked) ──
 gt._rules_cache["spot:BTC_USDT"] = {"amount_step": "0.0001", "price_step": "0.1", "min_base": 0.0001,
                                     "min_quote": 3.0, "active": True}
 wire([requests.exceptions.ReadTimeout("t")], [FILLED])
@@ -385,7 +385,9 @@ try:
     gt.place_limit_order(ENV, "BTCUSDT", "long", 0.01, 67000, client_order_id="rc3")
     check(False, "limit POST unknown must raise")
 except gt.OrderNotConfirmed as e:
-    check(len(CALLS["POST"]) == 1 and not e.parkable(), "limit POST unknown: sent once, not parkable")
+    check(len(CALLS["POST"]) == 1 and e.parkable() and e.limit is True and e.venue == "gateio"
+          and e.venue_symbol == "BTCUSDT" and e.client_order_id == "t-rc3",
+          f"limit POST unknown: sent once, parkable as a limit ({e.venue_symbol!r}, {e.client_order_id!r})")
 
 # half-updated workspace (lib/order_gateio.py landed, lib/unconfirmed.py not): the fallback base must
 # take the same keywords, or the unknown POST would raise TypeError and read as a rejection

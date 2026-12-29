@@ -47,13 +47,13 @@ When the user asks you to base a strategy on code they point you to — a script
 ## Data a strategy may use
 
 - Allowed: the bars and data `lib/data.py` returns, and causal computation on them inside `fetch_data` / `compute_signals` (indicators, `align_feed`).
-- Another interval: use lib's native interval whenever lib has it. Only when lib has none (TXF and Taiwan stocks have no 2h / 4h) build it from lib's bars exactly as *Building 4h bars from 60m (TXF)* below, and say so in one sentence of the reply (「用 60 分 K 合成 4 小時」). Resampling an interval lib has natively, or a plain `resample('4h')` on TXF, is a violation.
+- Another interval: use lib's native interval whenever lib has it. Only when lib has none (TXF and Taiwan stocks have no 2h / 4h) build it from lib's bars exactly as *Building 4h bars from 60m (TXF)* below, and say so in one sentence of the reply (「用 60 分 K 合成 4 小時」). Resampling an interval lib has natively, or a plain `resample('4h')` on TXF, is a violation. **Exception — a TXF minute strategy moved from MultiCharts:** its bars come from 1m through `lib.strategy.session_bars` (`references/multicharts-import.md`).
 - A lib call fails: report lib's error to the user; never build a substitute in the `except` and carry on. `BatchIncomplete` included: do not catch it, report it as lib raised it — never go on with `.partial` (`references/lib.md`).
 - Spreads and ratios: fetch both legs from lib and use them as the signal only; the trading prices (`Close` / `Open`) and `SYMBOL` stay the one contract the orders go to.
 - A file the user gave you (CSV, Excel, parquet) as price data: backtest it; right after the report's first sentence add 「資料來自你給的檔案，上線後訊號不會跟著行情變，不建議拿去自動下單」 (in the user's language), offer no go-live step, never set up an amount.
 - The user's own online source (`DATA_<SOURCE>_*` keys) or a web page: fine; in the report add 「上線時要靠這個來源一直有資料」.
 - `run()` prints `⚠️ No lib data`: a strategy you wrote → fetch the bars with lib, then rerun; data the user gave → say the consequence as in the two lines above. Never add a lib call just to silence the warning.
-- Never: random prices, typed-in numbers, interpolated or extrapolated bars, another symbol standing in for this one, writing into `cache/`, reading a file you wrote yourself (it is not the user's), replacing a `lib.data` function in the strategy file. **Exception — the user's manual data (資料頁 › 手動更新):** reading it with `lib.data.fetch_userdata` is not typed-in numbers; numbers you make up still are, and you never write a number into it that the user did not give in their own message this turn (*User data* below).
+- Never: random prices, typed-in numbers, interpolated or extrapolated bars, another symbol standing in for this one, writing into `cache/`, reading a file you wrote yourself (it is not the user's), replacing a `lib.data` function in the strategy file. **Exception — the user's manual data (資料頁 › 手動更新):** reading it with `lib.data.fetch_userdata` is not typed-in numbers; numbers you make up still are, and you never write a number into it that the user did not give in their own message this turn (*User data* below). **Exception — the user's own MultiCharts history:** `lib.data.fetch_mc_bars` only, backtest only (`references/multicharts-import.md`); never open `mcdata/` or a MultiCharts file in a strategy.
 - Data lib does not have: one sentence on what is missing (market / interval / period), one on lib's closest option (another interval, a shorter period, another symbol), then ask — never build a substitute first.
 - While iterating: every round goes through `run()`; never a side script that skips `run()` to try the logic (its numbers skip the look-ahead check and are not counted as rounds).
 - Validation simulations (`validate.py` block bootstrap, path simulation) stay allowed: every number from them is labelled simulated, never a backtest, never written into `stats.json`.
@@ -145,7 +145,9 @@ Always set `DISPLAY_NAME`, `DESCRIPTION` and `LOGIC` when creating a strategy �
 
 **Restoring a version** (the version menu, `restore()`, the end of an automatic iteration): a strategy the user renamed keeps the user's name, except over a version backtested after that rename under another name, which shows its own; never renamed → every version shows its own name.
 
-**The user asks you in chat to rename a strategy** → `python3 -c 'import sys; from lib.strategy import rename; print(rename(*sys.argv[1:]))' '<name>' '<new name>'` (single quotes: inside double ones the shell rewrites a `$` or a backtick in the name; a `'` in the name is typed `'\''`), never an edit of the file: that is what records the name as the user's. Refused → say why in plain words: `DUPLICATE` another strategy has that name; `BAD_NAME` too long or a character it cannot hold: offer one that fits; `JOB_RUNNING` a backtest of it is running: try again after it; `NOT_LITERAL` that line cannot be rewritten: make it one plain line first. Names you choose yourself go straight into the file, never through `rename`: it would record them as the user's.
+**The user asks you in chat to rename a strategy** → `python3 -c 'import sys; from lib.strategy import rename; print(rename(*sys.argv[1:]))' '<name>' '<new name>'` (single quotes: inside double ones the shell rewrites a `$` or a backtick in the name; a `'` in the name is typed `'\''`), never an edit of the file: that is what records the name as the user's. Refused → say why in plain words: `DUPLICATE` another strategy has that name; `BAD_NAME` too long or a character it cannot hold: offer one that fits; `JOB_RUNNING` a backtest of it is running: try again after it; `NOT_LITERAL` that line cannot be rewritten: make it one plain line first. Names you choose yourself go straight into the file, never through `rename`: it would record them as the user's. The runtime catches a missed one (a turn that only changed the name, to words in the user's message), not a rename made together with a code change.
+
+A rename touches nothing else in the file: a header comment that still says the old name (`# Strategy: …` in older files) stays, because editing any other line, comments included, mints a version.
 
 **Keep the words true to the code.** `DESCRIPTION` is the subtitle of the strategy page, `LOGIC` is the rule list under it, and the header comment (`# Signal:` and the like) is what the next reader trusts. When you change a parameter that either of them states as a number (a threshold, a window, a symbol list), change it there in the same edit — measured on the desktop: `THRESHOLD_PCT` went from 0.03 to 0.05 while `DESCRIPTION` and the header still said 0.03%, so the page described a strategy that no longer existed. Same for a fork: its `DESCRIPTION` and `LOGIC` describe the fork. Editing `LOGIC` is an edit like any other: the next backtest mints a new version, and a live strategy shows the file-changed notice.
 
@@ -707,7 +709,7 @@ plot_heatmap(grid_S, short_vals, cover_vals, best_S, row_label='SHORT_TH', col_l
 
 After combining, the only hard checks are the per-side ones — `BUY_TH > SELL_TH`, `COVER_TH > SHORT_TH`, and `BUY_TH > SHORT_TH`. The order of `SELL_TH` vs `COVER_TH` is **not** a correctness check: `SELL_TH > COVER_TH` gives a flat neutral band, `SELL_TH < COVER_TH` gives an overlapping hold zone (positions ride through the middle). Both are valid — just confirm the independently-picked exits put you in the regime you intended.
 
-**Scanning three or more parameters — pairwise coordinate descent, max two rounds, ONE `scan.json`.** Canonical example: `examples/tw2317_broker_zscore/scan.py` (four constants: `ENTRY_Z`, `EXIT_Z`, `WINDOW`, `ZSCORE_WIN`).
+**Scanning three or more parameters — pairwise coordinate descent, max two rounds, ONE `scan.json`.** Canonical example: `examples/tw2317_inst_zscore/scan.py` (four constants: `ENTRY_Z`, `EXIT_Z`, `WINDOW`, `ZSCORE_WIN`).
 
 `scan_grid` / `plot_heatmap` / `scan.json` are 2D, and the 參數掃描 tab (web and desktop) draws exactly one grid. Do not try to flatten N parameters into one chart; sweep them a pair at a time with the others pinned:
 
@@ -746,7 +748,7 @@ bars', but live it silently reuses the previous hour when the new bucket is late
 
 ## External data — attach by publication time (`align_feed`)
 
-Every non-price feed (Blave alphas, 三大法人, 融資融券, PER, 外資持股, 分點, 期貨法人, PCR, 月營收,
+Every non-price feed (Blave alphas, 三大法人, 融資融券, PER, 外資持股, 期貨法人, PCR, 月營收,
 財報, 集保, economic calendar) is stamped with the period it DESCRIBES: 三大法人 for 09-23 is
 stamped `2026-09-23 00:00` but published that evening. `join` / `reindex(...).ffill()` onto
 intraday bars hands the 09:00 bar a number published at 20:00 — a look-ahead the backtest
@@ -788,8 +790,6 @@ row reaches intraday bars from the first bar closing after 18:05; on `'1d'` bars
 | `pcr` 選擇權 PCR | — | `pcr` |
 | `carrying_cost` 法人台指期持倉成本 | `'foreign'` / `'investment_trust'` / `'dealer'` | `cc_net_open_interest`, `cc_net_open_interest_change`, `cc_cost`, `cc_mark_price`, `cc_txf_close`, `cc_unrealized_pnl`, `cc_realized_pnl`, `cc_total_pnl`, `cc_cycle_start` |
 | `per` 本益比 | stock id | `dividend_yield`, `PER`, `PBR` |
-| `broker_total` 全部分點合計 | stock id | `broker_net` |
-| `broker_branch` 各分點 | stock id | `br_<branch id>` (one column per branch) |
 
 `prefix=` renames the columns. The returned `df` is already cut to the bars whose flow row is
 published; a missing day is NaN (never yesterday's value) — do not `ffill` those columns.
@@ -816,7 +816,7 @@ def fetch_data(hdrs):
   `'America/New_York'` for `fetch_usstock_price`.
 - Pass a **wide** frame: one row per date (Type C: dates × stocks, one call for the whole frame —
   a stock missing on a date is just NaN there; `examples/tw100_foreign_zscore` is the pattern).
-  Pivot `fetch_twstock_financials` and unstack `fetch_twstock_trader_flows` first. The economic
+  Pivot `fetch_twstock_financials` first. The economic
   calendar goes in as returned, filtered to ONE indicator; the value is `real`.
 - **A row that is due but missing:** mid-history → that bar is NaN (a hole, not yesterday's value);
   at the end of a backtest → those bars are cut and a `⚠️ … cut` line is printed; **live →
@@ -848,10 +848,9 @@ is kept on purpose — never tighten one from memory:
 | `twstock_margin` (個股融資融券) | D 21:05 | the same TWSE report, per stock; + 5 min |
 | `twmarket_turnover` | D+1 00:00 (unconfirmed) | TWSE publishes no time for FMTQIK |
 | `twfutures_institutional` | D 18:05 | FinMind 18:00 (TAIFEX ~15:00); + 5 min |
-| `twfutures_pcr` | D+1 00:00 (unconfirmed) | TAIFEX publishes no time for pcRatio |
-| `twfutures_carrying_cost` | D 17:50 | Blave's job writes the day at 15:40 with a 17:40 retry (TAIFEX ~15:00); + 5 min cache + run time |
+| `twfutures_pcr` | D+1 07:50 | TAIFEX open data, one file a day regenerated ~06:36 Taipei; Blave writes it 06:55 with a 07:40 retry; + cache. A daily strategy's bar D therefore carries D−1's value |
+| `twfutures_carrying_cost` | D+1 07:50 | as `twfutures_pcr` |
 | `cme_cot` | the Friday of the report date's week, 16:30 **New York**; a federal holiday / closure Wed–Fri → the next business day; shutdown catch-ups (2018-12-24 … 2019-02-26, 2025-09-30 … 2026-01-20) → CFTC's published catch-up dates | CFTC "generally published each Friday at 3:30 pm Eastern" (report date normally Tuesday, Monday when Tuesday is a holiday); 2026 schedule moves every Wed–Fri holiday week to Monday; catch-ups: CFTC Releases 7864-19 and 9138-25; + 1 h api cache. Weekly → live only warns |
-| `twstock_all_broker_net` / `branch_daily_net` / `trader_flows` / `broker_net` | D+1 00:00 | TWSE 買賣日報表 16:00; FinMind 21:00; Blave's store is written only by its job at 21:30 with a 23:30 retry (one run observed: 2026-09-23, day written 21:31) → 00:00 covers the retry; `broker_net` is sparse → no freshness check |
 | `twstock_monthly_revenue` (+`_batch`) | the day after the 10th, 08:00 (a weekend 10th → the day after Monday) | 證券交易法 §36; FinMind weekdays 18:00; api UTC-day cache; stamp 04-01 = March. FSC may extend a holiday month (特殊適用範圍辦法 §4-1) |
 | `twstock_monthly_revenue_insurance` | as above with the 15th, from 2026 revenue | 特殊適用範圍辦法 §3(5) |
 | `twstock_financials` / `balance_sheet` / `cashflow` / `twstock_ratios` (+`_batch`) | 5/16, 8/15, 11/15, next 4/1 — 08:00 | 證券交易法 §36; api UTC-day cache; FinMind's own ingest time undocumented (a late one → live warning) |

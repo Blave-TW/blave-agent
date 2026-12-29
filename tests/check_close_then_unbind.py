@@ -58,8 +58,17 @@ def get_positions(env, book_months=None):
             for s, p in rows["positions"].items() if p["size"] > 0]
 def get_account_id(env):
     return "{vid}:acct1"
+_CREDENTIAL = {{"77"}}
 def get_equity(env):
-    return {{"total": 1000.0}}
+    said = _rows().get("equity")
+    if said == "hang":
+        import time
+        time.sleep(60)
+    if said:
+        e = RuntimeError(said)
+        e.code = "77" if said == "refused" else None
+        raise e
+    return {{"equity": 1000.0}}
 '''
 
 FAKE_ORDER = '''
@@ -158,6 +167,8 @@ def _fake_launch(prefix, argv=()):
 
 LOG = []
 cl._launch_flatten = _fake_launch
+_nothing_closes = cl._nothing_closes   # asked for real in the last section only
+cl._nothing_closes = lambda *a, **k: None
 cl._stop_reconciler = lambda: True
 cl._sync_strategy_crons = lambda names: None
 cl._ON_APPLIED = cl._ON_PROGRESS = None
@@ -540,6 +551,49 @@ vens = {"fakex": {"account": True, "order": True}, "capital": {"account": True, 
 check(pr.manual_close_venues(vens) == ["capital"] and pr.manual_close_venues({"fakex": {}}) == [],
       "報告 close_unbind_manual:綁著、這台平不了的那幾家")
 
+# ── an account Blave can only read (富邦 with `reads` and no verified mode): nothing here closes it ───
+ENV_LINES["fubon"] = ["fubon_api_key=not-a-real-key", "fubon_ca_password=not-a-real-password", "fubon_person_id=A123456789", "fubon_ca_path=/x"]
+UNBIND_ENV["fubon"], SYM["fubon"] = ["fubon_api_key", "fubon_ca_password", "fubon_person_id", "fubon_ca_path"], "TXF"
+import venue_traits as rt_traits  # noqa: E402
+with open(path("lib", "venue_traits.py"), encoding="utf-8") as f:
+    lib_traits = f.read()
+lit = lib_traits.replace("\n_FUBON_READ = False\n_FUBON_MODES = ()\n", "\n_FUBON_READ = True\n_FUBON_MODES = ()\n")
+check(lit != lib_traits, "富邦只開可讀")
+with open(path("lib", "venue_traits.py"), "w", encoding="utf-8") as f:
+    f.write(lit)
+_ns, _shut = {"__name__": "venue_traits_lit", "__file__": rt_traits.__file__}, rt_traits.TRAITS["fubon"]
+exec(lit, _ns)
+rt_traits.TRAITS["fubon"] = _ns["TRAITS"]["fubon"]
+
+
+def read_only(v):
+    setup(v.split("+"), True, {x: 0.002 if x == "fakex" else 3 for x in v.split("+")})
+    open(path("state", "fubon_futures_enabled.json"), "w").close()
+
+
+read_only("fubon")
+ack = send("fubon")
+r = tick()
+check(ack == "close_then_unbind=capital_manual" and not LAUNCHES and marker() is None and env_has("fubon")
+      and not os.path.exists(path("state", "HALT")), f"只能看的帳戶按平倉並解除:拒絕,不暫停、不留請求 ({ack}, {r}, {last()}, HALT={os.path.exists(path('state', 'HALT'))})")
+check(pr.manual_close_venues({"fubon": {}}) == ["fubon"], "…回報說這家平不了,畫面不給那顆鈕")
+r = cl.dispatch({"cmd": "credentials_remove", "args": {"env": UNBIND_ENV["fubon"]}})
+check(str(r).startswith("credentials_remove=") and not env_has("fubon"), f"…自己處理並解除照常 ({r})")
+read_only("fakex+fubon")
+ack = send("fakex+fubon")
+m = marker() or {}
+check(ack.endswith("started") and LAUNCHES[0][:2] == ["--venues", "fakex"] and m.get("manual") == ["fubon"], f"…跟別家一起解除:只平別家 ({ack}, {LAUNCHES}, {m})")
+read_only("fakex+fubon")
+with open(path("manager", "accounts.json"), "w") as f:
+    json.dump({"v": 1, "next_seq": 3, "accounts": {"fakex": {"venue": "fakex", "name": "x"}, "fubon__a2": {"venue": "fubon", "name": "f"}}}, f)
+ack = cl.dispatch({"cmd": "close_then_unbind", "args": {"account": "fubon__a2"}})
+halts = [f for _d, _s, fs in os.walk(path("state")) for f in fs if f == "HALT"]
+check(ack == "close_then_unbind=capital_manual" and not LAUNCHES and marker() is None and not halts, f"…多帳戶時也一樣,那個帳戶也不暫停 ({ack}, {halts})")
+with open(path("lib", "venue_traits.py"), "w", encoding="utf-8") as f:
+    f.write(lib_traits)
+rt_traits.TRAITS["fubon"] = _shut
+check(pr.manual_close_venues({"fubon": {}}) == [], "…可讀關著時那一家沒有這一條")
+
 # ── idempotent while running ─────────────────────────────────────────────────
 setup(["fakex"], True, {"fakex": 0.002})
 RUN_FLATTEN["v"] = False
@@ -731,12 +785,24 @@ check(ack.endswith("started") and not env_has("fakex"), f"沒部位 → 平零�
 # ── a run with an error but no key named (no book baseline yet: nothing closed) → held ──
 setup(["fakex"], True, {"fakex": 0.002})
 os.remove(path("manager", "ledger_seed.json"))
+with open(path("manager", "orders.jsonl"), "a", encoding="utf-8") as f:   # it has traded: a log with no order in it is the case below
+    f.write(json.dumps({"action": "BUY", "symbol": "BTCUSDT", "exchange": "fakex"}) + "\n")
 send("fakex")
 r = tick()
 lf = last() or {}
 check(env_has("fakex") and sim_size("fakex") == 0.002 and lf.get("ok") is False and not lf.get("unclosed")
       and (marker() or {}).get("why") == "error" and lf.get("msg"),
       f"帳本還沒基準(一筆都沒平、也沒列出標的)→ 結果 ok=false,停住(error)、不解除 ({r}, {lf})")
+
+# ── …and never an order at all: the position is the user's own — not sold, unbound ──
+setup(["fakex"], True, {"fakex": 0.002})
+for n in ("ledger_seed.json", "orders.jsonl"):
+    if os.path.exists(path("manager", n)):
+        os.remove(path("manager", n))
+send("fakex")
+r = tick()
+check(not env_has("fakex") and sim_size("fakex") == 0.002 and (last() or {}).get("ok") is True,
+      f"從沒下過單:部位是用戶自己的,一張都不平、照樣解除 ({r}, {last()})")
 
 # ── account re-read still shows it (dust left on the account) → held ─────────
 setup(["fakex"], False, {"fakex": 0.00005})
@@ -858,6 +924,63 @@ halt = json.load(open(path("state", "HALT")))
 check(ack == "close_all=already_running" and halt.get("close_id") == "carunning"
       and halt.get("reason") == auto["reason"],
       f"already_running: the HALT's close_id is the running flatten's ({ack}, {halt})")
+
+# ── nothing to close / a key that closes nothing: no flatten, no pause, no row ──
+# the read is a real child under the workspace interpreter; this process has no `requests`, as the bridge's venv
+cl._nothing_closes = _nothing_closes
+cl._workspace_python = lambda: sys.executable
+sys.modules["requests"] = None
+
+
+def press_state(v, equity=None, size=0, order=False, flag=True, ledger=True, torn=None):
+    setup([v], ledger, {v: size})
+    st = json.load(open(path("sim", f"{v}.json")))
+    json.dump({**st, **({"equity": equity} if equity else {})}, open(path("sim", f"{v}.json"), "w"))
+    if order:
+        with open(path("manager", "orders.jsonl"), "w") as f:
+            f.write(json.dumps({"ts": "2026-10-01T00:00:00", "action": "BUY", "symbol": SYM[v], "exchange": v}) + "\n" + (torn or ""))
+    RUN_FLATTEN["v"] = False
+    ack = cl.dispatch({"cmd": "close_then_unbind", "args": {"env": UNBIND_ENV[v], "request_id": "s1",
+                                                            **({"close_state": True} if flag else {})}})
+    RUN_FLATTEN["v"] = True
+    quiet = not LAUNCHES and marker() is None and not os.path.exists(path("state", "HALT")) \
+        and not os.path.exists(path("manager", "order_errors.json")) and env_has(v)
+    return ack.split("=", 1)[1], quiet
+
+
+REFUSED = "[order_reject:key_permission] the exchange takes no order from this account"
+for name, kw, want in (
+        ("never ordered, a key the exchange refuses", {"equity": "refused"}, "nothing_to_close"),
+        ("never ordered, a good key", {}, "nothing_to_close"),
+        ("ordered before, the book empty, the key refused by its code", {"equity": "refused", "order": True}, "nothing_to_close"),
+        ("…and a line of the order log that does not read", {"equity": "refused", "order": True, "torn": "{torn\n"}, "key_rejected"),
+        ("…written since the book's baseline", {"equity": "refused", "order": True, "torn":
+            '{"ts": "2026-12-01T00:00:00", "exchange": "fakex", "sym\n'}, "key_rejected"),
+        ("…from before the book's baseline", {"equity": "refused", "order": True, "torn":
+            '{"ts": "2026-10-02T00:00:00", "exchange": "fakex", "sym\n'}, "nothing_to_close"),
+        ("…of another account", {"equity": "refused", "order": True, "torn":
+            '{"ts": "2026-12-01T00:00:00", "account": "fakex__a2", "exchange": "fakex", "sym\n'}, "nothing_to_close"),
+        ("the book holds a position, the key refused by its code", {"equity": "refused", "size": 0.002}, "key_rejected"),
+        ("…or an account setting the lib does not support", {"equity": REFUSED, "size": 0.002}, "key_rejected"),
+        ("a page that does not know these two", {"flag": False}, "unsupported"),
+        ("…with a position it cannot close either", {"flag": False, "equity": "refused", "size": 0.002}, "unsupported")):
+    got = press_state("fakex", **kw)
+    check(got == (want, True), f"close_then_unbind, {name}: {want}, nothing sent, no pause, keys kept ({got})")
+for name, kw in (("a position and a key that reads", {"size": 0.002}),
+                 ("a position and an answer that is no refusal", {"equity": "502 bad gateway", "size": 0.002}),
+                 ("the whole-account mode", {"equity": "refused", "size": 0.002, "ledger": False})):
+    got = press_state("fakex", **kw)
+    check(got == ("started", False), f"close_then_unbind, {name}: closes as before ({got})")
+cl._CHILD_READ_TIMEOUT_S = 4
+got = press_state("fakex", equity="hang", size=0.002)
+check(got == ("started", False), f"close_then_unbind, no answer in time: closes as before ({got})")
+cl._CHILD_READ_TIMEOUT_S = 10
+got = press_state("president", equity="refused", size=2)
+check(got == ("started", False), f"close_then_unbind, a TW broker: its account is not asked, closes as before ({got})")
+_ws_py, cl._workspace_python = cl._workspace_python, lambda: os.path.join(BASE, "no-such-python")
+got = press_state("fakex", equity="refused", size=0.002)
+check(got == ("started", False), f"close_then_unbind, the child does not start: closes as before ({got})")
+cl._workspace_python = _ws_py
 
 print(f"\n{fails} FAIL" if fails else "\nALL PASS")
 sys.exit(1 if fails else 0)

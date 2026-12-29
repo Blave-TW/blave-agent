@@ -92,6 +92,7 @@ from lib.president_contracts import (MONTH_CODES, PROD_RE, ROOTS, TAIPEI,  # noq
                                      computed_near, entry_roll_at, front_month, prod_id,
                                      settlement_at)
 
+_plain_errors = getattr(president_vault, "plain_errors", lambda fn: fn)   # not in an older vault (half-updated workspace)
 guard.mark_money_process()  # Stop in the chat never kills this process (lib/guard)
 
 _WS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -189,7 +190,8 @@ def _reject_tag(kind, msg):
 
 
 class PresidentError(Exception):
-    """The broker refused or could not take an order; message carries its code/text."""
+    """The broker refused or could not take an order; message carries its code/text. `refused`: the broker's own answer to the order."""
+    refused = False
 
 
 class EntryDeferred(PresidentError):
@@ -557,6 +559,14 @@ def _tag_for(client_order_id):
 
 # ── session + send + confirm ─────────────────────────────────────────────────
 
+def _logout(api):
+    """Never raises: what the order came to is known by now, and an error here would take its place."""
+    try:
+        api.logout()
+    except Exception as e:
+        logging.warning(f"president: logout failed ({type(e).__name__}: {president_vault.sanitize(e)})")
+
+
 @contextmanager
 def _session(env):
     # credentials and the host come from the workspace .env and vault, never from `env`
@@ -564,7 +574,7 @@ def _session(env):
     try:
         yield api
     finally:
-        api.logout()
+        _logout(api)
 
 
 @contextmanager
@@ -583,7 +593,7 @@ def _off_hours_session(env, fields):
     try:
         yield api
     finally:
-        api.logout()
+        _logout(api)
 
 
 def _request_snapshot_refresh():
@@ -670,7 +680,7 @@ def _check_halt(fields):
 
 
 def _send(api, obj, reports, fields):
-    """The one path an order leaves this machine through."""
+    """The one path an order leaves this machine through. Returns its seq, None when the send raised: the order may be out."""
     api.dtrade.on_reply = reports.on_reply
     api.dtrade.on_match = reports.on_match
     # again, right before the send: the marker taken before the login holds the
@@ -682,7 +692,15 @@ def _send(api, obj, reports, fields):
         guard.check_hand_wired_account("president", fields["intent"], fields)
         guard.audit("order_attempt", **fields)   # before the marker is renewed below: a stop raised here does not move it
         _mark_order_sent(obj.productid)
-    resp = api.dtrade.order(obj)
+    try:
+        resp = api.dtrade.order(obj)
+    except Exception as e:
+        # raised, it would read as not sent and go again
+        err = f"{type(e).__name__}: {president_vault.sanitize(e)}"
+        guard.audit("order_unknown_status", seq=None, error=err, **fields)
+        logging.error(f"president {fields['action']} {fields['symbol']} {fields['qty']}: {err} at the send — not resent")
+        _request_snapshot_refresh()
+        return None
     if not resp.issend:
         _request_snapshot_refresh()  # nothing went out: let the worker clear the marker's hold
         # a signing failure's text carries the national id — never pass it on raw
@@ -709,8 +727,9 @@ def _await(reports, seq, lots, timeout, fields):
         err = president_vault.sanitize(ack.get("orderstatus"))
         if code in _REDUCE_REJECTED:
             guard.audit("order_error", seq=seq, code=code, error=err, **fields)
-            raise PresidentError(_reject_tag("reduce_only_rejected",
-                                             f"統一 rejected the close: statuscode={code} {err}"))
+            e = PresidentError(_reject_tag("reduce_only_rejected", f"統一 rejected the close: statuscode={code} {err}"))
+            e.refused = True
+            raise e
         if code in _SESSION_REJECTED:
             guard.audit("order_error", seq=seq, code=code, error=err, **fields)
             e = SessionClosed(f"統一 rejected the order: statuscode={code} {err}")
@@ -721,7 +740,9 @@ def _await(reports, seq, lots, timeout, fields):
             raise e
         if str(code).startswith(("99", "ERR")):
             guard.audit("order_error", seq=seq, code=code, error=err, **fields)
-            raise PresidentError(f"統一 rejected the order: statuscode={code} {err}")
+            e = PresidentError(f"統一 rejected the order: statuscode={code} {err}")
+            e.refused = True
+            raise e
         # a code the SDK does not define: not a success, not a rejection — fills
         # still count if match rows arrive; otherwise 'unknown', never resent
         unknown = True
@@ -779,10 +800,13 @@ def _place(env, sym, action, lots, intent, client_tag, confirm_timeout, book_mon
             o.note = client_tag or "blave"
             seq = _send(api, o, reports, fields)
             record_tag()
-            result = _await(reports, seq, lots, confirm_timeout, fields)
+            result = _await(reports, seq, lots, confirm_timeout, fields) if seq is not None else {
+                "seq": None, "orderno": None, "status": "unknown", "symbol": fields["symbol"], "fill_qty": 0.0,
+                "avg_fill_price": 0.0, "ack": None, "statuscode": None}
     return result, seq
 
 
+@_plain_errors
 def place_futures_market_order(env, symbol, action, lots, intent, client_tag=None,
                                confirm_timeout=15, book_months=None, user_close=False):
     """One market IOC order.
@@ -798,7 +822,8 @@ def place_futures_market_order(env, symbol, action, lots, intent, client_tag=Non
     them, an entry adds to one or goes to the computed near month); None = no
     book, the calendar decides (lib/president_contracts).
 
-    Returns {'status': 'filled'|'sent', 'symbol' (the month contract),
+    Returns {'status': 'filled'|'sent'|'unknown' (a code the SDK does not define, or
+    the send raised: the order may be out), 'symbol' (the month contract),
     'fill_qty', 'avg_fill_price', 'seq', 'orderno', 'ack'}; raises
     PresidentError on refusal — SessionClosed, before any login, outside the
     trading window (president_vault.session_window). `user_close` (a reduce from the user's

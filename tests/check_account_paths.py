@@ -36,21 +36,21 @@ APPEND, KEYED, ACCOUNT, PASS, MACHINE, ONE_VENUE, CODE, ACCOUNT_DIRS = (
     "a script or folder name, not state",
     "the per-account folders themselves (accounts.p's layout; an account's own HALT lives there)")
 CLASSES = [
-    (APPEND, r"manager/orders\.jsonl|state/orders_log\.lock|state/audit\.jsonl|state/events\.jsonl|manager/order_errors\.json"),
+    (APPEND, r"manager/orders\.jsonl|state/orders_log\.lock|state/audit\.jsonl|state/events\.jsonl|manager/order_errors\.json|state/order_errors\.lock"),
     # state/local_reconcilers/<id>.lock|pid: the desktop daemon's per-account lock and pid file, named by account id
-    (KEYED, r"manager/ledger_seed\.json|state/ledger_seed\.lock|manager/account\.json|manager/flow_state\.json"
+    (KEYED, r"manager/ledger_seed\.json|state/unplaced_reads\.json|state/ledger_seed\.lock|manager/account\.json|manager/flow_state\.json"
             r"|state/local_reconcilers"
-            r"|manager/venue_ever_ok\.json|manager/hl_wallet_check\.json|manager/hl_vault_watch\.json"),
+            r"|manager/venue_ever_ok\.json|manager/hl_wallet_check\.json|manager/hl_vault_watch\.json|state/hl_expiry_told\.json"),
     (ACCOUNT, r"manager/last_reconcile\.json|state/venue_account\.json|state/account_id_read\.json"
               r"|state/reconciler_outage\.json|state/signal_gate(_amounts|_books)?\.json|state/signal_wait_hold\.json"
               r"|state/first_signal_wait\.json|state/stale_share\.json|state/protect_legs\.json"
               r"|state/order_unconfirmed\.(json|lock)|state/execution/(inflight|round|kick|hold|hang_kill\.json"
               r"|hang_kills\.json|wake\.json|reject_backoff\.json)|manager/twap/|state/ledger_account_short\.json"
-              r"|state/hand_close(_last)?\.(json|lock)|state/order_log_bad_lines\.json|state/book_check\.json"
-              r"|state/venue_reset_todo\.json|state/last_flatten\.json|state/flatten\.(lock|log)|state/bitunix_tpsl"
-              r"|state/hyperliquid_sent\.(json|lock)"
+              r"|state/hand_close(_last)?\.(json|lock)|state/order_log_bad_lines\.json|state/book_check\.json|state/side_orders\.(jsonl|d)"
+              r"|state/venue_reset_todo\.json|state/last_flatten\.json|state/flatten\.(lock|log)|state/close_all\.|state/entries_unanswered\.json|state/bitunix_tpsl"
+              r"|state/hyperliquid_sent\.(json|lock)|state/coinw_(tpsl|sent|closes|fired|away|not_fired)"
               r"|state/stockcoin_(rejected|stops|stop_successors\.json)|state/bitget_account_mode\.json"
-              r"|state/heartbeat/reconciler(\.gated|_progress)?|state/reconciler\.pid|manager/spot_scope\.json"
+              r"|state/heartbeat/reconciler(\.gated|_progress)?|state/reconciler_round_error\.json|state/reconciler\.pid|manager/spot_scope\.json"
               r"|state/downtime_pause\.json|state/signals_frozen\.json|state/unbound_account_state\.json"
               r"|state/contract_rollover_done\.json"),
     (PASS, r"state/close_all_pass\.json"),
@@ -68,7 +68,7 @@ CLASSES = [
               r"|state/clock_skew\.json|state/error_reports\.jsonl|manager/proposal\.json|manager/mgmt_progress\.json"
               r"|manager/ledger_migration\.json|state/contract_rollover\.json|state/unbind_after_close\.json"
               r"|state/drawings|state/data_gaps\.jsonl"),
-    (ONE_VENUE, r"state/(capital|president|sinopac|touchance)_[A-Za-z0-9_.]+|state/heartbeat/sinopac_worker"
+    (ONE_VENUE, r"state/(capital|president|sinopac|fubon|touchance)_[A-Za-z0-9_.]+|state/heartbeat/(capital|sinopac|fubon)_worker"
                 r"|state/sinopac_orders|state/president_logs"
                 r"|state/paper_[a-z_]+\.(json|lock)|state/local_(daemon|reconciler)\.(lock|pid)|state/reconciler\.log"),
     (CODE, r"manager/?|manager/[a-z_]+\.(py|sh|ps1)|manager/executors/?"),

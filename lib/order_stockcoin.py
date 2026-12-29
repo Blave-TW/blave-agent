@@ -590,7 +590,11 @@ def _norm(symbol, o, mult):
     if not isinstance(o, dict) or "status" not in o:
         raise StockcoinError(f"stockcoin {symbol}: order reply has no status ({str(o)[:160]})")
     raw = str(o.get("status") or "").upper()
-    executed = Decimal(str(o.get("executedQty") or o.get("executeQty") or 0))
+    # how much an ended order filled not given, or a filled one with 0, is no answer: read as nothing filled it is sent again
+    said = next((o[k] for k in ("executedQty", "executeQty") if o.get(k) not in (None, "")), None)
+    if raw in _FILLED | _GONE - {"REJECTED"} and (said is None or raw in _FILLED and not Decimal(str(said))):
+        raise StockcoinError(f"stockcoin {symbol}: order {o.get('orderId')} {raw} without how much it filled")
+    executed = Decimal(str(said or 0))
     if raw in _FILLED:
         status = "filled"
     elif raw in _GONE:
@@ -696,7 +700,7 @@ def _leg_held(env, vsym, direction):
 def _report_stops_failure(symbol, direction, err):
     """A leg is closed but its stops are still on the venue: they would close
     the next position on that leg. Logged + audited always; the user is told
-    through the order-failure path (order_errors row, platform P1) and the
+    through the order-failure path (order_errors row, platform P1), else by the
     machine's notifier, once per cooldown for the same reason."""
     vsym = venue_symbol(symbol)
     sym = canonical_symbol(vsym)
@@ -710,8 +714,9 @@ def _report_stops_failure(symbol, direction, err):
     try:
         from lib import portfolio
         fresh = portfolio._order_error_fresh(sym, msg, "protective")
-        portfolio._record_order_error(sym, "stockcoin", msg, repeat=not fresh)
-        if fresh:
+        written = portfolio._record_order_error(sym, "stockcoin", msg, repeat=not fresh)
+        tells = getattr(portfolio, "platform_tells", None)   # an older lib/portfolio has none: sent from here
+        if fresh and not (tells and tells(written)):
             from lib import notify
             notify.send_text(f"⚠️ {msg}")
     except Exception as e:
@@ -1249,7 +1254,15 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None,
     for attempt in range(2):
         try:
             placed = _request("POST", "/futures/order", env, params)
+            if not (placed or {}).get("orderId"):
+                raise OrderNotConfirmed(
+                    f"stockcoin {vsym}: limit order {params['clientOrderId']} accepted without an orderId "
+                    f"({str(placed)[:160]}) — it may rest or have filled; do not resubmit", venue="stockcoin",
+                    venue_symbol=canonical_symbol(vsym), client_order_id=params["clientOrderId"])
             break
+        except OrderNotConfirmed as e:
+            e.limit = True  # may rest: cancelled each round it reads unfinished (lib/portfolio.park_or_halt)
+            raise
         except StockcoinError as e:
             if post_only and e.code == POST_ONLY_CROSS:
                 return {"status": "post_only_rejected"}
@@ -1259,11 +1272,6 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None,
             d = max(_decimals(vsym) - 1, 0)
             _price_decimals[vsym] = (time.time(), d)
             params["price"] = format_price(env, symbol, price, side)
-    if not (placed or {}).get("orderId"):
-        raise OrderNotConfirmed(
-            f"stockcoin {vsym}: limit order {params['clientOrderId']} accepted without an orderId "
-            f"({str(placed)[:160]}) — it may rest or have filled; do not resubmit", venue="stockcoin",
-            venue_symbol=canonical_symbol(vsym), client_order_id=params["clientOrderId"])
     return {**placed, "order_id": str(placed["orderId"])}
 
 
@@ -1330,6 +1338,11 @@ def _own_stops(env, vsym, side):
     return [o for o in _open_rows(env, vsym, "STOP")
             if o.get("symbol") == vsym and str(o.get("side") or "").upper() == side
             and guard.OWN_CID_RE.fullmatch(str(o.get("clientOrderId") or ""))]
+
+
+def own_stops_standing(env, symbol, side):
+    """Is a STOP Blave placed still open on this leg (venue_traits: stop_ids)?"""
+    return bool(_own_stops(env, venue_symbol(symbol), _side(side, True)))
 
 
 # every status word seen on a STOP row (live); ORDER_NEW = still open

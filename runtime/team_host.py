@@ -56,6 +56,7 @@ LOCK_POLICY = {
     "sinopac_setup": "lock", "sinopac_pfx_key": "lock", "sinopac_pfx": "lock", "sinopac_sim_test": "lock",
     "sinopac_finish": "lock",
     "president_local": "lock", "capital_local": "lock", "touchance_local": "lock", "sinopac_local": "lock",
+    "fubon_local": "lock",
     # Hyperliquid connect: keygen writes the credential store; confirm_now only wakes the confirm thread
     "hyperliquid_keygen": "lock", "hyperliquid_confirm_now": "free", "hyperliquid_local": "lock",
 }

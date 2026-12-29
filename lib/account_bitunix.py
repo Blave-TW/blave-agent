@@ -113,7 +113,8 @@ _CREDENTIAL_HINT = {
     "10004": "the machine's IP is not on this key's IP whitelist",
     "10007": "signature rejected — the secret does not match the key",
     "403": "the key's permissions do not allow this call",
-    "10003": "the API key is empty",
+    # 2026-12-19 measured: a non-empty key returns 10003 "Token invalid" (_creds stops an empty one before the request)
+    "10003": "Bitunix does not recognise this API key: check that it was pasted whole and has not been deleted",
 }
 
 
@@ -300,10 +301,12 @@ def require_mode(env):
     mode = position_mode(env)
     if mode not in VERIFIED_MODES:
         ok = "、".join(_MODE_NAMES[m] for m in sorted(VERIFIED_MODES)) or "（還沒有）"
-        raise BitunixError(
+        e = BitunixError(
             f"這個 Bitunix 帳戶是{_MODE_NAMES[mode]}，Blave 還沒驗證過 Bitunix 的{_MODE_NAMES[mode]}"
             f"（目前只支援{ok}）：請在 Bitunix App 把持倉模式改成{ok}後再連接", code=UNVERIFIED,
             kind=reject_token.KEY_PERMISSION)
+        e.wont_clear = "mode"   # lib/portfolio._wont_clear: not the key's fault
+        raise e
     return mode
 
 
@@ -332,6 +335,12 @@ def get_equity(env: dict) -> dict:
     except Exception:
         pass
     return {"equity": equity, "currency": "USDT", "accounts": accounts}
+
+
+def position_margin(env):
+    """Margin the open positions hold, cross and isolated (measured on both); not what open orders hold (`frozen`). None = not
+    in the reply. Asked when the position list is empty, to tell an empty account from an empty answer."""
+    return _num(account_row(env).get("margin"))
 
 
 def position_rows(env, symbol=None):

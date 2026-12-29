@@ -12,7 +12,7 @@ their price once their detail has been read `limit_fill_reads` times (None: they
 away from the book resting, cancels, flash close, a position read that lags fills by
 `position_lag_reads` reads, user/info's uid, the futures and spot wallets, deposit / withdrawal
 history pages, and (ghost_fill = n) a broken venue whose position grows n × more than each market order
-says. TP/SL: an empty list. Every number is made up.
+says. `symbols` (a list) trades more than BTCUSDT, all at one mark; `base_dp` lists another lot. TP/SL: an empty list. Every number is made up.
 """
 import contextlib
 import json
@@ -263,9 +263,10 @@ def _position_rows(acct, sym):
 def answer(st, method, path, q, key):
     """(body) for one request."""
     if path == "/api/v1/futures/market/trading_pairs":
-        return _ok([PAIR])
+        return _ok([{**PAIR, "symbol": x, "base": x[:-4], "basePrecision": st.get("base_dp", PAIR["basePrecision"])} for x in st.get("symbols") or [SYMBOL]])
     if path == "/api/v1/futures/market/tickers":
-        return _ok([{"symbol": SYMBOL, "markPrice": str(st["mark"]), "lastPrice": str(st["mark"])}])
+        return _ok([{"symbol": x, "markPrice": str(st["mark"]), "lastPrice": str(st["mark"])}
+                    for x in st.get("symbols") or [SYMBOL]])
     if path == "/api/v1/futures/market/depth":
         return _ok({"bids": [[str(st["bid"]), "1"]], "asks": [[str(st["ask"]), "1"]]})
     acct = st["accounts"].get(key or "")
@@ -275,7 +276,8 @@ def answer(st, method, path, q, key):
     if path == "/api/v1/futures/account/position_mode":
         return _ok({"positionMode": acct["mode"]})
     if path == "/api/v1/futures/account":
-        return _ok([{"marginCoin": "USDT", "available": str(acct["available"]), "frozen": "0", "margin": "1",
+        return _ok([{"marginCoin": "USDT", "available": str(acct["available"]), "frozen": "0",
+                     "margin": "1" if any(_d(lg["qty"]) > 0 for lg in acct["legs"]) else "0",
                      "transfer": str(acct["available"]), "positionMode": acct["mode"], "crossUnrealizedPNL": "0",
                      "isolationUnrealizedPNL": "0", "bonus": "0"}])
     if path == "/api/v1/futures/account/get_leverage_margin_mode":

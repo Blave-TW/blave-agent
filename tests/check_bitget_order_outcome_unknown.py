@@ -16,7 +16,8 @@ ACNSTOCKUSDT) and the client id; a connect timeout, a refused connection, a DNS 
 timestamp refusal and 429 are still retried and a socket that never opened is never parked; a
 plain rejection is still BitgetError; a UTA pre-send lookup that fails sends nothing; a poll that
 fails throughout ends in OrderNotConfirmed with the order id; cancelled with nothing filled is
-still a known no-fill; a limit POST unknown is not parkable; resolve_unknown_order through
+still a known no-fill; a limit POST unknown is parkable as a limit (its rounds: check_lost_limit_parked);
+resolve_unknown_order through
 venue_wiring.query_parked_order reads a fill / a no-fill by orderId or clientOid, falls back to
 the fills around the park when the detail says "no such order" (UTA rows matched on clientOid,
 classic rows on orderId only), and keeps everything else unknown.
@@ -313,14 +314,16 @@ for api in ("classic", "uta"):
               f"{api}: over-close refused, re-sized resend's answer lost: parked under the id actually sent ({sent})")
     LEGS[:] = []
 
-    # ── limit orders: never resent either, but not parkable ──────────────────
+    # ── limit orders: never resent either, and parkable as limits ─────────────
     order.format_price = lambda env, symbol, price, buy=True: "259.00"
     wire(api, [requests.exceptions.ReadTimeout("t")])
     try:
         order.place_limit_order(ENV, "ACNUSDT", "long", 0.03, 259, client_order_id="rc3")
         check(False, f"{api}: limit POST unknown must raise")
     except order.OrderNotConfirmed as e:
-        check(posts(api) == 1 and not e.parkable(), f"{api}: limit POST unknown: sent once, not parkable")
+        check(posts(api) == 1 and e.parkable() and e.limit is True and e.venue == "bitget"
+              and e.venue_symbol == "ACNUSDT" and e.client_order_id == "rc3",
+              f"{api}: limit POST unknown: sent once, parkable as a limit under the canonical symbol ({e.venue_symbol!r})")
 
 # ── resolve_unknown_order, through the reconciler's own entry point ──────────
 venue_wiring.read_env = lambda path=".env": ENV

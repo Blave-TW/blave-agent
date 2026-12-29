@@ -32,7 +32,9 @@ guard.mark_money_process()  # Stop in the chat never kills this process (lib/gua
 
 
 class SinopacError(Exception):
-    """Raised when an order is refused or the worker reports an unexpected state."""
+    """Raised when an order is refused or the worker reports an unexpected state. `refused`: 永豐's own answer to the order."""
+
+    refused = False
 
     def __init__(self, msg="", code=None):
         super().__init__(msg)
@@ -138,12 +140,15 @@ def _write_request(req):
     return path  # no refresh flag: the worker re-reads after a send itself, and a refused request reads nothing
 
 
-def _request_snapshot_refresh():
+def _request_snapshot_refresh(close=False):
     """Ask the worker for an early re-read; it starts no sooner than ORDER_SETTLE_S after the last
-    send (manager/flatten calls this while it waits for the snapshot to catch up)."""
+    send (manager/flatten calls this while it waits for the snapshot to catch up). `close`: a close waits for
+    it (manager/reconciler._look_again), so it is read on a close's own allowance past QUERY_HARD."""
     try:
-        with open(REFRESH_FLAG, "w"):
-            pass
+        tmp = f"{REFRESH_FLAG}.{os.getpid()}.tmp"
+        with open(tmp, "w") as f:
+            f.write("close" if close else "")
+        atomic_replace(tmp, REFRESH_FLAG)   # the worker never reads it before "close" is in it: that would be a plain request
     except OSError:
         pass
 
@@ -234,11 +239,13 @@ def _submit_futures(fields, client_tag, timeout, book_months=None):
             e.from_broker = True
             raise e
         if resp.get("from_broker"):
-            raise SinopacError(f"永豐 refused the order: {resp.get('error')}")
+            e = SinopacError(f"永豐 refused the order: {resp.get('error')}")
+            e.refused = True
+            raise e
         # the worker's own check (nothing held, request expired, tag already sent…): not 永豐's
         raise SinopacError(f"Blave 沒送出這筆單：{resp.get('error')}")
     if resp.get("status") == "unknown":
-        e = OrderNotConfirmed(f"永豐 place_order did not answer ({resp.get('error')}) — it MAY "
+        e = OrderNotConfirmed(f"永豐 order: result not known ({resp.get('error')}) — it MAY "
                               f"have been sent; check positions before resending")
         e.contract = resp.get("symbol")
         raise e

@@ -104,6 +104,20 @@ def _set_wal(conn):
         time.sleep(min(0.5, 0.05 * 2 ** attempt) * random.uniform(0.5, 1.0))
 
 
+def _add_strategy_column(conn):
+    """turns.strategy = which strategy that turn made or changed (set_turn_strategy). A db from before the column
+    gets it here; two turns may add it at once, so the one that finds it already there goes on."""
+    def has():
+        return any(r[1] == "strategy" for r in conn.execute("PRAGMA table_info(turns)"))
+    if has():
+        return
+    try:
+        conn.execute("ALTER TABLE turns ADD COLUMN strategy TEXT")
+    except sqlite3.OperationalError:
+        if not has():
+            raise
+
+
 def _conn():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     # The transcript is confidential (strategy logic, anything the user pasted).
@@ -125,9 +139,11 @@ def _conn():
             session_id TEXT NOT NULL,
             role TEXT NOT NULL,
             content TEXT NOT NULL,
-            created_at REAL NOT NULL
+            created_at REAL NOT NULL,
+            strategy TEXT
         )
     """)
+    _add_strategy_column(conn)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id, id)")
     conn.execute("""
         CREATE TABLE IF NOT EXISTS session_meta (
@@ -137,6 +153,13 @@ def _conn():
             updated_at REAL NOT NULL
         )
     """)
+    # form_ask(clarify-form-v2 C3):上一張表單的題目。舊資料庫補欄;並行的回合同時補,輸的那個撞 duplicate column 就算了
+    if "form_ask" not in {r[1] for r in conn.execute("PRAGMA table_info(session_meta)")}:
+        try:
+            conn.execute("ALTER TABLE session_meta ADD COLUMN form_ask TEXT")
+        except sqlite3.OperationalError as e:
+            if "duplicate column" not in str(e):
+                raise
     return conn
 
 
@@ -235,13 +258,33 @@ def _sanitize_summary(text):
 
 
 def append_turn(session_id, role, content):
+    """Returns the row id (set_turn_strategy takes it)."""
     conn = _conn()
-    conn.execute(
+    cur = conn.execute(
         "INSERT INTO turns (session_id, role, content, created_at) VALUES (?, ?, ?, ?)",
         (session_id, role, content, time.time()),
     )
     conn.commit()
     conn.close()
+    return cur.lastrowid
+
+
+def set_turn_strategy(row_id, strategy):
+    """The strategy the turn of this user row made or changed. Kept beside the text, never in it: the text is what
+    the chat shows and what the summary is written from."""
+    conn = _conn()
+    conn.execute("UPDATE turns SET strategy = ? WHERE id = ?", (strategy, row_id))
+    conn.commit()
+    conn.close()
+
+
+def session_strategies(session_id):
+    """What this conversation's turns made or changed, newest first; compaction folds text, not these."""
+    conn = _conn()
+    rows = conn.execute("SELECT strategy FROM turns WHERE session_id = ? AND strategy IS NOT NULL ORDER BY id DESC",
+                        (session_id,)).fetchall()
+    conn.close()
+    return list(dict.fromkeys(r[0] for r in rows))
 
 
 def clear_session(session_id):
@@ -249,6 +292,36 @@ def clear_session(session_id):
     conn = _conn()
     conn.execute("DELETE FROM turns WHERE session_id = ?", (session_id,))
     conn.execute("DELETE FROM session_meta WHERE session_id = ?", (session_id,))
+    conn.commit()
+    conn.close()
+
+
+def get_form_ask(session_id):
+    """上一張表單 {"q": [題目…], "fresh": bool},存過選項再帶 "o": [[選項…]…];沒有或讀不懂回 None(當沒問過)。"""
+    conn = _conn()
+    row = conn.execute("SELECT form_ask FROM session_meta WHERE session_id = ?", (session_id,)).fetchone()
+    conn.close()
+    try:
+        val = json.loads(row[0]) if row and row[0] else None
+    except ValueError:
+        return None
+    if not isinstance(val, dict) or not isinstance(val.get("q"), list):
+        return None
+    out = {"q": [q for q in val["q"] if isinstance(q, str)], "fresh": val.get("fresh") is True}
+    o = val.get("o")
+    if isinstance(o, list) and all(isinstance(x, list) and all(isinstance(y, str) for y in x) for x in o):
+        out["o"] = o
+    return out
+
+
+def set_form_ask(session_id, value):
+    """存或清(None)。這個對話還沒壓縮過時 session_meta 沒有這一列,所以 upsert;摘要欄位照預設。"""
+    conn = _conn()
+    conn.execute(
+        "INSERT INTO session_meta (session_id, updated_at, form_ask) VALUES (?, ?, ?) "
+        "ON CONFLICT(session_id) DO UPDATE SET form_ask=excluded.form_ask",
+        (session_id, time.time(), None if value is None else json.dumps(value, ensure_ascii=False)),
+    )
     conn.commit()
     conn.close()
 

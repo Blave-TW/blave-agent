@@ -58,6 +58,10 @@ check(isinstance(st_bh.get("sharpe_ratio"), float) and math.isclose(st_bh["sharp
 check(abs(want_sharpe - daily_sharpe) > 1e-3, f"(the test separates per-bar from daily: {want_sharpe:.4f} vs {daily_sharpe:.4f})")
 flat, _ = bh_benchmark(pd.Series(100.0, index=IDX), DF, "X_bh", "X", adjusted=False)
 check(flat.get("sharpe_ratio") == 0.0, f"a flat benchmark has Sharpe 0, never NaN ({flat.get('sharpe_ratio')})")
+_b = io.StringIO()
+with contextlib.redirect_stdout(_b):
+    printed, _ = runner._bh_benchmark(DF, "X", "X_bh", lambda s, e: DF["Close"], False)
+check(printed and f"Sharpe: {printed['sharpe_ratio']:.2f}" in _b.getvalue(), f"the Benchmark line prints that Sharpe ({_b.getvalue().strip()})")
 
 
 def signals(df):

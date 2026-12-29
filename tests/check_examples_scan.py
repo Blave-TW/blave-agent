@@ -42,12 +42,12 @@ def ti_data(s):
     df["TI"] = np.sin(np.arange(len(df)) / 200.0) + 1.0 + rng.normal(0, 0.2, len(df))
     s.fetch_data = lambda hdrs: df
 
-def broker_data(s):
+def inst_data(s):
     df = ohlc(700, "D")
-    df.attrs["branch_df"] = pd.DataFrame(rng.normal(0, 1, (len(df), 12)), index=df.index)
+    df["inst_net"] = rng.normal(0, 1000, len(df))
     s.fetch_data = lambda hdrs: df
 
-CASES = [("btc_sma_cross", None), ("btc_ti_5min", ti_data), ("tw2317_broker_zscore", broker_data)]
+CASES = [("btc_sma_cross", None), ("btc_ti_5min", ti_data), ("tw2317_inst_zscore", inst_data)]
 cwd = os.getcwd()
 for name, prep in CASES:
     work = tempfile.mkdtemp(prefix="ex-scan-", dir=os.environ.get("SCRATCHPAD") or None)

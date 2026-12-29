@@ -69,5 +69,51 @@ missing = [n for n in D._ALPHA_FETCHERS
            if f"`{n}{inspect.signature(getattr(D, n))}`" not in lib_md]
 check(not missing, f"lib.md quick reference matches live signatures (missing: {missing})")
 
+# a function that lived in lib/data.py until an update replaced the file: the message ends with the
+# backup that still has it (the events keep only the last 500 characters)
+import shutil  # noqa: E402
+import tempfile  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+ws = Path(tempfile.mkdtemp(prefix="unknown-fetcher-"))
+real_file = D.__file__
+D.__file__ = str(ws / "lib" / "data.py")
+bk = ws / ".official-backup"
+
+
+def backup(tag, body):
+    (bk / tag / "lib").mkdir(parents=True)
+    (bk / tag / "lib" / "data.py").write_text(body, encoding="utf-8")
+
+
+def said(name):
+    e = hint_of(lambda: getattr(D, name))
+    return str(e) if isinstance(e, D.UnknownFetcher) else ""
+
+
+try:
+    plain = said("fetch_mine")
+    check(plain.endswith(")") and ".official-backup" not in plain, "no .official-backup folder -> the message as before")
+    MARK = ws / "ran"
+    # both folder spellings (cloud, desktop); the VERSION in front sorts the other way round
+    backup("2026-12-09-20261101T010203Z", "def fetch_mine(s):\n    return 1\n")
+    backup("2026-11-01-2026-12-20T01_02_03.004Z", f"open({str(MARK)!r}, 'w')\ndef fetch_mine(s):\n    return 2\n")
+    backup("2026-12-10-20261222T010203Z", "def fetch_mine_too(s):\n    pass\nx = 'def fetch_mine('\n")
+    got = said("fetch_mine")
+    path = ".official-backup/2026-11-01-2026-12-20T01_02_03.004Z/lib/data.py"
+    check(path in got[-500:] and "new file under lib/" in got[-500:] and got.startswith(plain),
+          f"in a backup -> the last 500 characters name the newest one that defines it and say where to move it ({got[-300:]!r})")
+    check(not MARK.exists(), "the backup is read, not run")
+    check(said("fetch_other") == plain.replace("fetch_mine", "fetch_other"), "in no backup -> the message as before")
+    real_read = Path.read_text
+    Path.read_text = lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("denied"))
+    try:
+        check(said("fetch_mine") == plain, "backup unreadable -> the message as before")
+    finally:
+        Path.read_text = real_read
+finally:
+    D.__file__ = real_file
+    shutil.rmtree(ws)
+
 print(f"\n{'ALL PASS' if not fails else f'{fails} FAILED'}")
 sys.exit(1 if fails else 0)

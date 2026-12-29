@@ -31,6 +31,10 @@ account currency). Trait meanings:
                      (last_order_at on the vault, else on lib.order_<venue>)
   part_close_min     a close of part of a position worth less than this (account currency)
                      is refused, in the venue's own app too: flatten's row says so
+  netted_writeoff    the bot's share that offset the user's opposite position and is under the venue's
+                     minimum order value comes off the book when it cannot be given back
+                     (lib/portfolio.write_off_netted); elsewhere the row stays. A row that small whose entry went
+                     past the user's position comes off too (lib/venue_wiring.settle_netted_small)
   bound_marker       a workspace-relative file only this venue's own bind leaves, never
                      removed: without it the venue's keys are left over from before
                      (dormant()) — never read by runtime/account_reader, never flattened
@@ -49,6 +53,8 @@ account currency). Trait meanings:
                      so). The libs read the raw cell (verified_modes()), so a
                      deleted row or cell stays closed. Filled in by the backend in
                      the commit that merges the verified libs.
+  reads              True: the account may be read before any mode is verified (readable(), unread()): bound, logged
+                     in and shown, while the empty verified_modes keep it dormant() for everything that sends
 
 Crypto cells, read by lib.venue_wiring.instrument_gate / kline_venue. Every crypto
 venue with a lib/order_<id>.py declares the two gate cells explicitly
@@ -73,6 +79,24 @@ Protective orders, read by lib.venue_wiring.resize_protection:
                      stop, tick on_each before each venue call, raise on failure. The
                      venues that close the whole position (closePosition, closeFraction,
                      close / auto_size, Full) leave it out
+  stops_follow_book  (CoinW) a stop-loss / take-profit closes its own quantity too, and Blave's is
+                     sized to what its book holds on that side, not to the leg: each round
+                     resize_protection hands lib/order_<id>.resize_protective_orders the book's
+                     quantity (book_qty=). Never together with fixed_qty_stops
+  stop_ids           the client id a stop-loss / take-profit of Blave's carries on the exchange's
+                     open list (a regex, whole): lib.venue_wiring.own_stops_standing tells it from
+                     the user's by that. A venue told some other way ships own_stops_standing(env,
+                     symbol, side) in its order lib; neither = not to be told
+
+Symbols, read by lib/portfolio._order_symbol:
+  renames_stocks     its US stock perps have another name than the strategies' (NCSKNVDA2USD-USDT for
+                     NVDAUSDT): lib/account_<id>.canonical or lib/order_<id>._canonical_symbol reads it back
+
+Execution, read by lib.execute, lib.venue_wiring and manager/reconciler.py:
+  close_market_only  a close never goes through a resting order (a chase's reduce leg is a market
+                     order): the venue's close has no post-only, or no client id to find it by
+  settle_window      the venue takes no order around a funding settlement: an order is held while
+                     lib/order_<id>.settle_hold_until(symbol, reduce_only=) names a time
 """
 
 import json
@@ -82,6 +106,7 @@ import re
 CAPITAL = "capital"
 PRESIDENT = "president"
 SINOPAC = "sinopac"
+FUBON = "fubon"
 
 # Futures only: the odd-lot stock path was removed (Wei 2026-11-17; Blave orders no TW stock).
 # Real-account runs 2026-11-23 (desktop, two buy/close round trips). The runtime's copy is what
@@ -90,6 +115,11 @@ SINOPAC = "sinopac"
 # not read, not flattened, not routed (lib.venue_wiring.hand_wired_venue).
 _SINOPAC_MODES = ("futures",)
 _SINOPAC_FUTURES = "futures" in _SINOPAC_MODES
+# 富邦 futures, desktop only (富邦 takes logins from Taiwan IPs alone). Two switches, both shut until its real-account runs,
+# each filled in both copies. _FUBON_READ: bindable, its worker logs in, the account is read and shown; no order leaves and
+# it stays dormant() for everything that sends. _FUBON_MODES: orders too; it says nothing while _FUBON_READ is False.
+_FUBON_READ = False
+_FUBON_MODES = ()
 
 TRAITS = {
     CAPITAL: {
@@ -133,6 +163,27 @@ TRAITS = {
             "sinopac_live": "EXTRA",
         },
     },
+    FUBON: {
+        "auto_wire": False,
+        "hand_wired": _FUBON_READ,
+        "native_units": _FUBON_READ,
+        "perp": False,
+        "close_needs_fill": True,
+        "snapshot_settle_wait": True,
+        "reads": _FUBON_READ,
+        "verified_modes": _FUBON_MODES if _FUBON_READ else (),
+        "bound_marker": "state/fubon_futures_enabled.json",   # lib/fubon_worker.ENABLED_PATH
+        "reference": "references/fubon-broker.md",
+        "label": "富邦期貨",
+        # every value in .env is a stand-in (lib/fubon_vault.bound_env). PASSWORD: the pair rule every
+        # "is it bound" check uses wants a second secret beside the API key
+        "cred_env": {
+            "fubon_api_key": "API_KEY",
+            "fubon_ca_password": "PASSWORD",
+            "fubon_person_id": "EXTRA",
+            "fubon_ca_path": "EXTRA",
+        },
+    },
     # real-account runs passed on a classic account (2026-10-22, both position modes) and a UTA
     # (T1–T12; T11c's stop-loss re-run 2026-10-26)
     "bitget": {
@@ -142,6 +193,8 @@ TRAITS = {
         # v3 symbolType / instrumentType stock|etf (lib/stock_perps.bitget_is_stock). Its
         # metal class covers PAXGUSDT / XAUTUSDT, which Binance lists as coins (2026-10-28)
         "instrument_class": "stock",
+        "renames_stocks": True,
+        "stop_ids": r"rc\d{18}",   # lib/guard.OWN_CID_RE
         # multiplied-coin names not in references/lib.md's table: unverified, not gated
         "binance_name_gate": False,
     },
@@ -164,6 +217,25 @@ TRAITS = {
         "binance_name_gate": False,
         "native_kline": "fetch_bitunix_kline",
     },
+    # USDT-margined perps only. verified_modes lists the MARGIN modes ("isolated", "cross") whose real-account run
+    # passed (tests/live_coinw_verify.py). An account in a mode that is not listed is refused when it is connected.
+    "coinw": {
+        "verified_modes": ("cross", "isolated"),
+        "reference": "references/exchange-connect.md",
+        "label": "CoinW",
+        # stocks and commodities sit in the same list and its class field is empty on all 355 (2026-12-23)
+        "instrument_class": None,
+        # six multiplied-coin names are spelled differently from Binance's (2026-12-23): the price decides
+        "binance_name_gate": False,
+        "binance_price_band": 0.05,
+        # its close endpoint has no post-only and takes no client order id
+        "close_market_only": True,
+        "stops_follow_book": True,
+        # no smallest close above one contract: a close "not taken" had no position in the list to close
+        "closes_any_lot": True,
+        # takes no order around each funding settlement (lib/order_coinw.settle_hold_until)
+        "settle_window": True,
+    },
     # Hyperliquid (spec hyperliquid-trading v9 §4.2, §4.3, §5.2): main-dex USDC perps, one-way only. verified_modes
     # lists ACCOUNT modes (userAbstraction "disabled" = standard, "unifiedAccount" = unified), one only once its
     # real-account runs (§15) passed; an account in another mode is refused at the connect (MODE_UNSUPPORTED). Empty =
@@ -181,33 +253,38 @@ TRAITS = {
         # lib/portfolio copies these fill fields into the orders.jsonl leg (builder fee, spec §5.1 M8)
         "leg_fields": ("builder_fee",),
         "part_close_min": 10,
+        "netted_writeoff": True,
         "binance_name_gate": True,
         "native_kline": "fetch_hyperliquid_kline",
     },
     # instCategory 1 crypto / 3 stocks / 4 commodities (measured 2026-11-14); PEPE-USDT-SWAP
     # is per coin where Binance has 1000PEPEUSDT (references/lib.md, multiplied contracts)
     "okx": {"label": "OKX", "native_kline": "fetch_okx_kline",
-            "instrument_class": "coin_stock_commodity", "binance_name_gate": True},
+            "instrument_class": "coin_stock_commodity", "binance_name_gate": True,
+            "stop_ids": r"bl(?:sl|tp|sltp)[0-9a-f]+"},
     # contract_type "stocks" (lib/order_gateio). Its "metals" covers PAXG_USDT, a coin on
     # Binance (2026-10-19). Name gate off until Gate.io has its own kline in lib.data: PEPE_USDT
     # is per coin (references/lib.md), but refusing it — and every Gate-only coin or stock perp
     # Binance does not list — would leave no bars to move to
-    "gateio": {"label": "Gate.io", "instrument_class": "stock", "binance_name_gate": False},
+    "gateio": {"label": "Gate.io", "instrument_class": "stock", "binance_name_gate": False,
+               "stop_ids": r"t-rc\d{15}"},
     # symbolType stock / ETF (references/stock-perps.md); no commodity value verified.
     # Name gate off: SHIB1000USDT is Binance's 1000SHIBUSDT spelled otherwise (a name check
     # would refuse a matching contract); 10000SATSUSDT vs Binance 1000SATSUSDT is a real
     # 10x gap this leaves ungated (references/lib.md, multiplied contracts)
-    "bybit": {"label": "Bybit", "instrument_class": "stock", "binance_name_gate": False},
+    "bybit": {"label": "Bybit", "instrument_class": "stock", "binance_name_gate": False,
+              "renames_stocks": True},
     # stock swaps are NCSK… names only lib/stock_perps maps to, never a coin's; own bars
     "bingx": {"label": "BingX", "native_kline": "fetch_bingx_kline",
-              "instrument_class": None, "binance_name_gate": False},
+              "instrument_class": None, "binance_name_gate": False, "renames_stocks": True},
     # no class field read by its libs or documented (references/stockcoin-skill.md):
     # unverified, not compared
     "stockcoin": {"label": "StockCoin", "instrument_class": None, "binance_name_gate": False,
                   # no close-the-whole-position flag: a STOP closes its own contracts
                   "fixed_qty_stops": True},
     # the data source itself
-    "binance": {"label": "Binance", "instrument_class": None, "binance_name_gate": False},
+    "binance": {"label": "Binance", "instrument_class": None, "binance_name_gate": False,
+                "stop_ids": r"x-YyrV4Thn.*"},   # lib/order_binance.BROKER_PREFIX
     # the simulator: no venue contract to compare with
     "paper": {"instrument_class": None, "binance_name_gate": False},
     PRESIDENT: {
@@ -386,6 +463,23 @@ def dormant(workspace):
     return unverified() | frozenset(
         v for v, t in TRAITS.items()
         if t.get("bound_marker") and not os.path.exists(os.path.join(workspace, t["bound_marker"])))
+
+
+def readable(venue):
+    """Its account may be read: an account type verified, or opened for reading alone (`reads`)."""
+    return bool(verified_modes(venue)) or has(venue, "reads")
+
+
+def only_read(venue):
+    """Its account is read and no order goes out for it, a close neither: opened for reading alone."""
+    return has(venue, "reads") and not verified_modes(venue)
+
+
+def unread(workspace):
+    """Venue ids whose account nothing reads in `workspace`: dormant() less those bound here and open for reading alone."""
+    return dormant(workspace) - frozenset(
+        v for v, t in TRAITS.items()
+        if t.get("reads") and t.get("bound_marker") and os.path.exists(os.path.join(workspace, t["bound_marker"])))
 
 
 def cred_env(name):

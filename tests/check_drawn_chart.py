@@ -87,7 +87,7 @@ for name, (c, _) in KINDS.items():
     for raw in bars:
         for stop_bars in (10, 4):
             m = strategy(**c, STOP_BARS=stop_bars)
-            m._hold.__defaults__, m._stop.__defaults__ = (stop_bars,), (stop_bars,)
+            m._hold.__defaults__, m._stop.__defaults__, m._rule.__defaults__ = (stop_bars,), (stop_bars,), (stop_bars,)
             df = m._add_indicators(raw)
             pos, (entry, leave, _) = m.compute_signals(df).to_numpy(), m._rule(raw, m.SWING_K, m.LOOKBACK)
             e, out, low, state, stop, was, stops = entry.to_numpy(bool), leave.to_numpy(bool), raw["Low"].to_numpy(), 0.0, np.nan, [], []
@@ -270,6 +270,23 @@ try:
 finally:
     D.noted = kept_noted
 t("stats.json: one entry at most is marked, the rest of it is the same; a note with no times in it marks none", [q.get("own") for q in marked].count(True) == 1 and [{k: v for k, v in q.items() if k != "own"} for q in marked] == shapes and broken == shapes and torn == shapes, broken if broken is None else len(broken))
+# an edge the rule draws elsewhere, still like theirs (`_limit`) but off to the eye: marked theirs, and the chart is told not to write "yours"
+flags_, wide_, now_ = [], 0, D.entry_shapes(df, pos, vars(m))
+try:
+    for k_, q_ in enumerate(now_):
+        drew_ = drawn_on(q_, TRI, index=D._naive(df))
+        spot_ = D._drawn_there(df, vars(m), note_of(TRI, drew_))
+        tall_, most_ = (lambda w: max(w) - min(w))([p for _, p in spot_] + [p for w in q_["lines"] for _, p in w]), D._limit(df, "triangle", spot_)
+        if D.LIKE * tall_ > 0.7 * most_:      # what is off to the eye is another figure already
+            continue
+        wide_ += 1
+        for by in (0.0, 0.5 * D.LIKE * tall_, 0.9 * most_):
+            D.noted = lambda name: note_of(TRI, [{**w, "price": w["price"] - by * (n == 3)} for n, w in enumerate(drew_)])
+            flags_.append((by > D.LIKE * tall_, [(n, w.get("off")) for n, w in enumerate(R._entry_shapes(vars(m), df, pos)) if w.get("own") or w.get("off")] == [(k_, True if by > D.LIKE * tall_ else None)]))
+finally:
+    D.noted = kept_noted
+t("…an edge that differs from the drawn one to the eye: still their stretch, and says so ('off'); a small one is not", wide_ >= 2 and all(ok for _, ok in flags_), (wide_, len(now_), [i for i, (_, ok) in enumerate(flags_) if not ok]))
+t("…only of two edges: a line within `_limit` keeps the name", not D.off_theirs(df, {"KIND": "trend", "SIDE": "high"}, note_of({"KIND": "trend", "SIDE": "high"}, [bar(10, near_), bar(110, near_)]), {"lines": [[(10, near_ * 1.02), (120, near_ * 1.02)]]}))
 # the stretch the user drew has no entry because price is still inside the figure: the figure as the rule has it now
 LIVE = {"ascending triangle": "break", "triangle, short": "break down", "double bottom": "break", "head and shoulders": "break down", "bull flag": "break", "falling line, break": "break", "channel, break": "break",
         "level": "break", "rising line, bounce": "bounce", "Fibonacci": "bounce", "Fibonacci, short": "bounce down"}

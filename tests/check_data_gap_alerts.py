@@ -15,6 +15,9 @@
   F  lib/data._tw_feed_episode: one tw_feed_fallback per outage of the broker's own feed, only after
      _TW_FEED_NOTICE_AFTER_S; the opening no_overlap minute never pages; a pause before the notice
      forgets the start; the broker reading again ends the outage; no_file / not_enabled never count.
+  S  wait_for_bar._alert_failed_run: a run failing on TwHistoryShort while the strategy holds a real
+     position carries short_held once (the desktop's one notice); flat, paper or another error →
+     never; again only after a run succeeded, or when the event did not land.
 
 Run: cd blave-agent && .venv/bin/python tests/check_data_gap_alerts.py
 """
@@ -102,6 +105,7 @@ try:
     lags = []
     wfb._alert_lag = lambda name, minutes, straggler: lags.append((name, minutes))
     wfb._alert_failure = lambda: types.SimpleNamespace(alert=lambda *a, **k: None)
+    real_run = wfb._run_strategy_protected
     gaps, runs = [], []
     wfb._alert_gap = lambda name, keys, minutes: gaps.append((name, keys, minutes))
     wfb._run_strategy_protected = lambda name: runs.append(name) or True
@@ -359,6 +363,46 @@ try:
     st["data_missing_at"] = None
     wfb._save_state("btc", st)
     check(portfolio._stale_target_age("btc", now=now) is None, "M …without it: not stale (as before)")
+
+    # ── S ─────────────────────────────────────────────────────────────────────
+    told, landed = [], {"ok": True}
+    wfb._alert_failure = lambda: types.SimpleNamespace(alert=lambda *a, **k: told.append(k.get("short_held", False)) or landed["ok"])
+    SHORT = "class TwHistoryShort(RuntimeError): pass\nraise TwHistoryShort('x')\n"
+
+    def runs_of(src, times=1, **s):
+        del told[:]
+        open("strategies/btc/strategy.py", "w").write(src)
+        snapshot(**{"size": 100, **s})
+        for _ in range(times):
+            real_run("btc")
+        return list(told)
+
+    got = [runs_of(SHORT, size=0), runs_of(SHORT, exchange="paper"), runs_of(SHORT, name="other"),
+           runs_of("raise ValueError('x')\n")]
+    check(got == [[False]] * 4, f"S flat, paper only, another strategy's position, another error: no notice ({got})")
+    got = runs_of(SHORT, 3)
+    check(got == [True, False, False], f"S holding a real position: one notice, the retries carry none ({got})")
+    got = [runs_of("pass\n"), runs_of(SHORT, 2)]
+    check(got == [[], [True, False]], f"S …a run that succeeded, then short again: told again ({got})")
+    runs_of("pass\n")
+    landed["ok"] = False
+    got = [runs_of(SHORT, 2)]
+    landed["ok"] = True
+    got.append(runs_of(SHORT, 2))
+    check(got == [[True, True], [True, False]], f"S the event did not land: tried again until it does, then once ({got})")
+    runs_of("pass\n")
+
+    def short(mod, expected):
+        raise type("TwHistoryShort", (RuntimeError,), {})("x")
+    open("strategies/btc/strategy.py", "w").write(BTC)
+    wfb._check_freshness = short
+    del told[:]
+    _Clock.at = t0 + timedelta(minutes=5, seconds=5)
+    snapshot(size=100)
+    for _ in range(2):
+        wfb._save_state("btc", {**wfb._default_state(), "last_processed_bar": (t0 - 2 * H).isoformat()})
+        wfb._tick("btc")
+    check(told == [True, False], f"S the freshness check meeting it first (the usual path): one notice too ({told})")
 finally:
     os.chdir(cwd)
 
@@ -370,6 +414,22 @@ from pathlib import Path  # noqa: E402
 data._STATE_DIR = Path(FEED_DIR)
 sent = []
 events.emit = lambda ev_type, **p: sent.append((ev_type, p)) or 1
+
+
+from manager import alert_failure  # noqa: E402
+ok = [alert_failure.alert("btc", 1, "x", short_held=True), alert_failure.alert("btc", 1, "x")]
+check([p.get("short_held") for _, p in sent] == [True, None] and ok == [True, True],
+      f"S the event carries it only when set; alert() says it landed ({sent}, {ok})")
+from lib import notify  # noqa: E402
+emit, notify.send_text = events.emit, lambda *a, **k: None
+events.emit = lambda *a, **k: None
+os.makedirs(os.path.join(BASE, "strategies", "btc"))
+os.chdir(BASE)
+ok = [alert_failure.alert("btc", 1, "x", short_held=True) for _ in range(2)]   # the second one inside the cooldown
+os.chdir(cwd)
+events.emit = emit
+check(ok == [False, False], f"S …and that it did not ({ok})")
+del sent[:]
 
 
 def feed_tick(t, source, reason):

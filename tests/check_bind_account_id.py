@@ -56,6 +56,7 @@ def check(cond, msg):
 with open(os.path.join(WS, "manager", "portfolio_config.json"), "w") as f:
     f.write("{}")
 cl._sync_strategy_crons = lambda names: None
+cl._cloud_key_check = lambda vid, env: None  # the exchange is never asked here (tests/check_cloud_key_check.py does)
 cl._binance_restrictions = lambda k, s: {"ipRestrict": True, "enableWithdrawals": False,
                                          "enableSpotAndMarginTrading": True, "enableFutures": True}
 UID = {"binance": RuntimeError("uid endpoint 403"), "okx": RuntimeError("50120")}

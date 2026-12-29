@@ -26,6 +26,8 @@ KEYS = {"amounts", "exchanges"}
 VALUE_METHODS = {"get", "values", "items", "pop", "setdefault"}
 
 _RECONCILER = "the reconciler's own routing: B batch makes `exchanges` the process's account (§5.2)"
+_ENTRY_OVER = ("inside _entry_over: `read` is what aggregate_portfolio made the round's targets from, strategy_amounts and `exchanges` "
+               "of the process's account (tests/check_entry_stops_when_flat.py, added_account)")
 _RUNTIME_C = ("runtime command / report path: C batch carries `allocations` through it (§16 C); no machine "
               "has a second account before C ships the writer")
 ALLOWED = {
@@ -45,9 +47,15 @@ ALLOWED = {
     ("lib/portfolio.py", "_first_signal_holds"): _RECONCILER,
     ("lib/portfolio.py", "_first_signal_targets"): _RECONCILER,
     ("lib/portfolio.py", "spot_symbols"): _RECONCILER,
+    ("lib/portfolio.py", "_routes_elsewhere"): _RECONCILER,
+    ("lib/portfolio.py", "_tell_elsewhere"): _RECONCILER,
     ("lib/portfolio.py", "_strategy_key"): _RECONCILER,
+    ("lib/portfolio.py", "_entry_route"): _ENTRY_OVER,
+    ("lib/portfolio.py", "_entry_dropped"): _ENTRY_OVER,
     ("lib/portfolio.py", "_funded_states_unreadable"): _RECONCILER,
     ("lib/venue_wiring.py", "detect_venue"): "picks among bound venues; B batch returns venue_of(BLAVE_ACCOUNT) (§5.2)",
+    ("lib/portfolio.py", "_venue_without_config"): "detect_venue's pick while the config does not read: the UI mirror's "
+                                                   "routes among bound venues, for whose book it is only, no dollars",
     ("lib/venue_wiring.py", "hand_wired_venue"): "a process for no account only (an account's process returns its "
                                                   "own venue); TW brokers one per machine (coexist spec §2.1)",
     ("lib/venue_wiring.py", "unknown_routes"): "names the routes that are no exchange id; a process for no account only",
@@ -86,6 +94,9 @@ ALLOWED = {
     ("runtime/local_daemon.py", "_funded_names"): "the app's strategy telemetry: lib/accounts.funded's rule copied "
                                                   "(`amounts` plus every account's allocations; tests/"
                                                   "check_local_accounts_add pins the two equal case for case)",
+    ("runtime/local_daemon.py", "_account_funded"): "one account's money, for the wallet expiry notice: an added account's "
+                                                    "own `allocations` cells, the original account's `amounts` by route, the "
+                                                    "api's rule (tests/check_hl_expiry_notice.py has both, with and without money)",
     ("runtime/command_listener.py", "_funded_names"): "the automatic re-backtest skips a funded strategy, read as lib trades: "
                                                       "the UI mirror first, `amounts` plus every account's allocations, and a "
                                                       "pre-08-03 config's `weights` > 0 (tests/check_auto_rebacktest.py pins it "

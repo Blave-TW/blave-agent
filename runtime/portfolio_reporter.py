@@ -1062,7 +1062,7 @@ def pair_unconfirmed_orders(rows, audit_events):
         a = out.pop(hit)
         legs = [l for l in _legs(a) if _leg_lots([l])] + _legs(o)
         lots = _leg_lots(legs) or 0.0
-        out.append(dict(a, ts=o.get("ts"), legs=legs, late_fill=True, fill_state="late",
+        out.append(dict(a, ts=o.get("ts"), sent_ts=a.get("ts"), legs=legs, late_fill=True, fill_state="late",
                         signed_diff=-lots if side == "SELL" else lots))
     pending = [i for i, a in enumerate(out) if _is_unconfirmed_send(a)]
     if not pending:
@@ -1111,9 +1111,36 @@ _RESERVED_PREFIXES = {"BLAVE"}
 
 _venues_unread = False  # the last venues() call found .env but could not read it
 
+# = lib/accounts._DEMO_NAMES (tests/check_report_demo_flag.py); every other venue's switch is {VENUE}_DEMO
+_DEMO_NAMES = {"gateio": ("GATEIO_DEMO", "GATE_DEMO")}
+_SCOPED_ID_RE = re.compile(r"([a-z0-9]{2,20})__(a[0-9]{1,3})")
+
+
+def _demo_account(account_id, env):
+    """Does this account trade on the venue's demo or test network: True / False, None = cannot tell. `env` = .env
+    as lib/accounts reads it. Reporting only — the libs decide their hosts themselves."""
+    m = _SCOPED_ID_RE.fullmatch(account_id)
+    venue = m.group(1) if m else account_id
+    if venue == "hyperliquid":
+        # the switch is the process's, and this one may be started without it: the record of a testnet key says so too
+        rec = _read_json(os.path.join(os.path.dirname(WORKSPACE), "credentials", "hyperliquid_public.json"))
+        return (os.environ.get("BLAVE_HL_TESTNET") == "1"
+                or isinstance(rec, dict) and rec.get("network") == "testnet")
+    if venue == venue_traits.PRESIDENT:
+        st = _read_json(os.path.join(WORKSPACE_STATE, "president_connect.json"))
+        return {"test": True, "live": False}.get(st.get("env") if isinstance(st, dict) else None)
+    if venue == venue_traits.SINOPAC:
+        return False  # both connect flows only ever bind production
+    names = _DEMO_NAMES.get(venue, (f"{venue.upper()}_DEMO",))
+    if m:
+        up = f"{venue.upper()}_"
+        names = [f"{up}_{m.group(2).upper()}_{n[len(up):]}" for n in names if n.startswith(up)]
+    return any(str(env.get(n, "")).lower() == "true" for n in names)
+
 
 def venues():
-    """{venue_id: {credentials, pair, order, account}} discovered from the workspace .env.
+    """{venue_id: {credentials, pair, order, account, demo}} discovered from the workspace .env.
+    `demo` (_demo_account) is left out when it cannot be told.
 
     Scanning .env for `{PREFIX}_API_KEY` rather than keeping a fixed venue list
     here mirrors how the credentials get written in the first place: the web
@@ -1145,8 +1172,11 @@ def venues():
         _venues_unread = True
         return {}
     lib_root = os.path.join(WORKSPACE, "lib")
-    suffixes = {}
+    suffixes, env = {}, {}
     for line in lines:
+        if "=" in line and not line.lstrip().startswith("#"):
+            k, v = line.split("=", 1)
+            env[k.strip()] = v.strip().strip("'\"")
         # a venue's own names first (venue_traits cred_env), same as command_listener
         own = venue_traits.cred_env(line.split("=", 1)[0]) if "=" in line else None
         if own:
@@ -1159,7 +1189,7 @@ def venues():
             suffixes.setdefault(m.group(1).lower(), set()).add(m.group(2).upper())
     out = {}
     # still listed, so the keys can be unbound; account false = runtime/account_reader reads none
-    dormant = venue_traits.dormant(WORKSPACE)
+    unread = venue_traits.unread(WORKSPACE)
     for venue_id, sfx in suffixes.items():
         if "API_KEY" not in sfx:
             continue  # secret-only orphan: not an entry, same as before
@@ -1168,8 +1198,11 @@ def venues():
             "pair": bool(sfx & {"SECRET_KEY", "PASSWORD", "PASSPHRASE"}),
             "order": os.path.isfile(os.path.join(lib_root, f"order_{venue_id}.py")),
             "account": (os.path.isfile(os.path.join(lib_root, f"account_{venue_id}.py"))
-                        and venue_id not in dormant),
+                        and venue_id not in unread),
         }
+        demo = _demo_account(venue_id, env)
+        if demo is not None:
+            out[venue_id]["demo"] = demo
     return out
 
 
@@ -1289,6 +1322,186 @@ def txf_close_refuses():
         return False
 
 
+def _never_ordered(account, several):
+    """= lib/close_state.never_ordered (the reporter imports no workspace code; tests/check_close_state.py pins the
+    two equal): Blave never sent an order on this account. Anything that does not read = False."""
+    def rows_of(path):
+        try:
+            doc = atomic_file.load_json(path, encoding="utf-8")
+        except FileNotFoundError:
+            return {}
+        if not isinstance(doc, dict):
+            raise ValueError("not an object")
+        return doc
+
+    scoped = account if _SCOPED_ACCOUNT_RE.match(account) else None
+    st = _account_state(account)
+    try:
+        seed = rows_of(os.path.join(WORKSPACE, "manager", "ledger_seed.json"))
+        if seed.get("pending") or any(not several or (r.get("venue") or None) in (None, account)
+                                      for r in (seed.get("symbols") or {}).values()):
+            return False
+        if rows_of(os.path.join(st, "order_unconfirmed.json")):
+            return False
+        if rows_of(os.path.join(st, "book_check.json")).get("rows"):   # a fill the order log may miss
+            return False
+        if any(_broker_parked(b) for b in (venue_traits.PRESIDENT, venue_traits.CAPITAL, venue_traits.SINOPAC, venue_traits.FUBON)):
+            return False
+        try:
+            if any(n.endswith(".json") for n in os.listdir(os.path.join(st, "execution", "inflight"))):
+                return False
+        except FileNotFoundError:
+            pass
+        with open(os.path.join(WORKSPACE, "manager", "orders.jsonl"), encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    whose = json.loads(line).get("account")
+                    if (whose if isinstance(whose, str) and _SCOPED_ACCOUNT_RE.match(whose) else None) == scoped:
+                        return False
+    except FileNotFoundError:   # orders.jsonl: every other file answers for itself above
+        pass
+    except Exception:
+        return False
+    return True
+
+
+CLOSE_STATE_READ_S = 900   # an account read older than this says nothing about the key now
+
+
+def _book_may_miss_fill(account):
+    """The account's state/book_check.json names a symbol whose fill the order log may miss (lib/portfolio
+    _note_missing_fill, _note_unwritten_fill): a book that reads as empty does not say nothing is held."""
+    doc = _read_json(os.path.join(_account_state(account), "book_check.json"))
+    return isinstance(doc, dict) and bool(doc.get("rows"))
+
+
+def _book_reads_empty(account):
+    """(the page finds no position in the book of the account's last snapshot, that book holds spot). The page counts
+    no spot row (trade.js trUbPositions), and the close sells the spot the book has (manager/flatten._flatten_spot). No
+    snapshot or no book is not empty: the page says it could not read."""
+    last = _read_json(os.path.join(WORKSPACE, p("manager/last_reconcile.json", account)))
+    book = last.get("ledger") if isinstance(last, dict) else None
+    if not isinstance(book, dict):
+        return False, False
+    held = [k for k, r in book.items() if isinstance(r, dict) and (r.get("size") or r.get("qty"))]
+    return all(k.lower().endswith("@spot") for k in held), bool(held)
+
+
+def _parked(path):
+    """The file (order_unconfirmed.json, a broker's own <broker>_pending_sent.json) holds an order. One that does not read,
+    or is no object, may (lib/unconfirmed._read, reconciler.PendingUnreadable: a close stops on it and keeps the keys)."""
+    try:
+        return atomic_file.load_json(path, encoding="utf-8") != {}
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+
+
+def _broker_parked(venue):
+    """An order sent to this broker is parked: in its park file, or beside it in what that file could not take — the
+    `.unsaved` rows and one `.unparked` file per send (lib/president_vault.park_side, unparked_files). A side file with
+    only settled marks left counts too, unlike in lib/close_state: the page then asks the machine, which answers."""
+    name = f"{venue}_pending_sent.json"
+    if any(_parked(os.path.join(WORKSPACE_STATE, name + tail)) for tail in ("", ".unsaved")):
+        return True
+    try:
+        return any(n.startswith(name + ".") and n.endswith(".unparked") for n in os.listdir(WORKSPACE_STATE))
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def _order_still_out(account):
+    """An order of the account's may have filled and is not in its book yet: parked, being sent or worked, or sent to
+    its own broker and not booked. No age asked of an in-flight marker: the round writes its snapshot, orders in it,
+    before the first marker, and the page already takes an empty book beside orders as not read."""
+    st = _account_state(account)
+    if _parked(os.path.join(st, "order_unconfirmed.json")) or _broker_parked(venue_traits.venue_of(account)):
+        return True
+    try:
+        return any(n.endswith(".json") for n in os.listdir(os.path.join(st, "execution", "inflight")))
+    except OSError:
+        return False
+
+
+def _order_log_torn():
+    """A line of manager/orders.jsonl is not a row. The reconciler notes the symbols it may be a fill of only after it
+    has read the account, so with a refused key book_check.json stays empty. Which account's line it is, the machine
+    asks when the close is pressed (lib/close_state.state)."""
+    try:
+        with open(os.path.join(WORKSPACE, "manager", "orders.jsonl"), encoding="utf-8", errors="replace") as f:
+            return any(line.strip() and not isinstance(_json_or_none(line), dict) for line in f)
+    except OSError:
+        return False
+
+
+def _record_unplaced(account, bound):
+    """A record names no account and may be `account`'s: two or more original accounts are bound here
+    (lib/portfolio._whose_unnamed), so it is in neither book. One that the symbol's other fills do place counts too: the
+    machine asks when the close is pressed, as for a line that does not read."""
+    if _SCOPED_ACCOUNT_RE.match(account) or sum(not _SCOPED_ACCOUNT_RE.match(a) for a in bound) < 2:
+        return False
+    seed = _read_json(os.path.join(WORKSPACE, "manager", "ledger_seed.json"))
+    seed = seed if isinstance(seed, dict) else {}
+    own = str((seed.get("account_seeded_at") or {}).get(account) or "")   # what this account's own baseline already covers
+    since = own or str(seed.get("seeded_at") or "")
+    if any(isinstance(r, dict) and not r.get("venue") and str(r.get("ts") or "") >= own
+           for r in (seed.get("symbols") or {}).values()):
+        return True
+    try:
+        with open(os.path.join(WORKSPACE, "manager", "orders.jsonl"), encoding="utf-8", errors="replace") as f:
+            rows = (_json_or_none(line) for line in f if line.strip())
+            return any(isinstance(r, dict) and r.get("symbol") and not (r.get("account") or r.get("exchange"))
+                       and str(r.get("ts") or "") > since for r in rows)
+    except OSError:
+        return False
+
+
+def _json_or_none(line):
+    try:
+        return json.loads(line)
+    except ValueError:
+        return None
+
+
+def close_state(vens, own_only):
+    """{exchange, or account id with several: "nothing" | "check" | "blocked"} for the unbind box. "nothing": Blave has
+    nothing of its own there to close. "check": an empty book on the page is not "no positions": it may miss a fill (noted;
+    or the key is refused and a line of the order log does not read or a record names no account; or an order is still
+    out), or it holds spot. The
+    box asks whether to close first. "blocked": the last account read says the exchange takes no order from this key (the
+    lib's key_permission tag: a refused key, an account setting it does not support). "check" goes before "blocked": a
+    page that shows an empty book as nothing to close would never ask the machine. Every other account is left out: the
+    box as before. A hint for the page; the machine asks again when 平倉並解除 is pressed
+    (command_listener._nothing_closes) and says itself that a refused key closes nothing."""
+    if not own_only:
+        return {}
+    ids = account_ids(vens)
+    several = ids is not None
+    ids = [a for a, bound in ids.items() if bound] if several else [v for v, r in (vens or {}).items() if r.get("pair")]
+    doc = _read_json(os.path.join(WORKSPACE, "manager", "account.json"))
+    doc = doc if isinstance(doc, dict) else {}
+    read = doc.get("venues") if isinstance(doc.get("venues"), dict) and _fresh(doc.get("read_at"), CLOSE_STATE_READ_S) else {}
+    out, torn = {}, None
+    for a in ids:
+        if _never_ordered(a, several):
+            out[a] = "nothing"
+            continue
+        empty, spot = _book_reads_empty(a)
+        if _book_may_miss_fill(a) or (empty and (spot or _order_still_out(a))):
+            out[a] = "check"
+            continue
+        e = read.get(a) if isinstance(read.get(a), dict) else {}
+        err = e.get("error") if isinstance(e.get("error"), dict) else {}
+        if str(err.get("msg") or "").startswith("[order_reject:key_permission]") \
+                and not venue_traits.has(venue_traits.venue_of(a), "hand_wired"):
+            torn = _order_log_torn() if torn is None else torn
+            out[a] = "check" if torn or _record_unplaced(a, ids) else "blocked"
+    return out
+
+
 def unbind_clears_book():
     """An unbind the page sends with `clear_book: true` empties that venue's book here:
     this runtime honours the flag (command_listener._cmd_credentials_remove,
@@ -1304,9 +1517,10 @@ def unbind_clears_book():
 
 
 def manual_close_venues(vens):
-    """Bound venues a flatten here skips for identity (= command_listener._manual_venues)."""
-    gated = sorted(v for v in (vens or {}) if venue_traits.has(venue_traits.venue_of(v), "windows_identity"))
-    return [] if not gated or _capital_closable() else gated
+    """Bound venues a flatten here can't close (= command_listener._manual_venues)."""
+    looks = [v for v in (vens or {}) if venue_traits.only_read(venue_traits.venue_of(v))]
+    gated = [v for v in (vens or {}) if venue_traits.has(venue_traits.venue_of(v), "windows_identity")]
+    return sorted(looks if not gated or _capital_closable() else looks + gated)
 
 
 def _small_json(path, limit=64 * 1024):
@@ -1807,7 +2021,9 @@ def halt_state(hb=None, last=None):
         print(f"[portfolio_reporter] halt freeze check failed: {type(e).__name__}: {e}",
               file=sys.stderr)
         freeze = True
+    import capital_connect
     if not os.path.exists(path):
+        capital_connect.book_restarted(started=True)   # a pause taken off without 啟動下單 (lib/halt_release)
         return {"halted": False, "freeze": freeze}
     info = _read_json(path, {}) or {}
     guard_state = _read_json(os.path.join(WORKSPACE_STATE, "venue_account.json"), {})
@@ -1839,6 +2055,9 @@ def halt_state(hb=None, last=None):
         # go out. Orders resting on the exchange (SL/TP) fire either way — they
         # are the exchange's.
         "freeze": freeze,
+        # 群益 was connected again and its book started from zero: what is on the account is the user's, and
+        # strategies may open it once more after a start. Goes with 啟動下單
+        **({"book_restarted": venue_traits.CAPITAL} if capital_connect.book_restarted() else {}),
         "holds_all": freeze or bool(guard_state.get("pending"))
         or bool(isinstance(mark, dict) and mark.get("venue") and not mark.get("acked"))
         or bool(isinstance(hold, dict) and hold.get("venue")),
@@ -1906,7 +2125,8 @@ def _all_book_changes():
 def _book_changes_of(state_dir, account=None):
     """{"book_changes": [{venue, symbol, side, from, to, unit, at, why, account?}]}: what trading paused took off the
     book by the account's own numbers, no order having reported it (lib/portfolio.note_book_change), for the start
-    dialog. from / to: "lots" or "base" units. why: closed_by_hand | close_seen. Absent when there is none."""
+    dialog. from / to: "lots" or "base" units. why: closed_by_hand | close_seen | entry_seen (an entry
+    booked by the account: the record grew). Absent when there is none."""
     doc = _read_json(os.path.join(state_dir, "hand_close.json"), {})
     out = []
     for r in (doc.get("changes") if isinstance(doc, dict) and isinstance(doc.get("changes"), list) else [])[-20:]:
@@ -3131,6 +3351,9 @@ def build_report(reporter=None):
         # flatten.py can be scoped to the venue and reports its result — keyed on the artifact,
         # like can_flatten. Absent (old runtime) = the pages offer keep-and-unbind only.
         "can_close_unbind": can_close_unbind(vens),
+        # what the unbind box may offer (close_state()); its presence = close_then_unbind takes
+        # `close_state: true` and may answer nothing_to_close / key_rejected
+        "close_state": close_state(vens, own_positions_only(cfg, hb, last)),
         # an unbind sent with clear_book empties that venue's book (Wei 2026-11-06); absent or
         # false = it is kept either way, and the pages do not say the positions count as manual
         "unbind_clears_book": unbind_clears_book(),
@@ -3239,7 +3462,8 @@ def build_report(reporter=None):
     # the desktop app and the web both render; absent until a step has run
     cap = _read_json(os.path.join(WORKSPACE_STATE, "capital_connect.json"))
     if isinstance(cap, dict):
-        report["capital_connect"] = cap
+        import capital_connect
+        report["capital_connect"] = dict(cap, login_stop=capital_connect.login_stop())
     # 群益 on the desktop app (runtime/capital_local.py): the app's connect modal reads this one
     capl = _read_json(os.path.join(WORKSPACE_STATE, "capital_local_connect.json"))
     if isinstance(capl, dict):
@@ -3276,6 +3500,17 @@ def build_report(reporter=None):
         if isinstance(days, dict) and days:
             spc = dict(spc, queries={d: days[d] for d in sorted(days)[-2:] if isinstance(days[d], dict)})
         report["sinopac_connect"] = spc
+    # 富邦期貨 on the desktop app (runtime/fubon_connect.py): the same two, classes only (the STOP and retry files also
+    # hold 富邦's own sentence)
+    fbc = _read_json(os.path.join(WORKSPACE_STATE, "fubon_connect.json"))
+    if isinstance(fbc, dict):
+        stop = _read_json(os.path.join(WORKSPACE_STATE, "fubon_login_stopped.json"))
+        rt = _read_json(os.path.join(WORKSPACE_STATE, "fubon_login_retry.json"))
+        if isinstance(stop, dict):
+            fbc = dict(fbc, login_stop={"reason": str(stop.get("reason") or "UNKNOWN"), "at": stop.get("at")})
+        elif isinstance(rt, dict) and rt.get("error"):  # `since` is empty for a wait over the market's closed hours
+            fbc = dict(fbc, login_retry={k: rt.get(k) for k in ("retry_at", "since", "failures")})
+        report["fubon_connect"] = fbc
     caps = runtime_caps()
     if caps:
         report["caps"] = caps

@@ -112,7 +112,7 @@ check(ok is True and pf.ledger_positions("okx") == {} and not ERRS,
 print("== close_symbol")
 sys.path.append(os.path.join(ROOT, "manager"))  # close_symbol imports `flatten` as a sibling
 import close_symbol as cs  # noqa: E402
-cs.wait_inflight = lambda sym: []
+cs.wait_inflight = lambda ctx: []
 acct.get_equity = lambda env: {"equity": 1000}
 order.get_open_orders = lambda env, sym: []
 order.get_open_algo_orders = lambda env, sym, ord_types=None: []
@@ -143,6 +143,28 @@ for fill, want_ok in ((0.004, False), (0.01, True)):
     else:
         check(rc != cs.OK and any("未平完" in str(e) for e in cs_errs) and abs(qty - 0.006) < 1e-12,
               f"close_symbol, 0.004 of 0.01: not OK, 未平完, 0.006 stays in the book ({rc}, {qty})")
+
+# the bot's whole share filled, part of the user's did not: the book ends at 0 by a fill, marked as the user's close, so
+# portfolio.tell_exits_left does not call it a strategy's exit. The same when the outcome was found later
+from lib.unconfirmed import OrderOutcomeUnknown  # noqa: E402
+_partly = order.close_position_partial
+
+
+def _lost(env, sym, side, size, client_order_id=None):
+    raise OrderOutcomeUnknown("no answer", venue="okx", venue_symbol=sym, client_order_id=client_order_id)
+
+
+for how, close in (("at once", _partly), ("found later", _lost)):
+    FILL["swap"] = 0.015
+    fresh()
+    acct.get_positions = lambda env: [{"symbol": "BTCUSDT", "side": "long", "size": 0.02, "mark_price": 70000.0}]
+    order.close_position_partial = close
+    cs.run_close(cs.Ctx(venue="okx", sym="BTCUSDT", side="long", env={}, key="k", generic=True, acct=acct, order=order))
+    pf._settle_parked(query=lambda entry: (0.015, 90000.0))
+    row = pf._ledger_walk("okx")[0]["BTCUSDT"]
+    check(row["qty"] == 0 and row["gross"] > 0 and row["by_user"] is True,
+          f"close_symbol, 0.015 of 0.02 with 0.01 the bot's, {how}: the book is 0, by the user's close ({row})")
+order.close_position_partial = _partly
 
 # a lib that sends nothing (False: nothing closable on that leg / below the minimum) is not a close
 _close = order.close_position_partial

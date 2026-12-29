@@ -35,7 +35,7 @@ def check(cond, msg, detail=None):
     fails += 0 if cond else 1
 
 
-TW_IDS = ("capital", "sinopac", "president")
+TW_IDS = ("capital", "sinopac", "president", "fubon")
 TABLES = {"lib/venue_traits.py", "runtime/venue_traits.py"}
 OWN = {
     "capital": {"lib/order_capital.py", "lib/account_capital.py", "lib/capital_worker.py",
@@ -44,6 +44,7 @@ OWN = {
                 "runtime/sinopac_service.py", "runtime/sinopac_local.py"},
     "president": {"lib/order_president.py", "lib/account_president.py", "lib/president_worker.py",
                   "lib/president_vault.py"},
+    "fubon": {"lib/order_fubon.py", "lib/account_fubon.py", "lib/fubon_worker.py", "runtime/fubon_service.py"},
 }
 
 
@@ -93,9 +94,9 @@ from manager import close_symbol, reconciler  # noqa: E402
 check(set(reconciler._HAND_WIRED) == set(venue_traits.venues("hand_wired")),
       "reconciler._HAND_WIRED covers exactly the hand_wired venues",
       (sorted(reconciler._HAND_WIRED), sorted(venue_traits.venues("hand_wired"))))
-check(venue_wiring._NON_AUTO == {"sinopac", "president", "capital"}, "venue_wiring._NON_AUTO",
+check(venue_wiring._NON_AUTO == {"sinopac", "president", "capital", "fubon"}, "venue_wiring._NON_AUTO",
       venue_wiring._NON_AUTO)
-check(close_symbol._NOT_PERP == {"capital", "sinopac", "president"}, "close_symbol._NOT_PERP",
+check(close_symbol._NOT_PERP == {"capital", "sinopac", "president", "fubon"}, "close_symbol._NOT_PERP",
       close_symbol._NOT_PERP)
 check(venue_traits.venues("hand_wired") == {"capital", "sinopac", "president"}, "hand_wired venues")
 check(venue_traits.venues("native_units") == {"capital", "sinopac", "president"}, "native_units venues")
@@ -124,8 +125,8 @@ except RuntimeError:
 # ── 5. unverified venue libs: enumerated, and shut on every surface ─────────
 import importlib, json, subprocess  # noqa: E401,E402
 
-SHIPPED = {"binance", "bingx", "bitget", "bitunix", "bybit", "capital", "gateio", "hyperliquid", "okx", "paper", "president",
-           "sinopac", "stockcoin"}
+SHIPPED = {"binance", "bingx", "bitget", "bitunix", "bybit", "capital", "coinw", "gateio", "hyperliquid", "okx", "paper",
+           "president", "sinopac", "stockcoin"}
 tracked = subprocess.run(["git", "-C", ROOT, "ls-files", "lib/order_*.py", "lib/account_*.py"], capture_output=True,
                          text=True, check=True).stdout.split()
 order_ids = {os.path.basename(f)[len("order_"):-3] for f in tracked if "/order_" in f} - {"TEMPLATE"}

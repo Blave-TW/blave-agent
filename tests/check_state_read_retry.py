@@ -21,7 +21,7 @@ Simulates the PermissionError by patching builtins.open, so it runs on macOS/Lin
   ③d the version mint: index.json still locked → the mint raises (the backtest fails, can be
     re-run); broken → set aside as .corrupt and rebuilt from the v<N>.json blobs, counter
     continuing from the highest N — never v1 written over a stored version
-  ③e runtime capital_connect: an unreadable block counts as a 300 block (pw_wrong); re-entering
+  ③e runtime capital_connect: an unreadable block blocks, and is not 群益's answer; re-entering
     the credentials sets a broken one aside
   ④ every read-mode open() / .read_text() / .read_bytes() in lib/ manager/ runtime/ either goes through the helper or is in
     EXEMPT, one row per read point with a category and a reason (a new bare read turns it red,
@@ -85,10 +85,18 @@ EXEMPT = [
     ('lib/drawings.py', '_main', 'args[0]', 'agent', 'path from argv, agent-time tool'),
     ('lib/drawings.py', 'noted', 'os.path.join(DRAWN_DIR, os.path.basename(str(name)) + ".json")', 'agent',
      'written by the `tell` before the backtest that reads it; a failed read is said in the output and compared again on the next run'),
+    ('runtime/agent_turn.py', '_strategy_texts', 'path', 'code', 'strategy source; one that cannot be read has no rename recorded for that turn'),
+    ('runtime/president_connect.py', '_read_bytes', 'path', 'vault', 'the stored certificate; its only replacer is this same step'),
     ('manager/flatten.py', '_started_since', 'guard.AUDIT_PATH', 'append',
      'state/audit.jsonl, append-only; a failed read leaves the pause file as the answer'),
     ('lib/halt_release.py', '_audit_lines', 'guard.AUDIT_PATH', 'append',
      "state/audit.jsonl, append-only; read back from the end once per agent call, and a failed read refuses the release"),
+    ('lib/guard.py', '_note_side_order', 'path', 'append',
+     'state/side_orders.jsonl, append-only; one that cannot be read or written: the symbol is noted beside it'),
+    ('lib/portfolio.py', '_side_symbols', '_SIDE_ORDERS_PATH', 'append',
+     'state/side_orders.jsonl, append-only; a failed read takes nothing off the book that round'),
+    ('lib/portfolio.py', '_unsure_symbols', 'guard.AUDIT_PATH', 'append',
+     'state/audit.jsonl, append-only; a failed read is looked at again next round, nothing taken off until then'),
     ('lib/collect.py', '_read_env', 'U.ROOT / ".env"', 'helper', "the open read_retry wraps (_env_text: the .env command_listener replaces)"),
     ('lib/collect.py', '_read_runs', 'p', 'helper', "the open read_retry wraps (_append_run: userdata/<id>/runs.jsonl)"),
     ('lib/collect.py', '_read_regular', 'path', 'failclosed',
@@ -106,6 +114,8 @@ EXEMPT = [
     ('runtime/ws_update.py', 'read_version', 'os.path.join(workspace, "VERSION")', 'code', 'workspace VERSION, written last by the update itself'),
     ('lib/iterate.py', 'plan', '(sdir / "strategy.py").read_bytes', 'code', 'strategy source, read once to classify it'),
     ('lib/iterate.py', '_source', 'p.read_bytes', 'code', 'strategy source, hashed against stats.json code_hash'),
+    ('lib/data.py', '_in_replaced_copy', 'old.read_text', 'code',
+     "an earlier lib/data.py under .official-backup/, written once per update into a new folder and never replaced; a failed read only drops the hint"),
     ('lib/account_bitget.py', 'load_json', 'path',
      'helper', "the half-updated-workspace fallback (lib/winreplace.py without load_json)"),
     ('lib/account_bitget.py', '_read_lines', 'path',
@@ -121,13 +131,15 @@ EXEMPT = [
      'helper', "the half-updated-workspace fallback (lib/winreplace.py without load_json)"),
     ('lib/order_bitunix.py', 'load_json', 'path',
      'helper', "the half-updated-workspace fallback (lib/winreplace.py without load_json)"),
+    ('lib/order_coinw.py', 'load_json', 'path',
+     'helper', "the half-updated-workspace fallback (lib/winreplace.py without load_json)"),
     ('lib/order_hyperliquid.py', 'load_json', 'path',
      'helper', "the half-updated-workspace fallback (lib/winreplace.py without load_json)"),
     ('lib/capital_vault.py', '_read_text', 'path',
      'helper', "the retry helper's own open, or the half-updated-workspace fallback"),
     ('lib/capital_vault.py', 'load_json', 'path',
      'helper', "the retry helper's own open, or the half-updated-workspace fallback"),
-    ('lib/capital_vault.py', 'resolve', 'VAULT',
+    ('lib/capital_vault.py', '_resolve', 'VAULT',
      'vault', 'credential / cert: PermissionError means ACL and must surface at once'),
     ('lib/hl_sign.py', '_vault_entry', 'VAULT',
      'vault', "credentials/hyperliquid_vault.json; hl_sign is standard library only (no winreplace): a failed read is "
@@ -198,6 +210,14 @@ EXEMPT = [
     ('lib/lint_export.py', 'selftest', 'os.path.join(folder, f)', 'agent', 'selftest fixtures'),
     ('lib/lint_export.py', 'write_meta', 'os.path.join(strat_dir, "strategy.py")',
      'code', 'code / doc / VERSION text, not a state file'),
+    ('lib/mc_data.py', '__init__', 'path',
+     'agent', 'the MultiCharts database itself: held open, read again until two looks agree'),
+    ('lib/mc_data.py', 'imported', 'STORE / n',
+     'agent', 'written once per import by lib.mc_data; an unread one is left out and fetch_mc_bars says not imported'),
+    ('lib/mc_data.py', 'need_codec', 'os.path.join(sys.prefix, ".blave-pins.txt")',
+     'agent', 'only chooses between two sentences for the user'),
+    ('lib/mc_import.py', '_bytes', 'path',
+     'agent', "MultiCharts files the user keeps, agent-time tool; a failed read is reported"),
     ('lib/param_scan.py', '_strategy_code_hash', "os.path.join(str(output_dir), 'strategy.py')",
      'code', 'strategy source; an unreadable file gives no hash, so nothing claims to match'),
     ('lib/notify.py', '_load_config', '_ALLOW_FROM_PATH',
@@ -258,6 +278,12 @@ EXEMPT = [
     ('lib/sinopac_worker.py', '_read_text', 'path',
      'helper', "the open _read_env wraps in read_retry (.env)"),
     ('lib/sinopac_vault.py', '_read_text', 'path',
+     'helper', "the open last_order_at wraps in read_retry (the last-order marker)"),
+    ('lib/order_fubon.py', '_await_response', 'base + ".resp.json"',
+     'worker', 'polls for the worker\'s answer; a failed read is a 0.2 s sleep until the deadline'),
+    ('lib/fubon_worker.py', '_read_text', 'path',
+     'helper', "the open _read_env wraps in read_retry (.env)"),
+    ('lib/fubon_vault.py', '_read_text', 'path',
      'helper', "the open last_order_at wraps in read_retry (the last-order marker)"),
     ('lib/report.py', '_last_error', 'ERROR_LOG', 'append', 'append-only log, never replaced'),
     ('lib/report.py', '_ledger', 'LEDGER', 'append', 'append-only log, never replaced'),
@@ -379,10 +405,10 @@ EXEMPT = [
      'helper', "the retry helper's own open, or the half-updated-workspace fallback"),
     ('runtime/atomic_file.py', '_read_head', 'path',
      'helper', "the retry helper's own open, or the half-updated-workspace fallback"),
-    ('runtime/capital_connect.py', '_cred_fp', '_paths()["env"]',
-     'env', '.env read by its only replacer, or a loud failure'),
     ('runtime/capital_connect.py', '_env_has', '_paths()["env"]',
      'env', '.env read by its only replacer, or a loud failure'),
+    ('runtime/capital_connect.py', '_holds', 'path',
+     'vault', 'credential / cert: PermissionError means ACL and must surface at once'),
     ('runtime/capital_connect.py', '_write_vault', 'p["vault"]',
      'vault', 'credential / cert: PermissionError means ACL and must surface at once'),
     ('runtime/capital_connect.py', 'admin_password', 'os.path.join(WORKSPACE, ".env")',
@@ -404,6 +430,7 @@ EXEMPT = [
      'env', '.env read by its only replacer, or a loud failure'),
     ('runtime/capital_local.py', 'reap_orphan', 'p["pid"]', 'own', "pid file of this process's child"),
     ('runtime/sinopac_local.py', 'reap_orphan', 'p["pid"]', 'own', "pid file of this process's child"),
+    ('runtime/fubon_local.py', 'reap_orphan', 'p["pid"]', 'own', "pid file of this process's child"),
     ('runtime/touchance_local.py', 'reap_orphan', 'p["pid"]', 'own', "pid file of this process's child"),
     ('runtime/codex_engine.py', '_mcp_name_taken', 'path', 'code', 'Codex config read once per spawn'),
     ('runtime/command_listener.py', '_boot_marker', '"/proc/sys/kernel/random/boot_id"',
@@ -432,6 +459,8 @@ EXEMPT = [
      'own', 'read-back of the .handoff temp this call just wrote with O_EXCL, before renaming it'),
     ('runtime/command_listener.py', '_account_rows', 'os.path.join(WORKSPACE, ".env")',
      'env', '.env read by its only replacer (key names only); missing = nothing bound, any other failure raises (the command is refused, fail-closed)'),
+    ('runtime/command_listener.py', '_key_known', 'os.path.join(WORKSPACE, ".env")',
+     'env', '.env read by its only replacer; unreadable counts as a first key, which is checked for more'),
     ('runtime/command_listener.py', '_keys_landed', 'os.path.join(WORKSPACE, ".env")',
      'env', '.env read by its only replacer; unreadable counts as landed (nothing undone)'),
     ('runtime/command_listener.py', '_write_account_env', 'path',
@@ -563,6 +592,14 @@ EXEMPT = [
     ('runtime/portfolio_reporter.py', 'can_trade_portfolio', 'os.path.join(WORKSPACE, "lib", "runner.py")',
      'code', 'code / doc / VERSION text, not a state file'),
     ('runtime/portfolio_reporter.py', 'recent_orders', 'path', 'append', 'manager/orders.jsonl, append-only'),
+    ('runtime/portfolio_reporter.py', '_never_ordered', 'os.path.join(WORKSPACE, "manager", "orders.jsonl")',
+     'append', 'manager/orders.jsonl, append-only; a failed read says the account may have ordered'),
+    ('runtime/portfolio_reporter.py', '_order_log_torn', 'os.path.join(WORKSPACE, "manager", "orders.jsonl")',
+     'append', 'manager/orders.jsonl, append-only; a hint for the unbind box, the machine asks again on the press'),
+    ('runtime/portfolio_reporter.py', '_record_unplaced', 'os.path.join(WORKSPACE, "manager", "orders.jsonl")',
+     'append', 'manager/orders.jsonl, append-only; a hint for the unbind box, the machine asks again on the press'),
+    ('lib/close_state.py', 'never_ordered', 'portfolio._ORDERS_LOG_PATH',
+     'append', 'manager/orders.jsonl, append-only; a failed read says the account may have ordered'),
     ('runtime/portfolio_reporter.py', 'script_knows_builtins', 'os.path.join(WORKSPACE, "manager", script)',
      'code', 'code / doc / VERSION text, not a state file'),
     ('runtime/portfolio_reporter.py', 'strategy_quote_ccy', 'path', 'code', 'strategy source'),
@@ -571,6 +608,7 @@ EXEMPT = [
     ('runtime/president_connect.py', '_env_urls_ok', 'os.path.join(WORKSPACE, ".env")',
      'env', '.env read by its only replacer, or a loud failure'),
     ('runtime/president_connect.py', '_local_cert', 'b["src"]', 'vault', 'certificate file'),
+    ('runtime/fubon_local.py', '_bind', 'path', 'vault', 'certificate file (the one just chosen, or the stored one on a key change)'),
     ('runtime/sinopac_local.py', '_bind', 'path', 'vault', 'certificate file (the one just chosen, or the stored one for 〔改金鑰〕)'),
     ('runtime/president_connect.py', '_pick_local', 'path', 'vault', 'PSCCA certificate candidates'),
     ('runtime/president_connect.py', '_read_vault', '_paths()["vault"]',
@@ -1088,8 +1126,9 @@ try:
     for case, content, n in (("retries used up", json.dumps({"fp": "other", "code": 300}), 99), ("broken JSON", "{", 0)):
         put("state/capital_block.json", content)
         out, err, hits, sl = run(capital_vault.BLOCK, n, lambda: capital_vault.login_blocked("id", "pw"))
-        check(f"③c 群益 login block {case}: counts as a 300 block (the probe page reads 「重新輸入交易密碼」)",
-              out == 300, (out, err))
+        check(f"③c 群益 login block {case}: counts as a 300 block, and not as 群益's answer",
+              out == 300 and run(capital_vault.BLOCK, n, lambda: capital_vault.login_block("id", "pw"))[0]
+              == (300, "read" if n else "broken"), (out, err))
     os.remove(capital_vault.BLOCK)
     out, err, hits, sl = run(capital_vault.BLOCK, 0, lambda: capital_vault.login_blocked("id", "pw"))
     check("③c 群益 login block absent: not blocked", out is None and err is None, (out, err))
@@ -1229,13 +1268,14 @@ try:
           src.count("_index_readable_or_raise(strategy_name)\n            _keep_exec_test(stats, out_dir, src0)\n"
                     "            _write_stats(out_dir, stats)") == 2)
 
-    # ── ③e runtime capital_connect: an unreadable block is a block, shown as re-enter password ──
+    # ── ③e runtime capital_connect: an unreadable block is a block, and not 群益's answer ──
     cc_block = cc._paths()["block"]
     for case, content, n in (("retries used up", json.dumps({"fp": "x", "code": 307}), 99), ("broken JSON", "{", 0)):
         put(os.path.relpath(cc_block, WS), content)
         out, err, hits, sl = run(cc_block, n, cc.pw_blocked)
-        check(f"③e capital_connect block {case}: blocked as 300 (pw_wrong, re-enter the password)",
-              out == 300 and cc.CODE_STATES.get(out) == "pw_wrong", (out, err))
+        state = run(cc_block, n, cc.block_state)[0]
+        check(f"③e capital_connect block {case}: blocked, a confirmation ends in {'unknown' if n else 'no_credentials'}",
+              out == 300 and state == ("unknown" if n else "no_credentials"), (out, err, state))
     os.remove(cc_block)
     out, err, hits, sl = run(cc_block, 0, cc.pw_blocked)
     check("③e capital_connect block absent: not blocked", out is None and err is None, (out, err))

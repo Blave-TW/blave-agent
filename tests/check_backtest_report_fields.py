@@ -90,6 +90,8 @@ check((st.get("daily_dates") or [None])[0] == first, f"daily_dates[0] is the fir
 bench = [l for l in txt.splitlines() if "Benchmark" in l]
 check(bench and first in bench[0] and st["end"] in bench[0],
       f"stdout Benchmark line carries {first} and {st['end']}: {bench[:1]}")
+check(bench and f"Sharpe: {st['Benchmark Sharpe Ratio']:.2f}" in bench[0] and f"{st['Benchmark Return [%]']:.2f}%" in bench[0],
+      f"…and this run's own buy-and-hold return and Sharpe ({st['Benchmark Sharpe Ratio']})")
 check(isinstance(st.get("Round Trips"), int) and st["Round Trips"] == rt(SIG.iloc[7:].values),
       f"stats Round Trips = count_round_trips of the traded positions ({st.get('Round Trips')})")
 check(st.get("Trades") == analysis.count_trades(np.diff(np.r_[0.0, SIG.iloc[7:].values])),

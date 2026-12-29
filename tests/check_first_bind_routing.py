@@ -55,6 +55,7 @@ cl._restart_reconciler = lambda args: starts.append(1) or "reconciler restarted"
 cl._stray_reconciler_pids = lambda: []
 cl._reconciler_supervised = lambda: False
 cl._sync_strategy_crons = lambda names: None
+cl._cloud_key_check = lambda vid, env: None  # the exchange is never asked here (tests/check_cloud_key_check.py does)
 # no /proc on macOS: the process scan fails closed (= not absent); answer "no reconciler" here
 cl._unsupervised_reconciler_pids = lambda proc="/proc", all_=False: []
 REAL_ABSENT = cl.reconciler_absent

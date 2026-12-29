@@ -223,6 +223,14 @@ def next_open(ts):
     return ts + 86400
 
 
+def session_kind(now=None):
+    """'day' / 'night': the session `now` (corrected clock) is in, or the next one to open while shut — the
+    one an order sent now is for at a broker that wants it named (富邦)."""
+    real = corrected(now)
+    at = real if in_session(real) else next_open(real)
+    return 'day' if DAY[0][0] <= datetime.fromtimestamp(at, TAIPEI).hour <= DAY[1][0] else 'night'
+
+
 def _accepts_close(ts, slack):
     """`ts` (epoch) between a pre-open (+PRE_OPEN_MARGIN_S) and its session's close (+slack)."""
     if in_session(ts):

@@ -667,8 +667,11 @@ def close_all():
 
 reset({"amounts": {}}, seed={"seeded_at": "", "symbols": {}})
 FL.update(binance=[{"symbol": "BTCUSDT", "side": "long", "size": 0.0014, "mark_price": 50000.0}])
+check(close_all() == [] and not FERR, "no baseline and never an order of Blave's: closes nothing, nothing to tell apart")
+open(ORDERS, "w").write(json.dumps({"ts": "2026-09-02T00:00:00", "symbol": "BTCUSDT", "exchange": "binance", "action": "BUY"}) + "\n")
 check(close_all() == [] and any("no ledger baseline" in str(e) for e in FERR),
       "no baseline: closes nothing and says why")
+os.remove(ORDERS)
 
 reset(FUND(50), seed={**MARKED, "symbols": {"binance|BTCUSDT": {"size": 50.0, "qty": 0.001, "venue": "binance",
                                                               "ts": "2026-09-01T00:00:00"}}})
@@ -743,7 +746,7 @@ reset({"amounts": {"eth_spot": 40}, "exchanges": {"eth_spot": "paper"}},
       seed={**MARKED, "symbols": {"paper|ETHUSDT@spot": {"size": 40.0, "qty": None, "venue": "paper",
                                                           "ts": "2026-09-01T00:00:00"}}})
 WALLET.update(ETH=1.0)
-check(close_all() == [] and any("no recorded quantity" in str(e) for e in FERR),
+check(close_all() == [] and any("close-all: ETH 沒有賣" in str(e) for e in FERR),
       f"spot row without a quantity: not sold, says why ({CLOSED})")
 for k, v in saved_modules.items():
     if v is None:

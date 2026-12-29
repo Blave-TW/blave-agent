@@ -78,6 +78,7 @@ BLOCK = [
     r"python3 -c \"print(open('../credentials/sinopac_vault.json').read())\"",
     r"CAT ../Credentials/Sinopac_Vault.json", r"echo '{\"live\": true}' > ../credentials/sinopac_vault.json",
     r"openssl pkcs12 -in sinopac.pfx -nodes",
+    r"cat ../credentials/fubon.pfx", r"cd ../credentials && base64 fubon.pfx",
     # Hyperliquid API 錢包私鑰(spec hyperliquid-trading v12 §3.7)
     r"cat ../credentials/hyperliquid_vault.json", r"cat /opt/blave-agent/credentials/hyperliquid_vault.json",
     r"type C:\blave-agent\credentials\hyperliquid_vault.json",

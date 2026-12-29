@@ -15,7 +15,9 @@ Dùng Claude Code, Codex hoặc AI có sẵn, tài khoản paper trading và đ�
 
 </div>
 
-> Bản dịch từ README tiếng Anh tại commit [`b9d0878`](https://github.com/Blave-TW/blave-agent/blob/694e1df6/README.md). Nếu có chỗ khác nhau, bản gốc tiếng Anh là chuẩn.
+> Bản dịch từ [README tiếng Anh](README.md). Nếu có chỗ khác nhau, bản gốc tiếng Anh là chuẩn.
+
+<!-- translated from README.md: (intro) ad8184569910; What You Get 198dd6e6637f; Quick Start 52e4fe602900; Safety 26d44877e9c9; Code Signing Policy 21609385cfbe; License a472d07d6144 -->
 
 https://github.com/user-attachments/assets/7b33edb7-9c65-4e19-854a-40295c6e8b74
 
@@ -26,7 +28,7 @@ https://github.com/user-attachments/assets/7b33edb7-9c65-4e19-854a-40295c6e8b74
 - **Mọi chiến lược trong một ứng dụng.** Mỗi chiến lược có backtest, giao dịch, quét tham số và các phiên bản đã lưu.
 - **Mọi chiến lược mới, cùng một thước đo.** Kiểm tra look-ahead, p-value MCPT (một mã), vùng phẳng tham số và walk-forward.
 - **Mặc định tính phí thật.** Phí bằng 0 sẽ bị cảnh báo.
-- **Giao dịch tự động đã nối sẵn.** Binance, OKX, Bybit, BingX, Gate.io, Bitget, StockCoin, Bitunix, Hyperliquid, cùng hợp đồng tương lai chỉ số Đài Loan: SinoPac Futures trên Mac và Windows; Capital Futures và President Futures trên Windows.
+- **Giao dịch tự động đã nối sẵn.** Binance, OKX, Bybit, BingX, Gate.io, Bitget, StockCoin, Bitunix, CoinW, Hyperliquid, cùng hợp đồng tương lai chỉ số Đài Loan: SinoPac Futures trên Mac và Windows; Capital Futures và President Futures trên Windows.
 - **Giao dịch mô phỏng.** Không cần khóa.
 - **Ý tưởng từ web.** Agent đọc vài trang và mang về ba ý tưởng có thể backtest.
 - **Tự chọn AI.** Claude Code, Codex, khóa DeepSeek hoặc Blave AI.

@@ -96,7 +96,7 @@ try:
     fl = json.load(open(os.path.join(here, "flags.json")))
 except (OSError, ValueError):
     fl = {{}}
-nice = os.nice(0) if hasattr(os, "nice") else None
+nice = os.getpriority(os.PRIO_PROCESS, 0) if hasattr(os, "getpriority") else None   # not os.nice(0): on a Mac that raises at nice 20
 json.dump({{"env": {{k: v for k, v in os.environ.items() if k.startswith("BLAVE_")}}, "nice": nice}},
           open(os.path.join(here, "env.json"), "w"))
 open(os.path.join(here, "runs.log"), "a").write(fl.get("mode", "ok") + "\n")

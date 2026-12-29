@@ -170,13 +170,31 @@ check(n == 0, f"query has no answer: no resend ({n})")
 check(parked()["X1"]["reads"] == 1 and not any(r.get("stuck") for r in rows("order_unconfirmed")),
       "still parked, read counted, no reminder yet")
 unconfirmed.update("X1", parked_at=time.time() - 3700)
+_write_row = portfolio._record_order_error
+portfolio._record_order_error = lambda *a, **k: None   # the row did not land (full disk)
+round_()
+check(parked()["X1"].get("reminded_at") is None, "the reminder's row did not land: still due, not taken as reminded")
+portfolio._record_order_error = _write_row
 round_()
 round_()
-check(len([r for r in rows("order_unconfirmed") if r.get("stuck")]) == 1, "an hour on: one reminder")
-unconfirmed.update("X1", reminded_at=time.time() - 86_500)
-round_()
-round_()
-check(len([r for r in rows("order_unconfirmed") if r.get("stuck")]) == 2, "a day later: one more, not one per round")
+stuck = lambda: [r for r in rows("order_unconfirmed") if r.get("stuck")]
+check(len(stuck()) == 1 and "days" not in stuck()[0], f"an hour on: one reminder, the first (no days) ({stuck()})")
+DAY = 86_400
+for days, last, n, name in ((0.9, 0.05, 1, "under a day: silent"), (1.01, 0.05, 2, "day 1"), (2.5, 1.01, 2, "day 2.5: silent"),
+                            (3.01, 1.01, 3, "day 3"), (6.9, 3.01, 3, "day 6.9: silent"), (7.01, 3.01, 4, "day 7"),
+                            (13.9, 7.01, 4, "day 13.9: silent"), (14.01, 7.01, 5, "day 14")):
+    unconfirmed.update("X1", parked_at=time.time() - days * DAY, reminded_at=time.time() - (days - last) * DAY)
+    round_()
+    round_()
+    check(len(stuck()) == n and (n == 1 or stuck()[-1].get("days") == int([0, 0, 1, 3, 7, 14][n])),
+          f"{name}: {n} so far, the repeat carries the whole days parked ({[r.get('days') for r in stuck()]})")
+unconfirmed.update("X1", parked_at=time.time() - 3700, reminded_at=time.time())
+at = time.time()
+due = unconfirmed.remind_due
+check(due({"parked_at": at - 30 * DAY, "reminded_at": at - 25 * DAY}, at) and not due({"parked_at": at - 30 * DAY, "reminded_at": at}, at),
+      "several marks missed while stopped: one reminder, not one per mark")
+check(not due({"parked_at": at - 7200, "reminded": True}, at) and due({"parked_at": at - 1.1 * DAY, "reminded": True}, at),
+      "a park from before reminded_at counts as reminded at one hour")
 check(not guard.halted(), "still no HALT")
 
 ANSWER["boom"] = True

@@ -163,7 +163,7 @@ check("capital worker error" in str(raised({"ok": False, "error": "x", "code": 1
 # ── 3. the reconciler's read wrapper ─────────────────────────────────────────
 sent, emitted = [], []
 rec.send_telegram = sent.append
-rec.events.emit = lambda t, **p: emitted.append((t, p))
+rec.events.emit = lambda t, **p: emitted.append((t, p)) or 1   # the real one returns the event id
 rec._read_env = lambda: {}
 rec._current_venue = lambda: "capital"
 rec._capital_login_stopped = lambda: False

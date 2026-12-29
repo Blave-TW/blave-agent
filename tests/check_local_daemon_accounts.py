@@ -824,7 +824,7 @@ def refused(fn, *a):
 saved = {k: getattr(cl, k) for k in ("LOCAL_OPEN_VENUES", "_local_real_key_gate", "_local_mode", "_binance_bind_check",
                                      "_local_key_gates")}
 seen = []
-cl._local_real_key_gate = lambda vid, env: seen.append(("read", vid))
+cl._local_real_key_gate = lambda vid, env, account=None: seen.append(("read", vid))
 real_capital_gate = cl.capital_local.local_bind_gate
 cl.capital_local.local_bind_gate = lambda env: seen.append(("capital",))
 cl.LOCAL_OPEN_VENUES = frozenset({"PAPER", "BINANCE", "OKX", "CAPITAL"})
@@ -837,7 +837,7 @@ check(refused(cl._local_key_gates, {"OKX"}, {}) is None and seen == [("read", "O
 refused(cl._local_key_gates, {"CAPITAL"}, {})
 check(seen[-1] == ("capital",), "[gates] 群益 goes through its bind gate")
 gated = []
-cl._local_key_gates = lambda w, e: gated.append(w)
+cl._local_key_gates = lambda w, e, account=None: gated.append(w)
 
 
 def stop_binance(env):

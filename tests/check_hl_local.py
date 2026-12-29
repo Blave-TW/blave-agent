@@ -3,7 +3,7 @@ hyperliquid_local {keygen, status, stored, secrets} in local mode, and local_dae
 temporary workspace; the keygen child is real, Hyperliquid is a fake, the confirmation child is stubbed; no network.
 
   L keygen: refused before any key exists — NOT_LOCAL off the desktop, BAD_ARGS, MODE_UNSUPPORTED (locked),
-    SEAL_UNAVAILABLE (no daemon secret), SINGLE_ONLY (beside another account without can_add true); a bind keeps the key in memory only (no vault file anywhere), the public file
+    SEAL_UNAVAILABLE (no daemon secret), SINGLE_ONLY (beside a real account without can_add true); a bind keeps the key in memory only (no vault file anywhere), the public file
     gets the pending row, short and network; the ack has no key
   S status: missing → pending, asked at most every 30 s; approved + confirmed → store with the key sealed (opens with
     this module's own info string only; another venue's seal does not open it) and .env still untouched; a renewal
@@ -159,13 +159,14 @@ check(hc._lib_open_local(), "L this repo's lib opens the desktop")
 # asked by the app's main process); not there = no. The other gates of an add are stubbed open.
 _gates = (cl._accounts_platform_open, cl._new_account_refusal, cl._accounts_lib)
 cl._accounts_platform_open, cl._new_account_refusal, cl._accounts_lib = lambda: True, lambda v, rows: None, lambda: cl
-for keys in ("BINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\n", "PAPER_API_KEY=p\nPAPER_SECRET_KEY=p\n"):
+for keys in ("BINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\n",
+             "BINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\nPAPER_API_KEY=p\nPAPER_SECRET_KEY=p\n"):
     with open(os.path.join(WS, ".env"), "w") as fh:
         fh.write("blave_api_key=data\n" + keys)
     for extra in ({}, {"can_add": False}, {"can_add": None}):
         r = run({"op": "keygen", "account": "new", "purpose": "bind", **extra})
         check(isinstance(r, ValueError) and str(r).startswith("SINGLE_ONLY:") and not os.path.exists(PUBLIC)
-              and not hc._LOCAL["vault"]["pending"], f"L beside {keys[:7]}, {extra} → SINGLE_ONLY, nothing made", r)
+              and not hc._LOCAL["vault"]["pending"], f"L beside {len(keys.split()) // 2} account(s), one real, {extra} → SINGLE_ONLY, nothing made", r)
 r = run({"op": "keygen", "account": "new", "purpose": "bind", "can_add": 1})
 check(isinstance(r, ValueError) and str(r).startswith("BAD_ARGS") and not os.path.exists(PUBLIC),
       "L can_add not a boolean → BAD_ARGS", r)
@@ -241,6 +242,21 @@ hc._now = lambda: real_now() + hc.PENDING_TTL_S + 1
 r = run({"op": "status", "agent_address": A3})
 hc._now = real_now
 check(r.get("phase") == "expired" and A3 not in hc._LOCAL["vault"]["pending"], "S past the TTL still missing → expired", r)
+
+# the account is in a mode Blave opens nothing in: the renewal still reaches store; a first connect is refused (L above)
+r = run({"op": "keygen", "account": "hyperliquid", "purpose": "bind"})
+A9 = r["agent_address"]
+check(r.get("renew_any_mode") is True, "S the renewal's reply says any account mode will do", r)
+ROLES[A9] = ("agent", MAIN)
+CONFIRM["answer"] = "MODE_UNSUPPORTED: x"
+r = run({"op": "status", "agent_address": A9})
+CONFIRM["answer"] = "NO_ACCOUNT: x"
+r2 = run({"op": "keygen", "account": "hyperliquid", "purpose": "bind"})
+ROLES[r2["agent_address"]] = ("agent", MAIN)
+r2 = run({"op": "status", "agent_address": r2["agent_address"]})
+CONFIRM["answer"] = None
+check(r.get("phase") == "store" and (r2.get("phase"), r2.get("code")) == ("refused", "NO_ACCOUNT"),
+      "S renewal in another account mode → store; the other refusals still refuse it", (r.get("phase"), r2))
 
 # D1: the flagged commit on the desktop takes only a key status has confirmed (second gate behind stored's)
 r = run({"op": "keygen", "account": "hyperliquid", "purpose": "bind"})
@@ -562,6 +578,77 @@ for can_add, want in ((False, {"phase": "refused", "code": "SINGLE_ONLY", "accou
         with open(PUBLIC) as fh:
             got = json.load(fh)["revocable"].get("new")
         check(isinstance(got, dict) and str(got.get("name")).startswith("blave-"), "W …the approved wallet's name stays on record", got)
+
+# ── M only the paper account here, off the list (Wei 2026-12-24): replaced once bound, as on the cloud ─────────────
+PAPER = "PAPER_API_KEY=p\nPAPER_SECRET_KEY=p\n"
+CONFIG, HALT = os.path.join(WS, "manager", "portfolio_config.json"), os.path.join(WS, "state", "HALT")
+
+
+def paper(can_add=False, accounts=None):
+    """A paper account alone with a strategy on it, and a Hyperliquid connect up to where the app has stored the key."""
+    for path in (PUBLIC, HALT, os.path.join(WS, "manager", "accounts.json"), os.path.join(WS, "manager", "ledger_seed.json"),
+                 os.path.join(WS, "manager", "amounts.ui.json")):
+        if os.path.exists(path):
+            os.remove(path)
+    if accounts:
+        with open(os.path.join(WS, "manager", "accounts.json"), "w") as fh:
+            json.dump(accounts, fh)
+    with open(os.path.join(WS, ".env"), "w") as fh:
+        fh.write("blave_api_key=data\n" + PAPER)
+    with open(CONFIG, "w") as fh:
+        json.dump({"amounts": {"s1": 100}, "exchanges": {"s1": "paper"}}, fh)
+    _restart({})
+    r = run({"op": "keygen", "account": "new", "purpose": "bind", "can_add": can_add})
+    if isinstance(r, Exception):
+        return r
+    ROLES[r["agent_address"]] = ("agent", MAIN)
+    run({"op": "status", "agent_address": r["agent_address"]})
+    return r["agent_address"]
+
+
+def cfg():
+    with open(CONFIG) as fh:
+        return json.load(fh)
+
+
+new = paper()
+check(isinstance(new, str) and "PAPER_API_KEY" in env_lines() and cfg()["exchanges"] == {"s1": "paper"} and not os.path.exists(HALT),
+      "M approved, the key not stored by the app yet: the paper account trades on", new)
+r = run({"op": "stored", "agent_address": new})
+check(r == {"phase": "bound", "account": "hyperliquid"} and env_lines().get("HYPERLIQUID_SECRET_KEY") == f"vault:{new}"
+      and not any(k.startswith("PAPER") for k in env_lines()), "M stored → Hyperliquid in the paper account's place", (r, env_lines()))
+check(cfg()["amounts"] == {"s1": 100} and cfg()["exchanges"] == {"s1": ""} and os.path.exists(HALT)
+      and "venue rebind (paper evicted)" in open(HALT).read(),
+      "M …amounts kept, nothing routed to paper, paused until the user starts it", cfg())
+new = paper()
+with open(os.path.join(WS, ".env"), "w") as fh:
+    fh.write("blave_api_key=data\nOKX_API_KEY=o\nOKX_SECRET_KEY=s\nOKX_PASSPHRASE=p\n")   # over paper, while signing
+r = run({"op": "stored", "agent_address": new})
+check(r == {"phase": "refused", "code": "SINGLE_ONLY", "account": "new"} and "OKX_API_KEY" in env_lines()
+      and "HYPERLIQUID_SECRET_KEY" not in env_lines(), "M a real exchange bound over paper meanwhile → refused, it stays", r)
+r = paper(accounts={"accounts": {"paper": {"venue": "paper", "name": "P", "kind": "normal"},
+                                 "okx": {"venue": "okx", "name": "O", "kind": "normal"}}, "seq": 2})
+check(isinstance(r, ValueError) and str(r).startswith("SINGLE_ONLY:"), "M a computer that keeps several accounts cannot swap one: refused", r)
+os.remove(os.path.join(WS, "manager", "accounts.json"))
+_open, cl._accounts_platform_open = cl._accounts_platform_open, lambda: True
+new = paper(can_add=True)
+r = run({"op": "stored", "agent_address": new})
+cl._accounts_platform_open = _open
+check(r == {"phase": "bound", "account": "hyperliquid__a2"} and "PAPER_API_KEY" in env_lines() and not os.path.exists(HALT),
+      "M on the list: added beside paper, as before", r)
+os.remove(CONFIG)
+for path in (PUBLIC, os.path.join(WS, "manager", "accounts.json"), os.path.join(WS, "manager", "ledger_seed.json")):
+    if os.path.exists(path):
+        os.remove(path)
+with open(os.path.join(WS, ".env"), "w") as fh:
+    fh.write("blave_api_key=data\nOKX_API_KEY=o\nOKX_SECRET_KEY=s\nOKX_PASSPHRASE=p\n")
+_restart({})
+_open, cl._accounts_platform_open = cl._accounts_platform_open, lambda: True   # the next section starts from an added account
+AW = run({"op": "keygen", "account": "new", "purpose": "bind", "can_add": True})["agent_address"]
+ROLES[AW] = ("agent", MAIN)
+run({"op": "status", "agent_address": AW})
+run({"op": "stored", "agent_address": AW})
+cl._accounts_platform_open = _open
 
 # ── Y an unbind whose record did not read: the daemon's tick takes the key out later ───────────────────────────────
 with open(os.path.join(WS, ".env"), "w") as fh:

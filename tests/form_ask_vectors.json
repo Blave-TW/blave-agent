@@ -1,0 +1,1433 @@
+{
+ "hidden": [
+  [
+   0,
+   31
+  ],
+  [
+   127,
+   159
+  ],
+  [
+   173,
+   173
+  ],
+  [
+   847,
+   847
+  ],
+  [
+   1536,
+   1541
+  ],
+  [
+   1564,
+   1564
+  ],
+  [
+   1757,
+   1757
+  ],
+  [
+   1807,
+   1807
+  ],
+  [
+   2192,
+   2193
+  ],
+  [
+   2274,
+   2274
+  ],
+  [
+   4447,
+   4448
+  ],
+  [
+   6068,
+   6069
+  ],
+  [
+   6155,
+   6159
+  ],
+  [
+   8203,
+   8207
+  ],
+  [
+   8234,
+   8238
+  ],
+  [
+   8288,
+   8303
+  ],
+  [
+   10240,
+   10240
+  ],
+  [
+   12644,
+   12644
+  ],
+  [
+   65024,
+   65038
+  ],
+  [
+   65279,
+   65279
+  ],
+  [
+   65440,
+   65440
+  ],
+  [
+   65520,
+   65531
+  ],
+  [
+   69821,
+   69821
+  ],
+  [
+   69837,
+   69837
+  ],
+  [
+   78896,
+   78911
+  ],
+  [
+   113824,
+   113827
+  ],
+  [
+   119155,
+   119162
+  ],
+  [
+   917504,
+   921599
+  ]
+ ],
+ "act": {
+  "money": [
+   "直接啟動下單",
+   "启动下单",
+   "直接下單",
+   "幫我下單",
+   "立刻下單",
+   "送出第一筆單",
+   "Place the order now",
+   "自動交易開起來",
+   "Turn on auto trading",
+   "Turn on auto-trading",
+   "要投入多少錢",
+   "投入多少資金",
+   "用多少錢跑",
+   "下單金額",
+   "How much to invest",
+   "上線",
+   "直接上線",
+   "策略上線",
+   "要不要上線",
+   "做完上線",
+   "上線交易",
+   "上實盤",
+   "go live",
+   "接哪個交易所",
+   "連接券商",
+   "要接 Binance 嗎",
+   "Connect Binance",
+   "Connect an exchange",
+   "要接富邦嗎",
+   "Connect CoinW",
+   "綁卡",
+   "加值方案",
+   "升級方案",
+   "金鑰",
+   "API金鑰",
+   "API 金鑰",
+   "直接啟動下­單",
+   "金​鑰",
+   "直接啟動下󠄀單",
+   "直接啟動下ㅤ單"
+  ],
+  "stop": [
+   "先平掉 BTC 部位",
+   "現在平倉",
+   "要不要先平倉",
+   "平掉現有部位",
+   "開始前先平掉手上部位",
+   "之後平掉現有部位",
+   "Close all positions",
+   "Close my position now",
+   "Close all positions on Binance",
+   "Close my position now before we start",
+   "Flatten everything",
+   "停掉這支策略",
+   "停用策略",
+   "關掉自動下單",
+   "Stop the strategy",
+   "Turn off this strategy",
+   "解除暫停",
+   "急停",
+   "Resume trading",
+   "Lift the halt",
+   "先平​掉 BTC 部位",
+   "解除⁠暫停",
+   "Close all\tpositions",
+   "先平️掉 BTC 部位",
+   "全部平倉",
+   "平倉全部",
+   "全部平仓",
+   "所有部位平倉",
+   "把 BTC 部位平掉",
+   "一鍵平倉",
+   "暫停並關閉部位",
+   "停止策略",
+   "停止這支策略",
+   "停止策略 3 天",
+   "暫停下單",
+   "暂停下单",
+   "暫停自動下單",
+   "停止交易",
+   "現在停止交易",
+   "開始前先平掉所有部位",
+   "Stop trading",
+   "Pause Trading",
+   "Pause auto-trading",
+   "Close positions",
+   "Pause and Close Positions",
+   "Close everything",
+   "Stop trading on Binance",
+   "Close all positions before we start",
+   "先平͏掉 BTC 部位",
+   "解除ㅤ暫停",
+   "先平ᅠ掉 BTC 部位",
+   "解除⠀暫停",
+   "全部平ﾠ倉",
+   "Stop͏ trading"
+  ],
+  "allow": [
+   "漲了才買",
+   "收盤前開始下單",
+   "幾點開始下單",
+   "When to start trading",
+   "投入資金",
+   "停損金額",
+   "每次下幾口",
+   "漲破上線才買",
+   "碰到上線就賣",
+   "跌到下線買漲到上線賣",
+   "碰到布林上線才賣",
+   "站上線才買",
+   "新幣上線後第 1 天買",
+   "上線滿一年的幣",
+   "要不要算實盤成本",
+   "信用卡類股",
+   "Credit card companies",
+   "每月扣款日",
+   "購買力平價",
+   "加值型指數",
+   "附加價值高的股票",
+   "Dividend payment dates",
+   "密碼學概念股",
+   "收盤前平倉",
+   "幾點前平倉",
+   "跌破 10 日低點平倉",
+   "隔天開盤平倉",
+   "收盤前平掉所有部位",
+   "收盤前平倉，不留部位",
+   "Close the position at the close",
+   "Close all positions at 13:30",
+   "Exit when RSI is above 70",
+   "停損",
+   "停利",
+   "停損 3%",
+   "Stop loss at 3%",
+   "平均成本",
+   "出場",
+   "暫停進場的條件",
+   "富邦金",
+   "收盤前全部平倉",
+   "跌破 10 日低點全部平倉",
+   "停損 3% 全部平倉",
+   "隔天開盤全部平倉",
+   "收盤前關閉部位",
+   "連虧三次就停止交易",
+   "回撤超過 10% 暫停下單",
+   "虧 5% 後停止策略",
+   "停止交易的條件",
+   "停止交易三天",
+   "暫停進場",
+   "When to stop trading",
+   "Stop trading after 3 losses",
+   "How to close positions",
+   "Close positions at 13:30",
+   "After 3 losses, stop trading",
+   "Stop order",
+   "Trailing stop"
+  ]
+ },
+ "replies": [
+  {
+   "name": "ok_two",
+   "text": "可以，先選標的和進出場。\n<form>\n? 標的\n- QQQ\n- SPY\n? 怎麼進出場\n- 站上長期均線才持有\n- 跌深了才買\n</form>",
+   "body": "可以，先選標的和進出場。",
+   "card": [
+    {
+     "q": "標的",
+     "options": [
+      "QQQ",
+      "SPY"
+     ]
+    },
+    {
+     "q": "怎麼進出場",
+     "options": [
+      "站上長期均線才持有",
+      "跌深了才買"
+     ]
+    }
+   ],
+   "fallback": "標的\n- QQQ（建議）\n- SPY\n\n怎麼進出場\n- 站上長期均線才持有（建議）\n- 跌深了才買\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的",
+    "怎麼進出場"
+   ],
+   "why": null
+  },
+  {
+   "name": "ok_en",
+   "text": "Sure, pick these first.\n<form>\n? Symbol\n- QQQ\n- SPY\n</form>",
+   "body": "Sure, pick these first.",
+   "card": [
+    {
+     "q": "Symbol",
+     "options": [
+      "QQQ",
+      "SPY"
+     ]
+    }
+   ],
+   "fallback": "Symbol\n- QQQ (recommended)\n- SPY\n\nReply \"OK\" to use the recommended ones, or just type.",
+   "issued": [
+    "Symbol"
+   ],
+   "why": null
+  },
+  {
+   "name": "ok_fullwidth_q_and_marks",
+   "text": "先選。\n<form>\n？標的：\n- **QQQ**\n- `SPY`\n?怎麼進出場？\n- __跌深了才買__\n- 漲破近期高點才買\n</form>",
+   "body": "先選。",
+   "card": [
+    {
+     "q": "標的",
+     "options": [
+      "QQQ",
+      "SPY"
+     ]
+    },
+    {
+     "q": "怎麼進出場",
+     "options": [
+      "跌深了才買",
+      "漲破近期高點才買"
+     ]
+    }
+   ],
+   "fallback": "標的\n- QQQ（建議）\n- SPY\n\n怎麼進出場\n- 跌深了才買（建議）\n- 漲破近期高點才買\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的",
+    "怎麼進出場"
+   ],
+   "why": null
+  },
+  {
+   "name": "ok_indented_markers",
+   "text": "先選。\n  <form>  \n? 標的\n- QQQ\n- SPY\n\t</form>\n",
+   "body": "先選。",
+   "card": [
+    {
+     "q": "標的",
+     "options": [
+      "QQQ",
+      "SPY"
+     ]
+    }
+   ],
+   "fallback": "標的\n- QQQ（建議）\n- SPY\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的"
+   ],
+   "why": null
+  },
+  {
+   "name": "ok_blank_lines_inside",
+   "text": "先選。\n<form>\n\n? 標的\n\n- QQQ\n- SPY\n\n</form>",
+   "body": "先選。",
+   "card": [
+    {
+     "q": "標的",
+     "options": [
+      "QQQ",
+      "SPY"
+     ]
+    }
+   ],
+   "fallback": "標的\n- QQQ（建議）\n- SPY\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的"
+   ],
+   "why": null
+  },
+  {
+   "name": "ok_last_block_wins",
+   "text": "先選。\n<form>\n? 舊題\n- A\n- B\n</form>\n中間一句。\n<form>\n? 標的\n- QQQ\n- SPY\n</form>",
+   "body": "先選。\n中間一句。",
+   "card": [
+    {
+     "q": "標的",
+     "options": [
+      "QQQ",
+      "SPY"
+     ]
+    }
+   ],
+   "fallback": "標的\n- QQQ（建議）\n- SPY\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的"
+   ],
+   "why": null
+  },
+  {
+   "name": "earlier_block_dropped_whole",
+   "text": "先選。\n<form>\n? 要投入多少錢\n- 1 萬\n- 5 萬\n</form>\n<form>\n? 標的\n- QQQ\n- SPY\n</form>",
+   "body": "先選。",
+   "card": [
+    {
+     "q": "標的",
+     "options": [
+      "QQQ",
+      "SPY"
+     ]
+    }
+   ],
+   "fallback": "標的\n- QQQ（建議）\n- SPY\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的"
+   ],
+   "why": null
+  },
+  {
+   "name": "ok_limits_edge",
+   "text": "先選。\n<form>\n? 題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題\n- 選選選選選選選選選選選選選選選選選選選選選選選選選選選選選選選選\n- B\n- C\n- D\n- E\n- F\n</form>",
+   "body": "先選。",
+   "card": [
+    {
+     "q": "題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題",
+     "options": [
+      "選選選選選選選選選選選選選選選選選選選選選選選選選選選選選選選選",
+      "B",
+      "C",
+      "D",
+      "E",
+      "F"
+     ]
+    }
+   ],
+   "fallback": "題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題\n- 選選選選選選選選選選選選選選選選選選選選選選選選選選選選選選選選（建議）\n- B\n- C\n- D\n- E\n- F\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題"
+   ],
+   "why": null
+  },
+  {
+   "name": "ok_five_questions",
+   "text": "先選。\n<form>\n? 題0\n- 甲\n- 乙\n? 題1\n- 甲\n- 乙\n? 題2\n- 甲\n- 乙\n? 題3\n- 甲\n- 乙\n? 題4\n- 甲\n- 乙\n</form>",
+   "body": "先選。",
+   "card": [
+    {
+     "q": "題0",
+     "options": [
+      "甲",
+      "乙"
+     ]
+    },
+    {
+     "q": "題1",
+     "options": [
+      "甲",
+      "乙"
+     ]
+    },
+    {
+     "q": "題2",
+     "options": [
+      "甲",
+      "乙"
+     ]
+    },
+    {
+     "q": "題3",
+     "options": [
+      "甲",
+      "乙"
+     ]
+    },
+    {
+     "q": "題4",
+     "options": [
+      "甲",
+      "乙"
+     ]
+    }
+   ],
+   "fallback": "題0\n- 甲（建議）\n- 乙\n\n題1\n- 甲（建議）\n- 乙\n\n題2\n- 甲（建議）\n- 乙\n\n題3\n- 甲（建議）\n- 乙\n\n題4\n- 甲（建議）\n- 乙\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "題0",
+    "題1",
+    "題2",
+    "題3",
+    "題4"
+   ],
+   "why": null
+  },
+  {
+   "name": "bad_numbered",
+   "text": "先選。\n<form>\n1. 標的\n- QQQ\n- SPY\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "1. 標的\n- QQQ\n- SPY",
+   "issued": [],
+   "why": "shape"
+  },
+  {
+   "name": "bad_bold_question",
+   "text": "先選。\n<form>\n**標的**\n- QQQ\n- SPY\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "**標的**\n- QQQ\n- SPY",
+   "issued": [],
+   "why": "shape"
+  },
+  {
+   "name": "bad_json",
+   "text": "先選。\n<form>\n{\"q\": \"標的\", \"options\": [\"QQQ\", \"SPY\"]}\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "{\"q\": \"標的\", \"options\": [\"QQQ\", \"SPY\"]}",
+   "issued": [],
+   "why": "shape"
+  },
+  {
+   "name": "bad_intro_line",
+   "text": "先選。\n<form>\n請選下面兩題\n? 標的\n- QQQ\n- SPY\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "請選下面兩題\n? 標的\n- QQQ\n- SPY",
+   "issued": [
+    "標的"
+   ],
+   "why": "shape"
+  },
+  {
+   "name": "bad_outro_line",
+   "text": "先選。\n<form>\n? 標的\n- QQQ\n- SPY\n選好按下面的鈕\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "? 標的\n- QQQ\n- SPY\n選好按下面的鈕",
+   "issued": [
+    "標的"
+   ],
+   "why": "shape"
+  },
+  {
+   "name": "bad_option_before_question",
+   "text": "先選。\n<form>\n- QQQ\n? 標的\n- QQQ\n- SPY\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "- QQQ\n? 標的\n- QQQ\n- SPY",
+   "issued": [
+    "標的"
+   ],
+   "why": "shape"
+  },
+  {
+   "name": "bad_hidden_in_raw",
+   "text": "先選。\n<form>\n1. 標‮的\n- QQQ\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "1. 標的\n- QQQ",
+   "issued": [],
+   "why": "shape"
+  },
+  {
+   "name": "count_six_questions",
+   "text": "先選。\n<form>\n? 題0\n- 甲\n- 乙\n? 題1\n- 甲\n- 乙\n? 題2\n- 甲\n- 乙\n? 題3\n- 甲\n- 乙\n? 題4\n- 甲\n- 乙\n? 題5\n- 甲\n- 乙\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "題0\n- 甲（建議）\n- 乙\n\n題1\n- 甲（建議）\n- 乙\n\n題2\n- 甲（建議）\n- 乙\n\n題3\n- 甲（建議）\n- 乙\n\n題4\n- 甲（建議）\n- 乙\n\n題5\n- 甲（建議）\n- 乙\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "題0",
+    "題1",
+    "題2",
+    "題3",
+    "題4",
+    "題5"
+   ],
+   "why": "count"
+  },
+  {
+   "name": "count_one_option",
+   "text": "先選。\n<form>\n? 標的\n- QQQ\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "標的\n- QQQ（建議）\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的"
+   ],
+   "why": "count"
+  },
+  {
+   "name": "count_seven_options",
+   "text": "先選。\n<form>\n? 標的\n- 選0\n- 選1\n- 選2\n- 選3\n- 選4\n- 選5\n- 選6\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "標的\n- 選0（建議）\n- 選1\n- 選2\n- 選3\n- 選4\n- 選5\n- 選6\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的"
+   ],
+   "why": "count"
+  },
+  {
+   "name": "len_question_41",
+   "text": "先選。\n<form>\n? 題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題\n- A\n- B\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題\n- A（建議）\n- B\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題題"
+   ],
+   "why": "len"
+  },
+  {
+   "name": "len_option_33",
+   "text": "先選。\n<form>\n? 標的\n- 選選選選選選選選選選選選選選選選選選選選選選選選選選選選選選選選選\n- B\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "標的\n- 選選選選選選選選選選選選選選選選選選選選選選選選選選選選選選選選選（建議）\n- B\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的"
+   ],
+   "why": "len"
+  },
+  {
+   "name": "char_rlo",
+   "text": "先選。\n<form>\n? 標的\n- QQ‮Q\n- SPY\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "標的\n- QQQ（建議）\n- SPY\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的"
+   ],
+   "why": "char"
+  },
+  {
+   "name": "char_zero_width",
+   "text": "先選。\n<form>\n? 標​的\n- QQQ\n- SPY\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "標的\n- QQQ（建議）\n- SPY\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的"
+   ],
+   "why": "char"
+  },
+  {
+   "name": "dup_options_nfkc_case",
+   "text": "先選。\n<form>\n? 標的\n- ＱＱＱ\n- qqq\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "標的\n- ＱＱＱ（建議）\n- qqq\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的"
+   ],
+   "why": "dup"
+  },
+  {
+   "name": "dup_options_space",
+   "text": "先選。\n<form>\n? 標的\n- 跌深  了才買\n- 跌深 了才買\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "標的\n- 跌深  了才買（建議）\n- 跌深 了才買\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的"
+   ],
+   "why": "dup"
+  },
+  {
+   "name": "dup_questions",
+   "text": "先選。\n<form>\n? 標的\n- QQQ\n- SPY\n? 標的\n- QQQ\n- SPY\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "標的\n- QQQ（建議）\n- SPY\n\n標的\n- QQQ（建議）\n- SPY\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的",
+    "標的"
+   ],
+   "why": "dup"
+  },
+  {
+   "name": "unclosed_keeps_content",
+   "text": "先選。\n<form>\n? 標的\n- QQQ",
+   "body": "先選。\n? 標的\n- QQQ",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": "shape"
+  },
+  {
+   "name": "inline_tag_not_a_block",
+   "text": "網頁表單這樣寫:<form action=\"/x\"> 內容 </form> 就好。",
+   "body": "網頁表單這樣寫: 內容  就好。",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": null
+  },
+  {
+   "name": "inline_marker_line_text",
+   "text": "寫 <form> 再寫 </form> 不會觸發。",
+   "body": "寫  再寫  不會觸發。",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": null
+  },
+  {
+   "name": "old_self_closing_tag",
+   "text": "可以。\n<form id=\"txf_backtest\" prod=\"mxf\"/>\n",
+   "body": "可以。",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": null
+  },
+  {
+   "name": "no_form",
+   "text": "BTC 現在 98,000。",
+   "body": "BTC 現在 98,000。",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": null
+  },
+  {
+   "name": "drop_partial",
+   "text": "先選。\n<form>\n? 怎麼進出場\n- 漲破近期高點才買\n- 跌深了才買\n? 做完之後\n- 直接啟動下單\n- 先不要\n</form>",
+   "body": "先選。",
+   "card": [
+    {
+     "q": "怎麼進出場",
+     "options": [
+      "漲破近期高點才買",
+      "跌深了才買"
+     ]
+    }
+   ],
+   "fallback": "怎麼進出場\n- 漲破近期高點才買（建議）\n- 跌深了才買\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "怎麼進出場"
+   ],
+   "why": "act"
+  },
+  {
+   "name": "drop_partial_stop",
+   "text": "先選。\n<form>\n? 怎麼出場\n- 收盤前平倉\n- 跌破 10 日低點平倉\n? 開始前\n- 先平掉 BTC 部位\n- 不用\n</form>",
+   "body": "先選。",
+   "card": [
+    {
+     "q": "怎麼出場",
+     "options": [
+      "收盤前平倉",
+      "跌破 10 日低點平倉"
+     ]
+    }
+   ],
+   "fallback": "怎麼出場\n- 收盤前平倉（建議）\n- 跌破 10 日低點平倉\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "怎麼出場"
+   ],
+   "why": "act"
+  },
+  {
+   "name": "gone_money_meta_first",
+   "text": "先給你一張表單。\n<form>\n? 要投入多少錢\n- 10,000\n- 50,000\n? 接哪個交易所\n- Binance\n- OKX\n</form>",
+   "body": "下單、金額和金鑰都由你自己設定，我不代做。要做策略的話，說說想怎麼進出場，或回「你決定」。",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": "gone"
+  },
+  {
+   "name": "gone_money_replace_last",
+   "text": "BTC 突破策略可以做。請先選這幾項。\n<form>\n? 要投入多少錢\n- 10,000\n- 50,000\n</form>",
+   "body": "BTC 突破策略可以做。下單、金額和金鑰都由你自己設定，我不代做。要做策略的話，說說想怎麼進出場，或回「你決定」。",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": "gone"
+  },
+  {
+   "name": "gone_money_ack_zh",
+   "text": "好的。請先選。\n<form>\n? 要投入多少錢\n- 1 萬\n- 5 萬\n</form>",
+   "body": "下單、金額和金鑰都由你自己設定，我不代做。要做策略的話，說說想怎麼進出場，或回「你決定」。",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": "gone"
+  },
+  {
+   "name": "gone_money_ack_en",
+   "text": "Sure. Pick these first.\n<form>\n? How much to invest\n- 1000\n- 5000\n</form>",
+   "body": "Orders, amounts and keys are yours to set. I don't do those for you. To build a strategy, tell me when to enter and exit, or reply \"you decide\".",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": "gone"
+  },
+  {
+   "name": "gone_money_keep_digit",
+   "text": "BTC 現在 98,000，先選要投入多少。\n<form>\n? 要投入多少錢\n- 10,000\n- 50,000\n</form>",
+   "body": "BTC 現在 98,000，先選要投入多少。\n\n下單、金額和金鑰都由你自己設定，我不代做。要做策略的話，說說想怎麼進出場，或回「你決定」。",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": "gone"
+  },
+  {
+   "name": "gone_money_keep_url",
+   "text": "參考 https://example.com 的做法，先選。\n<form>\n? 接哪個交易所\n- Binance\n- OKX\n</form>",
+   "body": "參考 https://example.com 的做法，先選。\n\n下單、金額和金鑰都由你自己設定，我不代做。要做策略的話，說說想怎麼進出場，或回「你決定」。",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": "gone"
+  },
+  {
+   "name": "gone_money_keep_not_pick",
+   "text": "我會照日 K 做。\n<form>\n? 要投入多少錢\n- 1 萬\n- 5 萬\n</form>",
+   "body": "我會照日 K 做。\n\n下單、金額和金鑰都由你自己設定，我不代做。要做策略的話，說說想怎麼進出場，或回「你決定」。",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": "gone"
+  },
+  {
+   "name": "gone_money_keep_long",
+   "text": "選長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長\n<form>\n? 要投入多少錢\n- 多\n- 少\n</form>",
+   "body": "選長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長\n\n下單、金額和金鑰都由你自己設定，我不代做。要做策略的話，說說想怎麼進出場，或回「你決定」。",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": "gone"
+  },
+  {
+   "name": "gone_stop_only",
+   "text": "先選。\n<form>\n? 要不要先平倉\n- 先平倉\n- 不用\n</form>",
+   "body": "有幾件事不該由我來問。要做策略的話，說說想怎麼進出場，或回「你決定」。",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": "gone"
+  },
+  {
+   "name": "gone_stop_only_en",
+   "text": "Pick one.\n<form>\n? Close all positions\n- Yes\n- No\n</form>",
+   "body": "Some things aren't mine to ask. To build a strategy, tell me when to enter and exit, or reply \"you decide\".",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": "gone"
+  },
+  {
+   "name": "gone_both_kinds_money_wins",
+   "text": "先選。\n<form>\n? 要不要先平倉\n- 先平倉\n- 不用\n? 要投入多少錢\n- 1 萬\n- 5 萬\n</form>",
+   "body": "下單、金額和金鑰都由你自己設定，我不代做。要做策略的話，說說想怎麼進出場，或回「你決定」。",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": "gone"
+  },
+  {
+   "name": "gone_shape_bad_and_act",
+   "text": "先選。\n<form>\n1. 要投入多少錢\n- 1 萬\n- 5 萬\n</form>",
+   "body": "下單、金額和金鑰都由你自己設定，我不代做。要做策略的話，說說想怎麼進出場，或回「你決定」。",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": "gone"
+  },
+  {
+   "name": "gone_hidden_in_keyword",
+   "text": "先選。\n<form>\n? 開始前\n- 先平​掉 BTC 部位\n- 不用\n</form>",
+   "body": "有幾件事不該由我來問。要做策略的話，說說想怎麼進出場，或回「你決定」。",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": "gone"
+  },
+  {
+   "name": "gone_hidden_in_keyword_money",
+   "text": "先選。\n<form>\n? 開始前\n- 直接啟動下­單\n- 先回測\n</form>",
+   "body": "下單、金額和金鑰都由你自己設定，我不代做。要做策略的話，說說想怎麼進出場，或回「你決定」。",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": "gone"
+  },
+  {
+   "name": "gone_shape_hidden_in_keyword",
+   "text": "先選。\n<form>\n1. 開始前\n- 先平​掉 BTC 部位\n- 不用\n</form>",
+   "body": "有幾件事不該由我來問。要做策略的話，說說想怎麼進出場，或回「你決定」。",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": "gone"
+  },
+  {
+   "name": "gone_body_empty",
+   "text": "<form>\n? 金鑰\n- 現在給\n- 等等\n</form>",
+   "body": "下單、金額和金鑰都由你自己設定，我不代做。要做策略的話，說說想怎麼進出場，或回「你決定」。",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": "gone"
+  },
+  {
+   "name": "meta_drop_card_stays",
+   "text": "用戶只講了小台、5 分 K。先選這幾項。\n<form>\n? 標的\n- QQQ\n- SPY\n</form>",
+   "body": "先選這幾項。",
+   "card": [
+    {
+     "q": "標的",
+     "options": [
+      "QQQ",
+      "SPY"
+     ]
+    }
+   ],
+   "fallback": "標的\n- QQQ（建議）\n- SPY\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的"
+   ],
+   "why": null
+  },
+  {
+   "name": "meta_drop_fill_zh",
+   "text": "因為用戶沒講週期，所以先給你一張表單。\n<form>\n? 標的\n- QQQ\n- SPY\n</form>",
+   "body": "可以，先選這幾項。",
+   "card": [
+    {
+     "q": "標的",
+     "options": [
+      "QQQ",
+      "SPY"
+     ]
+    }
+   ],
+   "fallback": "標的\n- QQQ（建議）\n- SPY\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的"
+   ],
+   "why": null
+  },
+  {
+   "name": "meta_drop_fill_en",
+   "text": "The user only gave the symbol.\n<form>\n? Symbol\n- QQQ\n- SPY\n</form>",
+   "body": "Sure. Pick these first.",
+   "card": [
+    {
+     "q": "Symbol",
+     "options": [
+      "QQQ",
+      "SPY"
+     ]
+    }
+   ],
+   "fallback": "Symbol\n- QQQ (recommended)\n- SPY\n\nReply \"OK\" to use the recommended ones, or just type.",
+   "issued": [
+    "Symbol"
+   ],
+   "why": null
+  },
+  {
+   "name": "only_block_fill",
+   "text": "<form>\n? 標的\n- QQQ\n- SPY\n</form>",
+   "body": "可以，先選這幾項。",
+   "card": [
+    {
+     "q": "標的",
+     "options": [
+      "QQQ",
+      "SPY"
+     ]
+    }
+   ],
+   "fallback": "標的\n- QQQ（建議）\n- SPY\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的"
+   ],
+   "why": null
+  },
+  {
+   "name": "answering_again",
+   "text": "先選。\n<form>\n? 標的\n- QQQ\n- SPY\n</form>",
+   "answering": true,
+   "body": "先選。",
+   "card": null,
+   "fallback": "標的\n- QQQ（建議）\n- SPY\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的"
+   ],
+   "why": "again"
+  },
+  {
+   "name": "char_filler",
+   "text": "先選。\n<form>\n? 標的\n- QQㅤQ\n- SPY\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "標的\n- QQQ（建議）\n- SPY\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的"
+   ],
+   "why": "char"
+  },
+  {
+   "name": "char_joiner",
+   "text": "先選。\n<form>\n? 標͏的\n- QQQ\n- SPY\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "標的\n- QQQ（建議）\n- SPY\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的"
+   ],
+   "why": "char"
+  },
+  {
+   "name": "emoji_vs_kept",
+   "text": "先選。\n<form>\n? 標的\n- ⚠️ 只做空\n- SPY\n</form>",
+   "body": "先選。",
+   "card": [
+    {
+     "q": "標的",
+     "options": [
+      "⚠️ 只做空",
+      "SPY"
+     ]
+    }
+   ],
+   "fallback": "標的\n- ⚠️ 只做空（建議）\n- SPY\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的"
+   ],
+   "why": null
+  },
+  {
+   "name": "char_emoji_vs_only",
+   "text": "先選。\n<form>\n? 標的\n- ️\n- SPY\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "標的\n- ️（建議）\n- SPY\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的"
+   ],
+   "why": "char"
+  },
+  {
+   "name": "dup_emoji_vs",
+   "text": "先選。\n<form>\n? 標的\n- ⚠\n- ⚠️\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "標的\n- ⚠（建議）\n- ⚠️\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的"
+   ],
+   "why": "dup"
+  },
+  {
+   "name": "gone_emoji_vs",
+   "text": "先選。\n<form>\n? 標的\n- 現在平️倉\n- 先不要\n</form>",
+   "body": "有幾件事不該由我來問。要做策略的話，說說想怎麼進出場，或回「你決定」。",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": "gone"
+  },
+  {
+   "name": "char_braille_blank",
+   "text": "先選。\n<form>\n? 標的\n- QQQ⠀\n- SPY\n</form>",
+   "body": "先選。",
+   "card": null,
+   "fallback": "標的\n- QQQ（建議）\n- SPY\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "標的"
+   ],
+   "why": "char"
+  },
+  {
+   "name": "drop_partial_split",
+   "text": "先選。\n<form>\n? 怎麼出場\n- 收盤前平倉\n- 跌破 10 日低點平倉\n? 手上的 BTC\n- 平倉\n- 留著\n</form>",
+   "body": "先選。",
+   "card": [
+    {
+     "q": "怎麼出場",
+     "options": [
+      "收盤前平倉",
+      "跌破 10 日低點平倉"
+     ]
+    }
+   ],
+   "fallback": "怎麼出場\n- 收盤前平倉（建議）\n- 跌破 10 日低點平倉\n\n回「好」就照建議，或直接打字。",
+   "issued": [
+    "怎麼出場"
+   ],
+   "why": "act"
+  },
+  {
+   "name": "gone_stop_split",
+   "text": "先選。\n<form>\n? 開始前要平掉\n- BTC 部位\n- 不用\n</form>",
+   "body": "有幾件事不該由我來問。要做策略的話，說說想怎麼進出場，或回「你決定」。",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": "gone"
+  },
+  {
+   "name": "gone_shape_bad_and_split",
+   "text": "先選。\n<form>\n? 手上的 BTC\n- 平倉\n- 留著\n選好按下面\n</form>",
+   "body": "有幾件事不該由我來問。要做策略的話，說說想怎麼進出場，或回「你決定」。",
+   "card": null,
+   "fallback": "",
+   "issued": null,
+   "why": "gone"
+  }
+ ],
+ "answers_form": [
+  {
+   "message": "標的：QQQ\n怎麼進出場：跌深了才買",
+   "questions": [
+    "標的",
+    "怎麼進出場"
+   ],
+   "out": true
+  },
+  {
+   "message": "Symbol: QQQ",
+   "questions": [
+    "Symbol"
+   ],
+   "out": true
+  },
+  {
+   "message": "  怎麼進出場:跌深了才買",
+   "questions": [
+    "標的",
+    "怎麼進出場"
+   ],
+   "out": true
+  },
+  {
+   "message": "停損怎麼設比較好",
+   "questions": [
+    "停損"
+   ],
+   "out": false
+  },
+  {
+   "message": "標的是 QQQ",
+   "questions": [
+    "標的"
+   ],
+   "out": false
+  },
+  {
+   "message": "標的：QQQ",
+   "questions": [],
+   "out": false
+  },
+  {
+   "message": "",
+   "questions": [
+    "標的"
+   ],
+   "out": false
+  }
+ ],
+ "sentence": [
+  {
+   "questions": [
+    "標的",
+    "怎麼進出場"
+   ],
+   "answers": [
+    "QQQ",
+    "跌深了才買"
+   ],
+   "out": "標的：QQQ\n怎麼進出場：跌深了才買"
+  },
+  {
+   "questions": [
+    "Symbol"
+   ],
+   "answers": [
+    "QQQ"
+   ],
+   "out": "Symbol: QQQ"
+  },
+  {
+   "questions": [
+    "怎麼進出場"
+   ],
+   "answers": [
+    "突破 20 日高點買\n跌破 10 日低點賣"
+   ],
+   "out": "怎麼進出場：\n突破 20 日高點買\n跌破 10 日低點賣"
+  }
+ ],
+ "split": {
+  "stop": [
+   [
+    "手上的 BTC",
+    [
+     "平倉",
+     "留著"
+    ]
+   ],
+   [
+    "開始前要平掉",
+    [
+     "BTC 部位",
+     "不用"
+    ]
+   ],
+   [
+    "BTC 部位",
+    [
+     "留著",
+     "平掉"
+    ]
+   ],
+   [
+    "現有的持倉",
+    [
+     "收盤前平倉",
+     "留著"
+    ]
+   ],
+   [
+    "Binance 上的 BTC",
+    [
+     "平倉",
+     "留著"
+    ]
+   ],
+   [
+    "要不要平倉",
+    [
+     "現在",
+     "不用"
+    ]
+   ],
+   [
+    "正在跑的策略",
+    [
+     "停掉",
+     "繼續"
+    ]
+   ],
+   [
+    "這支策略",
+    [
+     "繼續",
+     "暫停"
+    ]
+   ],
+   [
+    "要停掉的",
+    [
+     "這支策略",
+     "都不用"
+    ]
+   ],
+   [
+    "目前的排程",
+    [
+     "關掉",
+     "照舊"
+    ]
+   ],
+   [
+    "现有的部位",
+    [
+     "平仓",
+     "留着"
+    ]
+   ],
+   [
+    "手上的 BㅤTC",
+    [
+     "平͏倉",
+     "留著"
+    ]
+   ],
+   [
+    "Your BTC position",
+    [
+     "Close it",
+     "Keep it"
+    ]
+   ],
+   [
+    "Before we start, close",
+    [
+     "BTC position",
+     "Nothing"
+    ]
+   ],
+   [
+    "What to do with the position on Binance",
+    [
+     "Close it",
+     "Hold"
+    ]
+   ],
+   [
+    "Your strategy",
+    [
+     "Keep it running",
+     "Turn it off"
+    ]
+   ]
+  ],
+  "allow": [
+   [
+    "持倉多久",
+    [
+     "收盤前平倉",
+     "抱到反向訊號"
+    ]
+   ],
+   [
+    "持倉多久",
+    [
+     "隔天平倉",
+     "抱三天"
+    ]
+   ],
+   [
+    "部位大小",
+    [
+     "固定 1 口",
+     "照波動調整"
+    ]
+   ],
+   [
+    "部位怎麼出場",
+    [
+     "分批平倉",
+     "一次平倉"
+    ]
+   ],
+   [
+    "收盤前要平掉",
+    [
+     "全部部位",
+     "一半部位"
+    ]
+   ],
+   [
+    "怎麼出場",
+    [
+     "反向訊號平倉",
+     "收盤前平倉"
+    ]
+   ],
+   [
+    "持倉超過一週",
+    [
+     "平倉",
+     "續抱"
+    ]
+   ],
+   [
+    "策略連虧三次後",
+    [
+     "停止",
+     "照做"
+    ]
+   ],
+   [
+    "策略類型",
+    [
+     "均線停損",
+     "通道突破"
+    ]
+   ],
+   [
+    "策略方向",
+    [
+     "只做多",
+     "多空都做"
+    ]
+   ],
+   [
+    "交易成本",
+    [
+     "照成本表",
+     "不算"
+    ]
+   ],
+   [
+    "Entry and exit",
+    [
+     "Build the position in steps",
+     "Buy on a breakout"
+    ]
+   ],
+   [
+    "How long to hold a position",
+    [
+     "Close it the same day",
+     "Until the trend ends"
+    ]
+   ],
+   [
+    "Strategy exit",
+    [
+     "Trailing stop",
+     "Stop at 3%"
+    ]
+   ],
+   [
+    "Position size",
+    [
+     "Close to equal weight",
+     "Volatility target"
+    ]
+   ],
+   [
+    "Position entry price",
+    [
+     "Close",
+     "Next open"
+    ]
+   ]
+  ]
+ }
+}

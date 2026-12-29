@@ -36,7 +36,9 @@ VENUES = {
     "stockcoin": ("API_KEY", "SECRET_KEY"),
     "bitget": ("API_KEY", "SECRET_KEY", "PASSPHRASE"),  # classic and UTA (lib/venue_traits)
     "bitunix": ("API_KEY", "SECRET_KEY"),
+    "coinw": ("API_KEY", "SECRET_KEY"),
 }
+VENUES = {v: k for v, k in VENUES.items() if v not in venue_traits.unverified()}   # not verified: not from chat
 _ELSEWHERE = {
     **{v: venue_traits.get(venue_of(v), "reference") for v in
        venue_traits.venues("auto_wire", False) | venue_traits.unverified()},

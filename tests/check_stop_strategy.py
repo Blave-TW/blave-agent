@@ -198,7 +198,8 @@ calls = []
 portfolio._append_reconciler_log = lambda o: calls.append(("log", o["symbol"]))
 portfolio.zero_ledger_symbols = lambda s: calls.append(("zero", sorted(s)))
 portfolio._record_order_error = lambda s, x, e, extra=None, repeat=False: calls.append(("err",))
-cs.wait_inflight = lambda sym: calls.append(("inflight", sym))
+real_wait = cs.wait_inflight
+cs.wait_inflight = lambda ctx: calls.append(("inflight", ctx.sym))
 
 
 def fake_venue(mod_name, positions, regular=(), algo=(), cancel_all=True, algo_lister=True,
@@ -246,6 +247,15 @@ check(code == cs.OK and ("close", "long", 4.0) in calls, f"closes the post-cance
 check(calls.index(("cancel",)) < calls.index(("close", "long", 4.0)), "cancel before close")
 check(("log", "XRPUSDT") in calls and ("zero", ["XRPUSDT"]) in calls, "generic key → orders.jsonl + ledger zeroed")
 check(("inflight", "XRPUSDT") in calls, "waits for in-flight executions on the symbol")
+import flatten as fl_wait  # noqa: E402
+from lib import order_coinw  # noqa: E402
+waited, keep_wait = [], fl_wait._wait_for_inflight
+fl_wait._wait_for_inflight = lambda timeout_s, symbol: waited.append((timeout_s, symbol))
+for lib in (types.SimpleNamespace(), order_coinw):
+    real_wait(types.SimpleNamespace(sym="XRPUSDT", order=lib))
+fl_wait._wait_for_inflight = keep_wait
+check(waited == [(30.0, "XRPUSDT"), (45.0, "XRPUSDT")] and order_coinw.FILL_READ_S == 25,
+      f"  30 s, longer only for a venue whose chase reads its cancelled order for longer ({waited})")
 
 calls.clear()
 a, o = fake_venue("lib.order_bingx", LONG)
@@ -342,6 +352,8 @@ ss.write_crontab = lambda t: box.update(cron=t)
 cs.read_processes = lambda: box["ps"]
 cs.load_members = lambda: {"btc_ti_long": "okx"}
 
+real_kill = os.kill
+
 
 def fake_kill(pid, sig):
     box["killed"].append((pid, sig))
@@ -436,6 +448,40 @@ a.get_positions = lambda env: (_ for _ in ()).throw(ConnectionError("down"))
 cs.prepare = lambda *args, **kw: ctx_for(a, o)
 check(refused(ss.stop, "xrp_5x_v2", flatten={"venue": "bingx", "symbol": "XRPUSDT", "side": "long"})
       is not None and box["cron"] == CRON, "preflight exchange read fails → refused, crontab untouched")
+
+# ── a turn that answers a form (lib/guard.form_answer_refusal) ─────────────────
+real_hold, real_members, reached = guard.hold_turn_money, cs.load_members, []
+
+
+def _reached(*_a, **_kw):
+    reached.append(1)
+    raise cs.Refused("reached")
+
+
+guard.hold_turn_money, cs.prepare, cs.load_members = lambda: None, _reached, _reached
+os.kill = real_kill   # the check asks the OS whether the turn's process is still there
+ENTRIES = {"close_symbol": lambda: cs.close_symbol("bingx", "XRPUSDT", "long"),
+           "close_symbol dry run": lambda: cs.close_symbol("bingx", "XRPUSDT", "long", dry_run=True),
+           "stop_strategy": lambda: ss.stop("xrp_5x_v2"),
+           "stop_strategy --flatten": lambda: ss.stop("xrp_5x_v2", flatten={"venue": "bingx", "symbol": "XRPUSDT", "side": "long"})}
+GONE_PID = str(2 ** 22 + 1)   # past every platform's largest pid
+for name, call in ENTRIES.items():
+    reached.clear()
+    os.environ["BLAVE_FORM_ANSWER"] = str(os.getpid())
+    why = refused(call)
+    check(why and "in their own words" in why and not reached and box["cron"] == CRON,
+          f"{name}: the turn answers a form → refused before anything is read")
+    os.environ["BLAVE_FORM_ANSWER"] = GONE_PID
+    check(refused(call) == "reached", f"{name}: a process left over from such a turn → goes on")
+    del os.environ["BLAVE_FORM_ANSWER"]
+    check(refused(call) == "reached", f"{name}: any other turn → goes on")
+os.environ["BLAVE_FORM_ANSWER"] = str(os.getpid())
+real_check = guard.form_answer_refusal
+del guard.form_answer_refusal
+check(refused(ENTRIES["close_symbol"]) == "reached", "an older lib/guard.py without the check → the close still runs")
+guard.form_answer_refusal = real_check
+del os.environ["BLAVE_FORM_ANSWER"]
+guard.hold_turn_money, cs.load_members = real_hold, real_members
 
 print("\nall ok" if not fails else f"\n{fails} FAILED")
 sys.exit(1 if fails else 0)

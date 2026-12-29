@@ -692,6 +692,9 @@ def _broker_shut(*a, **k):
 
 
 op.place_futures_market_order = _broker_shut
+# "the next session" is read off the clock: pinned mid-session, so it is hours away whenever this runs
+_open_now = T(*WED, 10, 0)
+tw_clock.time.time = lambda: _open_now
 reconciler._broker_shut_until.clear()
 reconciler._next_round()
 reconciler._entry_wake_at = None
@@ -699,7 +702,7 @@ json.dump([], open("manager/order_errors.json", "w"))
 r = reconciler._president_place_order("TMF", -1, reduce_only=True)
 until = reconciler._broker_shut_until.get("president")
 rows = errors()
-check(r is False and _sent_b == ["TMF"] and until == reconciler._next_session_at() and until - real_time() > 61
+check(r is False and _sent_b == ["TMF"] and until == reconciler._next_session_at() and until - _open_now > 61
       and reconciler._entry_wake_at == until and "TMF" in reconciler._closes_deferred
       and len(rows) == 1 and rows[0]["error"] == "統一期貨回覆休市，這筆平倉沒成交，下一個交易時段再送。"
       and rows[0].get("kind") == "broker_session_closed",
@@ -714,7 +717,7 @@ check(r_c is False and r_e is False and _sent_b == ["TMF"] and len(errors()) == 
       and errors()[0].get("count", 1) >= 2,
       "the rounds before the next session send nothing, close or entry (no login); each held close counts on "
       "the same row", (_sent_b, errors()))
-reconciler._broker_shut_until["president"] = real_time() - 1   # the next session came
+reconciler._broker_shut_until["president"] = _open_now - 1   # the next session came
 reconciler._next_round()
 reconciler._president_place_order("TMF", -1, reduce_only=True)
 check(_sent_b == ["TMF", "TMF"], "at the next session the close is sent again", _sent_b)
@@ -739,6 +742,7 @@ check(r_c is False and _sent_b == [] and reconciler._broker_shut_until.get("pres
           ("broker_session_closed", "統一期貨回覆休市，這筆平倉沒成交，下一個交易時段再送。")],
       "the entry refused first: its row, then the held close has its own row (kind broker_session_closed)", rows)
 reconciler._broker_shut_until.clear()
+tw_clock.time.time = real_time
 # audit r2 P2-A: 9876 names one product (the expiring month after a settlement day's 13:30): only that
 # contract waits — the venue is not held, another month's close (a stop) still goes
 _contract = []
@@ -1283,14 +1287,14 @@ json.dump({"ts": "x", "reason": "account mismatch", "source": "reconciler", "clo
           open(_hp, "w"))
 _tg_saved = reconciler.send_telegram
 reconciler.send_telegram = lambda *a, **k: None
-_rt = reconciler._halt("account changed again", "msg", retrip=True, notify=False)
+_rt = reconciler._halt("account changed again", retrip=True)
 reconciler.send_telegram = _tg_saved
 _h = json.load(open(_hp))
 check(_rt is True and _h.get("reason") == "account changed again" and _h.get("source") == "reconciler"
       and _h.get("close_id") == "ca7" and _h.get("already_halted") is True,
       "the reconciler's retrip rewrites its reason and keeps the close-all press's close_id", _h)
 json.dump({"ts": "x", "reason": "user request", "source": "web", "close_id": "ca8"}, open(_hp, "w"))
-check(reconciler._halt("y", "msg", retrip=True, notify=False) is False and json.load(open(_hp))["reason"] == "user request",
+check(reconciler._halt("y", retrip=True) is False and json.load(open(_hp))["reason"] == "user request",
       "a user's HALT is never rewritten by the reconciler")
 os.remove(_hp)
 guard._halt_flag = False

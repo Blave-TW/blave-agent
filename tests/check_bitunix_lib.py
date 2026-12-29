@@ -165,6 +165,14 @@ check(c["host"] == "fapi.bitunix.com" and c["query"] == {"marginCoin": "USDT"} a
       "a signed GET: what is signed is what is sent (query, nonce, key)")
 route("GET", FUT, lambda p: ok(ACCOUNT_DOC[0]))
 check(acct.get_equity(ENV)["equity"] == 1012.0, "the SDK's object form of the account reply reads the same")
+real_row, got = acct.account_row, []
+for v in ("0", "12.5", "", None, "n/a"):
+    acct.account_row = lambda env, v=v: {"available": "1", "frozen": "3", "margin": v}
+    got.append(acct.position_margin(ENV))
+acct.account_row = lambda env: {"available": "1"}
+got.append(acct.position_margin(ENV))
+acct.account_row = real_row
+check(got == [0.0, 12.5, None, None, None, None], "position_margin: the margin field alone; blank or missing is not known, never 0", got)
 h = acct.get_holdings(ENV)
 check([(x["asset"], x["wallet"], x["usdt_value"]) for x in h] ==
       [("ETH", "spot", 2000.0), ("USDT", "futures", 1010.0), ("USDT", "spot", 20.0), ("DEAD", "spot", None)],
@@ -806,7 +814,11 @@ TPSL["rows"].append({"id": "U1", "positionId": "L1", "symbol": "BTCUSDT", "slPri
 check(order.cancel_protective_orders(ENV, "BTCUSDT") == [] and not posts(TP_CANCEL),
       "cancel_protective_orders never cancels the user's own")
 TPSL["rows"] = []
+from lib import venue_wiring  # noqa: E402
+venue_wiring.read_env = lambda *a, **k: ENV
+before = venue_wiring.own_stops_standing("BTCUSDT", "long", "bitunix")
 order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=55000, tp_price=65000)
+check((before, venue_wiring.own_stops_standing("BTCUSDT", "long", "bitunix")) == (False, True), "own_stops_standing: Blave's TP/SL")
 del CALLS[:]
 check([r["status"] for r in order.cancel_protective_orders(ENV, "BTCUSDT")] == ["canceled"] and not TPSL["rows"],
       "cancel_protective_orders cancels Blave's")
@@ -1306,7 +1318,8 @@ stmt = next(n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Assign) and
 
 def open_list(modes):
     stub = types.SimpleNamespace(LOCAL_OPEN_VENUES=frozenset({"PAPER"}), venue_traits=types.SimpleNamespace(
-        SINOPAC="sinopac", verified_modes=lambda v: tuple(modes) if v == "bitunix" else ()))
+        SINOPAC="sinopac", FUBON="fubon", verified_modes=lambda v: tuple(modes) if v == "bitunix" else (),
+        readable=lambda v: False))
     exec(ast.get_source_segment(src, stmt), {"cl": stub})
     return stub.LOCAL_OPEN_VENUES
 
@@ -1318,6 +1331,9 @@ checks = next(ast.literal_eval(n.value) for n in ast.walk(cl_src) if isinstance(
               and len(n.targets) == 1 and ast.unparse(n.targets[0]) == "_LOCAL_KEY_CHECKS")
 check(checks.get("BITUNIX") == ("BITUNIX_API_KEY", "BITUNIX_SECRET_KEY"),
       "runtime/command_listener: the desktop bind checks the BITUNIX_* pair with a signed read")
+
+said = str(acct.error_of({"BITUNIX_API_KEY": "k"}, Resp({"code": 10003, "msg": "Token invalid"}), "/x"))
+check("empty" not in said and "does not recognise" in said, "10003 answers a key that was sent: never called empty", said)
 
 print("all passed" if not fails else f"FAILED: {fails}")
 sys.exit(1 if fails else 0)

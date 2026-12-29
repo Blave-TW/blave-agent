@@ -501,9 +501,8 @@ def scheduled_prompt(job, model=None):
     deepseek = sched_pack.fetch_only(model)
     news = ("1) News first — this model has no web search: read with WebFetch only. Start from your "
             "market's list. Taiwan: 鉅亨's licensed list page https://news.cnyes.com/news/cat/headline , the candidates' "
-            "links describe() prints, TWSE announcements "
-            "https://www.twse.com.tw/rwd/zh/news/newsList?response=json and TAIFEX announcements "
-            "https://www.taifex.com.tw/cht/11/announcement . Crypto: 鉅亨's licensed list page "
+            "links describe() prints, and TWSE announcements "
+            "https://www.twse.com.tw/rwd/zh/news/newsList?response=json . Crypto: 鉅亨's licensed list page "
             "https://news.cnyes.com/news/cat/bc_crypto , Binance announcements "
             "https://www.binance.com/en/support/announcement and OKX announcements "
             "https://www.okx.com/help/section/announcements-latest-announcements . "

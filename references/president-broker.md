@@ -150,6 +150,11 @@ the worker is installed only after a login passed on the production host. A rebi
 account keeps its environment; a new account starts in test. Only two hosts are accepted by this
 flow: `test167(.test)pfctrade.com` and `viploginm.pfctrade.com`.
 
+**A password change on the user's own computer** (the desktop app's 「改交易密碼」 / "Change Password"), same account, already connected
+on production: the machine logs in once and brings the order program back by itself, with the box
+closed or open. A login that fails is not retried; the account row says the login stopped and the user
+presses 「重新登入」. A pause that was on stays on. Quitting Blave half way: it goes on at the next start.
+
 A failed login on the test host stops logins exactly like one on production (one stop per machine).
 Whether 統一 itself counts test-host failures toward the account's three wrong logins is
 unconfirmed — treat it as if it does.
@@ -316,10 +321,17 @@ print(r["status"], r["symbol"], r["fill_qty"], r["ack"])
   Trading. What that close still lacks (at most what the book holds) stays parked while trading is paused
   (`rest: true` in the park file): the account moving by those lots books them too, moving the same way by another
   number books what it moved by (at most the rest; fewer lots only after 3 reads), and Start Trading
-  with the account unmoved drops it. Until 16 minutes after the send, flatten sends no close beside it (reason `queued`).
-  No entry for that root goes out while lots are parked. Closes still do, with two exceptions. With lots of the user's own in
-  that contract, another close waits for the claim (16 minutes at most; flatten: reason `queued` with `until`; the
-  reconciler: audit `close_waits_for_report`, no `order_errors` row).
+  with the account unmoved drops it. A close after Start Trading waits for an account read begun since the start, at most 3 minutes
+  (`references/manager.md`). Until 16 minutes after the send, flatten sends no close beside it (reason `queued`).
+  An entry whose outcome 統一 has not told (no reply, its send raised in the SDK, `STAR`, `0000`, `0001`, `0003` with lots missing, a code the SDK does not
+  define) is dropped as not filled only 16 minutes after its send, through a pause and a start too: it may still fill, and sent
+  again it would be bought twice. One 統一 ended (`0002`, `9876`, `99xx`) is dropped at the next read.
+  A close 統一 never answered (no reply, its send raised in the SDK, `STAR`, a code the SDK does not define) or reported only in part
+  holds the next automatic close 2 minutes (plus the 20 s a position read may lag), whoever's lots are there; the user's own close does not wait for it
+  unless lots of theirs are in that contract.
+  No entry for that root goes out while lots are parked. Closes still do, with two more exceptions. With lots of the user's own in
+  that contract, another close waits for the claim (16 minutes at most, about 2 for one never answered; flatten: reason `queued` with `until`; the
+  reconciler: audit `close_waits_for_report`).
   Beside a close sent before the open that is not reported yet, another waits for that open plus 20 s (flatten writes an `order_errors` row, reason `queued`,
   with `open` and `until`; reason `ended` when the parked one is over with no fill, `no_record` when the park
   record is unreadable). If the park record cannot be saved after a send,
@@ -357,11 +369,19 @@ print(r["status"], r["symbol"], r["fill_qty"], r["ack"])
   cleared. Never delete, edit or move the side file or the park file yourself (they may hold a send
   that filled: removed, it goes out again), and never suggest unbinding the broker to get past it —
   that empties the bot's book as well.
-  `unknown` is **P3 today** (the lib's
-  `order_unknown_status` audit line + a reconciler log warning; it is deliberately not written to
-  `manager/order_errors.json`, because the platform turns every row there into a P1 下單失敗 TG +
-  email). Raising it to P2 needs, in this order: api routing that `kind` to its own P2 event,
-  `notifications.md` ranking it, then the machine writing it. Entries and closes both return the broker's
+  An entry that is parked for up to 16 minutes (no answer, taken but not reported, filled in part, a code
+  the SDK does not define) writes one `manager/order_errors.json` row, kind `order_unconfirmed` with
+  `entry_waits`, as 群益's and 永豐's do: the user is told not to trade that symbol until the outcome is
+  known. Entries in a row that no broker answer came for (same account and symbol; `state/entries_unanswered.json`) keep a row each,
+  but the 2nd is `silent`, the 3rd has `streak`, then one in 24 hours has; any answer or fill starts the count again. One the broker ended (canceled, refused) writes none.
+  A parked close of the reconciler's writes one too, with `reduce_only` (on such a row of all four Taiwan brokers), `close_waits` while the next
+  close waits for it and `close_waits_short` when that is about 2 minutes: until the result is in, tell the user not to trade that symbol.
+  Those with `close_waits_short` (no answer, a code nobody defines, a component error, filled in part) go again about every 3 minutes, and
+  the ones in a row with no answer at all are counted too, apart from the entries: from the 2nd on each has `streak`, and from the 3rd on
+  all but one an hour are `silent` as well (on the pages only). The position may still be open then: tell the user to press Pause Trading
+  before closing it in the broker's app. A close the broker took, refused, canceled or filled (a part counts), one found filled, an entry
+  that filled, trading started since the user was last told, or an hour without one sent starts the count again.
+  Entries and closes both return the broker's
   `ack` (first status code) and `statuscode` (last).
 - Every order is blocked while `state/HALT` is set; a reduce passes only inside the user's explicit close (`manager/flatten.py`).
 
@@ -492,7 +512,7 @@ print(r["status"], r["symbol"], r["fill_qty"], r["ack"])
    **Live, 10-02: the first reply to a market IOC was
    already 0004** — the order filled before an 0000 was seen — so success is any of
    0000/0001/0003/0004/0006, not 0000 alone. Any other code: not a success, not a rejection —
-   `status='unknown'`, audited, never resent.
+   `status='unknown'`, audited, never resent. A logout that fails after the send is only logged: the result stands.
 5. **Fills come from `on_match`, which carries no `seq`.** Correlate through the `orderno` of the
    `on_reply` for your `seq`. `on_reply` hands over the SAME object on every update — copy fields in
    the callback.

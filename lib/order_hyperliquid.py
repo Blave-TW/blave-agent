@@ -242,8 +242,11 @@ def _asset(symbol):
     coin = venue_symbol(symbol)
     hit = _universe().get(coin)
     if hit is None or hit[1].get("isDelisted"):
-        raise HyperliquidOrderError(f"Hyperliquid has no listed perpetual {coin} ({symbol})",
-                                    kind=getattr(reject_token, "SYMBOL_UNAVAILABLE", None))
+        e = HyperliquidOrderError(f"Hyperliquid has no listed perpetual {coin} ({symbol})",
+                                  kind=getattr(reject_token, "SYMBOL_UNAVAILABLE", None))
+        if hit is not None:
+            e.wont_clear = "symbol"   # lib/portfolio._wont_clear: isDelisted, Hyperliquid's own word
+        raise e
     i, row = hit
     try:
         return i, coin, int(row["szDecimals"])
@@ -1026,8 +1029,17 @@ def place_market_order(env, symbol, direction, qty, client_order_id=None, reduce
     if not f:
         raise HyperliquidOrderError(f"Hyperliquid {symbol} market order {cid} did not fill ({str(s)[:160]})")
     oid = str(f.get("oid") or "")
-    fee, bfee = _order_fees(env, oid, sent_at, float(f["totalSz"]))
-    return {"avg_price": float(f["avgPx"]), "executed_qty": float(f["totalSz"]), "commission": fee,
+    try:
+        filled, avg = float(f["totalSz"]), float(f["avgPx"])
+        if not (0 < filled < float("inf") and 0 < avg < float("inf")):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        # it did fill, how much is not said: read as a refusal it is sent again
+        raise OrderNotConfirmed(f"Hyperliquid {symbol} order {cid} filled without how much ({str(s)[:160]}) — check "
+                                f"the position, do not resubmit", venue=VENUE, venue_symbol=symbol,
+                                order_id=oid or None, client_order_id=cid) from None
+    fee, bfee = _order_fees(env, oid, sent_at, filled)
+    return {"avg_price": avg, "executed_qty": filled, "commission": fee,
             "order_id": oid, "builder_fee": bfee}
 
 
@@ -1060,6 +1072,9 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None, 
     cid = str(client_order_id) if client_order_id else _new_cid()
     try:
         s, cid = _submit(env, symbol, o, cid)
+    except OrderNotConfirmed as e:
+        e.limit = True  # may rest: cancelled each round it reads unfinished (lib/portfolio.park_or_halt)
+        raise
     except HyperliquidOrderError as e:
         if _close_too_small(e, reduce_only):
             return False

@@ -39,10 +39,11 @@ import time
 from pathlib import Path
 
 if __package__ == "lib":  # never a same-named file elsewhere on sys.path
-    from lib import capital_quote, capital_vault
+    from lib import capital_quote, capital_vault, president_vault
 else:  # run as a script (NSSM / --once): lib/ is sys.path[0]
     import capital_quote
     import capital_vault
+    import president_vault
 try:
     if __package__ == "lib":  # never a same-named file elsewhere on sys.path
         from lib.winreplace import atomic_replace
@@ -50,6 +51,10 @@ try:
         from winreplace import atomic_replace
 except ImportError:  # half-updated workspace (lib/winreplace.py not landed): plain replace
     atomic_replace = os.replace
+
+# half-updated workspace (an older president_vault.py): the component's text as it comes
+_mask_id = getattr(president_vault, "mask_id", str)
+run_plain = getattr(president_vault, "run_plain", lambda fn: fn())
 
 WORKSPACE = os.environ.get("BLAVE_AGENT_WORKSPACE", r"C:\blave-agent\workspace")
 OUT_PATH = os.path.join(WORKSPACE, "state", "capital_account.json")
@@ -104,7 +109,7 @@ def _init_com():
 
 
 def _log(msg):
-    print(f"[capital_worker] {msg}", flush=True)
+    print(f"[capital_worker] {_mask_id(msg)}", flush=True)
 
 
 def _parse_env():
@@ -129,6 +134,8 @@ def _read_env():
 
 def _write_snapshot(payload):
     payload["read_at"] = int(time.time())
+    if payload.get("error"):
+        payload["error"] = _mask_id(payload["error"])
     os.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)
     tmp = OUT_PATH + ".tmp"
     with open(tmp, "w") as f:
@@ -308,19 +315,26 @@ class ProbeError(RuntimeError):
     """A connect step failed with a Capital return code — carries the stage
     name so --once can report WHERE it broke (login/cert/accounts) without the
     daemon's _write_snapshot + sys.exit side effects, and the code itself so
-    the connect flow maps it to a state without parsing the message."""
+    the connect flow maps it to a state without parsing the message.
+    `answer`: the code as 群益's own answer, None when a block nobody could read stands in for one."""
 
-    def __init__(self, stage, message, code=None):
+    def __init__(self, stage, message, code=None, unread=False):
         super().__init__(message)
         self.stage = stage
         self.code = code
+        self.answer = None if unread else code
 
 
 def _refuse_if_blocked(login_id, password, consume_retry=False):
     """Before any COM object exists: no login with credentials 群益 already
     answered 300/307 to (NSSM restarts this worker forever). Only the probe
-    (--once) may take the single post-unlock retry the runtime grants."""
-    blocked = capital_vault.login_blocked(login_id, password, consume_retry)
+    (--once) may take the single post-unlock retry the runtime grants.
+    A block file that is broken is stage "env" (the credentials are to be entered again), one that
+    could not be read this time stage "read"."""
+    blocked, unread = capital_vault.login_block(login_id, password, consume_retry)
+    if unread:
+        raise ProbeError("env" if unread == "broken" else "read",
+                         f"login not attempted: the login-stop record is there, not usable ({unread})", blocked, unread=True)
     if blocked:
         raise ProbeError("login", f"login not attempted: code={blocked} for these credentials — "
                                   "re-enter the trading password", blocked)
@@ -358,12 +372,31 @@ def _fail_and_exit(payload):
     sys.exit(1)  # NSSM restarts us with a fresh COM session
 
 
-def _connect(login_id, password, auto=False):
+def _login(env, auto=False, consume_retry=False):
+    """_connect in this machine's one login turn → (login_id, when it began, _connect's answer). The
+    credentials and their block are read inside the turn: after a wait both may have changed."""
+    try:
+        with capital_vault.login_turn() as answered:
+            began = time.time()
+            try:
+                login_id, password = capital_vault.resolve(env)
+            except RuntimeError as e:
+                raise ProbeError("env", str(e)) from None
+            if not login_id or not password:
+                raise ProbeError("env", "the 群益 credentials were removed while this login waited")
+            _refuse_if_blocked(login_id, password, consume_retry)
+            return login_id, began, _connect(login_id, password, auto=auto, answered=answered)
+    except capital_vault.LoginBusy as e:
+        raise ProbeError("login", str(e)) from None
+
+
+def _connect(login_id, password, auto=False, answered=lambda: None):
     """Login -> SKOrderLib init -> ReadCertByID -> GetUserAccount, the exact
     order that works (see 602/2017 notes). Returns (center, order, tf, ts,
     handles) on success; raises ProbeError(stage, msg) on any Capital return
     code. Handles are returned so the caller keeps the event sinks alive —
-    dropping them GCs the connection point and breaks the session."""
+    dropping them GCs the connection point and breaks the session.
+    `answered` is called once 群益's answer to the password is recorded."""
     center = comtypes.client.CreateObject(sk.SKCenterLib, interface=sk.ISKCenterLib)
     reply = comtypes.client.CreateObject(sk.SKReplyLib, interface=sk.ISKReplyLib)
     order = comtypes.client.CreateObject(sk.SKOrderLib, interface=sk.ISKOrderLib)
@@ -374,6 +407,7 @@ def _connect(login_id, password, auto=False):
     capital_vault.set_log_path(center)
     code = center.SKCenterLib_Login(login_id, password)
     capital_vault.record_login(login_id, password, code, auto=auto)
+    answered()
     if code not in (0, 2003):
         raise ProbeError("login", f"login failed code={code} {center.SKCenterLib_GetReturnCodeMessage(code)}",
                          code)
@@ -439,7 +473,8 @@ def run_once():
     try:
         env = _parse_env()
     except OSError as e:
-        _write_probe({"ok": False, "stage": "env", "error": f".env unreadable: {e}"})
+        _write_probe({"ok": False, "stage": "env" if isinstance(e, FileNotFoundError) else "read",
+                      "error": f".env unreadable: {e}"})
         sys.exit(2)
     try:
         login_id, password = capital_vault.resolve(env)
@@ -450,9 +485,9 @@ def run_once():
         _write_probe({"ok": False, "stage": "env", "error": "capital_api_key/capital_password missing in .env"})
         sys.exit(2)
     try:
-        _refuse_if_blocked(login_id, password, consume_retry=True)
-        _center, order, tf, ts, _handles = _connect(login_id, password)
+        login_id, began, (_center, order, tf, ts, _handles) = _login(env, consume_retry=True)
         snap = _tick_snapshot(order, login_id, tf, ts)
+        capital_vault.login_up(began, "probe")
         _write_probe({"ok": True, "stage": "done", "error": None,
                       "login_code": 0, "accounts": {"futures": tf, "securities": ts},
                       "equity": snap["equity"], "available": snap["available"],
@@ -461,7 +496,7 @@ def run_once():
         _log("probe ok")
         sys.exit(0)
     except ProbeError as e:
-        _write_probe({"ok": False, "stage": e.stage, "code": e.code, "error": str(e)})
+        _write_probe({"ok": False, "stage": e.stage, "code": e.answer, "error": str(e)})
         _log(f"probe failed at {e.stage}: {e}")
         sys.exit(2)
     except Exception as e:
@@ -484,21 +519,21 @@ def main():
         sys.exit(1)
 
     try:
-        _refuse_if_blocked(login_id, password)
-        _center, order, tf, ts, _handles = _connect(login_id, password, auto=True)
+        login_id, began, (_center, order, tf, ts, _handles) = _login(env, auto=True)
     except ProbeError as e:
         if os.environ.get("BLAVE_AGENT_LOCAL") == "1" and e.code in capital_vault.BLOCK_CODES:
             # desktop (runtime/capital_local._LocalWorker): stay stopped instead of a backoff
             # restart; the app shows why and only the user's press logs in again
             _write_snapshot({"ok": False, "error": str(e)})
             sys.exit(LOGIN_STOPPED_EXIT)
-        _fail_and_exit({"ok": False, "error": str(e), "code": e.code})
+        _fail_and_exit({"ok": False, "error": str(e), "code": e.answer})
     try:
         os.remove(BACKOFF_PATH)
     except OSError:
         pass
     threading.Thread(target=_quote_thread, daemon=True, name="capital-quote").start()
 
+    up = False
     while True:
         # heartbeat for manager/healthcheck.py — a stale file means this daemon died
         HEARTBEAT_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -507,6 +542,7 @@ def main():
         try:
             snap = _tick_snapshot(order, login_id, tf, ts)
             _write_snapshot(snap)
+            up = up or capital_vault.login_up(began, "worker")
             _log(f"snapshot ok equity={snap.get('equity')} {snap.get('currency')} "
                  f"pos={len(snap['positions'])} hold={len(snap['holdings'])}")
         except QueryInProgress as e:
@@ -563,6 +599,8 @@ PROBE_PATH = os.path.join(WORKSPACE, "state", "capital_probe.json")
 
 def _write_probe(payload):
     payload["read_at"] = int(time.time())
+    if payload.get("error"):
+        payload["error"] = _mask_id(payload["error"])
     os.makedirs(os.path.dirname(PROBE_PATH), exist_ok=True)
     tmp = PROBE_PATH + ".tmp"
     with open(tmp, "w") as f:
@@ -572,6 +610,6 @@ def _write_probe(payload):
 
 if __name__ == "__main__":
     if "--once" in sys.argv[1:]:
-        run_once()
+        run_plain(run_once)
     else:
-        main()
+        run_plain(main)

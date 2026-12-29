@@ -1,0 +1,327 @@
+"""
+富邦期貨 (Fubon) domestic futures (TXF / MXF / TMF) order library, relayed through lib/fubon_worker.py, which holds
+the machine's one login: this module never logs in and never sees a credential. Desktop only. While the fubon row of
+lib/venue_traits has no "futures" mode every order is refused before anything is written.
+
+Quantities are 口 (lots); symbols are the canonical roots, the worker picks the month contract among the months the
+caller's book holds (book_months), never a month the user holds on their own, and refuses a reduce the live position
+does not cover and an entry against a month whose net on the account is the other way.
+
+A request is taken by exactly one side: the worker renames .req → .taken before sending, this side renames
+.req → .cancelled when it gives up. A request that timed out after the worker took it may have been sent —
+OrderNotConfirmed, never resubmitted blind.
+
+Gates, in order, before a request file is written: verified, the single-order cap, the restart stop and the HALT
+freeze, the account hold, an entry's guard.entry_blocked, an entry's lib/tw_clock.entry_hold. The worker checks them
+again before it reads the account and right before it sends; the close passes held here travel in the request, for a reduce only.
+
+One order holds at most max_lots() (富邦 refuses more, 8481324): the reconciler and flatten cap theirs before they
+come here, and one over it is refused here — never split, so a parked send is always the whole request.
+
+Market IOC only. No native stop yet (place_stop_order refuses) and no limit layer, so lib/execute's chase degrades to
+market, loudly, as for the other TW brokers.
+"""
+
+import json
+import logging
+import math
+import os
+import re
+import time
+import uuid
+from hashlib import sha1
+
+from lib import fubon_vault, guard, reject_token, tw_clock, venue_traits
+from lib.winreplace import atomic_replace
+
+guard.mark_money_process()  # Stop in the chat never kills this process (lib/guard)
+
+FUTURES_VERIFIED = "futures" in venue_traits.verified_modes(venue_traits.FUBON)
+UNVERIFIED = "unverified"
+FUT_ROOTS = ("TXF", "MXF", "TMF")
+# 富邦's cap on one market order: day measured (11 → 8481324); night is TAIFEX's rule, not measured at 富邦 yet
+MAX_LOTS_DAY, MAX_LOTS_NIGHT = 10, 5
+_WS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ORDERS_DIR = os.path.join(_WS, "state", "fubon_orders")
+REFRESH_FLAG = os.path.join(_WS, "state", "fubon_refresh")
+WORKER_HEARTBEAT = os.path.join(_WS, "state", "heartbeat", "fubon_worker")
+WORKER_STALE_S = 30
+_FUT_TAG_RE = re.compile(r"^[A-Za-z0-9]{1,6}$")
+_REJECT_KINDS = {"8481301": reject_token.REDUCE_ONLY_REJECTED, "8481402": reject_token.SYMBOL_UNAVAILABLE,
+                 "Symbol Name error": reject_token.SYMBOL_UNAVAILABLE}
+# 富邦's own word that this session takes no order: the first always, the others only when our timetable agrees
+_CLOSED, _NO_PREORDER = "8481001", ("8481771", "8481772")
+
+
+class FubonError(Exception):
+    """Raised when an order is refused or the worker reports an unexpected state. `refused`: 富邦's own answer to the order."""
+    refused = False
+
+    def __init__(self, msg="", code=None):
+        super().__init__(msg)
+        self.code = code
+
+
+class OrderNotConfirmed(Exception):
+    """Order was sent but its outcome never came back.
+    It MAY still go through — query again before resubmitting."""
+
+
+class WorkerUnavailable(FubonError):
+    """lib/fubon_worker.py is not running — nothing was sent."""
+
+
+class SessionClosed(FubonError):
+    """An entry outside the TAIFEX regular session or on a clock off past SKEW_BLOCK_S —
+    nothing was sent (from_broker False). from_broker True: 富邦 refused the order because the market is shut."""
+    from_broker = False
+
+
+class SnapshotNotSettled(FubonError):
+    """The previous send on this machine is under ORDER_SETTLE_S old, so the worker's position
+    read cannot show it yet — nothing was sent; ask again next round."""
+
+
+def max_lots(now=None):
+    """The most lots one order may hold now; the night's on a clock nobody has checked or one that is off."""
+    skew = tw_clock.skew(now)
+    if skew is None or abs(skew) > tw_clock.SKEW_BLOCK_S:
+        return MAX_LOTS_NIGHT
+    return MAX_LOTS_DAY if tw_clock.session_kind(now) == "day" else MAX_LOTS_NIGHT
+
+
+def _worker_alive():
+    try:
+        age = time.time() - os.path.getmtime(WORKER_HEARTBEAT)
+    except OSError:
+        raise WorkerUnavailable("富邦 futures worker (lib/fubon_worker.py) is not running — nothing sent")
+    if age > WORKER_STALE_S:
+        raise WorkerUnavailable(f"富邦 futures worker heartbeat is {int(age)}s old — nothing sent")
+
+
+def _write_request(req):
+    os.makedirs(ORDERS_DIR, exist_ok=True)
+    path = os.path.join(ORDERS_DIR, f"{req['id']}.req.json")
+    tmp = os.path.join(ORDERS_DIR, f".{req['id']}.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(req, f)
+    atomic_replace(tmp, path)  # the worker only lists *.req.json: never sees a half-written file
+
+
+def _request_snapshot_refresh():
+    """Ask the worker for an early re-read; it starts no sooner than ORDER_SETTLE_S after the last
+    send (manager/flatten calls this while it waits for the snapshot to catch up)."""
+    try:
+        with open(REFRESH_FLAG, "w"):
+            pass
+    except OSError:
+        pass
+
+
+def _await_response(req_id, timeout):
+    base = os.path.join(ORDERS_DIR, req_id)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with open(base + ".resp.json", encoding="utf-8") as f:
+                resp = json.load(f)
+        except (OSError, ValueError):
+            time.sleep(0.2)
+            continue
+        for ext in (".resp.json", ".taken"):  # answered: nothing reads them again
+            try:
+                os.remove(base + ext)
+            except OSError:
+                pass
+        return resp
+    try:
+        os.rename(base + ".req.json", base + ".cancelled")
+        return None  # never taken: nothing was sent
+    except OSError:
+        pass
+    e = OrderNotConfirmed(f"富邦 worker took request {req_id} but did not answer within "
+                          f"{timeout:.0f}s — it MAY have been sent; check positions before resending")
+    e.contract = None  # the worker picks the month: not known here
+    raise e
+
+
+def _market_shut():
+    """The weekly session table (corrected clock; holidays not known) says the market is shut, the pre-open
+    included. An unreadable clock is not shut: the refusal stays a plain failure."""
+    try:
+        return tw_clock.queued_until() is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _refused(resp, fields):
+    """The exception for a 'rejected' answer."""
+    msg, code = str(resp.get("error") or "rejected"), resp.get("code")
+    if not resp.get("from_broker"):   # the worker's own check (nothing held, request expired, tag already sent…)
+        return FubonError(f"Blave 沒送出這筆單：{msg}")
+    if code == _CLOSED or (code in _NO_PREORDER and _market_shut()):
+        e = SessionClosed(msg, code=code)   # 富邦's own words: manager/flatten shows them as its reply
+        e.from_broker = True
+        return e
+    if code in _NO_PREORDER:   # in session: the order named the wrong one. A stop must not wait for the next session
+        guard.audit("order_wrong_session", code=code, **fields)
+    if code == "8481324":      # over the cap: max_lots is wrong about this session
+        guard.audit("order_over_cap", code=code, **fields)
+    e = FubonError(reject_token.tag(reject_token.from_code(code, _REJECT_KINDS), f"富邦 refused the order: {msg}"), code=code)
+    e.refused = True
+    return e
+
+
+def _submit_futures(fields, client_tag, timeout, book_months=None):
+    """The one path a futures order leaves this process through."""
+    if not FUTURES_VERIFIED:
+        guard.audit("order_denied_unverified", **fields)
+        raise FubonError(f"富邦期貨下單程式還沒通過真帳驗證，{fields['symbol']} 的單沒有送出"
+                         f"（{fields['intent']}）", code=UNVERIFIED)
+    cap = max_lots()
+    if fields["qty"] > cap:
+        raise ValueError(f"富邦 takes at most {cap} lots in one market order now, got {fields['qty']} — send it in parts")
+    guard.check_restart_stop(fields["intent"], fields)
+    guard.check_hand_wired_account(venue_traits.FUBON, fields["intent"], fields)
+    if fields["intent"] == "entry" and guard.entry_blocked():
+        guard.audit("order_denied_halt", **fields)
+        raise guard.Halted(
+            f"state/HALT is set ({guard.halt_info()}) — entry order for {fields['symbol']} refused "
+            f"before reaching 富邦. Only the user resumes trading "
+            f"(啟動下單 on the 自動下單 page); never clear the halt for them. "
+            f"The one exception is the user's own program: python3 -m lib.halt_release (AGENTS.md › Kill Switch).")
+    if fields["intent"] == "entry":
+        hold = tw_clock.entry_hold()
+        if hold is not None:
+            guard.audit("order_denied_session", why=hold["why"], **fields)
+            why = (f"this machine's clock is {hold['skew']:+.0f} s off the api's" if hold["why"] == "clock"
+                   else "outside the TAIFEX regular session")
+            raise SessionClosed(f"富邦 entry {fields['symbol']} not sent: {why}", code=hold["why"])
+    _worker_alive()
+    try:   # the worker first waits out the send before this one: that must not come off the time to read and to fill
+        timeout += max(0.0, fubon_vault.settled_at() - time.time())
+    except fubon_vault.MarkerUnreadable:
+        pass   # the worker defers it
+    req = dict(fields, id=uuid.uuid4().hex, client_tag=client_tag,
+               halt_close_pass=fields["intent"] == "reduce" and guard.halt_closes_allowed(),
+               close_all_pass=fields["intent"] == "reduce" and guard.close_all_granted(),
+               book_months=None if book_months is None else sorted({str(m) for m in book_months}),
+               created_at=time.time(), expires_at=time.time() + timeout)
+    guard.audit("order_attempt", **fields)
+    _write_request(req)
+    # past the worker's own deadline: a call of its may run CALL_TIMEOUT_S over it before it answers
+    resp = _await_response(req["id"], timeout + 45)
+    if resp is None:
+        guard.audit("order_error", error="worker did not take the request", **fields)
+        raise WorkerUnavailable(f"富邦 worker did not take the {fields['symbol']} order within "
+                                f"{timeout:.0f}s — nothing sent")
+    if resp.get("status") == "deferred":
+        raise SnapshotNotSettled(f"富邦 {fields['symbol']} not sent: {resp.get('error')}")
+    if resp.get("status") == "rejected":
+        raise _refused(resp, fields)
+    if resp.get("status") == "unknown" and resp.get("ordno"):   # an order number: 富邦 took it, only its end is not known
+        return dict(resp, status="sent", fill_qty=0.0)
+    if resp.get("status") == "unknown":
+        e = OrderNotConfirmed(f"富邦 did not say how the order ended ({resp.get('error')}) — it MAY "
+                              f"have been sent; check positions before resending")
+        e.contract = resp.get("symbol")
+        raise e
+    return resp
+
+
+def place_futures_market_order(env, symbol, action, lots, intent, client_tag=None,
+                               confirm_timeout=30, book_months=None):
+    """One market IOC order for TXF / MXF / TMF, relayed to the worker.
+
+    action 'buy'|'sell'; lots int, 1 … max_lots(); intent 'entry'|'reduce' (required — 'reduce' is close-only and
+    refused when the held position does not cover it); client_tag ≤6 alphanumeric chars, refused by the worker when
+    already sent today. book_months: the contract months ('2026-12') the caller's book holds for this root — the
+    worker trades only those, and an empty set means none. None (no book): the TAIFEX calendar decides, as
+    lib/president_contracts.bot_rows.
+
+    Returns {'status': 'filled'|'sent', 'symbol' (month contract), 'fill_qty', 'avg_fill_price', 'broker_status',
+    'seqno', 'ordno'}. 'sent' = taken with no fill (broker_status 'Cancelled': over, the market did not take it;
+    a number, 'unknown': 富邦 had not said how it ended) — never resubmit on it. 'filled' with broker_status 'unknown' or a number:
+    fill_qty lots are in and the rest may still be: treat the rest as unknown, never as not filled. avg_fill_price None on
+    a fill: 富邦 gave no price. Raises FubonError on refusal,
+    SnapshotNotSettled inside the previous send's settle window, guard.Halted on a gate, OrderNotConfirmed when the
+    outcome is unknown."""
+    if action not in ("buy", "sell"):
+        raise ValueError(f"action must be 'buy' or 'sell', got {action!r}")
+    if intent not in ("entry", "reduce"):
+        raise ValueError(f"intent must be 'entry' or 'reduce', got {intent!r}")
+    lots = int(lots)
+    if lots < 1:
+        raise ValueError(f"lots must be >= 1, got {lots}")
+    sym = str(symbol).upper()
+    if sym not in FUT_ROOTS:
+        raise ValueError(f"symbol must be TXF/MXF/TMF (the worker picks the month), got {symbol!r}")
+    if client_tag is not None and not _FUT_TAG_RE.match(str(client_tag)):
+        raise ValueError(f"client_tag must be 1-6 alphanumeric chars, got {client_tag!r}")
+    fields = {"venue": "fubon", "market": "futures", "symbol": sym, "action": action,
+              "qty": lots, "unit": "lots", "intent": intent}
+    result = _submit_futures(fields, client_tag, confirm_timeout, book_months)
+    logging.info(f"fubon {action} {result.get('symbol')} {lots} lots → {result.get('status')} "
+                 f"filled={result.get('fill_qty')}")
+    return result
+
+
+def _below_one_lot(qty):
+    # the token is what flatten and close_symbol count as dust
+    return ValueError(reject_token.tag(reject_token.BELOW_MIN_SIZE, f"fubon: {qty} lots is below the 1-lot minimum"))
+
+
+def format_qty(env: dict, symbol: str, qty: float, price: float = None) -> str:
+    """Lots are whole numbers; below 1 lot raises ValueError (flatten's dust-skip signal)."""
+    if float(qty) < 1:
+        raise _below_one_lot(qty)
+    return str(math.floor(float(qty) + 0.5))
+
+
+def close_position_partial(env: dict, symbol: str, direction: str, qty: float,
+                           client_order_id: str = None, book_months=None):
+    """Close-only exit of `qty` lots (at most max_lots()) of the futures position held in `symbol`;
+    `direction` is the position being closed; book_months as in place_futures_market_order. status 'unknown':
+    the worker took it and its outcome never came back — it may have filled."""
+    lots = math.floor(float(qty) + 0.5)  # round-half-up, as the reconciler; NOT round()
+    if lots < 1:
+        raise _below_one_lot(qty)
+    tag = None
+    if client_order_id:
+        cid = str(client_order_id)
+        tag = cid if _FUT_TAG_RE.match(cid) else "c" + sha1(cid.encode()).hexdigest()[:5]
+    try:
+        result = place_futures_market_order(env, symbol, "sell" if direction == "long" else "buy",
+                                            lots, intent="reduce", client_tag=tag,
+                                            book_months=book_months)
+    except OrderNotConfirmed as e:
+        logging.error(f"fubon close {symbol} {lots} lots: outcome unknown — {e}")
+        result = {"status": "unknown", "fill_qty": 0.0, "symbol": getattr(e, "contract", None),
+                  "error": str(e)}
+    return {"avg_price": result.get("avg_fill_price") or 0.0,
+            "executed_qty": result.get("fill_qty") or 0.0,
+            "exchange": "fubon",
+            "resolved_symbol": result.get("symbol"),
+            "status": result.get("status"),
+            "broker_status": result.get("broker_status"),
+            "seqno": result.get("seqno"),
+            "ordno": result.get("ordno")}
+
+
+# ── not verified — deliberately unimplemented ────────────────────────────────
+
+_NOT_VERIFIED = ("not verified on 富邦 — only market IOC entries and close-only exits are "
+                 "written; implement from a user-approved live run, not from the docs alone.")
+
+
+def cancel_order(*_args, **_kwargs):
+    raise NotImplementedError(f"cancel_order is {_NOT_VERIFIED}")
+
+
+def modify_order(*_args, **_kwargs):
+    raise NotImplementedError(f"modify_order is {_NOT_VERIFIED}")
+
+
+def place_stop_order(*_args, **_kwargs):
+    """停損 — 富邦 has broker-side conditional orders; Blave does not place them yet."""
+    raise NotImplementedError("Blave places no broker-side stop at 富邦 yet — references/fubon-broker.md")

@@ -561,7 +561,7 @@ with open(os.path.join(BIN, "python3"), "w") as f:
     f.write(f"""#!/bin/bash
 if [ "$1" = "manager/reconciler.py" ]; then
   n=$(cat runs 2>/dev/null || echo 0); echo $((n+1)) > runs
-  if [ "$n" -ge 1 ]; then kill -TERM $PPID; exit 0; fi
+  if [ "$n" -ge "${{EXITS_WANTED:-1}}" ]; then kill -TERM $PPID; exit 0; fi
   exit 137
 fi
 body=$(cat)
@@ -580,7 +580,8 @@ open(os.path.join(lib_stub, "__init__.py"), "w").close()
 open(os.path.join(lib_stub, "portfolio.py"), "w").write("def load_portfolio_config():\n    return {}\n")
 
 
-def run_sh(record_age):
+def run_sh(record_age, exits=1):
+    """The notices sent while reconciler.py exits `exits` times in a row."""
     for p in ("runs", "notified", os.path.join("state", "execution", "hang_kill.json")):
         try:
             os.remove(os.path.join(SH_WS, p))
@@ -589,7 +590,7 @@ def run_sh(record_age):
     if record_age is not None:
         json.dump({"pid": 1, "at": time.time() - record_age, "halt": False},
                   open(os.path.join(SH_WS, "state", "execution", "hang_kill.json"), "w"))
-    env = dict(os.environ, PATH=BIN + os.pathsep + os.environ["PATH"])
+    env = dict(os.environ, PATH=BIN + os.pathsep + os.environ["PATH"], EXITS_WANTED=str(exits))
     subprocess.run(["/bin/bash", os.path.join(SH_WS, "manager", "start_reconciler.sh")], cwd=SH_WS, env=env,
                    capture_output=True, timeout=60)
     try:
@@ -598,13 +599,14 @@ def run_sh(record_age):
         return ""
 
 
-got = run_sh(60)
-check("Auto-trading started" in got and "System restarted" not in got,
-      f"24 a hang kill 60 s ago: no 'System restarted' ({got!r})")
-got = run_sh(2 * 3600)
-check("System restarted (code 137)" in got, f"10b a 2 h old record: 'System restarted' as usual ({got!r})")
-got = run_sh(None)
-check("System restarted (code 137)" in got, f"24 (control) no record: 'System restarted' ({got!r})")
+got = run_sh(60, exits=4)
+check(got == "", f"24 a hang kill 60 s ago: no 'System restarted', and starting says nothing ({got!r})")
+got = run_sh(2 * 3600, exits=3)
+check(got.count("System restarted (code 137)") == 1, f"10b a 2 h old record: 'System restarted' as usual ({got!r})")
+got = run_sh(None, exits=2)
+check(got == "", f"24b one or two exits heal themselves: nothing sent ({got!r})")
+got = run_sh(None, exits=6)
+check(got.count("System restarted (code 137)") == 1, f"24b it keeps exiting: told on the third, once in the hour ({got!r})")
 
 shutil.rmtree(BASE, ignore_errors=True)
 print("PASS" if not fails else f"FAILED ({fails})")

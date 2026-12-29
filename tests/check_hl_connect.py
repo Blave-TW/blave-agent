@@ -372,6 +372,58 @@ _b = f"blave-{pub['short']}-b"   # the two refused above, each under who Hyperli
 check(pub["revocable"]["hyperliquid"] == {"name": f"blave-{pub['short']}-a", "main": MAIN, "older": [{"name": _b, "main": MAIN}, {"name": _b, "main": MAIN2}]},
       "C …the renewed-away key is the one a revoke would use, its main address on record", pub["revocable"])
 
+# the account left the mode Blave opens positions in: a renewal passes all the same (closes need the new key), a first
+# connect does not
+def mode_look(n, answer="MODE_UNSUPPORTED: x", approve=MAIN, account="hyperliquid", before_look=None):
+    """A keygen, approved, one look with the bind check answering `answer` → (its final ack, .env's marker is its own)."""
+    del ACKS[:]
+    got = keygen(account=account, n=n)
+    mine = got["agent_address"]
+    ROLES[mine] = ("agent", approve)
+    if before_look:
+        before_look()
+    CONFIRM["answer"] = answer
+    hc.confirm_tick()
+    CONFIRM["answer"] = None
+    end = [(a[3]["phase"], a[3].get("code")) for a in ACKS]
+    return end, env_lines()["HYPERLIQUID_SECRET_KEY"] == "vault:" + mine, got.get("renew_any_mode")
+
+
+_kept = {p: v for p, v in snap().items() if v is not None}   # put back below: the cases after go on from here
+check(r.get("renew_any_mode") is True and "renew_any_mode" not in r2,
+      "C the renewal's reply tells the page any account mode will do; a first connect's does not", (r, r2))
+got = mode_look(70)
+check(got == ([("bound", None)], True, True), "C renewal in a mode Blave opens nothing in → bound", got)
+got = [mode_look(71 + i, answer=a) for i, a in enumerate(("NOT_MAIN_ACCOUNT: x", "NO_ACCOUNT: x", "AGENT_FOREIGN: x", "MAIN_KEY: x"))]
+check(all(g[0][0][0] == "refused" and not g[1] for g in got), "C …every other refusal still refuses a renewal", got)
+_row = cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"]
+
+
+def _lock_row():
+    cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ()
+
+
+got = mode_look(75, before_look=_lock_row)
+cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = _row
+check(got[0] == [("refused", "MODE_UNSUPPORTED")] and not got[1], "C …Hyperliquid locked on this machine refuses it", got)
+_env = raw(P(".env"))
+
+
+def _rebind_env():
+    with open(P(".env"), "wb") as fh:
+        fh.write(_env.replace(MAIN.encode(), MAIN2.encode()))
+
+
+got = mode_look(76, before_look=_rebind_env)
+with open(P(".env"), "wb") as fh:
+    fh.write(_env)
+check(got[0] == [("refused", "MODE_UNSUPPORTED")] and not got[1],
+      "C …the account is bound to another main address by the time it is approved: not a renewal of it, refused", got)
+check([hc.renews(m, MAIN) for m in (None, "", "vault:" + "0x" + "9" * 40, 5)] == [False] * 4, "C a marker that is not pending here renews nothing")
+for _path, _bytes in _kept.items():
+    with open(_path, "wb") as fh:
+        fh.write(_bytes)
+
 # TTL and the last look
 del ACKS[:]
 r = keygen(account="hyperliquid", n=8)

@@ -63,7 +63,21 @@ VERSION_EVENTS_KEEP = 50                          # = runtime command_listener.V
 _LOCKED_RE = re.compile(r"^(MCPT|MCPT_N|SIZE|LEVERAGE\w*|\w+_LEVERAGE|POSITION_SIZE\w*|\w+_SIZE|VOL_TARGET|"
                         r"TARGET_VOL|VOL_CAP|MAX_WEIGHT\w*|GROSS\w*)$")
 
+# finish(skip_scan=…): the reasons a flow may end without a parameter scan (AGENTS.md › Iteration Brakes)
+SCAN_SKIP = {
+    "slow": "the scan would take over ~5 minutes",
+    "nothing_tunable": "no constant worth scanning",
+    "failed": "the scan was run and could not finish, or there is too little data",
+    "only_backtest": "the user asked only for a backtest, only for values they gave, or on a basic turn to tune one thing",
+}
+_SKIP_CALL = "finish(name, skip_scan=" + " | ".join(f"'{k}'" for k in SCAN_SKIP) + ")"
+_TURN_END = "turn_end"   # close_turn: the turn is over, nobody is left to run a scan
+# Module-level constants a values-only change may touch: the words that go with the numbers
+_WORD_FIELDS = ("DISPLAY_NAME", "DESCRIPTION", "LOGIC", "VERSION_NOTE", "PLOT_SERIES")
+_DATE_FIELDS = ("START", "END")   # the backtest dates count as values (references/lib.md › Adopt)
+
 _prev_hash = {}   # strategy → code hash of its current version when this process's backtest started
+_prev_code = {}   # strategy → that version's code (None: no version yet, or its file is unreadable)
 
 
 class IterateRefused(SystemExit):
@@ -144,6 +158,46 @@ def _locked(src):
     return out
 
 
+def _numbers(node):
+    """A literal number, arithmetic on literal numbers (0.05 / 100), or a tuple / list of them. A bool is a switch,
+    not a value."""
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return bool(node.elts) and all(_numbers(e) for e in node.elts)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow)):
+        return _numbers(node.left) and _numbers(node.right)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        return _numbers(node.operand)
+    return isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool)
+
+
+def _is_value(node):
+    """A module-level assignment a values-only change may touch: numbers, the backtest dates, or their wording."""
+    if not isinstance(node, ast.Assign):
+        return False
+    names = [t.id if isinstance(t, ast.Name) else None for t in node.targets]
+    date = isinstance(node.value, ast.Constant) and (node.value.value is None or isinstance(node.value.value, str))
+    return (_numbers(node.value) or all(n in _WORD_FIELDS for n in names)
+            or (date and all(n in _DATE_FIELDS for n in names)))
+
+
+def _logic(code):
+    """The code without its comments, its values (_is_value) and bare strings."""
+    tree = ast.parse(code)
+    tree.body = [n for n in tree.body
+                 if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)) and not _is_value(n)]
+    return ast.dump(tree)
+
+
+def _values_only(old, src):
+    """Is `src` the stored code `old` with other parameter values? False when it cannot be told."""
+    if not isinstance(old, str):
+        return False
+    try:
+        return _logic(old.lstrip("\ufeff")) == _logic(src.decode("utf-8-sig"))
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+
+
 def _alive(op):
     if time.time() - (op.get("started") or 0) > STALE_S:
         return False
@@ -193,10 +247,11 @@ def before_backtest(name, src):
     if t is None or src is None:
         return
     try:
-        _, cur_hash = _current_version(name)
+        cur, cur_hash = _current_version(name)
         _prev_hash[name] = cur_hash
         if cur_hash and S.hash_matches(src, cur_hash):
             return
+        _prev_code[name] = (_read(S.versions_dir(name) / f"v{cur}.json") or {}).get("code") if cur is not None else None
         st = _load(name)
         op = st["open"]
         if op and op.get("turn") != t["turn"]:
@@ -329,7 +384,7 @@ def after_backtest(name, src, stats, version, weights=None):
         return
     try:
         exposure = _exposure(weights)
-        prev = _prev_hash.pop(name, None)
+        prev, prev_code = _prev_hash.pop(name, None), _prev_code.pop(name, None)
         if prev and S.hash_matches(src, prev):
             return
         st = _load(name)
@@ -338,8 +393,9 @@ def after_backtest(name, src, stats, version, weights=None):
             op = {"turn": t["turn"], "tier": t["tier"], "max_rounds": t.get("max_rounds", MAX_ROUNDS["basic"]),
                   "deadline": t.get("deadline"), "started": time.time(), "pid": os.environ.get("BLAVE_TURN_PID"),
                   "locked": _locked(src), "exposure0": exposure, "best": None, "rounds": [],
-                  "pinned": name in (t.get("pinned") or [])}
+                  "pinned": name in (t.get("pinned") or []), "values_only": True}
             st["sessions"] += 1
+        op["values_only"] = bool(op.get("values_only")) and _values_only(prev_code, src)
         trades = stats.get("Trades") if isinstance(stats.get("Trades"), int) else 0
         e0 = op.get("exposure0")
         eligible = trades >= MIN_TRADES and (not _finite(exposure) or not _finite(e0) or exposure <= e0 * (1 + 1e-6) + 1e-12)
@@ -378,13 +434,16 @@ def after_backtest(name, src, stats, version, weights=None):
               + ("" if best and best["good"] else f"; {(best or {}).get('gap') or rnd['gap']}")
               + f"; {_left(op, k)}"
               + (f"; pinned: the user's v{_round0(op)} stays current" if op.get("pinned") and k else "")
-              + ("; if the flow runs, the parameter scan is next" if not k else SCAN_HINT if _scan_due(st, op, k, best) else ""))
+              + (SCAN_HINT if k and _scan_due(st, op, k, best) else "" if k else
+                 "; if the flow runs, the parameter scan is next" + (", good enough or not" if best and best["good"] else "")
+                 + ("" if op["values_only"] or _scanned(st, op) else f" (cannot be scanned: {_SKIP_CALL})"))
+              + (f"; built from the user's drawing, tuned only when they ask: read {DRAWN_GUIDE} first" if _drawn(src) else ""))
     except Exception as e:
         logging.warning("iterate: after_backtest skipped: %s", e)
 
 
 SCAN_HINT = ("; no parameter scan yet this turn: run it before finish, unless AGENTS.md lets you skip it (over ~5 minutes, "
-             "only a backtest was asked, only new parameter values were given) or nothing is tunable")
+             "only a backtest was asked, only new parameter values were given) or nothing is tunable: " + _SKIP_CALL)
 
 
 def _scan_due(st, op, k, best):
@@ -501,10 +560,47 @@ def flag_backtest(why):
             _write(path, led)
 
 
+# one value per turn and event: the later in the list stays; a turn that read some source and failed on some is "partial"
+MC_EVENTS = {"mc_import": ("read", "partial", "unread"), "mc_data": ("ok", "none", "refused")}
+
+
+def note_mc(event, value):
+    """lib/mc_import, lib/mc_data: how reading the user's MultiCharts went, into this turn's ledger (`mc`); runtime
+    iterate_turn_end sends one chunk per event. No names, no paths. Never raises: it must not cost the user the answer."""
+    try:
+        t, known = turn(), MC_EVENTS.get(event, ())
+        if value not in known or not t or t.get("unread"):
+            return
+        path = _ledger_path(t["turn"])
+        with _ledger_lock(path):
+            led = _read(path)
+            if led is None:
+                return
+            mc = led.get("mc") if isinstance(led.get("mc"), dict) else {}
+            was = mc.get(event) if mc.get(event) in known else value
+            new = value if was == value else "partial" if event == "mc_import" else max(was, value, key=known.index)
+            led["mc"] = {**mc, event: new}
+            _write(path, led)
+    except Exception as e:
+        logging.getLogger(__name__).debug("note_mc: %s", type(e).__name__)
+
+
 def _scanned(st, op):
     """A parameter scan ran this turn. scan_turn: a scan before the first changed-code backtest comes
     before the session opens, so op["scanned"] misses it."""
     return bool(op.get("scanned") or st.get("scan_turn") == op.get("turn"))
+
+
+def _scan_owed(name, st, op):
+    """finish() is called with the flow's parameter scan still to do. Not on a session that only tried other values
+    (Adopt: one backtest, then stop), one without a round left to adopt a result or past its time, a backtest that
+    never traded, or a strategy the flow may only check (plan: live, library as installed)."""
+    rounds = op.get("rounds") or []
+    return not (_scanned(st, op) or op.get("values_only", True)
+                or len(rounds) - 1 >= op.get("max_rounds", MAX_ROUNDS["basic"])
+                or (op.get("deadline") and time.time() > op["deadline"])
+                or not any(r.get("trades") for r in rounds)
+                or plan(name)["checks_only"])
 
 
 def _running(op):
@@ -659,18 +755,37 @@ def _exec_test_done(name):
     return isinstance(ex, dict) and S.hash_matches(_source(name), ex.get("code_hash"))
 
 
-def finish(name, stop=None, chart=True):
+def _skip_reasons():
+    return "; ".join(f"{k} ({v})" for k, v in SCAN_SKIP.items())
+
+
+def finish(name, stop=None, chart=True, skip_scan=None):
     """End of the flow for `name`: full tier puts the best round back (revert_to) when the file holds
     another, and so does either tier when the file's round failed the Type C return floor; otherwise an
     edit made after the last backtest is put back to the current version. Both tiers end on one quiet
     rerun so the final version carries its exec test (skipped when stats.json already has it for this
     code); the session closes and walk-forward is allowed again. `stop` is one of STOPS; None infers
-    good / cap / done. `chart`: that rerun pushes the kept version's chart into the chat (close_turn: no)."""
+    good / cap / done. `chart`: that rerun pushes the kept version's chart into the chat (close_turn: no).
+    No parameter scan yet this turn (_scan_owed) → refused and the session stays open, good enough or not;
+    `skip_scan` (a SCAN_SKIP key) closes it without one, and a turn that just ends is closed as ever."""
+    if skip_scan is not None and skip_scan not in SCAN_SKIP and skip_scan != _TURN_END:
+        _refuse(f"skip_scan={skip_scan!r} is not a reason. Nothing was closed. One of: {_skip_reasons()}.")
     st = _load(name)
     op = st["open"]
     t = turn()
     if op and t is not None and op.get("turn") != t["turn"] and _alive(op):
         _refuse(f"Another conversation is iterating {name}; it closes its own session.")
+    if op and t is not None and op.get("turn") == t["turn"] and skip_scan is None:
+        try:
+            owed = _scan_owed(name, st, op)
+        except Exception as e:   # a check that cannot be made never keeps a session open
+            logging.warning("iterate: scan check of %s skipped: %s", name, e)
+            owed = False
+        if owed:
+            _refuse(f"No parameter scan has run on {name} this turn, so nothing was closed. A good first version is scanned "
+                    "too: run the scan now (references/lib.md › Parameter scan workflow), then finish again. If it cannot be "
+                    f"scanned: lib.iterate.finish('{name}', skip_scan='<reason>') with one of {_skip_reasons()}, "
+                    "and tell the user why.")
     best = op.get("best") if op else None
     if stop not in STOPS:
         rounds = (op or {}).get("rounds") or []
@@ -727,13 +842,14 @@ def finish(name, stop=None, chart=True):
               + (" (a p-value is not adjusted for picking among them)" if st["params_evaluated"] > 1 else "")
               + ". Out-of-sample validation may run now, once.")
     if pinned:
-        print("  In the reply, only what the user gave is theirs: typed, pasted, linked, attached, picked in a form, or already "
-              "in their strategy or preferences. A number you filled in (window lengths, thresholds, sizing) is yours: say "
-              "you picked it, never 「你給的規則」.")
+        print("  In the reply, only what the user gave is theirs: typed (in a form too), pasted, linked, attached, or already "
+              "in their strategy or preferences; an option they only picked in a form is yours. "
+              "A number you filled in (window lengths, thresholds, sizing) is yours: say you picked it, never 「你給的規則」.")
     if op and not _scanned(st, op):
         print("  No parameter scan ran this turn. If the reply mentions it, give the real reason (over ~5 minutes, nothing "
               "tunable, not needed). Never say the tool cannot vary the parameters: references/strategy-code.md › "
-              "Scanning indicator lengths.")
+              "Scanning indicator lengths."
+              + (f" Reason given: {SCAN_SKIP[skip_scan]}." if skip_scan in SCAN_SKIP else ""))
     if floor_back:
         print(f"  v{cur} put back: its return fell below the best round's (v{best}) and trails the benchmark")
     return last
@@ -772,6 +888,15 @@ def pin(name):
     return True
 
 
+# A strategy built from what the user drew: DRAWING names the drawing. None and "none" do not. (runtime/agent_turn._DRAWN_RE is the same)
+DRAWN_RE = re.compile(rb"""(?m)^DRAWING\s*=\s*(?!None\b|["']none["']|["']{2}|\[\s*\])["'\[(]""")
+DRAWN_GUIDE = "references/drawn-lines.md › Iterating a drawn line, and After Iterating for the reply"
+
+
+def _drawn(src):
+    return bool(DRAWN_RE.search(src if isinstance(src, bytes) else str(src or "").encode()))
+
+
 def plan(name):
     """What the auto flow may do to `name` this turn (spec §3.1; ruling S9 for library installs)."""
     t = turn()
@@ -802,7 +927,7 @@ def plan(name):
         left = max(int(t["deadline"] - time.time()), 0)
     return {"tier": tier, "type": typ, "checks_only": why, "adopt": why is None,
             "change_logic": why is None and tier == "full", "rounds_used": max(used, 0), "max_rounds": max_r,
-            "seconds_left": left}
+            "seconds_left": left, **({"read_first": DRAWN_GUIDE} if _drawn(src) else {})}
 
 
 def close_turn(tid, stop):
@@ -834,7 +959,7 @@ def close_turn(tid, stop):
                         _record_pin_missed(name, op)
                 _close_as_is(name, st, "user", pin_missed=missed)
             elif op and op.get("turn") == tid:
-                finish(name, stop, chart=False)
+                finish(name, stop, chart=False, skip_scan=_TURN_END)
         except Exception as e:   # the close must not stop the others; the session closes either way
             logging.warning("iterate: close of %s failed: %s", name, e)
             st = _load(name)
@@ -871,13 +996,15 @@ def _main(argv):
     elif len(argv) == 2 and argv[0] == "pin":
         pin(argv[1])
     elif len(argv) >= 2 and argv[0] == "finish":
-        finish(argv[1], argv[2] if len(argv) > 2 else None)
+        opts = [a for a in argv[2:] if not a.startswith("--skip-scan=")]
+        skip = next((a.partition("=")[2] for a in argv[2:] if a.startswith("--skip-scan=")), None)
+        finish(argv[1], opts[0] if opts else None, skip_scan=skip)
     elif len(argv) == 3 and argv[0] == "revert":
         revert_to(argv[1], int(argv[2]))
     elif len(argv) == 3 and argv[0] == "close-turn" and _TURN_RE.fullmatch(argv[1]):
         close_turn(argv[1], argv[2])
     else:
-        print("usage: python -m lib.iterate plan NAME | pin NAME | finish NAME [stop] | revert NAME N | close-turn TURN STOP",
+        print("usage: python -m lib.iterate plan NAME | pin NAME | finish NAME [stop] [--skip-scan=REASON] | revert NAME N | close-turn TURN STOP",
               file=sys.stderr)
         return 2
     return 0

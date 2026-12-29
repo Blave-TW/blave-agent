@@ -189,7 +189,7 @@ def _venues(env):
         if prefix.upper() in _RESERVED_PREFIXES or prefix.upper().startswith("DATA_"):
             continue
         vid = prefix.lower()
-        if vid in venue_traits.dormant(WORKSPACE):
+        if vid in venue_traits.unread(WORKSPACE):
             # libs ship unverified, or keys older than the venue's own bind (永豐's odd-lot era):
             # nothing of this venue reaches the web or the app
             continue
@@ -220,7 +220,7 @@ def _scoped_accounts(env):
         out = []
         for acct in sorted(accounts.env_accounts(env)):
             vid = accounts.venue_of(acct)
-            if (accounts.is_scoped(acct) and vid not in venue_traits.dormant(WORKSPACE)
+            if (accounts.is_scoped(acct) and vid not in venue_traits.unread(WORKSPACE)
                     and os.path.isfile(os.path.join(WORKSPACE, "lib", f"account_{vid}.py"))):
                 out.append((acct, accounts.account_env(env, acct)))
         return out
@@ -436,7 +436,11 @@ def _err(stage, e):
     for v in _ENV_VALUES:
         if v and len(v) >= 6 and v in msg:
             msg = msg.replace(v, "***")
-    return {"stage": stage, "type": type(e).__name__, "msg": msg[:200]}
+    out = {"stage": stage, "type": type(e).__name__, "msg": msg[:200]}
+    why = getattr(e, "read_reason", None)   # optional (富邦): the page's own sentence, never picked by the text
+    if isinstance(why, str) and re.fullmatch(r"[A-Z_]{1,32}", why):
+        out["reason"] = why
+    return out
 
 
 def _finite(v, default=None):
@@ -588,7 +592,9 @@ def read_venue(vid, env, flow_state=None, key=None):
     holdings, flows, error}. Never raises. `unrealized_total` (_unrealized_total) is on
     every entry, None = not readable: the platform knows an older machine by its absence. `flows` absent when the lib has no get_flows
     (older lib) — the platform reads that as "no flows shipped" and falls back.
-    `key` = the account id its flow cursor is kept under (default: the venue's)."""
+    `key` = the account id its flow cursor is kept under (default: the venue's).
+    ok with equity None and a get_equity error: the lib says only the money of this account cannot be read
+    (`positions_in` on what get_equity raised, Hyperliquid's Portfolio Margin); the positions are the account's."""
     entry = {
         "ok": False, "equity": None, "currency": None,
         "accounts": None, "positions": None, "unrealized_total": None, "holdings": None, "error": None,
@@ -607,6 +613,7 @@ def read_venue(vid, env, flow_state=None, key=None):
 
 
 def _read_with(mod, vid, env, entry, flow_state, key):
+    only_money = None
     try:
         eq = mod.get_equity(env)
         entry["equity"] = _finite(eq["equity"])
@@ -628,8 +635,11 @@ def _read_with(mod, vid, env, entry, flow_state, key):
                 entry[k] = _finite(eq[k])
     except Exception as e:
         entry["error"] = _err("get_equity", e)
-        _waiting(mod, entry)
-        return entry
+        only_money = getattr(e, "positions_in", None)
+        if not isinstance(only_money, str):
+            _waiting(mod, entry)
+            return entry
+        entry["currency"] = only_money
     if hasattr(mod, "get_account_masked"):  # optional (永豐): the connect done page's account line
         try:
             entry["account_masked"] = str(mod.get_account_masked(env) or "")[:16] or None
@@ -659,7 +669,7 @@ def _read_with(mod, vid, env, entry, flow_state, key):
     # Display-only coin holdings (spot/funding wallets) — optional in the
     # module contract and best-effort here: a holdings hiccup must not take
     # equity/positions down with it. None = not supported or failed this tick.
-    if hasattr(mod, "get_holdings"):
+    if only_money is None and hasattr(mod, "get_holdings"):   # the coins are part of the money that cannot be read
         try:
             entry["holdings"] = _norm_holdings(mod.get_holdings(env))
         except Exception:

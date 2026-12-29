@@ -52,16 +52,35 @@ PLOT_SERIES = {"Entry line": ("LINE", {"overlay": True, "piece": "LINE_ID"}), "E
 
 
 # ── indicators ────────────────────────────────────────────────────────────────
-def _rule(df, swing_k, lookback):
+def _opened(df, entry, top, bottom):
+    """The entry signals that open a position: one that comes while it is held leaves its stop and target where they are.
+    `top`, `bottom`: the prices that end it, as they are on the bar of its signal; NaN = no such price."""
+    import numpy as np, pandas as pd
+    high, low, top, bottom = (x.to_numpy(float) for x in (df["High"], df["Low"], top, bottom))
+    out, free = np.zeros(len(df), bool), 0
+    for i in np.flatnonzero(entry):
+        if i < free:                               # a new signal on the very bar that reaches one goes on, with its own
+            continue
+        out[i], free, step = True, i + 1, 256      # looked for piece by piece: to the last bar each time takes minutes on 1m bars
+        while free < len(df):
+            hit = (low[free:free + step] <= bottom[i]) | (high[free:free + step] >= top[i])
+            if hit.any():
+                free += int(hit.argmax())
+                break
+            free, step = free + len(hit), step * 2
+    return pd.Series(out, index=df.index)
+
+
+def _rule(df, swing_k, lookback, stop_bars=STOP_BARS):
     """(entry signal, bars that get out, columns for the chart). The chart shows what the signal reads, nothing else."""
     from lib.drawings import FIGURES, figure, figure_events, line_events, rule_lines
 
-    def fixed(price):                              # a target or stop stays where it was on the bar of the entry signal
-        return price.where(entry).ffill().shift(1)
+    def fixed(price):                              # a target or stop stays where it was on the bar of the entry signal; none there = none
+        return price.where(entry).groupby(entry.cumsum()).ffill().shift(1)
 
     if KIND in FIGURES:                            # its own entry, stop and goal
         line = figure(df, KIND, swing_k, lookback, DOWN, **OPTIONS)
-        entry = figure_events(df, line, KIND, DOWN)
+        entry = _opened(df, figure_events(df, line, KIND, DOWN), *(line[c] for c in (("stop", "goal") if DOWN else ("goal", "stop"))))
         stop, goal = fixed(line["stop"]), fixed(line["goal"])
         leave = (df["High"] >= stop) | (df["Low"] <= goal) if DOWN else (df["Low"] <= stop) | (df["High"] >= goal)
         cols = {"GOAL": goal, "STOP": stop}
@@ -82,7 +101,9 @@ def _rule(df, swing_k, lookback):
             leave = (df["Close"] < low["line"]) | (df["High"] >= high["line"])
             cols = {"EXIT": high["line"], "EXIT_ID": high["id"]}
         else:                                      # out of the top: one channel height further
-            goal = fixed(2 * high["line"] - low["line"])
+            goal = 2 * high["line"] - low["line"]
+            entry = _opened(df, entry, goal, df["Low"].rolling(stop_bars).min())
+            goal = fixed(goal)
             leave = df["High"] >= goal
             cols = {"GOAL": goal}
     return entry, leave, {"LINE": line["line"], "LINE_ID": line["id"], "TRADE": entry.cumsum().shift(1), **cols}
@@ -120,7 +141,7 @@ def fetch_data(hdrs):
 
 # ── compute_signals ───────────────────────────────────────────────────────────
 def compute_signals(df, swing_k=SWING_K, lookback=LOOKBACK, stop_bars=STOP_BARS):
-    entry, leave, _ = _rule(df, swing_k, lookback)
+    entry, leave, _ = _rule(df, swing_k, lookback, stop_bars)
     return _hold(df, entry, leave, stop_bars)
 
 

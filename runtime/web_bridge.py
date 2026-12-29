@@ -72,6 +72,8 @@ HEARTBEAT_PATH = os.environ.get("BLAVE_AGENT_WEB_HEARTBEAT", f"{BASE}/state/web_
 # 訊息裡給相對路徑 tmp/inbound/... 它自己 Read 得到
 WORKSPACE = os.environ.get("BLAVE_AGENT_WORKSPACE", f"{BASE}/workspace")
 INBOUND_DIR = f"{WORKSPACE}/tmp/inbound"
+# a MultiCharts workspace holds broker account fields: only that tool reads it (= shell/attach.js NOTE_WSP)
+WSP_READ = "請用 python3 -m lib.mc_import 讀，不要直接打開"
 # 本地佇列落盤:{"v": 1, "queues": {session_id: [entry, ...]}}。附件在收件時就落到
 # tmp/inbound、entry 只存檔名,所以這個檔永遠很小。
 QUEUE_PATH = os.environ.get("BLAVE_AGENT_WEB_QUEUE", f"{BASE}/state/web_queue.json")
@@ -316,7 +318,7 @@ def turn_origin(value):
 
 def run_agent_turn(session_id, message, viewing_strategy=None, viewing_tab=None,
                    attachment_names=None, viewing_view=None,
-                   ui_lang=None, stop_file=None, suggest_mode=None, origin="web", clarify_form=False,
+                   ui_lang=None, stop_file=None, suggest_mode=None, origin="web", form_ask=False,
                    main_market=None, answer_buttons=False):
     """Spawn one agent_turn.py and wait for it. The turn's slot is kept fresh by the
     keep_fresh thread (every slot in _running), not by this loop."""
@@ -345,9 +347,9 @@ def run_agent_turn(session_id, message, viewing_strategy=None, viewing_tab=None,
     # 主要市場;all 與怪值不帶(api 送出前已用帳號值補過,這裡只防瀏覽器塞怪值)
     if main_market in MAIN_MARKETS:
         cmd.append(f"--main-market={main_market}")
-    # 頁面畫得出澄清表單;只認 True 本身(context 是瀏覽器給的)
-    if clarify_form is True:
-        cmd.append("--clarify-form")
+    # 頁面畫得出 agent 出題的卡;只認 True 本身(context 是瀏覽器給的)。舊頁面只帶 clarify_form:不畫卡,runtime 接文字版
+    if form_ask is True:
+        cmd.append("--form-ask")
     # 頁面畫得出答案鈕;同上只認 True
     if answer_buttons is True:
         cmd.append("--answer-buttons")
@@ -601,6 +603,8 @@ def _ingest(m):
         if saved:
             attachment_names.append(saved)
             note = f"[用戶傳了檔案：tmp/inbound/{saved}，請先讀取檔案內容再回應]"
+            if saved.lower().endswith(".wsp"):
+                note = f"[用戶傳了檔案：tmp/inbound/{saved}，{WSP_READ}]"
         else:
             # 接收失敗也照常跑 turn——讓 agent 告知用戶重傳,不准靜默吞掉
             note = "[用戶附了一個檔案但接收失敗，請告知用戶重傳]"
@@ -619,7 +623,7 @@ def _ingest(m):
         "ui_lang": ctx.get("ui_lang"),
         "suggest_mode": ctx.get("suggest_mode"),
         "main_market": ctx.get("main_market"),
-        "clarify_form": ctx.get("clarify_form") is True,
+        "form_ask": ctx.get("form_ask") is True,
         "answer_buttons": ctx.get("answer_buttons") is True,
         "origin": turn_origin(ctx.get("origin")),
         "ts": m.get("timestamp") or int(time.time() * 1000),
@@ -695,7 +699,7 @@ def _worker(session_id, entry, slot):
                        viewing_view=entry.get("viewing_view"),
                        ui_lang=entry.get("ui_lang"), stop_file=stop_file,
                        suggest_mode=entry.get("suggest_mode"),
-                       clarify_form=entry.get("clarify_form"),
+                       form_ask=entry.get("form_ask"),
                        answer_buttons=entry.get("answer_buttons"),
                        main_market=entry.get("main_market"),
                        origin=turn_origin(entry.get("origin")))

@@ -350,7 +350,7 @@ for name, files, why in (
                               "scan.py": SCAN.replace("fetch_kline", "fetch_okx_kline").replace("s.END, hdrs)", "s.END)")},
          "a URL in DESCRIPTION, the example scan.py on OKX bars beside it"),
         ("s1_desc_url_validate", {"strategy.py": with_meta(f'DESCRIPTION = "{META_URL}"'),
-                                  "validate.py": open(os.path.join(ROOT, "examples", "tw2317_broker_zscore", "validate.py"),
+                                  "validate.py": open(os.path.join(ROOT, "examples", "tw2317_inst_zscore", "validate.py"),
                                                       encoding="utf-8").read()},
          "a URL in DESCRIPTION, the example validate.py beside it"),
         ("s1_analysis", {"strategy.py": TPL_OKX,
@@ -466,6 +466,8 @@ except Exception as e:
 vw.auto_place_order = real_place
 
 # auto_place_order's own entry gate (TWAP slices, chase fallback, custom executors)
+import lib.account_okx  # noqa: E402
+lib.account_okx.get_positions = lambda env: []   # it answers: an entry waits for one that does not
 sent = []
 real_okx_place = order_okx.place_market_order
 order_okx.place_market_order = lambda *a, **k: sent.append(a) or False

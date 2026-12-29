@@ -348,7 +348,8 @@ def from_picture(df, kind, points, times, prices, symbol=None, interval=None, ut
         raise ReadAgain(f"a {kind} is read by {need} turns, got {len(points)} points: those {need} in points, every corner that was drawn in drawn=")
     points = points[:need]
     drawn = _with_turns(drawn, points) if kind in SHAPES and drawn else []
-    if kind in ("channel", "triangle", "box", "mark", *SHAPES) and (tag_times or tag_prices):
+    untagged = kind in ("channel", "triangle", "box", "mark", *SHAPES)
+    if untagged and (tag_times or tag_prices):
         raise ReadAgain(f"a {kind} has fewer tags than points: leave tag_times and tag_prices out")
     if len(tag_times) not in (0, need) or len(tag_prices) not in (0, need):
         raise ReadAgain(f"tag_times and tag_prices: one for each point ({need}), or none")
@@ -367,7 +368,7 @@ def from_picture(df, kind, points, times, prices, symbol=None, interval=None, ut
             raise ReadAgain("chart does not hold every point: its two x, or a point, are misread")
         if at.min() < left + EDGE_PX or at.max() > right - EDGE_PX:
             raise ReadAgain(f"OFF THE PICTURE: a point is right at the {'left' if at.min() < left + EDGE_PX else 'right'} edge of the chart, so the drawing may go on where it cannot be seen. "
-                            "Drag the chart or zoom out until both ends stand clear of the edges, take a new picture and read that. A ray that still "
+                            f"Leave their chart as it is: ask them to zoom out{'' if untagged else ' or select the line'} (references/drawn-lines.md, step 4b). A ray that still "
                             "reaches the edge → two points on it well inside the picture")
     times = list(times) + [(points[n][0], v) for n, v in tags.items()]
     prices = list(prices) + [(points[n][1], v) for n, v in worth.items()]
@@ -390,8 +391,8 @@ def from_picture(df, kind, points, times, prices, symbol=None, interval=None, ut
     if per <= 0 or np.max(np.abs(per * x + zero - bar)) > max(1.5, 5 * per):       # 5 pixels, where a candle is narrower than that
         raise ReadAgain("the time labels do not fit these bars: a label misread, or bars of another symbol, interval or time zone")
     if per * BAR_PX > 1 and not tags and kind not in ("level", "zone"):       # those two go by price alone
-        raise ReadAgain(f"TOO DENSE: a candle is {1 / per:.1f} pixels wide here, {BAR_PX:g} are needed to tell which one an end is on. Zoom in on the chart until the drawing "
-                        "fills the picture, take a new one and read that. The whole drawing no longer fits → the user selects it (its tags are exact), or copies it")
+        raise ReadAgain(f"TOO DENSE: a candle is {1 / per:.1f} pixels wide here, {BAR_PX:g} are needed to tell which one an end is on. Leave their "
+                        "chart as it is: the user selects the drawing (its tags are exact), or copies it (references/drawn-lines.md, step 4b)")
     y, price = _axis(prices, "price axis", 3)
     fits = []
     for to, back in ((lambda v: v, lambda v: v),) + (((np.log, np.exp),) if price.min() > 0 else ()):
@@ -1120,7 +1121,7 @@ def compare(df, position, c, rec, first=True, entry=True, quiet=False):
     first : the first version for this drawing: it has to be the drawing. A later one may move away from it, and says so.
     entry : False = a second line, the one it gets out on: only how far the strategy's line on that side is from it.
     quiet : a restore runs it again: nothing is refused. Else a question of `tell` nobody answered refuses every version, not the first alone.
-    → {"refuse": [what to put right], "say": (zh, en) that opens the reply or None, "head": (zh, en) for the chart's heading,
+    → {"refuse": [what to put right], "say": (zh, en) for the reply, after the result, or None, "head": (zh, en) for the chart's heading,
     "compared": False when its lines could not be laid over the drawing, "another": "say" has that the entry line is another one by now,
     "unseen": `_unseen`'s "had" or "near" where nothing here says why the chart opens on another entry}"""
     refuse, open_, says, head, use, kind, another, spoke, unseen = [], [], [], None, rec.get("use"), rec["kind"], False, False, None
@@ -1876,7 +1877,7 @@ def _like_lines(found, told=False):
     """What `tell` prints on how close the rule's lines come to the drawn one: the agent does not judge that itself. told: the question
     they just answered said it."""
     like, kind, use, gap = found.get("like"), found["kind"], found.get("use") or {}, found.get("gap_pct")
-    gone = ["ANOTHER LINE NOW: it drew theirs then, so test it. The FIRST sentence of the reply, word for word, the result after it:", *found["another"]] if found.get("another") else []
+    gone = ["ANOTHER LINE NOW: it drew theirs then, so test it. AFTER THE RESULT in the reply, word for word:", *found["another"]] if found.get("another") else []
     if like not in ("similar", "far"):
         return gone
     far = like == "far"
@@ -1901,7 +1902,7 @@ def _like_lines(found, told=False):
             zh, en = _far_line(found.get("gap_ends") or (None, None), level)
         else:
             zh, en = f"我當成{name[0]}來測，規則的線跟你畫的最多差 {gap:g}%。", f"I tested it as {name[1]}; the rule's line is at most {gap:g}% from yours."
-    return gone + [("NOT ALIKE: test it now, and never call it 「類似」 / \"similar\". The FIRST sentence of the reply, word for word, the result after it:" if far else "SIMILAR. Say this too, word for word:"), zh, en]
+    return gone + [("NOT ALIKE: test it now, and never call it 「類似」 / \"similar\". AFTER THE RESULT in the reply, word for word:" if far else "SIMILAR. Say this too, word for word:"), zh, en]
 
 
 def line_events(df, lines, side, mode="break", buffer=0.0, tol=0.003, within=20):
@@ -2028,6 +2029,16 @@ def _off_drawn(df, kind, pos, figure):
         return np.inf
     lines = sorted(lines, key=lambda q: q[-1][1])
     return max(abs(on(q, n) - v) for q, d in zip(lines, drawn) for n, v in d)
+
+
+def off_theirs(df, c, rec, figure):
+    """Whether an edge of the rule's channel or triangle runs so far from the drawn one that the chart must not call it the user's: past LIKE of
+    the height the two take up. `_limit` lets a wide figure be that far off near its tip. figure: one `theirs` found."""
+    pos, kind = _drawn_there(df, c, rec), rec["kind"]
+    if not pos or kind not in ("channel", "triangle"):
+        return False
+    prices = [p for _, p in pos] + [p for q in figure["lines"] for _, p in q]
+    return bool(_off_drawn(df, kind, pos, {"lines": figure["lines"], "turns": None}) > LIKE * (max(prices) - min(prices)))
 
 
 def own_shape(df, shapes, c, rec):
@@ -2653,7 +2664,7 @@ def _lately(df, price, near, c, utc_offset=0):
 
 
 def _elsewhere(now, drawn, side):
-    """A level's rule goes by the newest line, and that is not the drawn one: the sentence that opens the reply."""
+    """A level's rule goes by the newest line, and that is not the drawn one: the sentence for the reply, after the result."""
     px = _px
     own = [px(v) for v in sorted({min(drawn), max(drawn)})]
     zh_, en_ = ("水平壓力", "horizontal resistance") if side == "high" else ("水平支撐", "horizontal support")
@@ -2672,9 +2683,9 @@ def _none_now(kind):
 
 
 def _another_now(df, pos, kind, c, utc_offset=0, bar=None, entry=False):
-    """A sloped line or a channel whose rule goes by another one on the last bar, though it drew theirs when they did: the sentence that
-    opens the reply and the words for the chart's heading, else (None, None), also when it has none there. pos: the drawn points as
-    `_positions` gives them; c: the constants. bar: look there instead; entry: it is the one of the latest entry."""
+    """A sloped line or a channel whose rule goes by another one on the last bar, though it drew theirs when they did: the sentence for
+    the reply, after the result, and the words for the chart's heading, else (None, None), also when it has none there. pos: the drawn
+    points as `_positions` gives them; c: the constants. bar: look there instead; entry: it is the one of the latest entry."""
     now, today = bar is None, _naive(df)[-1]
     df = df if now else df.iloc[:bar + 1]
     last, first = len(df) - 1, max(0, len(df) - 2 * c["LOOKBACK"] - 4 * c["SWING_K"] - 200)      # more than any line of the last bar rests on
@@ -2792,7 +2803,7 @@ def _side_said(said):
 
 
 def _far_line(ends, level, bars=None):
-    """Where the rule's closest line runs away from the drawn one, in percent of the price: the sentence that opens the reply.
+    """Where the rule's closest line runs away from the drawn one, in percent of the price: the sentence for the reply, after the result.
     bars : a level or rectangle is looked for in so many of the last bars, whenever it was drawn."""
     if ends[0] is None:
         return "你畫的那一段，規則畫不出線來。", "The rule has no line where you drew yours."

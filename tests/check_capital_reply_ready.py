@@ -7,6 +7,7 @@ fires). Runs the REAL _new_session against fake SKCOM objects with a virtual clo
 
 Run: cd blave-agent && python3 tests/check_capital_reply_ready.py
 """
+import contextlib
 import logging
 import os
 import sys
@@ -59,7 +60,7 @@ class Order:
 
     def GetUserAccount(self):
         for s in sinks:
-            due.append((clk.t + 0.1, lambda s=s: s.OnAccount("A1", "TF,B,x,123")))
+            due.append((clk.t + 0.1, lambda s=s: s.OnAccount("A1", "TF,B,x,0001234567")))
         return 0
 
 
@@ -92,7 +93,8 @@ oc.pythoncom = Pump
 oc.sk = types.SimpleNamespace(SKCenterLib=Center, ISKCenterLib=None, SKReplyLib=Reply, ISKReplyLib=None,
                               SKOrderLib=Order, ISKOrderLib=None)
 oc.comtypes = types.SimpleNamespace(client=types.SimpleNamespace(CreateObject=create, GetEvents=get_events))
-oc.capital_vault = types.SimpleNamespace(resolve=lambda env: ("A1", "pw"), login_blocked=lambda *a: None,
+oc.capital_vault = types.SimpleNamespace(resolve=lambda env: ("A1", "pw"), login_up=lambda *a: True, login_blocked=lambda *a: None,
+                                         login_turn=contextlib.nullcontext, login_mark=lambda *a: b"",
                                          set_log_path=lambda c: None, record_login=lambda *a, **k: None)
 
 records = []
@@ -123,6 +125,8 @@ for name, argc in (("OnConnect", 2), ("OnDisconnect", 2), ("OnComplete", 1)):
 s, el = login(connect_at=0.3, complete_at=1.0)
 check(s.events.reply_complete and s.events.reply_code == 0 and any("reply ready" in m for m in records),
       f"OnComplete at 1 s: logged ready, session returned ({el:.1f} s)")
+said = next(m for m in records if "login OK" in m)
+check(s.futures_account.endswith("0001234567") and said.endswith("TF=…4567 TS=None"), "the login line names an account by its last four digits", said)
 check(el < 5, f"…without waiting the full window ({el:.1f} s)")
 
 s, el = login(connect_at=0.3)

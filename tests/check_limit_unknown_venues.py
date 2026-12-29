@@ -7,7 +7,8 @@ both account types); the real chase, wiring, park and order libs, only each lib'
   V3  found nowhere → stays parked through every round for days: not released, not sent again, no HALT
       (Binance perp releases it past its grace, canon notifications.md §3 — V4 pins what that needs)
   V4  an order that still rests is never released: by Binance while the open orders list it or cannot be read, by
-      either on the fills of a half-filled one, by Gate.io on an answer other than ORDER_NOT_FOUND, nor by Bitget on
+      either on the fills of a half-filled one, by Gate.io on an answer other than ORDER_NOT_FOUND, by Gate.io
+      on ORDER_NOT_FOUND for its text while the open orders list it or cannot be read, nor by Bitget on
       "no such order" before a cancelled one can have aged out or while the open orders list it or cannot be read
   V5  a spot MARKET order whose answer was lost: OKX and Binance read it by our id → parked, booked at what it filled,
       or parked for good when found nowhere; Gate.io cannot find an ended one by our id → HALT, as before
@@ -187,6 +188,10 @@ class Venue:
         if "my_trades" in path:
             return [{"trade_id": i, "order_id": i, "text": o["cid"], "size": str(o["got"] / self.m), "price": "100"}
                     for i, o in self.orders.items() if o["got"]] if "timerange" in path else []
+        if path == "/futures/usdt/orders":
+            if self.no_list:
+                raise E("SERVER_ERROR", "x")
+            return [{"id": i, "text": o["cid"], "contract": "ETH_USDT"} for i, o in self.orders.items() if o["status"] == "open"]
         if self.busy:
             e = E(self.busy, "x")
             e.status = 429
@@ -292,7 +297,7 @@ class Venue:
                     **({"orderStatus": state} if uta else {"state": state})}
         if path.endswith("place-order"):
             return self.post(params["clientOid"], params["side"] == "buy", params["qty" if uta else "size"],
-                             {"clientOid": params["clientOid"]}, False)
+                             {"clientOid": params["clientOid"]}, True)
         if path.endswith(("unfilled-orders", "orders-pending")):
             if self.no_list:
                 raise E("busy", code="40010")
@@ -398,10 +403,8 @@ def holds(v, key, held):
             and not market and booked() == 0 and not rejections())
 
 
-# a perp limit whose answer was lost has no venue on OKX, Gate.io and Bitget: HALT, not what this file is about
-LANES = [(n, False, h, "uta") for n in LIB for h in ("no id", "lost")
-         if h == "no id" or n not in ("okx", "gateio", "bitget")]
-LANES += [("bitget", False, "no id", "classic")]
+LANES = [(n, False, h, "uta") for n in LIB for h in ("no id", "lost")]
+LANES += [("bitget", False, h, "classic") for h in ("no id", "lost")]
 LANES += [(n, True, h, "uta") for n in ("okx", "gateio", "binance") for h in ("no id", "lost")]
 for name, spot, how, BG_API[0] in LANES:
     for buy in (True, False):
@@ -459,6 +462,12 @@ check(ask({}, "ETHUSDT", client_order_id=cid, parked_at=at, limit=True) is None,
       "V4 Gate.io: resting half-filled, the read rate limited → still unknown, not booked at its fills")
 v.busy = None
 check(ask({}, "ETHUSDT", client_order_id=cid, parked_at=at, limit=True) is None, "V4 Gate.io: resting half-filled → unknown")
+v.hidden = True   # a text finds an order for a while only: the read says ORDER_NOT_FOUND, the open orders still list it
+check(ask({}, "ETHUSDT", client_order_id=cid, parked_at=at, limit=True) is None,
+      "V4 Gate.io: half-filled, its text finds nothing any more, the open orders list it → still unknown")
+v.no_list = True
+check(ask({}, "ETHUSDT", client_order_id=cid, parked_at=at, limit=True) is None, "V4 Gate.io: …the open orders unreadable → still unknown")
+v.no_list = v.hidden = False
 v.orders["71"]["status"] = "canceled"
 check(ask({}, "ETHUSDT", client_order_id=cid, parked_at=at, limit=True) == (1.0, 100.0),
       "V4 Gate.io: gone from the book → its fills")

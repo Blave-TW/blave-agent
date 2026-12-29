@@ -678,23 +678,25 @@ def _entry_shapes(config, data, signals):
     'own': True on the one at the stretch the user drew; no entry there → the rule's own figure of that stretch comes last: the one it has on the
     last bar, still unbroken, or with 'past': True the one it had and left. Its 'live': what it waits for ('break' | 'break down' | 'bounce'),
     'of': the kind of drawing, 'others': True when it got in on other lines meanwhile, 'crossed': True when price closed past the user's line, or
-    was at it when the rule waits for that. A rule that is not like the drawing (`tell`: NOT ALIKE) has none of these. For the pane of its LINE column. Worked out after the signals, on bars they are done with: the figure is drawn back to its first turn,
+    was at it when the rule waits for that. Both: 'off': True when the lines differ from theirs to the eye (`off_theirs`): the chart does not write "yours". A rule that is not like the drawing (`tell`: NOT ALIKE) has none of these. For the pane of its LINE column. Worked out after the signals, on bars they are done with: the figure is drawn back to its first turn,
     where nobody knew it yet, so it is never a column of the df. None for every other strategy. `data` is what fetch_data gave, before WARMUP is cut."""
     if not config.get('DRAWING') or not isinstance(data, pd.DataFrame) or 'LINE' not in data.columns or not isinstance(signals, pd.Series):
         return _mark_shapes(config, data, signals) if config.get('DRAWING') else None
     try:
-        from lib.drawings import entry_shapes, noted, theirs
+        from lib.drawings import entry_shapes, noted, off_theirs, theirs
         got, ts = entry_shapes(data, signals, config), _index_ts(data.index)
         name = config['DRAWING']
         which = got_it = rec = None
+        off = {}
         try:
             rec = noted(name[0] if isinstance(name, (list, tuple)) else name)
             which, got_it = theirs(data, signals, config, rec, got) if got is not None else (None, None)
+            off = {'off': True} if which and off_theirs(data, config, rec, got[got_it] if which == 'own' else got_it) else {}
         except Exception as e:      # which one is theirs is not known: the entries still have their figures
             logging.warning("the user's own stretch not looked for: %s", e)
-        marks = [{'own': True} if (which, got_it) == ('own', n) else {} for n in range(len(got or []))]
+        marks = [{'own': True, **off} if (which, got_it) == ('own', n) else {} for n in range(len(got or []))]
         if which in ('live', 'past'):
-            marks.append({'live': got_it['waits'] + (' down' if got_it['down'] else ''), 'of': rec['kind'], **{k: True for k in ('others', 'crossed', 'newer', 'near') if got_it.get(k)}, **({'past': True} if which == 'past' else {})})
+            marks.append({'live': got_it['waits'] + (' down' if got_it['down'] else ''), 'of': rec['kind'], **{k: True for k in ('others', 'crossed', 'newer', 'near') if got_it.get(k)}, **({'past': True} if which == 'past' else {}), **off})
             got = got + [got_it]
         return got and [{'at': ts[q['at']], 'lines': [[[ts[max(0, i)], round(float(v), 6)] for i, v in line] for line in q['lines']], **mark}
                         for q, mark in zip(got, marks)]
@@ -1494,6 +1496,17 @@ def _picked_for_trading(name):
         return False
 
 
+def _has_money(name):
+    """An amount above 0 on any account: what it trades is on the pages, so its signals send no message. A strategy with
+    none only gives signals, and the message is how its user hears of them — also when the amounts cannot be read."""
+    try:
+        from lib.portfolio import funded_names   # lazy, as in _picked_for_trading
+        return name in funded_names()
+    except Exception as e:
+        logging.warning(f"[runner] amounts not read ({type(e).__name__}: {e}) — the signal is sent")
+        return False
+
+
 def _send_best_effort(send_fn, arg):
     """Everything this run produced is already on disk when it notifies, so a
     rejected send (Telegram 429 / "chat not found") must not fail the run: a
@@ -1663,7 +1676,7 @@ def _against_drawing(config, src, out_dir, data, result):
             out = got
         unseen = got.get('unseen') if i == 0 else unseen      # the line it gets in on: the chart opens on its entries
     if out and out['say'] and not quiet:
-        print(f"  {'NOT LIKE' if out['compared'] else 'NOT COMPARED WITH'} THE DRAWING. The FIRST sentence of the reply, word for word, the result after it:")
+        print(f"  {'NOT LIKE' if out['compared'] else 'NOT COMPARED WITH'} THE DRAWING. AFTER THE RESULT in the reply, word for word:")
         print('\n'.join('  ' + s for s in out['say']))
     return {**(out or {'say': None, 'head': None}), 'unseen': unseen} if out or unseen else None
 
@@ -1936,6 +1949,7 @@ class _FetchRecorder:
         self.counted = _counted_fetchers()
         self.got_lib = False
         self.lib_calls = []   # (record key or None, symbol hint, BatchIncomplete.partial or None)
+        self.mc_calls = set()   # places in lib_calls that are the user's MultiCharts bars
 
     def _note(self, name, fn, out, key, args, kwargs, raised=False):
         try:
@@ -1950,6 +1964,8 @@ class _FetchRecorder:
             elif not _has_rows(out):
                 return
             self.got_lib = True
+            if name == 'fetch_mc_bars':
+                self.mc_calls.add(len(self.lib_calls))
             self.lib_calls.append((key, _symbol_hint(args, kwargs), partial))
         except Exception as e:   # bookkeeping only: never in the way of the fetch
             logging.warning("lib data note skipped: %s", e)
@@ -2111,8 +2127,21 @@ USERDATA_ASSUMED_LINE = ("ℹ️ User data assumed: {name} rows {start}–{end} 
                          "their date (filled in later; the real time is not known).")
 USERDATA_FORCED_LINE = ("ℹ️ User data forced: {name} rows {start}–{end} were added although they did not match "
                         "the existing values.")
+# references/multicharts-import.md: the agent says both in the report
+MC_LINE = "ℹ️ MultiCharts data: {what}. It is the user's own database, not lib's data: name it in the report."
+MC_PRICE_LINE = ("The trading prices are MultiCharts' too: contract rolls are still in them, and fee, benchmark and "
+                 "currency are what the strategy file says — tell the user.")
 NOMATCH_PER_SYMBOL = 200
 NOMATCH_TOTAL = 2000
+
+
+def _refuse_discontinued(data_mod):
+    """A discontinued feed this process asked for (lib.data.FeedDiscontinued), also when the strategy
+    swallowed it: what it computes without that feed is not its signal, so the run is refused before
+    anything is saved — live keeps the last target, a backtest writes no stats."""
+    gone = getattr(data_mod, '_feed_gone', None)
+    if gone is not None:
+        raise gone
 
 
 def _userdata_lines(data_mod):
@@ -2135,6 +2164,29 @@ def _userdata_lines(data_mod):
                 logging.warning("user data name not read: %s", e)
             ds = sorted(days)
             print(f"  {line.format(name=name, start=ds[0].replace('-', '/'), end=ds[-1].replace('-', '/'))}")
+
+
+def _mc_lines(data_mod, recorder, data, result):
+    """The user's MultiCharts data this backtest read (lib.data.fetch_mc_bars notes it) → one line for the agent and
+    the stats.json field `mc_data`, or None. Whether the trading prices are MultiCharts' too is measured: they are
+    when they are not among the closes the other lib fetches returned."""
+    used = getattr(data_mod, '_mc_used', None) if data_mod is not None else None
+    if data_mod is not None:
+        data_mod._mc_used = None
+    if not used:
+        return None
+    try:
+        rest = [c for i, c in enumerate(recorder.lib_calls) if i not in recorder.mc_calls]
+        price = _prices_off_lib(recorder, data, result, rest) is not False
+    except Exception as e:
+        logging.warning("MultiCharts price check skipped: %s", e)
+        price = True
+    field = [{'symbol': m['symbol'], 'id': m['mc_id'], 'hash': m['mc_hash'], 'read_at': m['read_at'],
+              'refused': len(m['refused'])} for m in used.values()]
+    what = ', '.join(f"{m['symbol']} (read {m['read_at'][:10]}" + (f", {m['refused']} blocks could not be read)" if m['refused'] else ')')
+                     for m in field)
+    print(f"  {MC_LINE.format(what=what)}{' ' + MC_PRICE_LINE if price else ''}")
+    return {'products': field, 'trading_prices': price}
 
 
 def _flag_backtest(why):
@@ -2222,11 +2274,12 @@ def _sample(a, n):
     return a[np.unique(np.linspace(0, len(a) - 1, n).astype(int))] if len(a) > n else a
 
 
-def _prices_off_lib(recorder, data, result):
+def _prices_off_lib(recorder, data, result, calls=None):
     """True when a sampled trading price is not among the same symbol's lib closes this run fetched;
-    None when nothing could be compared (no lib Close found, no symbol with a same-name lib column)."""
+    None when nothing could be compared (no lib Close found, no symbol with a same-name lib column).
+    calls: compare with these lib_calls only."""
     lib = {}
-    for key, hint, partial in recorder.lib_calls:
+    for key, hint, partial in recorder.lib_calls if calls is None else calls:
         rec = partial if partial is not None else recorder.records.get(key) if key is not None else None
         if rec is not None and not isinstance(rec, _Raised):
             _lib_closes(rec, hint, lib)
@@ -2614,7 +2667,8 @@ def _enforce_lookahead(config, fetch_data_fn, compute_fn, hdrs, data, result, re
     """Backtest gate. A reproduced look-ahead refuses the backtest (SystemExit before any
     stats.json / version / chart is written — same shape as the settlement-mask guard): the
     numbers of a strategy that reads the future are fiction, and a version frozen from them
-    would be the one that gets deployed. Anything short of a proven difference only warns."""
+    would be the one that gets deployed. Anything short of a proven difference only warns.
+    Returns how many truncation points ran."""
     meta = {}
     try:
         verdict, info = _lookahead_check(config, fetch_data_fn, compute_fn, hdrs, data,
@@ -2626,16 +2680,16 @@ def _enforce_lookahead(config, fetch_data_fn, compute_fn, hdrs, data, result, re
     if verdict == 'pass':
         logging.info("look-ahead check passed: %s", info)
         print(f"  Look-ahead check: passed ({info})")
-        return
+        return meta.get('cuts', 0)
     if verdict == 'partial':   # the cuts that ran agree, but ranking before listing is unproven
         logging.warning("look-ahead check passed with a gap: %s", info)
         print(f"  ⚠️ Look-ahead check passed with a gap — NOT verified for a rank over stocks not "
               f"listed yet: {info}")
-        return
+        return meta.get('cuts', 0)
     if verdict == 'skip':
         logging.warning("look-ahead check skipped: %s", info)
         print(f"  ⚠️ Look-ahead check skipped — this backtest is NOT verified free of look-ahead: {info}")
-        return
+        return meta.get('cuts', 0)
     cut, ts, col, full_v, part_v, how, missing = info
     where = f"{ts}" + (f" [{col}]" if col is not None else "")
     scope = ('fetch_data (incl. _add_indicators) + compute_signals' if how == 'fetch'
@@ -3286,6 +3340,18 @@ def _txf_roll_bars_of(config, index, src):
     return _txf_roll_bars(index)
 
 
+def _on_free_txf_daily(data_mod, config):
+    """Did the fetch that just ended give a daily TXF / MXF / TMF strategy the key-free TXF bars, which reach a
+    live run the next morning (lib.data._txf_daily_free)? False from an older lib.data."""
+    if not getattr(data_mod, '_txf_daily_free', False) or not re.fullmatch(r'\d+d', str(config.get('INTERVAL', '1h'))):
+        return False
+    try:
+        from lib.paper_data import _norm, _txf_family
+    except ImportError:   # half-updated workspace
+        return False
+    return bool(_txf_family(_norm(str(config.get('SYMBOL') or '').split('@')[0])))
+
+
 def _bh_benchmark(close_df, symbol, kind, fetch_close, adjusted):
     """(stats['benchmark_bh'], its per-bar equity for pnl.png); None when the benchmark cannot
     be fetched or starts after the first bar — the key stays, since
@@ -3301,7 +3367,8 @@ def _bh_benchmark(close_df, symbol, kind, fetch_close, adjusted):
     if out is None:
         print(f"  ⚠️ WARNING: {symbol} buy-and-hold benchmark unavailable for this period")
     else:
-        print(f"  Benchmark {symbol} buy & hold: {out['ret_pct']:.1f}%  "
+        sh = out['sharpe_ratio']
+        print(f"  Benchmark {symbol} buy & hold: {out['ret_pct']:.1f}%  Sharpe: {'n/a' if sh is None else f'{sh:.2f}'}  "
               f"(CAGR {out['cagr_pct']}%, MDD {out['mdd_pct']}%)")
     return out, line
 
@@ -3349,6 +3416,37 @@ def _cost_line(fee, total_pct, config):
             f"Total cost paid: {total_pct:.2f}%")
 
 
+class _StageClock:
+    """Where a backtest's wall time goes. One stage runs at a time, so the stages add up to the total;
+    time nobody claimed is `other`."""
+    SHOWN = ('fetch', 'compute', 'lookahead', 'pnl', 'mcpt', 'write', 'fills')
+
+    def __init__(self):
+        self.spent, self.stage = {}, 'other'
+        self.started = self.since = time.monotonic()
+
+    def to(self, stage):
+        now = time.monotonic()
+        self.spent[self.stage] = self.spent.get(self.stage, 0.0) + now - self.since
+        self.stage, self.since = stage, now
+
+    def line(self, notes):
+        """`notes`: {stage: "5 cuts"}; None = the stage did no work, printed `skipped` when it cost nothing."""
+        self.to('other')
+        parts, rest = [], round(self.since - self.started, 1)
+        total = rest
+        for k in self.SHOWN:
+            if k == 'fills' and k not in self.spent:
+                continue                       # the 成交測試 grid belongs to the quiet rerun only
+            sec = round(self.spent.get(k, 0.0), 1)
+            rest -= sec
+            if k in notes and notes[k] is None and not sec:
+                parts.append(f"{k} skipped")
+            else:
+                parts.append(f"{k} {sec:.1f}s" + (f" ({notes[k]})" if notes.get(k) else ""))
+        return 'Timing: ' + ' · '.join(parts + [f"other {max(rest, 0.0):.1f}s", f"total {total:.1f}s"])
+
+
 def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
     """
     Unified runner for Type A and Type C strategies.
@@ -3364,6 +3462,7 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
         price_df: MultiIndex DataFrame with 'close' and optionally 'open' as top-level keys
         exec_at_close: optional bool array (n,) in original space
     """
+    clock = _StageClock()
     # The file's MODE constant is not read: the platform's schedulers set
     # BLAVE_MODE=live, and a run without it is live exactly when the strategy is
     # in the 下單設定 (see _picked_for_trading) — so a hand-run of a deployed
@@ -3444,6 +3543,17 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
                 + '\n❌ Backtest refused — set END = None, then re-run.'
             )
 
+    # The user's MultiCharts files opened by path: unlike the two above this one stops a live run, as
+    # lib.data's own gate does — they do not update, so the signal would stay on the day they were read.
+    if mode != 'backtest' and src0:
+        try:
+            from lib.data import _mc_refuse
+            from lib.quality_check import reads_mcdata_path
+        except ImportError:   # half-updated workspace
+            reads_mcdata_path = None
+        if reads_mcdata_path and reads_mcdata_path(src0):
+            _mc_refuse()
+
     env  = platform_env()
     hdrs = {'api-key': env.get('blave_api_key', ''), 'secret-key': env.get('blave_secret_key', '')}
 
@@ -3500,10 +3610,14 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
     try:
         import lib.data as _data
         _data._feed_trims = []
+        _data._txf_daily_free = False
+        _data._mc_refused = False
         if mode == 'backtest':
             _data._userdata_used = {'assumed': {}, 'forced': {}}
+            _data._mc_used = {}
     except ImportError:   # half-updated workspace: nothing is recorded
         _data = None
+    clock.to('fetch')
     try:
         with closed_bars_only(), (live_feeds() if mode != 'backtest' else contextlib.nullcontext()), \
                 (us_live_strategy(strategy_name, config.get('SYMBOL'))
@@ -3517,21 +3631,32 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
         fetch_trims = list(getattr(_data, '_feed_trims', None) or []) if _data is not None else None
         if _data is not None:
             _data._feed_trims = None
+    txf_daily_free = _on_free_txf_daily(_data, config)
+    clock.to('other')
     # Data a strategy may use (references/strategy-code.md): measured, never refused, this version
     no_lib = recorder is not None and recorder.counted is not None and not recorder.got_lib
+    _refuse_discontinued(_data)   # asked for at import, or in a backtest's fetch_data
     if no_lib:
         print(f"  {NO_LIB_DATA_LINE}")
         logging.warning("no lib data: fetch_data made no successful lib.data fetch")
         _flag_backtest('no_source')
+    clock.to('compute')
     compute_t0 = time.monotonic()
     try:
-        result = compute_fn(data)
+        # the same scope as the fetch: a live run inside a scheduled report is a live tick here too
+        with (us_live_strategy(strategy_name, config.get('SYMBOL')) if mode != 'backtest' else contextlib.nullcontext()):
+            result = compute_fn(data)
     except TypeError as e:
         _raise_if_newer_lib(e)
         raise
     compute_s = time.monotonic() - compute_t0
+    clock.to('other')
+    if mode != 'backtest' and getattr(_data, '_mc_refused', False):
+        _data._mc_refuse()   # refused while fetching or computing, and the strategy caught it: nothing is saved
+    mc_data = None
     if mode == 'backtest':
         _userdata_lines(_data)
+        mc_data = _mc_lines(_data, recorder, data, result)
     if recorder is not None and recorder.got_lib and recorder.usable:
         try:
             off = _prices_off_lib(recorder, data, result)
@@ -3542,9 +3667,12 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
             print(f"  {NOMATCH_LINE}")
             logging.warning("trading prices not in the lib data this run fetched")
             _flag_backtest('nomatch')
+    _refuse_discontinued(_data)   # asked for in compute_signals
     drawn = None
     if mode == 'backtest':
-        _enforce_lookahead(config, fetch_data_fn, compute_fn, hdrs, data, result, recorder, compute_s)
+        clock.to('lookahead')
+        cuts = _enforce_lookahead(config, fetch_data_fn, compute_fn, hdrs, data, result, recorder, compute_s)
+        clock.to('other')
         drawn = _against_drawing(config, src0, out_dir, data, result)
 
     # Unpack optional exec_at_close for Type A: (signals, exec_at_close) → signals
@@ -3598,7 +3726,7 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
             prev = dict(state)
             update_state(candle, signal, state, mode,
                          symbol=config.get('SYMBOL', ''),
-                         send_telegram_fn=(lambda m: _send_best_effort(send_telegram_fn, m))
+                         send_telegram_fn=(lambda m: _has_money(strategy_name) or _send_best_effort(send_telegram_fn, m))
                          if send_telegram_fn and not signal_run else None)
             if signal_run:
                 _write_signal_preview(out_dir, _preview_raw_closes(
@@ -3612,6 +3740,7 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
 
         # ── Performance: backtest, or a refresh of a live strategy ─────────────
         backtest_state = _preview_raw_closes(_typea_preview(signals_live, df, config, src0, fetch_trims, data), hdrs)
+        clock.to('pnl')
         n   = len(df)
         pos = signals.ffill().fillna(0).values  # shape (n,)
 
@@ -3646,8 +3775,11 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
 
         pf_series = pd.Series(pf_ret, index=df.index)
         sharpe, sortino, omega, mdd_raw, _ = compute_stats(pf_ret, df.index)
-        exec_test = (_exec_test_stamped(_exec_test(close_v, open_v, w_curr, exec_shifted, fee, df.index), src0)
-                     if _exec_test_wanted(mode, refresh) else None)
+        exec_test = None
+        if _exec_test_wanted(mode, refresh):
+            clock.to('fills')
+            exec_test = _exec_test_stamped(_exec_test(close_v, open_v, w_curr, exec_shifted, fee, df.index), src0)
+            clock.to('pnl')
 
         total_ret  = float(np.prod(1 + np.nan_to_num(pf_ret)) - 1) * 100
         mdd        = -abs(mdd_raw) * 100  # drawdown is a loss from peak → always ≤ 0
@@ -3732,7 +3864,7 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
         print(_cost_line(fee, total_fees, config))
         print(f"  Position changes: {n_trades} (an entry and an exit count once each)  Round trips: {n_round}")
         if d_dates:
-            print(f"  Benchmark {config.get('SYMBOL') or ''} buy & hold: {bench_ret:.2f}%  "
+            print(f"  Benchmark {config.get('SYMBOL') or ''} buy & hold: {bench_ret:.2f}%  Sharpe: {bench_sharpe:.2f}  "
                   f"({d_dates[0]} → {d_dates[-1]}, first to last bar computed"
                   f"{f'; {len(roll)} monthly roll gaps left out' if roll else ''})")
             if mode == 'backtest' and config.get('DRAWING') and n_trades:
@@ -3808,12 +3940,18 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
         candles = _build_candles(df)
         if candles:  # optional field — same absent-not-empty convention as panes
             stats['candles'] = candles
+        if mc_data:  # optional field — only when the user's MultiCharts data was read
+            stats['mc_data'] = mc_data
+        if txf_daily_free:  # optional field — the desktop's backtest page says live fills come later
+            stats['txf_daily_free'] = True
         if mode == 'backtest' and any('shapes' in p for p in panes):
             print(_chart_opens_on(shapes, trades, candles, config.get('INTERVAL'), bool(drawn and drawn.get('another')), (drawn or {}).get('unseen')) or '', end='\n' if shapes else '')
         if mode == 'backtest' and os.environ.get(SKIP_MCPT_ENV) == '1':
             logging.info("MCPT skipped: %s=1", SKIP_MCPT_ENV)
         elif mode == 'backtest':  # automatic MCPT — backtest only; a live tick carries it over below
+            clock.to('mcpt')
             mcpt_fields = _auto_mcpt(config, close_v, pos, df.index, fee, n_trades)
+            clock.to('pnl')
             if mcpt_fields:
                 stats.update(mcpt_fields)
                 p_v, n_v = mcpt_fields[MCPT_KEYS[0]], mcpt_fields[MCPT_KEYS[1]]
@@ -3834,6 +3972,7 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
                           f"listing minimum of {MCPT_N_MIN} — raise MCPT_N to {MCPT_N_MIN} or "
                           f"more and re-run to make it listable, or leave it as is if this "
                           f"strategy is not for the library.")
+        clock.to('write')
         stats.update(_carry_over(out_dir, mode))  # refresh keeps MCPT + Generated At; backtest drops/restamps
         if mode == 'backtest':  # the record that a backtest ran — a refresh never stamps one
             stats[GENERATED_AT_KEY] = int(time.time())
@@ -3944,6 +4083,7 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
 
         # ── Performance: backtest, or a refresh of a live strategy ─────────────
         backtest_state = _preview_raw_closes(_typec_preview(weights_orig, price_df, config, src0, fetch_trims, data), hdrs)
+        clock.to('pnl')
         if mode == 'backtest':
             for msg in _weight_row_warnings(weights_orig, price_df.index) + _dead_member_warnings(
                     price_df['close'], config.get('INTERVAL')):
@@ -3979,8 +4119,11 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
         pf_series = pd.Series(pf_ret, index=close_df.index)
         total_ret = pf_equity[-1] - 1
         sharpe, sortino, omega, mdd, ann_ret = compute_stats(pf_ret, close_df.index)
-        exec_test = (_exec_test_stamped(_exec_test(close_v, open_v, w_curr, exec_shifted_c, fee, close_df.index), src0)
-                     if _exec_test_wanted(mode, refresh) else None)
+        exec_test = None
+        if _exec_test_wanted(mode, refresh):
+            clock.to('fills')
+            exec_test = _exec_test_stamped(_exec_test(close_v, open_v, w_curr, exec_shifted_c, fee, close_df.index), src0)
+            clock.to('pnl')
 
         n_trades = count_trades(delta_w)
 
@@ -4031,6 +4174,7 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
             del bh['series']
 
         # No automatic MCPT for Type C — see _auto_mcpt's docstring (mcpt() is single-series).
+        clock.to('write')
         carried = _carry_over(out_dir, mode)  # refresh keeps MCPT + Generated At; backtest drops/restamps
         if mode == 'backtest':  # the record that a backtest ran — a refresh never stamps one
             carried[GENERATED_AT_KEY] = int(time.time())
@@ -4053,6 +4197,10 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
                  }
         if exec_test:
             stats[EXEC_TEST_KEY] = exec_test
+        if mc_data:
+            stats['mc_data'] = mc_data
+        if txf_daily_free:
+            stats['txf_daily_free'] = True
         if _superseded(config, src0):   # before the lock creates versions/ (same as Type A)
             _discard_superseded(strategy_name, 'Backtest' if mode == 'backtest' else 'Performance refresh')
             return
@@ -4118,6 +4266,13 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
 
     else:
         raise TypeError(f"compute_fn must return pd.Series (Type A) or tuple (Type C), got {type(result)}")
+
+    if mode == 'backtest':
+        n_mcpt = stats.get(MCPT_KEYS[1])
+        line = clock.line({'lookahead': f"{cuts} cut{'s' if cuts > 1 else ''}" if cuts else None,
+                           'mcpt': f"n={n_mcpt}" if n_mcpt else None})
+        logging.info(line)
+        print(f"  {line}")
 
 
 def run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):

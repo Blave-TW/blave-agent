@@ -246,7 +246,7 @@ for name in sorted(os.listdir(os.path.join(ROOT, "lib"))):
 missing = [v for v, t in libs.items() if 'guard.audit("order_attempt"' not in t]
 check(not missing, "⑧ 每家的下單程式送出前都記 order_attempt(標記就寫在那一刻)", missing)
 ids = {v: set(re.findall(r'"(\w+)"', re.search(r"(?ms)^_AUDIT(?:_PARAM)?_KEYS = \((.*?)\)$", t).group(1))) & KEYS
-       for v, t in libs.items() if "def resolve_unknown_order" in t and v != "hyperliquid"}   # hyperliquid: tests/check_order_hyperliquid.py
+       for v, t in libs.items() if "def resolve_unknown_order" in t and v not in ("hyperliquid", "coinw")}   # these add it by themselves: tests/check_order_hyperliquid.py, check_coinw_lib.py
 check(len(ids) >= 8 and all(ids.values()), "⑧ …查得到單的每一家都帶著自己的單號", ids)
 
 import requests  # noqa: E402

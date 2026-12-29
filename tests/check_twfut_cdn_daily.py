@@ -1,15 +1,15 @@
 """Minimal check: TXF and 股票期貨 daily bars from the Blave CDN (lib.data _txf_daily_cdn,
-_stock_futures_batch_free). No network: TAIFEX futDataDown answers from a synthetic month set,
-the CDN from files built out of the same rows, Blave is a stub.
+_stock_futures_batch_free). No network: the CDN serves files built from a synthetic month set, Blave
+is a stub, any exchange request fails.
 
-  - TXF parity: fetch_txf_daily_public from the CDN equals the TAIFEX path frame for frame
-    (values, index, dtypes, attrs['source']), TXF / MXF / TMF, any window; no TAIFEX request
-  - TXF fallback: CDN down, enabled:false, unreadable file → the TAIFEX path, same frame, ⚠️ line
-  - TXF tail: days after the CDN's asof that TAIFEX already has come from TAIFEX
+  - TXF: fetch_txf_daily_public is the near-month series of those rows (values, index, dtypes,
+    attrs['source']), TXF / MXF / TMF, any window
+  - the CDN cannot serve (down, enabled:false, unreadable file) → TwPublicUnavailable, the exchange never asked
+  - expected day: a trading day is due the next calendar day (_TAIFEX_OPEN_DATA_LAG); a manifest behind it
+    is re-asked, one that is not is left alone
   - TXF cache: a second call downloads nothing (manifest fresh, txf.parquet sha matches)
   - 股票期貨 without Blave access (desktop): CDN rows in the Blave API's columns and dtypes; an id
-    the CDN does not list is skipped; CDN down → TAIFEX per contract-month, cached (a second
-    call asks nothing for a past month)
+    the CDN does not list is skipped
   - with Blave access, and on a cloud machine: the Blave endpoint only, the CDN never asked
 
 Run: cd blave-agent && MPLBACKEND=Agg .venv/bin/python tests/check_twfut_cdn_daily.py
@@ -83,28 +83,32 @@ def _rows():
 ROWS = _rows()
 
 
-class FakeResponse:
-    def __init__(self, content, status=200):
-        self.content, self.status_code, self.headers = content, status, {}
-
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            raise requests.HTTPError(f"{self.status_code}", response=self)
-
-
 class FakeTaifex:
-    """futDataDown: the rows of `commodity_id` ('TX', 'CDF' …) dated inside the window."""
+    """The exchange: every request is recorded and fails."""
 
     def __init__(self):
         self.calls = []
 
-    def post(self, url, data=None, headers=None, timeout=None):
-        self.calls.append(dict(data))
-        lo = data["queryStartDate"].replace("/", "-")
-        hi = data["queryEndDate"].replace("/", "-")
-        keep = [r for r in ROWS if r.split(",")[1] == data["commodity_id"]
-                and lo <= r.split(",")[0].replace("/", "-") <= hi]
-        return FakeResponse(("\r\n".join([HEADER] + keep) + "\r\n").encode("cp950"))
+    def _refuse(self, url, **kw):
+        self.calls.append(url)
+        raise requests.exceptions.ConnectionError(url)
+
+    get = post = _refuse
+
+
+def _num0(v, as_int=False):
+    v = v.strip().replace("%", "")
+    f = 0.0 if v in ("", "-") else float(v)
+    return int(f) if as_int else f
+
+
+def _stock_rows(rows, col):
+    """TAIFEX rows → the 股票期貨 rows the api job publishes (no calendar spreads)."""
+    session_of = {"一般": "position", "盤後": "after_market"}
+    return [(x[col["交易日期"]].replace("/", "-"), x[col["契約"]], x[col["到期月份(週別)"]].strip(),
+             *(_num0(x[col[k]]) for k in ("開盤價", "最高價", "最低價", "收盤價", "漲跌價", "漲跌%")),
+             _num0(x[col["成交量"]], True), _num0(x[col["結算價"]]), _num0(x[col["未沖銷契約數"]], True),
+             session_of[x[col["交易時段"]]]) for x in rows if "/" not in x[col["到期月份(週別)"]]]
 
 
 def _parquet(df):
@@ -121,7 +125,7 @@ def build_cdn(asof, enabled=True):
     txf = pd.DataFrame({"date": (bars.index + pd.Timedelta(hours=8)).date, "open": bars["Open"].values,
                         "high": bars["High"].values, "low": bars["Low"].values, "close": bars["Close"].values,
                         "volume": bars["Volume"].values})
-    sf = D._stock_futures_frame(D._taifex_stock_futures_rows([r for r in rows if r[1] in ("CDF", "DHF")], col))
+    sf = D._stock_futures_frame(_stock_rows([r for r in rows if r[1] in ("CDF", "DHF")], col))
     sf["date"] = pd.to_datetime(sf["date"]).dt.date
     files = {"txf.parquet": _parquet(txf), "year/2024.parquet": _parquet(sf[sf["date"] < datetime(2024, 3, 1).date()]),
              "recent.parquet": _parquet(sf[sf["date"] >= datetime(2024, 2, 15).date()])}
@@ -162,9 +166,7 @@ def blave_ok(url, **kw):
 
 
 _TPE = timezone(timedelta(hours=8))
-_real_expected = D._taifex_expected_day
-
-
+_real_expected = D._twfut_cdn_expected_asof
 def env(files=None, down=False, local=True, access=False, now_day="2024-03-29"):
     D._CACHE_DIR = Path(tempfile.mkdtemp())
     cdn = FakeCdn(files or build_cdn("2024-03-29"), down)
@@ -172,11 +174,9 @@ def env(files=None, down=False, local=True, access=False, now_day="2024-03-29"):
     tx = FakeTaifex()
     D._TW_PUBLIC_SESSION = tx
     D._tw_public_session = lambda: tx
-    D._TW_PUBLIC_LIMITER = D._RateLimiter(1000, 1.0)
     D._retry_get = blave_ok
     blave_calls.clear()
-    D._taifex_expected_day = lambda now=None: now_day
-    D._tw_cdn_expected_asof = lambda now=None, published=None: now_day
+    D._twfut_cdn_expected_asof = lambda now=None: now_day
     if local:
         os.environ["BLAVE_AGENT_LOCAL"] = "1"
     else:
@@ -188,11 +188,14 @@ def env(files=None, down=False, local=True, access=False, now_day="2024-03-29"):
     return cdn, tx
 
 
-def taifex_path(start, end, symbol="TXF"):
-    """The frame fetch_txf_daily_public returned before the CDN: the TAIFEX path alone."""
-    env(down=True)
-    with contextlib.redirect_stdout(io.StringIO()):
-        return D.fetch_txf_daily_public(start, end, symbol)
+def series(start, end):
+    """The near-month series of ROWS in [start, end], as fetch_txf_daily_public serves it."""
+    col = {n: i for i, n in enumerate(HEADER.split(","))}
+    df = D._taifex_near_month_bars([r.split(",") for r in ROWS if ",TX," in r], col)
+    df = df[(df.index >= pd.Timestamp(start)) & (df.index < pd.Timestamp(end) + pd.Timedelta(days=1))]
+    df.index = pd.to_datetime(df.index, utc=True).tz_convert("Asia/Taipei")
+    df.attrs["source"] = "TAIFEX"
+    return df
 
 
 def same(a, b):
@@ -203,47 +206,88 @@ def same(a, b):
 D.time.sleep = lambda s: None
 HDR = {"api-key": "k", "secret-key": "s"}
 
-print("TXF parity")
+print("TXF series")
 for start, end in (("2024-01-02", "2024-03-29"), ("2024-01-01", "2024-03-31"), ("2024-02-05", "2024-02-20"),
-                   ("2024-03-04", "2024-03-04")):
-    want = taifex_path(start, end)
+                   ("2024-03-04", "2024-03-05")):
+    want = series(start, end)
     cdn, tx = env()
     got = D.fetch_txf_daily_public(start, end)
-    check(same(got, want) and not tx.calls and len(got) >= 1,
-          f"{start}→{end}: CDN frame == TAIFEX frame ({len(got)} bars), no TAIFEX request")
-for sym in ("MXF", "TMF"):
-    want = taifex_path("2024-01-02", "2024-03-29", sym)
-    env()
-    check(same(D.fetch_txf_daily_public("2024-01-02", "2024-03-29", sym), want), f"{sym}: same frame as TAIFEX")
+    check(same(got, want) and not tx.calls and len(got) >= 1, f"{start}→{end}: the near-month series ({len(got)} bars), exchange not asked")
+env()
+check(same(D.fetch_txf_daily_public("2024-01-02", "2024-03-29", "MXF"), series("2024-01-02", "2024-03-29")), "MXF: the same bars")
+check(D.fetch_txf_daily_public("2024-01-02", "2024-03-29", "TMF").empty, "TMF: none before its listing day (2024-07-29)")
 
-print("TXF fallback")
-want = taifex_path("2024-01-02", "2024-03-29")
-for label, files, down in (("CDN down", None, True), ("enabled:false", build_cdn("2024-03-29", enabled=False), False)):
-    cdn, tx = env(files, down)
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        got = D.fetch_txf_daily_public("2024-01-02", "2024-03-29")
-    check(same(got, want) and tx.calls and "Blave CDN unavailable" in out.getvalue(), f"{label} → TAIFEX path, ⚠️ line")
+print("the CDN cannot serve")
 broken = build_cdn("2024-03-29")
 broken["txf.parquet"] = b"not a parquet"
 m = json.loads(broken["manifest.json"])
 m["files"]["txf.parquet"] = hashlib.sha256(b"not a parquet").hexdigest()
 broken["manifest.json"] = json.dumps(m).encode()
-cdn, tx = env(broken)
-with contextlib.redirect_stdout(io.StringIO()):
-    got = D.fetch_txf_daily_public("2024-01-02", "2024-03-29")
-check(same(got, want) and tx.calls, "an unreadable txf.parquet → TAIFEX path")
+for label, files, down in (("CDN down", None, True), ("enabled:false", build_cdn("2024-03-29", enabled=False), False),
+                           ("an unreadable txf.parquet", broken, False)):
+    cdn, tx = env(files, down)
+    try:
+        D.fetch_txf_daily_public("2024-01-02", "2024-03-29")
+        check(False, f"{label} → raises")
+    except D.TwPublicUnavailable as e:
+        check("Blave CDN unavailable" in str(e) and not tx.calls, f"{label} → TwPublicUnavailable, exchange not asked")
+for label, files, down in (("CDN down", None, True), ("enabled:false", build_cdn("2024-03-29", enabled=False), False)):
+    cdn, tx = env(files, down)
+    try:
+        D.fetch_stock_futures_batch_daily(["CDF"], "2024-01-15", "2024-03-20", HDR)
+        check(False, f"股票期貨, {label} → raises")
+    except D.TwPublicUnavailable as e:
+        check("Blave CDN unavailable" in str(e) and not tx.calls, f"股票期貨, {label} → TwPublicUnavailable, never an empty dict")
 
-print("TXF tail and cache")
-cdn, tx = env(build_cdn("2024-03-26"), now_day="2024-03-29")
-got = D.fetch_txf_daily_public("2024-01-02", "2024-03-29")
-check(same(got, want) and tx.calls and all(c["queryStartDate"] >= "2024/03/01" for c in tx.calls),
-      f"days after the CDN's asof come from TAIFEX, the rest from the CDN ({len(tx.calls)} request(s))")
+# a newer publication whose file does not come down: the cached copy, its last day said
+import contextlib, io  # noqa: E401,E402
+cdn, tx = env(now_day="2024-04-01")
+old_txf, old_sf = D.fetch_txf_daily_public("2024-01-02", None), D.fetch_stock_futures_batch_daily(["CDF"], "2024-01-15", None, HDR)
+newer = json.loads(cdn.files["manifest.json"])
+newer["asof"] = "2024-04-01"
+newer["files"].update({"txf.parquet": "0" * 64, "recent.parquet": "0" * 64})
+cdn.files = {k: v for k, v in cdn.files.items() if k not in ("txf.parquet", "recent.parquet")}
+cdn.files["manifest.json"] = json.dumps(newer).encode()
+def again(down):
+    cdn.down = down
+    meta = D._CACHE_DIR / "twfutures_cdn" / "manifest.json.meta.json"
+    meta.write_text(json.dumps({**json.loads(meta.read_text()), "checked_at": 0}))
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        got = (D.fetch_txf_daily_public("2024-01-02", None), D.fetch_stock_futures_batch_daily(["CDF"], "2024-01-15", None, HDR)["CDF"])
+    return got, out.getvalue()
+for down, label in ((True, "the CDN is down"), (False, "the manifest is newer, the files do not come down")):
+    (txf, sf), out = again(down)
+    check(txf.equals(old_txf) and sf.equals(old_sf["CDF"]) and sf.attrs["asof"] == "2024-03-29" and not tx.calls, f"{label}: the cached copies {sf.attrs}")
+    check(out.count("只到 2024-03-29。") == 2, f"{label}: says through which day, both series {out!r}")
+
+print("TXF expected day and cache")
+at = lambda *a: datetime(*a, tzinfo=_TPE)
+lag = D._TAIFEX_OPEN_DATA_LAG
+for now, want in ((at(2024, 3, 26, 0) + lag - timedelta(minutes=1), "2024-03-25"), (at(2024, 3, 26, 0) + lag, "2024-03-26"),
+                  (at(2024, 3, 29, 0) + lag, "2024-03-29"), (at(2024, 4, 1, 0, 30), "2024-03-29")):
+    check(_real_expected(now) == want, f"{now:%a %m-%d %H:%M}: the CDN is expected to hold {want} ({_real_expected(now)})")
+want = series("2024-01-02", "2024-03-29")
 cdn, tx = env()
 D.fetch_txf_daily_public("2024-01-02", "2024-03-29")
 n = len(cdn.calls)
 again = D.fetch_txf_daily_public("2024-01-02", "2024-03-29")
 check(len(cdn.calls) == n and not tx.calls and same(again, want), "a second call downloads nothing")
+cdn, tx = env(build_cdn("2024-03-28"))
+D._TW_CDN_RECHECK_S, was = -1, D._TW_CDN_RECHECK_S
+D.fetch_txf_daily_public("2024-01-02", "2024-03-29")
+cdn.files = build_cdn("2024-03-29")
+check(same(D.fetch_txf_daily_public("2024-01-02", "2024-03-29"), want), "a manifest behind the expected day is re-asked: the late day arrives")
+D._TW_CDN_RECHECK_S = was
+cdn, tx = env(build_cdn("2024-03-28"), now_day="2024-03-28")   # before D+1 07:50: 03-29 is not expected yet
+D.fetch_txf_daily_public("2024-01-02", "2024-03-29")
+cdn.files, n = build_cdn("2024-03-29"), len(cdn.calls)
+side = D._CACHE_DIR / "twfutures_cdn" / "manifest.json.meta.json"
+aged = lambda s: side.write_text(json.dumps({**json.loads(side.read_text()), "checked_at": D.time.time() - s}))
+aged(1800)
+D.fetch_txf_daily_public("2024-01-02", "2024-03-29")
+check(len(cdn.calls) == n, "a day published early: not looked for within the hour…")
+D._twfut_cdn_expected_asof = lambda now=None: "2024-03-29"   # 07:50
+check(same(D.fetch_txf_daily_public("2024-01-02", "2024-03-29"), want), "…and picked up by the first call at 07:50")
 
 print("股票期貨 without Blave access")
 cdn, tx = env()
@@ -261,17 +305,6 @@ check(cdf is not None and list(cdf.columns) == list(api_like.columns) and list(c
 check(cdf["date"].min() == "2024-01-15" and cdf["date"].max() == "2024-03-20"
       and not cdf["contract_date"].str.contains("/").any() and set(cdf["trading_session"]) == {"position", "after_market"}
       and cdf.attrs.get("source") == "TAIFEX", "window, no spreads, both sessions, attrs['source'] = TAIFEX")
-want_sf = {}
-cdn, tx = env(down=True)
-with contextlib.redirect_stdout(io.StringIO()):
-    want_sf = D.fetch_stock_futures_batch_daily(["CDF", "DHF"], "2024-01-15", "2024-03-20", HDR)
-n = len(tx.calls)
-check(n == 6 and want_sf["CDF"].equals(cdf) and want_sf["DHF"].equals(got["DHF"]),
-      f"CDN down → TAIFEX per contract-month, same rows ({n} requests: 2 ids × 3 months)")
-with contextlib.redirect_stdout(io.StringIO()):
-    D.fetch_stock_futures_batch_daily(["CDF"], "2024-01-15", "2024-02-20", HDR)
-check(len(tx.calls) == n, "past months are not asked again")
-
 print("with Blave access / cloud")
 cdn, tx = env(access=True)
 got = D.fetch_stock_futures_batch_daily(["CDF"], "2024-01-15", "2024-03-20", HDR)
@@ -285,6 +318,6 @@ try:
 except D.TwPublicUnavailable:
     check(not cdn.calls, "cloud machine: the TXF key-free path refuses before the CDN")
 
-D._taifex_expected_day = _real_expected
+D._twfut_cdn_expected_asof = _real_expected
 print(f"\n{'OK' if not fails else f'{fails} FAILED'}")
 sys.exit(1 if fails else 0)

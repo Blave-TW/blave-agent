@@ -495,7 +495,8 @@ t("a clip that runs thousands of bars past the last one has no points", D.parse(
 
 # where each trade ends, bar by bar, written a second time
 def walk(b, kind, side, mode, down, k, lb, opt):
-    """Position after each Close: the stop of the entry bar, then the goal, read off the lines alone."""
+    """Position after each Close: the stop of the entry bar, then the goal, read off the lines alone. With a goal of its own, both stay
+    where they were when the position was opened, whatever signals come while it is held."""
     hi_b, lo_b, cl_b = (b[c].to_numpy() for c in ("High", "Low", "Close"))
     if kind == "channel":
         low_, high_ = D.channel_lines(b, side, k, lb, ex.RISING, ex.POKE)
@@ -504,9 +505,11 @@ def walk(b, kind, side, mode, down, k, lb, opt):
     else:
         fig_ = D.figure(b, kind, k, lb, down, **opt)
         sig, st_, go_ = D.figure_events(b, fig_, kind, down).to_numpy(), fig_["stop"].to_numpy(), fig_["goal"].to_numpy()
-    out, pos, ends = [], 0.0, {"stop": 0, "goal": 0}
+    out, pos, ends = [], 0.0, {"stop": 0, "goal": 0, "held on": 0}
     for i in range(len(b)):
-        if sig[i]:
+        still = pos and (kind, mode) != ("channel", "bounce") and not (hi_b[i] >= stop_ or lo_b[i] <= goal_ if down else lo_b[i] <= stop_ or hi_b[i] >= goal_)
+        ends["held on"] += bool(sig[i] and still)
+        if sig[i] and not still:
             pos = -1.0 if down else 1.0
             stop_, goal_ = (lo_b[max(0, i - 9):i + 1].min(), 2 * hg[i] - lw[i]) if kind == "channel" else (st_[i], go_[i])
         elif pos:
@@ -570,14 +573,14 @@ t("TradingView's own head and shoulders: 7 points, the five turns are kept and m
 t("…and all 7 are there for the picture", [p_["price"] for p_ in tv7["drawn"]] == [126, 104, 112, 96, 114, 105, 119])
 t("an arrow drawn on the chart says where price is meant to go: no support or resistance is made of it", D.parse(clip(src("LineToolArrow", [(T0, 0, 1), (T0 + 9, 0, 2)])))["drawings"][0]["kind"] == "other")
 says = lambda **c: "\n".join(D._like_lines({"kind": "trend", "gap_pct": 3.2, "gap_height_pct": 9, "use": {"KIND": "slope", "SIDE": "high", "PITCH": 0.0}, **c}))
-t("tell: a line redrawn swing by swing needs no word, a similar one says how far, one that is not alike opens the reply with where and how much, and is never called similar", says(like="same") == "" and "水平壓力" in says(like="similar") and "3.2%" in says(like="similar")
-  and "NOT ALIKE" in says(like="far") and "FIRST sentence" in says(like="far") and "類似" not in says(like="far").split("\n", 1)[1]
+t("tell: a line redrawn swing by swing needs no word, a similar one says how far, one that is not alike says where and how much, after the result, and is never called similar", says(like="same") == "" and "水平壓力" in says(like="similar") and "3.2%" in says(like="similar")
+  and "NOT ALIKE" in says(like="far") and "AFTER THE RESULT" in says(like="far") and "類似" not in says(like="far").split("\n", 1)[1]
   and "左端高 5.2%，右端低 0.3%" in says(like="far", gap_ends=[5.2, -0.3], use={"KIND": "slope", "SIDE": "high", "PITCH": 0.02})
   and "比你畫的低 3.2%" in says(like="far", gap_ends=[-3.2, -3.0]) and "規則畫不出線來" in says(like="far", gap_ends=None))
 clear_ = says(like="similar", use={"KIND": "slope", "SIDE": "low", "PITCH": 0.02, "OFFSET": -2.3})
 t("tell: a line drawn clear of the swings says so, never that it is 0% off", "你的線畫在低點下面一點，規則照這個距離和斜度畫。" in clear_ and "K 棒" not in clear_ and "最多差" not in clear_, clear_)
 off_ = says(like="far", use={"KIND": "slope", "SIDE": "low", "PITCH": 0.02, "OFFSET": -2.3})
-t("tell: one drawn too far off to be similar opens the reply with that", "NOT ALIKE" in off_ and "你的線畫在低點下面一點，規則照這個距離和斜度畫。出現新的低點，線就跟著移。" in off_ and "Your line sits just below the lows, and the rule keeps that gap and slope. Each new low moves the line." in off_ and "類似" not in off_.split("\n", 1)[1], off_)
+t("tell: one drawn too far off to be similar: the reply says so", "NOT ALIKE" in off_ and "你的線畫在低點下面一點，規則照這個距離和斜度畫。出現新的低點，線就跟著移。" in off_ and "Your line sits just below the lows, and the rule keeps that gap and slope. Each new low moves the line." in off_ and "類似" not in off_.split("\n", 1)[1], off_)
 flat_ = D._offset_line({"KIND": "slope", "SIDE": "high", "PITCH": 0.0, "OFFSET": -2.5}), D._offset_line({"KIND": "slope", "SIDE": "high", "PITCH": 0.0, "OFFSET": 2.5})
 t("…a level one has no slope, over or under", flat_[0] == ("你的線畫在高點下面一點，規則照這個距離畫。出現新的高點，線就跟著移。", "Your line sits just below the highs, and the rule keeps that gap. Each new high moves the line.") and "上面一點" in flat_[1][0] and "just above the highs" in flat_[1][1], flat_)
 both_ = says(like="far", use={"KIND": "slope", "SIDE": "high", "PITCH": 0.0, "OFFSET": -2.5}, another=("ZH-OTHER", "EN-OTHER"))
@@ -594,7 +597,7 @@ t("a level: no line on the last bar, another one was the last → that is said, 
 theirs_ = level_then()
 t("…theirs was the last → it is theirs, nothing about another", theirs_["like"] in ("same", "similar") and "now" not in theirs_ and theirs_["none_now"] and "找不到" not in "".join(D._like_lines(theirs_)), theirs_)
 other_ = says(like="far", kind="level", now=63210.0, drawn=[61800.0])
-t("tell: a level the rule does not go by now opens the reply with both prices, never with how close it once came", "NOT ALIKE" in other_ and "你畫在 61,800，規則現在用的水平壓力卻在 63,210。規則只看最近形成的那條，不會固定用你畫的價位。" in other_
+t("tell: a level the rule does not go by now: the reply gives both prices, never with how close it once came", "NOT ALIKE" in other_ and "你畫在 61,800，規則現在用的水平壓力卻在 63,210。規則只看最近形成的那條，不會固定用你畫的價位。" in other_
   and "You drew it at 61,800, but the rule's horizontal resistance is now at 63,210. The rule only follows the newest one and won't stay at your price." in other_ and "3.2%" not in other_
   and "你畫在 61,000 到 62,000，" in says(like="far", kind="zone", now=63210.0, drawn=[62000.0, 61000.0]) and "你畫在 61,800，但規則現在找不到水平壓力。" in says(like="far", kind="level", now=None, drawn=[61800.0])
   and "不會固定用你畫的價位。最近 1,000 根 K 棒裡，規則最接近的水平線也比你畫的高 2%。" in says(like="far", kind="level", now=63210.0, drawn=[61800.0], gap_ends=[2.0, 2.0], gap_bars=1000)
@@ -727,12 +730,51 @@ t("box: stop and target on the same side is not a position", D.calibrate(zig, bo
 fb = D.figure(df, "box_break", 5, 90, stop_x=2, goal_x=4)
 on_ = np.flatnonzero(D.figure_events(df, fb, "box_break"))
 t("box: every trade risks the drawn distance from its own entry", np.allclose((fb["goal"] - df["Close"]).iloc[on_], 2 * (df["Close"] - fb["stop"]).iloc[on_]) and np.allclose((df["Close"] - fb["stop"]).iloc[on_], 2 * D._usual(df)[on_]))
+skipped_ = 0
 for ex.KIND, ex.SIDE, ex.ENTRY, ex.RISING, ex.DOWN in [("channel", "low", "bounce", True, False), ("channel", "high", "break", False, False)] + [(q, "high", "break", None, w) for q in D.FIGURES for w in (False, True)]:
     ex.OPTIONS = OPTS.get(ex.KIND, {})
     bars_, k_, lb_ = BARS.get(ex.KIND, (df, 5, 60))
     want_, ends = walk(bars_, ex.KIND, ex.SIDE, ex.ENTRY, ex.DOWN, k_, lb_, ex.OPTIONS)
     got_ = ex.compute_signals(bars_, swing_k=k_, lookback=lb_).to_numpy()
-    t(f"example {ex.KIND}/{ex.ENTRY if ex.KIND == 'channel' else ('short' if ex.DOWN else 'long')}: every stop and every goal on the bar it is reached", (got_ == want_).all() and min(ends.values()) >= 3, (int((got_ != want_).sum()), ends))
+    skipped_ = skipped_ + ends["held on"]
+    t(f"example {ex.KIND}/{ex.ENTRY if ex.KIND == 'channel' else ('short' if ex.DOWN else 'long')}: every stop and every goal on the bar it is reached", (got_ == want_).all() and min(ends["stop"], ends["goal"]) >= 3, (int((got_ != want_).sum()), ends))
+t("example, a rule with a target: signals that come while it is held move neither target nor stop", skipped_ >= 20, skipped_)
+# the made-up bars above have none of those for these shapes, nor a pullback into a channel already gone: real markets do
+for ex.KIND, ex.ENTRY, ex.RISING, ex.DOWN, k_ in [("channel", e, r, False, 3) for e in ("break", "retest") for r in (True, False)] + [(q, "break", None, w, 3 if (q, w) == ("flag", True) else 2) for q in D.SHAPES for w in (False, True)]:
+    ex.SIDE, ex.OPTIONS, off_, ends, bare_ = "high", {}, 0, {"stop": 0, "goal": 0, "held on": 0}, 0
+    for _, mk in real_bars.groupby("market"):
+        want_, one_ = walk(mk, ex.KIND, "high", ex.ENTRY, ex.DOWN, k_, 90, {})
+        off_ += int((ex.compute_signals(mk, swing_k=k_, lookback=90).to_numpy() != want_).sum())
+        ends = {c: ends[c] + one_[c] for c in ends}
+        if ex.KIND == "channel":
+            low_, high_ = D.channel_lines(mk, "high", k_, 90, ex.RISING, ex.POKE)
+            bare_ += int((2 * high_["line"] - low_["line"])[D.line_events(mk, high_, "high", ex.ENTRY) > 0].isna().sum())
+    t(f"example {ex.KIND}/{ex.ENTRY} {ex.RISING if ex.KIND == 'channel' else ('short' if ex.DOWN else 'long')}, real markets: every bar as counted by hand, with signals while it is held" + (" and entries that have no target" if ex.ENTRY == "retest" else ""),
+      off_ == 0 and min(ends.values()) >= 1 and (bare_ >= 1 or ex.ENTRY != "retest"), (off_, ends, bare_))
+rng = np.random.default_rng(4)
+way_ = pd.DataFrame({"High": 100 + np.cumsum(rng.normal(0, 1, 6000))}).assign(Low=lambda q: q["High"] - 1)
+long_ = 0
+for wide in (2, 20, 60, 1e9):                  # ended soon, after several pieces, never
+    on_ = pd.Series(rng.random(6000) < 0.02)
+    top_, low_ = way_["High"] + wide * rng.uniform(0.5, 1.5, 6000), way_["Low"] - wide * rng.uniform(0.5, 1.5, 6000)
+    top_[rng.random(6000) < 0.2], low_[rng.random(6000) < 0.05] = np.nan, np.nan
+    want_, free_ = np.zeros(6000, bool), 0
+    for i in np.flatnonzero(on_):
+        if i >= free_:
+            hit_ = np.flatnonzero((way_["Low"].to_numpy()[i + 1:] <= low_[i]) | (way_["High"].to_numpy()[i + 1:] >= top_[i]))
+            want_[i], free_ = True, i + 1 + hit_[0] if len(hit_) else 6000
+            long_ = max(long_, free_ - i)
+    t(f"example, prices {wide:g} away: looked for piece by piece, the same entries as looking through to the end", (ex._opened(way_, on_, top_, low_).to_numpy() == want_).all(), int(want_.sum()))
+t("…some of them held for longer than two pieces", long_ > 256 + 512, long_)
+seams_ = {}                                    # the one bar that reaches it, on either side of where a piece ends, by its High or its Low
+for after in (1, 2, 255, 256, 257, 258, 767, 768, 769, 770):
+    for side_, there in (("High", 111.0), ("Low", 89.0)):
+        still_ = pd.DataFrame({"High": 101.0, "Low": 99.0}, index=range(1200))
+        still_.loc[7 + after, side_] = there
+        on_ = pd.Series(still_.index.isin([7, 7 + after - 1, 7 + after]))
+        seams_[after, side_] = list(np.flatnonzero(ex._opened(still_, on_, pd.Series(110.0, still_.index), pd.Series(90.0, still_.index))))
+t("…reached on the last bar of a piece or the first of the next: a new signal on that very bar opens, the one before it does not",
+  all(got_ == [7, 7 + after] for (after, _), got_ in seams_.items()), {q: g for q, g in seams_.items() if g != [7, 7 + q[0]]})
 for ex.KIND in D.FIGURES:
     for ex.DOWN in (False, True):
         ex.OPTIONS = OPTS.get(ex.KIND, {})
@@ -922,6 +964,13 @@ def cut_off(**kw):
 t("picture: an end at the left or right edge of the chart → off the picture, the price labels taken for the edge included; clear of it → read",
   all((cut_off(points=p, chart=c) or "").startswith("OFF THE PICTURE") for p, c in (([(xa, ya), (right_ - 1, yb)], (left_, right_)), ([(xa, ya), (right_ - 1, yb)], (left_, right_ + 18)), ([(left_ + 2, ya), (xb, yb)], (left_, right_)),
       ([(xa, ya), (xb, yb), (right_ - 1, yb), (xa, ya)], (left_, right_)))[:3]) and cut_off() is None)
+def edge_(kind, n):
+    try:
+        D.from_picture(real, kind, **{**seen4, "points": [(xa + 5 * k, ya) for k in range(n - 1)] + [(right_ - 1, yb)], "utc_offset": 8})
+    except D.ReadAgain as e:
+        return str(e)
+t("picture: …told to zoom out or select the line; a shape that takes no tags only to zoom out, selecting it reads nothing", all((edge_(k, n) or "").startswith("OFF THE PICTURE") and "zoom out" in edge_(k, n) and ("select the line" in edge_(k, n)) == (k in ("trend", "fib"))
+  for k, n in (("trend", 2), ("fib", 2), ("channel", 4), ("triangle", 4), ("box", 3), *D.SHAPES.items())), {k: edge_(k, n) for k, n in (("channel", 4), *D.SHAPES.items())})
 t("picture: no edges given, turned round, or a point well outside them → read again; not for a level, nor with the tags", all("chart" in (cut_off(chart=c) or "") for c in (None, (right_, left_), (left_, xb - 60), "x"))
   and D.from_picture(real, "level", **{**seen4, "points": [(right_ - 1, yb)], "chart": None, "utc_offset": 8})["checked"] and fit(chart=None, tag_times=[p["at"] for p in good["points"]], tag_prices=[p["price"] for p in good["points"]])["checked"])
 t("picture: only to ask about does not let a cut-off end through, nor one whose edges are not given", all((cut_off(points=p, chart=c, unchecked=True) or "").startswith(w) for p, c, w in (([(xa, ya), (right_ - 1, yb)], (left_, right_), "OFF THE PICTURE"), ([(left_ + 2, ya), (xb, yb)], (left_, right_), "OFF THE PICTURE"), ([(xa, ya), (xb, yb)], None, "chart is missing"))) and cut_off(unchecked=True) is None)
@@ -957,7 +1006,7 @@ t("picture: candles wide enough → under 2 in 100 reads that pass are more than
 back_ = views(60, (3.1, 25), newest=False)
 t("picture: …the same on a chart scrolled back, where higher candles may follow right of the picture; with unchecked=True none is sent back", np.mean([v[0] is None for v in back_]) < 0.02 and np.mean([(v[0] or 0) > 1 for v in back_]) < 0.02
   and all(v[0] is not None for v in views(20, (3.1, 25), newest=False, unchecked=True)), ([v for v in back_ if v[0] is None][:4], len(back_)))
-t("picture: candles too narrow to tell apart → sent back to zoom in, never tested", all(v[0] is None and v[1].startswith("TOO DENSE") for v in dense_), [v for v in dense_ if v[0] is not None][:3])
+t("picture: candles too narrow to tell apart → the user is asked, never tested", all(v[0] is None and v[1].startswith("TOO DENSE") for v in dense_), [v for v in dense_ if v[0] is not None][:3])
 t("picture: …the selected line has its exact times on the axes: read, to the bar", np.mean([v[0] == 0 for v in views(8, (1.2, 2.6), select=True)]) > 0.95)
 t("picture: …a level or a rectangle goes by its price: read", np.mean([v[0] is not None for v in views(8, (1.2, 2.6), kind="zone")]) > 0.9)
 t("picture: a clock misread by 8 hours → sent back, on 4-hour bars too, where it is two bars", np.mean([v[0] is not None for v in views(60, (3.1, 25), "4h", clock=8) + views(60, (3.1, 25), "4h", clock=-8) + views(60, (3.1, 25), "4h", clock=8, newest=False)]) < 0.06
@@ -1127,6 +1176,8 @@ t("guide: the reply is four paragraphs, the first one bold; no Sharpe, drawdown,
   and _four.index("2. **The line you read.**") < _four.index("你說旗形，但我讀到的是") < _four.index("`SIMILAR` with its sentence") < _four.index("3. **What it did") < _four.index("The backtest printed `THE REPLY SAYS THIS TOO` → its sentence ends this paragraph, word for word") < _four.index("4. **The doubt"), _say)
 _texts = {q: open(os.path.join(ROOT, q), encoding="utf-8").read() for q in [os.path.join(d_, n_) for d_ in ("references", "examples") for d_, _, f_ in os.walk(os.path.join(ROOT, d_)) for n_ in f_ if n_.endswith((".md", ".py"))]}
 _pull = {q: re.findall("(?:價格|價位|股價|K 線)回測|回測(?:這條|那條|該|支撐|壓力|頸線|趨勢線|均線|缺口|前高|前低|不破|後站)", v.replace("never 「價格回測這條線」", "")) for q, v in _texts.items()}
+t("guide: how the rule's line differs comes after the bold result, never in front of it", "the bold result still comes first, and that sentence goes into paragraph 2" in _four and "first sentence of the reply" not in guide and "opens the reply" not in guide
+  and _four.index("`SIMILAR` with its sentence") < _four.index("or one of the four just named with its sentence → those sentences go here") < _four.index("3. **What it did") and "it starts at the dates" in _four and "`ANOTHER LINE NOW` → still 「照你這種畫法測」" in _four)
 t("guides and examples: 回測 is a backtest, never price coming back to a line, and the agent is told so", len(_texts) > 20 and not any(_pull.values()) and "never 「價格回測這條線」" in _four, {q: v for q, v in _pull.items() if v})
 t("guide: buy-and-hold always comes with both dates; luck is said once in plain words, never as a p-value", "**Always with the two dates**" in reply and "on its `Benchmark … buy & hold` line (not `START`)" in reply
   and "said once in the reply: no p-value, no 「MCPT」" in reply and "made less than buy-and-hold → nothing about luck" in reply)
@@ -1138,7 +1189,12 @@ t("guide: what was asked about is what is tested: one backtest, nothing added, w
 t("guide: an earlier backtest answers only when it is the version as drawn", "only the version noted 「照你畫的方式」" in reply and "say what was added, or backtest the version as drawn again" in reply)
 t("guide: `tell` alone decides whether a drawing is asked about: always when it prints ASK, else never, and the turn ends there", "`ASK` → the user answers before anything is tested. `tell` decides that, never you" in steps
   and "nothing about the drawing is asked that it did not print, and what it printed is always asked" in steps and "unless `tell` printed `ASK`" in go and all(f"`{w}`" in steps for w in D.SAID) and "without a question" not in steps)
-t("guide: candles too narrow → the agent zooms in by itself first, the user is asked to select the line only when that did not do", "zoom in on their chart yourself" in part and "without telling the user" in part and "在圖上點選它，再跟我說一次" in ask and "在圖上選取它，複製後貼過來" in ask and "`TOO DENSE` and zooming in did not do" in ask)
+t("guide: reading a line moves nothing on the user's chart: too narrow or cut off → they are asked, in one message", "`TOO DENSE` → step 4b." in part and "`OFF THE PICTURE` → step 4b, never 4c" in part and "**To read a line you do not move their chart on your own:**" in part
+  and not any(w in guide for w in ("zoom in on their chart yourself", "zoom-out yourself", "press the chart's own zoom-out")) and all(w in ask for w in ("右端在畫面外。把圖縮小，或點選那條線，再說一次。", "右端在畫面外。把圖縮小，再說一次。", "在圖上點選它，再跟我說一次", "在圖上選取它，複製後貼過來", "one after the other in the same message")))
+t("guide: what they ask for on the chart is still done, and read only when a line of theirs is waited for", "They ask (「幫我切到 4 小時」, 「往前拉」, 「你幫我縮小」) → do it as `browser.md`" in part and "Only when you are waiting to read a line of theirs" in part and "else they just want to see it: nothing is read or tested" in part and "further back, closer" in guide[:guide.index("## A picture of the chart")]
+  and "do it on the chart, right away" in open(os.path.join(ROOT, "references", "browser.md"), encoding="utf-8").read())
+t("…and what the reader raises says the same", all("Leave their chart as it is" in q and "step 4b" in q for q in (dense_[0][1], cut_off(points=[(xa, ya), (right_ - 1, yb)], chart=(left_, right_)))))
+t("guide: a copied line is no chart: the reply never says 'your chart', nor names the symbol it already had", "**A copied line and no chart open → never 「你的圖表」 / \"your chart\":**" in reply and guide.count('(a copied line: only "I tested this kind of drawing.")') == guide.count("not just the one on your chart") == 2 and "from a `.P` the reply says nothing of symbol or interval" in guide)
 name_ = lambda kind, called, down=False, slopes=None: D._other_name({"kind": kind, "use": {"KIND": kind, "DOWN": down, "OPTIONS": {"slopes": slopes} if slopes else {}}}, called)
 t("called a flag, read as a triangle: said once, by the names of both", name_("triangle", "flag", slopes=(0, 1)) == ("你說旗形，但我讀到的是上升三角形，照三角形測。", "You called it a flag, but I read an ascending triangle and tested it as a triangle.")
   and name_("triangle", "triangle", slopes=(1, 1)) == ("你說三角形，但我讀到的是上升楔形，照楔形測。", "You called it a triangle, but I read a rising wedge and tested it as a wedge.")

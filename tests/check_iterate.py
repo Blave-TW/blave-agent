@@ -497,10 +497,10 @@ def tc_state(name):
     return json.loads((WS / "strategies" / name / "iterate.json").read_text())
 
 
-def finish_out(name, stop=None):
+def finish_out(name, stop=None, skip_scan="slow"):   # most sessions here never scan; the refusal has its own section
     b = io.StringIO()
     with contextlib.redirect_stdout(b):
-        it.finish(name, stop)
+        it.finish(name, stop, skip_scan=skip_scan)
     return b.getvalue()
 
 
@@ -768,7 +768,7 @@ check(r is True and not (WS / "strategies" / "pin_new").exists()
       and json.loads((WS / "state" / "iterate" / ("e1" * 8 + ".json")).read_text()).get("pinned") == ["pin_new"],
       "pin before the strategy folder exists: kept in the turn ledger, no folder created (6-A's test -e stays honest)", o)
 
-WHOSE = "only what the user gave is theirs: typed, pasted, linked, attached, picked in a form, or already in their strategy or preferences."
+WHOSE = "only what the user gave is theirs: typed (in a form too), pasted, linked, attached, or already in their strategy or preferences; an option they only picked in a form is yours."
 # full: finish puts round 0 back (not the best round), says both versions, walk-forward then runs on round 0
 P1 = "pin_full"
 r0, r1, r2, out0 = three_rounds(P1, "e2" * 8)
@@ -1123,7 +1123,7 @@ HINT, NONE_RAN = "no parameter scan yet this turn", "No parameter scan ran this 
 S1 = "scan_none"
 r0, r1, r2, out0 = three_rounds(S1, "f1" * 8, do_pin=False)
 _, o = pa_backtest(S1, f"# {S1} r3\nMCPT = False\n", period=38)
-check(HINT not in out0 and HINT in o and "parameter scan is next" not in o, "full, no scan: rounds after round 0 carry the reminder", (out0, o))
+check("skip_scan='slow'" in o and HINT not in out0 and HINT in o and "parameter scan is next" not in o, "full, no scan: rounds after round 0 carry the reminder", (out0, o))
 o = finish_out(S1)
 check(WHOSE not in o, "finish, not pinned: nothing about whose numbers they are", o)
 check(NONE_RAN in o and pst(S1)["last"]["scanned"] == 0 and "so far: 4 (a p-value is not adjusted for picking among them). Out-of-sample" in o,
@@ -1162,6 +1162,77 @@ b = io.StringIO()
 with contextlib.redirect_stdout(b):
     it.finish(S5)
 check(NONE_RAN not in b.getvalue(), "finish without a session says nothing about scanning", b.getvalue())
+
+
+# ── a flow is not closed without its parameter scan, good enough or not ──
+def held(name, **kw):
+    """finish()'s refusal, or None when it closed the session."""
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            it.finish(name, **kw)
+        return None
+    except SystemExit as e:
+        return str(e)
+
+
+def is_open(name):
+    return bool(pst(name)["open"])
+
+
+G1 = "scan_owed"
+ledger("c1" * 8, "full", 10, deadline=time.time() + 600)
+_real_good, it.good_enough = it.good_enough, lambda stats: True
+try:
+    _, o = pa_backtest(G1, "# g\nFAST = 20\nMCPT = False\ny = FAST > 3\n", period=40)
+finally:
+    it.good_enough = _real_good
+check("good enough: yes" in o and "parameter scan is next, good enough or not" in o, "round 0 good enough: the line still sends it to the scan", o)
+check(all(f"'{k}'" in o for k in it.SCAN_SKIP) and "finish(name, skip_scan=" in o, "…and gives the call for a strategy that cannot be scanned", o)
+reruns.clear()
+msg = held(G1)
+check(msg and "No parameter scan" in msg and "skip_scan" in msg and is_open(G1) and reruns == [],
+      "a new strategy, good at once, never scanned: finish refuses, the session stays open, nothing runs", msg)
+check("not a reason" in (held(G1, skip_scan="because") or "") and is_open(G1), "an unlisted reason closes nothing")
+it.note_params(G1, 50)
+check(held(G1) is None and not is_open(G1), "after the scan finish closes")
+
+ledger("c2" * 8, "full", 10, deadline=time.time() + 600)
+_, o = pa_backtest(G1, "# g, other values\nFAST = 30\nSTART = '2020-01-01'\nMCPT = False\ny = FAST > 3\n", period=44)
+check("skip_scan" not in o, "only values changed: the line does not ask for a reason", o)
+check(is_open(G1) and held(G1) is None and not is_open(G1), "only a parameter value and the start date changed: finish closes, no scan asked for")
+ledger("c3" * 8, "basic", 1)
+pa_backtest(G1, "# g\nFAST = 30\nMCPT = False\ny = FAST >= 3\n", period=46)
+check(held(G1) is not None and is_open(G1), "a logic change on the basic tier: held too")
+check(held(G1, skip_scan="nothing_tunable") is None and not is_open(G1), "…a listed reason closes it")
+ledger("c4" * 8, "full", 10, deadline=time.time() + 600)
+pa_backtest(G1, "FAST = 30\nMCPT = False\ny = FAST < 3\n", period=48)
+st = pst(G1)
+st["open"]["deadline"] = time.time() - 1
+(WS / "strategies" / G1 / "iterate.json").write_text(json.dumps(st))
+check(held(G1) is None and not is_open(G1), "past the time limit: not held")
+ledger("c5" * 8, "full", 10, deadline=time.time() + 600)
+pa_backtest(G1, "FAST = 30\nMCPT = False\ny = FAST != 3\n", period=50)
+_real_plan, it.plan = it.plan, lambda name: {"checks_only": "live"}
+try:
+    check(held(G1) is None and not is_open(G1), "a checks-only strategy: not held")
+finally:
+    it.plan = _real_plan
+ledger("c6" * 8, "full", 10, deadline=time.time() + 600)
+for i in range(2):
+    pa_backtest(G1, f"FAST = 30\nMCPT = False\ny = FAST * {i} > 3\n", period=52 + 2 * i)
+with contextlib.redirect_stdout(io.StringIO()):
+    out = it.close_turn("c6" * 8, "done")
+check(not is_open(G1) and out[0]["stop"] == "done" and out[0]["scanned"] == 0, "the turn ended without a scan: the runtime's close still closes it", out)
+
+VO = lambda a, b: it._values_only(a, b.encode())
+check(VO("A = 1\nN = [1, 2.5]\nLOGIC = 'x'\nf(A)\n", "# note\nA = -2\nN = [3, 4]\nLOGIC = 'y'\nf(A)\n"), "values and their wording: a values-only change")
+check(VO("START = '2024-01-01'\nEND = None\nFEE = 0.001\nrun()\n", "START = '2020-01-01'\nEND = '2023-12-31'\nFEE = 0.05 / 100\nrun()\n"),
+      "the backtest dates and a fee written as arithmetic: values too (lib.md › Adopt)")
+check(not VO("INTERVAL = '1h'\n", "INTERVAL = '4h'\n") and not VO("N = 2 * 3\n", "N = 2 * M\n")
+      and not VO("START = '2024-01-01'\n", "START = first_day()\n"), "an interval, arithmetic on a name, a computed date: not values-only")
+check(not VO("A = 1\nf(A)\n", "A = 1\ng(A)\n") and not VO("USE = True\nf(USE)\n", "USE = False\nf(USE)\n")
+      and not VO("SYMBOL = 'A'\n", "SYMBOL = 'B'\n") and not VO(None, "A = 1\n") and not VO("A = 1\n", "A = (\n"),
+      "code, a switch, a symbol, no earlier version, a file that does not parse: not values-only")
 
 
 # ── finish and the name (same spec §3): r0 多空, r1 只做多 ──

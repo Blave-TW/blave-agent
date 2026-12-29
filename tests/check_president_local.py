@@ -520,7 +520,7 @@ os.remove(marker)
 th.join(5)
 check("7b round over → respawned once, hold released", resp == ["test"] and not os.path.exists(hold))
 check("7b the daemon wires the bundle hand-over to respawn_when_idle",
-      'respawn_when_idle(\n            "統一期貨 credentials handed over", venue=cl.venue_traits.PRESIDENT)'
+      'respawn_when_idle(\n            "統一期貨 credentials handed over", venue=cl.venue_traits.PRESIDENT, after=self.pc.login_pending)'
       in open(os.path.join(ROOT, "runtime", "local_daemon.py"), encoding="utf-8").read())
 
 # ── 7c. a reconciler started before the hand-over (empty line): 統一 legs skip the round, no order_error (B7) ──

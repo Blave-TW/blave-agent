@@ -243,6 +243,9 @@ Create an official strategy (approved + public + is_official immediately):
 POST /openclaw/marketplace/admin/strategies/official
 Body: {title, description, category, code}
 ```
+
+A strategy that reads MultiCharts history (`fetch_mc_bars`) is refused with 400 `MC_DATA` when it is submitted (`/strategies/submit`) or uploaded as private (`/strategies/private`): only its owner has the data. The official route does not check; do not send one there.
+
 `category` must be exactly `Crypto`, `TW Stock`, `US Stock`, `Forex` or `Other` (anything else is rejected with 400). Submissions (`/strategies/submit`) and private uploads (`/strategies/private`) accept any string category up to 100 characters (may be empty or omitted); a non-string or longer value is rejected with 400.
 
 ## Description format (required for all uploads)

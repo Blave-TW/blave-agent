@@ -164,9 +164,12 @@ ok("turn end: lib closes the turn's sessions; one auto_iter chunk each (bucketed
 ok("pin rule: an idea picked from the agent's own list is not pinned unless the user adds a condition (AGENTS.md says the same)",
    lambda: ("從你列的新策略點子裡挑一個也不 pin,除非他自己加條件;挑的是他自己策略的改良建議,照樣 pin" in at._ITER_PIN_RULE
             and "nor a new strategy you listed, unless they add a condition" in open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8").read(), at._ITER_PIN_RULE))
-ok("pin rule: a number the agent filled in is never called the user's rule (lib.md says the same)",
-   lambda: ("只有用戶自己給的(打的、貼的、連結、附檔、表單選的、他原有策略或偏好檔裡的)才叫「你給的」" in at._ITER_PIN_RULE and "你補的數字(他只說均線交叉、20/50 是你選的)要說是你選的" in at._ITER_PIN_RULE
-            and "Only what the user gave is theirs: typed, pasted, linked, attached, picked in a form, or already in their strategy or preferences." in open(os.path.join(ROOT, "references", "lib.md"), encoding="utf-8").read(), at._ITER_PIN_RULE))
+ok("pin rule: in a form, what the user typed counts and an option the agent listed does not (AGENTS.md says the same)",
+   lambda: ("他在表單裡自己打的做法算,只點了你列的選項不算" in at._ITER_PIN_RULE and "表單的策略類型" not in at._ITER_PIN_RULE
+            and "in a form, only what they typed counts, not a picked option" in open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8").read(), at._ITER_PIN_RULE))
+ok("pin rule: a number the agent filled in, or an option only picked in a form, is never called the user's rule (lib.md says the same)",
+   lambda: ("只有用戶自己給的(打的、貼的、連結、附檔、表單裡自己打的、他原有策略或偏好檔裡的)才叫「你給的」,表單裡只點選的不算" in at._ITER_PIN_RULE and "你補的數字(他只說均線交叉、20/50 是你選的)要說是你選的" in at._ITER_PIN_RULE
+            and "Only what the user gave is theirs: typed (in a form too), pasted, linked, attached, or already in their strategy or preferences; an option they only picked in a form is yours." in open(os.path.join(ROOT, "references", "lib.md"), encoding="utf-8").read(), at._ITER_PIN_RULE))
 ok("suggestion rule: the flow's own parameter scan is not a suggestion", lambda: ("自動迭代流程裡的參數掃描照跑" in at._SUGGEST_RULE, ""))
 ok("no ledger → no close, nothing sent", lambda: (at.iterate_turn_end(local, "99" * 8, "done", {}) == [], ""))
 
@@ -327,6 +330,51 @@ def _flags(close_ok):
 
 ok("turn end: bt_flagged chunks from the ledger (first 20 entries, unknown values dropped), before auto_iter", lambda: _flags(True))
 ok("…sent even when the close fails", lambda: _flags(False))
+def _mc_note(*notes, tid="34" * 8, ledger=True):
+    """what lib writes for the turn → the chunks the runtime reads back"""
+    path = os.path.join(WS, "state", "iterate", tid + ".json")
+    if ledger:
+        at.write_iterate_ledger(tid, "full", "搬策略")
+    old, root = os.environ.get("BLAVE_TURN_ID"), li._root
+    os.environ["BLAVE_TURN_ID"], li._root = tid, lambda: li.Path(WS)
+    try:
+        for ev, v in notes:
+            li.note_mc(ev, v)
+    finally:
+        li._root = root
+        os.environ.pop("BLAVE_TURN_ID") if old is None else os.environ.__setitem__("BLAVE_TURN_ID", old)
+    return at.mc_chunks(tid) if os.path.exists(path) else None
+
+
+def _mc():
+    I, D = "mc_import", "mc_data"
+    c = lambda k, r: {"type": k, "r": r}  # noqa: E731
+    cases = [
+        ([(I, "read")] * 3 + [(D, "ok")] * 2, [c(I, "read"), c(D, "ok")]),      # one per event, however many calls
+        ([(I, "unread"), (I, "read")], [c(I, "partial")]),
+        ([(I, "read"), (I, "partial"), (I, "read")], [c(I, "partial")]),
+        ([(I, "partial"), (I, "unread")], [c(I, "partial")]),                    # something was read
+        ([(I, "unread")] * 2, [c(I, "unread")]),
+        ([(D, "refused"), (D, "ok")], [c(D, "refused")]),
+        ([(D, "none")], [c(D, "none")]),
+        ([(I, "TWF.TXF"), (I, None), ("other", "read")], []),                    # nothing but the listed values gets in
+    ]
+    got = [_mc_note(*n) for n, _ in cases]
+    path = os.path.join(WS, "state", "iterate", "34" * 8 + ".json")
+    json.dump(dict(json.load(open(path)), mc={I: "my_strategy", D: ["ok"], "x": "read"}), open(path, "w"))
+    return (got == [w for _, w in cases] and at.mc_chunks("34" * 8) == []
+            and _mc_note((I, "read"), tid="58" * 8, ledger=False) is None), got
+
+
+def _mc_sent():
+    got, calls = _chat_only_case("57" * 8, _edit(mc={"mc_import": "partial", "mc_data": "ok"}, flags=["no_source"]))
+    return got == [{"type": "bt_flagged", "why": "no_source"}, {"type": "mc_import", "r": "partial"}, {"type": "mc_data", "r": "ok"}] and calls == [], (got, calls)
+
+
+ok("mc_import / mc_data: one value per turn, listed values only, nothing outside a turn", _mc)
+ok("…sent at the turn's end, also when nothing was backtested", _mc_sent)
+ok("mc values match lib/iterate.py; shell: same-name telemetry, not sent to the window", lambda: (
+    at._MC_EVENTS == li.MC_EVENTS and all(f'if (c && c.type === "{e}") {{ tm().track("{e}", {{ r: c.r }}); continue; }}' in open(os.path.join(ROOT, "shell", "main.js"), encoding="utf-8").read() for e in li.MC_EVENTS), ""))
 ok("bt_flagged values and cap match lib/iterate.py", lambda: (at._BT_FLAGS == li.BT_FLAGS and at._BT_FLAGS_MAX == li.BT_FLAGS_MAX, ""))
 
 

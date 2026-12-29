@@ -438,12 +438,17 @@ def get_contract_rules(env, symbol):
         return hit[1]
     row = _pair(vsym)
     if row.get("isApiSupported") is False:
-        raise BitunixError(f"Bitunix 不開放 {vsym} 用 API 下單（isApiSupported false），請把策略換到別的"
-                           f"交易所或別的商品", kind=reject_token.SYMBOL_UNAVAILABLE)
+        e = BitunixError(f"Bitunix 不開放 {vsym} 用 API 下單（isApiSupported false），請把策略換到別的"
+                         f"交易所或別的商品", kind=reject_token.SYMBOL_UNAVAILABLE)
+        e.wont_clear = "symbol"   # lib/portfolio._wont_clear: Bitunix's own word
+        raise e
     status = str(row.get("symbolStatus") or "").upper()
     if status != "OPEN":
-        raise BitunixError(f"bitunix {vsym}: symbolStatus {status or '?'} — not tradable now",
-                           kind=reject_token.SYMBOL_UNAVAILABLE)
+        e = BitunixError(f"bitunix {vsym}: symbolStatus {status or '?'} — not tradable now",
+                         kind=reject_token.SYMBOL_UNAVAILABLE)
+        if status == "STOP":   # "can't open/close position"; CANCEL_ONLY and PREVIEW may pass
+            e.wont_clear = "symbol"
+        raise e
     try:
         base_dp, quote_dp = int(row["basePrecision"]), int(row["quotePrecision"])
         min_qty = Decimal(str(row["minTradeVolume"]))
@@ -623,7 +628,11 @@ def _norm(o):
     if not isinstance(o, dict) or "status" not in o:
         raise BitunixError(f"bitunix: order reply has no status ({str(o)[:160]})")
     raw = str(o.get("status") or "").upper()
-    executed = abs(acct._num(o.get("tradeQty")) or 0.0)
+    # how much an ended order filled not given, or a filled one with 0, is no answer: read as nothing filled it is sent again
+    executed = acct._num(o.get("tradeQty"))
+    if (raw in _FILLED or raw in _GONE) and (executed is None or raw in _FILLED and not executed):
+        raise BitunixError(f"bitunix: order {raw} without how much it filled ({o.get('tradeQty')!r})")
+    executed = abs(executed or 0.0)
     if raw in _FILLED:
         status = "filled"
     elif raw in _GONE:
@@ -964,16 +973,16 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None, 
                  "clientId": _cid(client_order_id)})
     try:
         placed = _request("POST", "/api/v1/futures/trade/place_order", env, body)
+        oid = (placed or {}).get("orderId")
+        if not oid:
+            raise OrderNotConfirmed(
+                f"bitunix {vsym}: limit order {body['clientId']} accepted without an orderId ({str(placed)[:160]}) "
+                f"— it may rest or have filled; do not resubmit", venue="bitunix")
     except OrderNotConfirmed as e:
         e.venue_symbol = vsym
         e.client_order_id = e.client_order_id or body["clientId"]
+        e.limit = True  # may rest: cancelled each round it reads unfinished (lib/portfolio.park_or_halt)
         raise
-    oid = (placed or {}).get("orderId")
-    if not oid:
-        raise OrderNotConfirmed(
-            f"bitunix {vsym}: limit order {body['clientId']} accepted without an orderId ({str(placed)[:160]}) "
-            f"— it may rest or have filled; do not resubmit", venue="bitunix", venue_symbol=vsym,
-            client_order_id=body["clientId"])
     out = {"order_id": str(oid), "client_order_id": body["clientId"], "status": "open"}
     if post_only:
         try:
@@ -1060,6 +1069,11 @@ def _owner(row, rec=None):
     as_recorded = _prices_are(row, rec) and all(
         _same_num(row[k], rec.get(k)) for k in ("sl_qty", "tp_qty") if k in rec)
     return "blave" if sent or as_recorded else "changed"
+
+
+def own_stops_standing(env, symbol, side):
+    """Is a TP/SL Blave placed still open on this symbol (venue_traits: stop_ids)? It belongs to a position, not to a side."""
+    return any(_owner(o) == "blave" for o in get_open_algo_orders(env, symbol))
 
 
 def _position_tpsl(env, vsym, position_id):

@@ -133,9 +133,10 @@ def desk(approved=20, own=0.0, **usd):
     guard.clear_halt("test")
     AHEAD[0] = 0.0
     for path in ("manager/order_errors.json", "manager/orders.jsonl", unconfirmed.PATH, portfolio.REJECT_BACKOFF_PATH,
-                 "state/last_flatten.json", hl.SENT_PATH, guard.AUDIT_PATH):
+                 "state/last_flatten.json", hl.SENT_PATH, guard.AUDIT_PATH, portfolio._BOOK_CHECK_PATH):
         if os.path.exists(path):
             os.remove(path)
+    portfolio._book_check = None
     with open("manager/ledger_seed.json", "w") as f:
         json.dump({"seeded_at": "2026-01-01T00:00:00", "own_only_basis": 1, "symbols": {}}, f)
     v = hf.Venue()

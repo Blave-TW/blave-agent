@@ -71,6 +71,7 @@ ALLOWED = {
     ("manager/close_symbol.py", "_CANCEL_ALL_COVERS_CONDITIONAL", "order_stockcoin"): 1,
     ("manager/close_symbol.py", "_CANCEL_ALL_COVERS_CONDITIONAL", "order_bitget"): 1,
     ("manager/close_symbol.py", "_CANCEL_ALL_COVERS_CONDITIONAL", "order_bitunix"): 1,
+    ("manager/close_symbol.py", "_CANCEL_ALL_COVERS_CONDITIONAL", "order_coinw"): 1,
     ("manager/close_symbol.py", "_algo_rows", "order_okx"): 1,
     ("manager/close_symbol.py", "_cancel", "order_okx"): 1,
 }

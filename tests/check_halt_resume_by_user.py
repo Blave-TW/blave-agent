@@ -3,7 +3,7 @@ asks — resuming is the user's own 啟動下單 (AGENTS.md › Deployment redli
 blave-vs-general-fixes §6 8-3). The order libs' refusal text, guard.clear_halt's docstring,
 AGENTS.md › Kill Switch and references/lib.md › lib/guard.py all say so; clear_halt_for (the
 per-strategy halt) is not touched. The one exception (Wei 12-15, trade-header-simplify spec 9 / 12):
-the user's own program, through `python3 -m lib.halt_release` only — every one of the 14 machine-level
+the user's own program, through `python3 -m lib.halt_release` only — every one of the 15 machine-level
 refusal texts names it, after the sentence that the user resumes. The one account-level text (an account's
 own pause, guard._check_owner_halt) says instead that the tool does not lift it and the user starts that account.
 
@@ -65,8 +65,8 @@ for rel, calls in raising.items():
 n_resume = sum(c.count(RESUME) for calls in raising.values() for c in calls)
 n_exception = sum(c.count(EXCEPTION) for calls in raising.values() for c in calls)
 n_account = sum(c.count(ACCOUNT) for calls in raising.values() for c in calls)
-check(n_resume == 15 and n_exception == 14 and n_account == 1,
-      f"15 refusal texts say only the user resumes: 14 machine-level ones name the exception, the account-level "
+check(n_resume == 17 and n_exception == 16 and n_account == 1,
+      f"17 refusal texts say only the user resumes: 16 machine-level ones name the exception, the account-level "
       f"one says the tool does not lift it ({n_resume}, {n_exception}, {n_account})")
 for p in sorted(glob.glob(os.path.join(ROOT, "lib", "*.py"))):
     rel = os.path.relpath(p, ROOT)

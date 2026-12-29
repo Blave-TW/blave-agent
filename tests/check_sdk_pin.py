@@ -25,7 +25,7 @@
      a python<3.11-only and a darwin-only dep land only in their own lock; the
      committed Windows locks carry pywin32, the Linux 3.10 one exceptiongroup)
   6. with --net: `publish.py lock` cannot resolve 0.2.160 on Windows (no
-     win_amd64 wheel), resolves 0.2.159 to exactly the committed lock, and every
+     win_amd64 wheel), resolves 0.2.201 to exactly the committed lock, and every
      committed lock equals the closure from PyPI's Requires-Dist
 
 POSIX only (the fake CLI is a shell script). No network unless --net.
@@ -584,8 +584,8 @@ check("committed locks: exceptiongroup (anyio on py < 3.11) only on Linux py3.10
 if "--net" in sys.argv:
     check("lock: 0.2.160 has no win_amd64 wheel → unresolvable",
           publish.sdk_lock_text("0.2.160", "win_amd64-py3.14", "win_amd64", "3.14") is None)
-    text = publish.sdk_lock_text("0.2.159", "win_amd64-py3.14", "win_amd64", "3.14")
-    check("lock: 0.2.159 resolves and matches the committed lock",
+    text = publish.sdk_lock_text("0.2.201", "win_amd64-py3.14", "win_amd64", "3.14")
+    check("lock: 0.2.201 resolves and matches the committed lock",
           text == open(publish.lock_path("win_amd64-py3.14")).read())
     for k, _, _ in publish.SDK_TARGETS:
         got = publish.lock_problems(pin, k)

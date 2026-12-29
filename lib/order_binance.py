@@ -110,7 +110,7 @@ class BinanceError(Exception):
         kind = kind or _reject_kind(code, msg)
         text = f"Binance error {code}: {msg or '(empty msg)'} | {path}"
         if kind == _STOCK_AGREEMENT:
-            text = f"要先簽 Binance 股票永續（TradFi-Perps）協議：App 和網頁都沒有簽署處，跟 agent 說「幫我簽 Binance 股票合約協議」，它會在你同意後代簽；簽完下一輪自動再下（{text}）"
+            text = f"要先簽 Binance 股票永續（TradFi-Perps）協議：App 和網頁都沒有簽署處，跟 agent 說「幫我簽 Binance 股票永續協議」，它會在你同意後代簽；簽完約 1 小時內會自動再下（{text}）"
         super().__init__(reject_token.tag(kind, text))
 
 
@@ -426,6 +426,7 @@ def get_contract_rules(env, symbol):
                 "contract_value": 1.0,
                 "price_tick": filters.get("PRICE_FILTER", {}).get("tickSize", "0.01"),
                 "active": s.get("status") == "TRADING",
+                "stopped": s.get("status") in ("SETTLING", "CLOSE"),   # delisted: delivery date past on all 144 of them, 2026-12-28
             }
     if symbol not in _rules_cache:
         raise BinanceError("N/A", f"symbol {symbol} not found in /fapi/v1/exchangeInfo",
@@ -445,7 +446,10 @@ def format_qty(env, symbol, qty, price=None):
     place_market_order (units pitfall, references/manager.md)."""
     rules = get_contract_rules(env, symbol)
     if not rules["active"]:
-        raise ValueError(reject_token.tag(reject_token.SYMBOL_UNAVAILABLE, f"{symbol} is not open for trading"))
+        e = ValueError(reject_token.tag(reject_token.SYMBOL_UNAVAILABLE, f"{symbol} is not open for trading"))
+        if rules.get("stopped"):
+            e.wont_clear = "symbol"   # lib/portfolio._wont_clear: Binance's own word
+        raise e
     q = _floor_to_step(qty, rules["step"])
     if float(q) < rules["min_qty"] or float(q) <= 0:
         raise ValueError(reject_token.tag(reject_token.BELOW_MIN_SIZE,
@@ -608,17 +612,29 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None,
         params["reduceOnly"] = "true"
     try:
         placed = _norm_ids(_request("POST", "/fapi/v1/order", env, params))
+        if not placed.get("orderId"):
+            raise OrderNotConfirmed(
+                f"limit order {params['newClientOrderId']} accepted without an orderId ({placed}) — it may rest "
+                f"or have filled; do not resubmit", venue="binance", venue_symbol=symbol,
+                client_order_id=params["newClientOrderId"])
+    except OrderNotConfirmed as e:
+        e.limit = True  # may rest: cancelled each round it reads unfinished (lib/portfolio.park_or_halt)
+        raise
     except BinanceError as e:
         if post_only and e.code == -5022:
             return {"status": "post_only_rejected"}
         raise
-    if not placed.get("orderId"):
-        raise OrderNotConfirmed(
-            f"limit order {params['newClientOrderId']} accepted without an orderId ({placed}) — it may rest "
-            f"or have filled; do not resubmit", venue="binance", venue_symbol=symbol,
-            client_order_id=params["newClientOrderId"])
     placed["order_id"] = placed["orderId"]
     return placed
+
+
+def _executed(o):
+    # how much an ended order filled not given, or a filled one with 0, is no answer: read as nothing filled it is sent again
+    said, state = o.get("executedQty"), o.get("status")
+    if state in TERMINAL_STATUSES - {"REJECTED"} and (
+            said in (None, "") or state == "FILLED" and not float(said)):
+        raise BinanceError("N/A", f"order {state} without how much it filled ({said!r})", "order")
+    return float(said or 0)
 
 
 def get_order(env, symbol, order_id=None, client_order_id=None):
@@ -636,7 +652,7 @@ def get_order(env, symbol, order_id=None, client_order_id=None):
         "order_id": o["orderId"],
         "status": o["status"],
         "avg_price": float(o.get("avgPrice") or 0),
-        "executed_qty": float(o.get("executedQty") or 0),
+        "executed_qty": _executed(o),
         "orig_qty": float(o.get("origQty") or 0),
         "client_order_id": o.get("clientOrderId") or "",
         "raw": o,
@@ -1158,7 +1174,10 @@ def place_spot_market_order(env, symbol, side, base_qty=None, quote_qty=None,
             return False
         raise
     status = o.get("status")
-    executed = float(o.get("executedQty") or 0)
+    try:
+        executed = _executed(o)
+    except BinanceError:
+        status, executed = None, 0.0
     quote = float(o.get("cummulativeQuoteQty") or 0)
     if not o.get("orderId") or status not in TERMINAL_STATUSES:
         raise OrderNotConfirmed(f"spot order {params['newClientOrderId']} accepted, its end not in the "
@@ -1285,7 +1304,7 @@ def get_spot_order(env, symbol, order_id=None, client_order_id=None):
                            spot=True))
     if "status" not in o:
         raise BinanceError("N/A", f"spot order query missing status: {o}", "order")
-    executed = float(o.get("executedQty") or 0)
+    executed = _executed(o)
     quote = float(o.get("cummulativeQuoteQty") or 0)
     return {
         "order_id": o["orderId"],

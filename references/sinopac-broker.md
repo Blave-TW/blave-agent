@@ -295,10 +295,18 @@ workspace whose `lib/venue_traits.py` lacks `"futures"` for SinoPac refuses with
 - Outcomes: `'filled'` (book `fill_qty`, never a later position read), `'sent'` (no fill seen in
   time — never resend), `OrderNotConfirmed` (may have filled — never resend; from
   `close_position_partial` it comes back as status `'unknown'`). The reconciler parks `'sent'` and
-  unknown sends and settles them from a later position read; you never do this by hand. A close three reads
+  unknown sends and settles them from a later position read; you never do this by hand. An entry SinoPac never
+  answered, or reported only in part without ending it, holds the symbol's entries 16 minutes from its send, through a pause and a start too, unless the account shows it filled; closes go on. A close SinoPac never
+  answered, or reported only in part without ending it, holds the next automatic close 2 minutes (plus the 20 s a position read may lag):
+  a fill in that time is booked and nothing is sent again, and with none the signal sends what is left. One it took and reported
+  nothing of holds it 16 minutes. The 2 minutes are the same on all four Taiwan futures brokers. The user's own close is not held by the 2 minutes
+  once a read shows the account unmoved. A close after Start Trading waits for an account read begun since the start, at most 3 minutes
+  (`references/manager.md`). A close three reads
   do not explain trips HALT, and the lots its month did move by are booked as that close (never past flat; months the
   bot's book does not hold are left out as the user's). What that close still lacks stays parked while trading is
-  paused, and is booked if the account then moves by exactly that. While a
+  paused, and is booked if the account then moves by exactly that. A move that an entry and a close parked together
+  add up to is read as one of them filled in part: the same HALT, the move is booked, and what is left of both is still
+  waited for. An order left without a result after such a pause is released as `unsure`, never as not filled. While a
   close is parked, flatten sends no second one: sent before the open, until that open plus 20 s (an
   `order_errors` row, reason `queued`, with `open` and `until`; reason `ended` when the parked one
   is over with no fill, `no_record` when the park record is unreadable); in session, until the reconciler has
@@ -325,13 +333,16 @@ as for 群益 and 統一. Position reads raise `SnapshotLag` while the snapshot'
 The worker reads on a schedule, not every minute: 永豐 closes the API of an account with more than
 1,000 account queries (`margin`, `list_positions`) in a day (the broker's rule, 12-19; not in the
 published limits below). In session it reads positions every 5 minutes while anything is held,
-parked or just sent (15 minutes otherwise) and margin every 15 (30) minutes; one read 20 s after
+parked or just sent (15 minutes otherwise) and margin every 15 (30) minutes; one read when a held close's 2 (or 16) minutes are over, one read 20 s after
 every send; one before each session (its login) and one after the day close and at 06:30 after the
 night close. Outside trading windows it is logged out and the snapshot carries the last read
 (`maintenance: closed`). Every call is counted per Taipei day (`state/sinopac_query_count.json`, the
-snapshot's `queries`): at 700 the reads slow to every 15 minutes, at 900 they stop and new entries
+snapshot's `queries`): at 700 the reads slow to every 15 minutes, at 900 they stop (the reads a close needs go on, to 1,000) and new entries
 are refused (closes still go), from 990 only a close's own reads are made, at 1,000 nothing is
-called.
+called: no close goes until the next Taipei day. A close whose result is not in by then (`order_errors` row, kind `close_quota_out`, with
+`lots` and `park_id`; once a day for each, none while trading is paused or for a close the user pressed) is not looked up or sent again before midnight Taiwan time: the user
+checks the order in the SinoPac app and, if it did not fill, closes those lots there before midnight. After midnight a read begun 20 s
+or more into the day settles it: closed by then, nothing is sent; still open, the signal sends it again. Do not send that close yourself meanwhile.
 
 ---
 

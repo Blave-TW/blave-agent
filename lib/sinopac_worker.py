@@ -39,12 +39,13 @@ before it is made, per Taipei calendar day, in state/sinopac_query_count.json an
   sent in the last RECENT_SEND_S, else POS_FLAT_S; margin MARGIN_HOLD_S / MARGIN_FLAT_S. The login's
   two confirm reads are the pre-open read; the day window's closing read runs past 13:45.
 - a send is followed by one positions read ORDER_SETTLE_S after it (the reconciler waits for it); a
-  refresh request (flatten) at most every REFRESH_MIN_GAP_S. A refused request reads
+  refresh request (flatten, or a close whose wait is over: manager/reconciler._look_again, once for each) at most
+  every REFRESH_MIN_GAP_S. A refused request reads
   nothing more, and the same refusal again is answered from the last snapshot (no pre-send read).
 - the pre-send read is positions only. At QUERY_SOFT the cadence drops to POS_SOFT_S; at QUERY_HARD
-  scheduled reads stop and entries are refused before any call (closes, their settle read and the
-  login confirm still go); from QUERY_CEIL only a close's own reads (its pre-send read, the settle read
-  after a send) are made, up to QUERY_STOP; from QUERY_STOP nothing is called at all (Wei 12-21). A failed read is
+  scheduled reads stop and entries are refused before any call (closes, their settle read, the read one waits for
+  and the login confirm still go); from QUERY_CEIL only a close's own reads (its pre-send read, the settle read
+  after a send, the read the next one waits for) are made, up to QUERY_STOP; from QUERY_STOP nothing is called at all (Wei 12-21). A failed read is
   tried again after POLL_S; past QUERY_SOFT only FAIL_SOON_READS times in a row, then every POS_SOFT_S.
 `read_at` is restamped every POLL_S whatever the cadence (lib/account_sinopac's liveness check);
 `query_started_at` moves only with a positions read, and `poll_s` lets the account lib catch a
@@ -147,7 +148,7 @@ WORKSPACE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if not any(type(f).__name__ == "WorkspaceLibFinder" for f in sys.meta_path) and WORKSPACE not in sys.path:  # imported by a test; a run has the finder
     sys.path.append(WORKSPACE)
 
-from lib import events, guard, president_contracts as contracts, sinopac_vault, tw_clock, venue_traits  # noqa: E402
+from lib import events, guard, president_contracts as contracts, president_vault, sinopac_vault, tw_clock, venue_traits  # noqa: E402
 from lib.winreplace import atomic_replace, load_json, read_retry  # noqa: E402
 
 STATE = os.path.join(WORKSPACE, "state")
@@ -254,9 +255,8 @@ ROOTS = contracts.ROOTS
 TERMINAL = {"Filled", "Cancelled", "Failed", "Inactive"}
 FAILED = {"Failed", "Inactive"}
 
-# 身分證 (A123456789), 居留證 old (AB12345678) and new (A812345678); any case — a hand-typed
-# .env value can be lowercase and the SDK echoes it as given
-_ID_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-D1289]\d{8}(?![0-9])", re.IGNORECASE)
+# The national id's shapes: president_vault.ID_PATTERN (a half-updated workspace's older one has only sanitize)
+_mask_id = getattr(president_vault, "mask_id", lambda text: president_vault.sanitize(text, None))
 # A value printed under its field name: the SDK's account repr and order events carry the futures
 # account (broker_id / account_id — the 11-23 live run's worker log had both in full), the owner's
 # name, and the credentials by name. Python repr, dict and `name: value` forms alike.
@@ -282,7 +282,7 @@ def remember_secrets(*values):
 
 def redact(text):
     """The national ID, the futures account and the credentials out of anything the worker writes."""
-    text = _ID_RE.sub("<id>", str(text))
+    text = _mask_id(text)
     for v in sorted(tuple(_SECRETS), key=len, reverse=True):
         text = text.replace(v, "<redacted>")
     text = _FIELD_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}<redacted>", text)
@@ -393,6 +393,15 @@ def _exit_on_signals():
 
 def _log(msg):
     print(f"[sinopac_worker] {redact(msg)}", flush=True)  # never a key, id or account number
+
+
+def _note(msg):
+    """_log where a line that cannot be written (a full disk) must change nothing: what is said of an order
+    already sent, the worker serving on, its exit."""
+    try:
+        _log(msg)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _enum(v):
@@ -753,7 +762,8 @@ def position_row(api, p):
 
 
 def _taipei_day(now):
-    return time.strftime("%Y-%m-%d", time.gmtime(now + 8 * 3600))
+    """永豐 counts by its own clock: this machine's midnight is not the end of the day when it runs ahead."""
+    return time.strftime("%Y-%m-%d", time.gmtime(_corrected(now) + 8 * 3600))
 
 
 _COUNT = {}  # {date: {kind: n}}: what this process counted, kept when the file cannot be read
@@ -1032,6 +1042,19 @@ def _fills(trade):
     return max(qty, reported), avg
 
 
+def _status_counts(trade):
+    """One log line: the status and the three lot counts as 永豐 gave them, a blank one shown as blank (which of them
+    a canceled IOC fills in is not measured). Never raises."""
+    def shown(name):
+        v = getattr(trade.status, name, None)
+        return repr(v) if v is None or v == "" or isinstance(v, (int, float)) else type(v).__name__
+    try:
+        return f"order status={_enum(trade.status.status)} " + " ".join(
+            f"{n}={shown(n)}" for n in ("order_quantity", "deal_quantity", "cancel_quantity"))
+    except Exception as e:  # noqa: BLE001
+        return f"order status not logged: {type(e).__name__}"
+
+
 def _refresh(api, trade, deadline=None):
     # 1.7.11 takes the account or one trade, never both ("Cannot specify both account and trade",
     # every fill of the 11-23 live run)
@@ -1187,9 +1210,16 @@ def execute(api, acct, req, simulation, timeout=None):
             try:
                 _atomic_write(TAGS_PATH, {"date": today, "tags": tags + [tag]})
             except OSError as e:
-                _log(f"client_tag book not written: {type(e).__name__}")
-        status, trade = _confirm(api, acct, trade, deadline)
-        qty, avg = _fills(trade)
+                _note(f"client_tag book not written: {type(e).__name__}")
+        try:
+            status, trade = _confirm(api, acct, trade, deadline)
+            qty, avg = _fills(trade)
+        except Exception as e:  # past the send: an answer that cannot be read is not a refusal
+            err = _sanitize(e)
+            guard.audit("order_unknown_status", error=err, contract=code, price_type=price_type, **fields)
+            return {"status": "unknown", "error": err, "symbol": code, "price_type": price_type}
+        finally:
+            _note(_status_counts(trade))
         if not (status == "Failed" and not qty and price_type == "MKT"):
             break
         guard.audit("order_error", error=_sanitize(getattr(trade.status, "msg", "") or status),
@@ -1238,7 +1268,7 @@ def _confirm(api, acct, trade, deadline):
         try:
             trade = _refresh(api, trade, deadline)
         except Exception as e:
-            _log(f"update_status failed: {_sanitize(e)}")
+            _note(f"update_status failed: {_sanitize(e)}")
         status = _enum(trade.status.status)
         if status in TERMINAL or time.time() >= deadline:
             return status, trade
@@ -1281,7 +1311,7 @@ def serve_requests(api, acct, simulation):
             _atomic_write(base + ".resp.json", resp)
         except OSError as e:
             # the order may be out: the requester's OrderNotConfirmed parks it, the worker stays up
-            _log(f"answer to {rid} not written ({type(e).__name__}) — the requester reads it as unconfirmed")
+            _note(f"answer to {rid} not written ({type(e).__name__}) — the requester reads it as unconfirmed")
         served += 1
     return served
 
@@ -1840,6 +1870,21 @@ def _settle_owed(pos_q):
     return bool(_SENT["at"]) and pos_q < _SENT["at"] + sinopac_vault.ORDER_SETTLE_S
 
 
+def _refresh_asked():
+    """The refresh request, taken: None, "" or "close" (order_sinopac._request_snapshot_refresh)."""
+    try:
+        what = read_retry(_read_text, REFRESH_FLAG).strip()
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        what = ""
+    try:
+        os.remove(REFRESH_FLAG)
+    except OSError:
+        pass
+    return what
+
+
 def _settle_at():
     return max(time.time(), _SENT["at"] + sinopac_vault.ORDER_SETTLE_S)
 
@@ -1949,7 +1994,7 @@ def _serve(c=None):
     _PUB.update(snap=None, at=0.0)
     api = acct = held = feed = None
     done = set()  # window keys over: the post read taken, a login given up, the bootstrap tried
-    on_request = lost = False
+    on_request = lost = for_close = False   # for_close: the read due at early_at is one a close waits for
     login_at = fail_since = early_at = boot_until = None
     fail_retry_at = confirm_at = 0.0
     confirm = None  # (positions, read time) of the read the next one must match; "done" once published
@@ -2049,13 +2094,13 @@ def _serve(c=None):
                         part = read_account(api, acct)
                     elif "positions" in want:
                         # a close's settle read keeps the close's allowance past QUERY_CEIL
-                        part = read_positions(api, acct, close=_SENT["reduce"] and _settle_owed(pos_q))
+                        part = read_positions(api, acct, close=for_close or _SENT["reduce"] and _settle_owed(pos_q))
                     else:
                         part = read_margin(api, acct)
                 except QueryBudget as e:
                     _log(f"read skipped: {e}")
                     confirm_at = fail_retry_at = time.time() + POS_SOFT_S
-                    early_at = None
+                    early_at, for_close = None, False
                     budget = (dict(cur, ok=True, error=None) if cur else
                               {"ok": False, "waiting": "budget", "positions": [], "error": str(e)})
                     try:
@@ -2114,7 +2159,7 @@ def _serve(c=None):
                         # the cadence this read was taken on: the account lib's stuck check never judges it on a
                         # tighter one it was not due under (a send turning flat into held)
                         fresh["pos_every"] = cadence(_holding(fresh, time.time()), used)[0]
-                        early_at = _settle_at() if _settle_owed(fresh["query_started_at"]) else None
+                        early_at, for_close = _settle_at() if _settle_owed(fresh["query_started_at"]) else None, False
                     snap = fresh
                     if confirm != "done":
                         rows = sorted((r["productid"], r["net"]) for r in fresh["positions"])
@@ -2150,15 +2195,13 @@ def _serve(c=None):
                 # a send: one positions read once it has settled (the reconciler waits for it) — it replaces an
                 # earlier send's, which it covers; a refused request reads nothing more
                 early_at = _settle_at()
-            if os.path.exists(REFRESH_FLAG):
-                try:
-                    os.remove(REFRESH_FLAG)
-                except OSError:
-                    pass
+            asked = _refresh_asked()
+            if asked is not None:
                 pos_q = float((cur or {}).get("query_started_at") or 0)
                 if _settle_owed(pos_q):
                     early_at = min(early_at or float("inf"), _settle_at())
-                elif queries_today()["total"] < QUERY_HARD:
+                elif queries_today()["total"] < (QUERY_STOP if asked == "close" else QUERY_HARD):
+                    for_close = asked == "close"
                     early_at = min(early_at or float("inf"), max(time.time(), pos_q + REFRESH_MIN_GAP_S))
             _quote_call(feed, "step")  # every pass, after the requests
             if kind == "post" and confirm == "done":
@@ -2362,5 +2405,5 @@ if __name__ == "__main__":
     except SystemExit as e:
         rc = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
     except Exception as e:
-        _log(f"worker crashed: {_sanitize(e)}")
+        _note(f"worker crashed: {_sanitize(e)}")
     _hard_exit(rc)

@@ -154,6 +154,9 @@ with open(wb.QUEUE_PATH, "w", encoding="utf-8") as f:
 loaded = wb._load_queue()["s9"]
 check("舊 entry 的 attachment_name 讀成清單",
       [wb._entry_attachment_names(x) for x in loaded] == [["old.png"], []], loaded)
+e = ingest("m-wsp", content="搬這支", attachments=[{"name": "a.wsp", "mime": "", "data": b64(b"[Wsp]")}, {"name": "b.csv", "mime": "", "data": b64(b"x")}])
+check("MultiCharts 底稿那一行叫 agent 用 lib.mc_import 讀,別的檔照舊",
+      e and e["content"] == "搬這支\n" + OK.format("a.wsp").replace("請先讀取檔案內容再回應", wb.WSP_READ) + "\n" + OK.format("b.csv"), e and e["content"])
 seen = []
 wb.run_agent_turn = lambda sid, msg, **kw: seen.append(model_prefs.resolve(sid, kw.get("attachment_names")))
 wb._turn_state = lambda sid, st, **kw: None

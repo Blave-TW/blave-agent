@@ -178,7 +178,7 @@ check(len(rows) == 1 and leg.get("signed_qty") == 0.3 and leg.get("signed_diff")
       and rows[0].get("failed") is True,
       f"H2 the 0.3 filled before the cancel is booked once, residual left to re-diff ({rows})")
 check(v.count("place") == 1 and not market, "H2 no re-post, no market after the cancel")
-check(any("$30.00/$100.00" in n for n in notes), f"H2 done notice names the partial ({notes})")
+check(not notes, f"H2 a pause and its partial send nothing of their own ({notes})")
 
 # H3 — cancel raises, the order had already filled
 config(True)
@@ -206,10 +206,10 @@ config(False)
 reset()
 v = Venue(cancel_raises=True, status_dies_after_cancel=True)
 lag, market = run(v)
-uncertain = [n for n in notes if "could not confirm" in n]
+uncertain = [n for n in notes if "下單結果不明" in n]
 check(lag is not None and lag < 0.5, f"H4 cancel attempted promptly ({lag})")
 check(len(uncertain) == 1 and not any("Chase execution error" in n for n in notes),
-      f"H4 one 'could not confirm' notice, no crash ({notes})")
+      f"H4 one 'outcome unknown' notice, no crash ({notes})")
 check(not os.path.exists("state/execution/kick") and v.count("place") == 1 and not market,
       "H4 no kick, no re-post, no market while the order's fate is unknown")
 check(orders() == [], f"H4 nothing booked ({orders()})")
@@ -357,8 +357,7 @@ rows = orders()
 check(len(rows) == 1 and rows[0]["legs"][0].get("signed_qty") == 0.5
       and rows[0]["legs"][0].get("signed_diff") == 50.0 and not market,
       f"H8 Bybit async cancel: the end state's 0.5 is booked once, not the 0.3 read right after the ack ({rows})")
-check(any("$50.00/$100.00" in n for n in notes) and not any("could not confirm" in n for n in notes),
-      f"H8 done notice names the final fill ({notes})")
+check(not notes, f"H8 …and nothing is told ({notes})")
 
 # H9
 config(True)
@@ -366,7 +365,7 @@ reset()
 w = BybitWire([("New", "0")])
 market = bybit_chase(w)
 check(orders() == [] and not market and not os.path.exists("state/execution/kick")
-      and sum("could not confirm" in n for n in notes) == 1,
+      and sum("下單結果不明" in n for n in notes) == 1,
       f"H9 Bybit cancel accepted but never terminal: uncertain — one notice, nothing booked, no kick ({orders()}, {notes})")
 
 # H10/H11 — spot
@@ -383,7 +382,7 @@ reset()
 w = BybitWire([("New", "0")], category="spot")
 market = bybit_chase(w, spot=True, symbol="BTCUSDT@spot")
 check(orders() == [] and not market and not os.path.exists("state/execution/kick")
-      and sum("could not confirm" in n for n in notes) == 1,
+      and sum("下單結果不明" in n for n in notes) == 1,
       f"H11 Bybit spot cancel accepted but never terminal: uncertain, nothing booked ({orders()}, {notes})")
 reset()
 

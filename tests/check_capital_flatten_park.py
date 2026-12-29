@@ -227,7 +227,7 @@ info = guard.halt_info() or {}
 check((info.get("park_mismatch") or {}).get("symbol") == "TMFK6" and [u["park_id"] for u in info.get("unexplained") or []] == ["capital:TXF@2"],
       f"a second one under that pause goes to `unexplained` (its own P1); the first stays ({info})")
 _first = info
-rec._halt("account changed", "", retrip=True, notify=False)
+rec._halt("account changed", retrip=True)
 info = guard.halt_info() or {}
 check(info.get("reason") == "account changed" and "park_mismatch" not in info
       and [(u["park_id"], u["reason"][:3]) for u in info.get("unexplained") or []] == [("TMFK6@1.0", _first["reason"][:3]), ("capital:TXF@2", "sec")]
@@ -290,7 +290,7 @@ os.environ["BLAVE_ACCOUNT"] = "capital__a3"
 try:
     rec._park_unexplained("first", "TMF", "capital", "capital:TMF@6")
     rec._park_unexplained("second", "TXF", "capital", "capital:TXF@7")
-    rec._halt("account changed", "", retrip=True, notify=False)
+    rec._halt("account changed", retrip=True)
     _acct, _whole_off = pr._account_halt("capital__a3", True), not os.path.exists(guard.HALT_PATH)
     guard.clear_halt("test", account="capital__a3")
 finally:

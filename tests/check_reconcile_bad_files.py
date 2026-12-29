@@ -55,7 +55,7 @@ from lib import execute as ex  # noqa: E402
 import lib.venue_wiring as vw  # noqa: E402
 import close_symbol as cs  # noqa: E402
 
-cs.wait_inflight = lambda sym: []
+cs.wait_inflight = lambda ctx: []
 
 fails = 0
 NAN, INF = float("nan"), float("inf")

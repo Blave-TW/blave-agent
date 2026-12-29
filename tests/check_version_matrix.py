@@ -41,7 +41,7 @@ A cell that fails because of a real bug asserts the intended behaviour and is
 listed in KNOWN_BUGS: reported "xfail"; it fails the run the day it passes.
 
 Run:  cd blave-agent && .venv/bin/python tests/check_version_matrix.py
-      … --old-ref <ref>   … --old-src /path/worktree   … --only V1-01,V2-03   … --keep
+      … --old-ref <ref>   … --old-src /path/worktree   … --only V1-01,V2-03   … --keep (the workspaces, to look into a red cell)
       … --doc /path/version-matrix-2026-09-24.md   (a worktree outside the monorepo;
         or BLAVE_SPECS_DIR=<monorepo>/.claude/output/specs, which tests/run_all.sh passes through)
 """
@@ -568,11 +568,11 @@ def v1_08(w):
     # the broker-password code denies (agent_turn.FROZEN_CODE) are inert too where
     # the old lib has no such broker file
     secret = {f"Edit(/{f})" for f in getattr(at, "FROZEN_CODE", ())}
-    # lib/iterate.py (0.1.58 auto-iterate): inert on an old workspace too — the runtime only sets a tier, writes the ledger
-    # and runs the close when the workspace has lib/iterate.py (agent_turn.iterate_tier / _iterate_on).
+    # lib/iterate.py (0.1.58 auto-iterate, one of FROZEN_CODE since lib/data.py loads it): inert on an old workspace too —
+    # the runtime only sets a tier, writes the ledger and runs the close when the workspace has it (agent_turn._iterate_on).
     # lib/drawings.py: only a strategy that imports it runs it, and that one does not run without the file
-    w.eq([r for r in missing if r not in secret], ["Edit(/lib/exits.py)", "Edit(/lib/drawings.py)", "Edit(/lib/iterate.py)"],
-         "the only rules naming a file the old lib lacks are the exits.py, drawings.py and iterate.py edit denies (inert), besides broker-code denies")
+    w.eq([r for r in missing if r not in secret], ["Edit(/lib/exits.py)", "Edit(/lib/drawings.py)"],
+         "the only rules naming a file the old lib lacks are the exits.py and drawings.py edit denies (inert), besides broker-code denies")
     texts = []
     for fn, args in ((getattr(at, "_viewing_env_segment", None), (True,)),
                      (getattr(at, "_viewing_env_segment", None), (False,)),
@@ -1592,6 +1592,10 @@ def parent(a):
     if unknown:
         print(f"FAIL unknown cells {unknown}")
         return 1
+    if a.keep:
+        os.environ["BLAVE_KEEP_TMP"] = "1"
+    import _own_tmp
+    _own_tmp.use()
     base = tempfile.mkdtemp(prefix="vmatrix-", dir=a.tmp or None)
     with open(os.path.join(base, "sitecustomize.py"), "w") as f:
         f.write(COUNT_HOOK + PS.SITECUSTOMIZE)
@@ -1609,7 +1613,7 @@ def parent(a):
             verdict = ("xfail (known bug)" if rc and known else "XPASS: known bug no longer "
                        "reproduces" if known else "pass" if rc == 0 else "FAIL")
             print(f"== {cid} [lib {lib} · runtime {rt}{' · desktop' if local else ''}]  {verdict}"
-                  f"  ({dt:.1f}s)" + ("" if rc == 0 and not a.keep else f"  ws={ws}"))
+                  f"  ({dt:.1f}s)" + (f"  ws={ws}" if a.keep else ""))
             if rc or known or a.verbose:
                 if known:
                     print(f"   known bug: {KNOWN_BUGS[cid]}")
@@ -1618,7 +1622,7 @@ def parent(a):
                 xfail.append(cid)
             elif rc or known:
                 failed.append(cid)
-    if not failed and not a.keep:
+    if not a.keep:
         shutil.rmtree(base, ignore_errors=True)
     print()
     print(f"{len(ids) - len(failed) - len(xfail)}/{len(ids)} cells pass"

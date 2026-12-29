@@ -5,7 +5,11 @@ already read (desktop error report ab7179aa). The page is now retried after 2 / 
 Fakes requests.get and time.sleep, so it runs offline and instantly:
   ① 100410 once, then a page → rows come back, two GETs, one 2 s wait;
   ② 100410 on every try → BingXBusy after 4 GETs (waits 2, 4, 8), error_report.record() is None;
-  ③ any other non-zero code → RuntimeError on the first GET, as before.
+  ③ any other non-zero code → RuntimeError on the first GET, as before;
+  ⑤ manager/wait_for_bar.py, BingXBusy while checking the bar → the strategy_failed alert is
+    transient, its last line names BingX (not US stocks) and says the position is held,
+    last_processed_bar unmoved; a plain RuntimeError is not transient; on an older lib/data.py
+    without BingXBusy the US-stock half still answers.
 
 Run: cd blave-agent && .venv/bin/python tests/check_bingx_kline_retry.py
 """
@@ -103,6 +107,62 @@ try:
         t(f"④ {sym!r} → sent to BingX as given", err is None and sent and set(sent) == {sym}, (err, sent))
 finally:
     data.requests.get, data.time.sleep, data._extend_cache_monthly = real_get, real_sleep, real_cache
+
+# ⑤ the real _tick with the freshness probe raising
+import importlib.util  # noqa: E402
+import tempfile  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+WS = Path(tempfile.mkdtemp(prefix="bingx-busy-"))
+os.chdir(WS)
+(WS / "manager").mkdir()
+(WS / "strategies" / "bx").mkdir(parents=True)
+(WS / "strategies" / "bx" / "strategy.py").write_text(
+    'STRATEGY_NAME = "bx"\nINTERVAL = "1h"\nSYMBOL = "BTCUSDT"\nfrom lib.data import fetch_bingx_kline\n\n'
+    'def fetch_data(headers):\n    return fetch_bingx_kline("BTC-USDT", "1h", "2026-06-01", None)\n')
+spec = importlib.util.spec_from_file_location("wfb_bx", os.path.join(ROOT, "manager", "wait_for_bar.py"))
+wfb = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(wfb)
+alerts, runs = [], []
+wfb._alert_failure = lambda: type("A", (), {"alert": staticmethod(lambda n, code, out, **kw: alerts.append((n, code, out, kw)))})
+wfb._run_strategy_protected = lambda name: runs.append(name) or True
+LAST = "2026-06-01T00:00:00"
+st_file = WS / "state" / "bar_wait" / "bx.json"
+st_file.parent.mkdir(parents=True)
+
+
+def tick(exc):
+    alerts.clear(), runs.clear()
+    st_file.write_text(json.dumps({**wfb._default_state(), "last_processed_bar": LAST}))
+
+    def probe(mod, expected):
+        raise exc
+
+    wfb._check_freshness = probe
+    wfb._tick("bx")
+    return json.loads(st_file.read_text())
+
+
+st = tick(data.BingXBusy("BingX kline BTC-USDT 1h: still code=100410 (rate limited) after 3 retries"))
+tail = alerts[0][2][-500:].splitlines()[-1] if alerts else ""
+t("⑤ BingXBusy → one fetch_error alert, transient", len(alerts) == 1 and alerts[0][1] == "fetch_error"
+  and alerts[0][3] == {"transient": True}, alerts)
+t("⑤ its last line names BingX, not US stocks, and says the position is held",
+  "BingX" in tail and "美股" not in tail and "部位維持原樣，稍後自動再試。" in tail, tail)
+t("⑤ nothing ran, last_processed_bar unmoved, the failed attempt is stamped",
+  runs == [] and st["last_processed_bar"] == LAST and bool(st["last_attempt_failed_at"]), st)
+st = tick(RuntimeError("BingX kline BTC-USDT 1h: code=109400 invalid symbol"))
+t("⑤ a plain RuntimeError is not transient and promises no retry",
+  len(alerts) == 1 and alerts[0][3] == {"transient": False} and "稍後自動再試" not in alerts[0][2], alerts)
+real_busy = data.BingXBusy
+del data.BingXBusy
+try:
+    us = wfb._source_did_not_answer(data.UsStockUnavailable("NVDA: no bars"))
+    other = wfb._source_did_not_answer(RuntimeError("x"))
+finally:
+    data.BingXBusy = real_busy
+t("⑤ an older lib/data.py without BingXBusy: US stocks still judged, anything else None",
+  us is not None and "美股" in us and other is None, (us, other))
 
 print("ALL PASS" if not fails else f"{len(fails)} FAILED")
 sys.exit(1 if fails else 0)

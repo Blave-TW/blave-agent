@@ -70,7 +70,7 @@ Blave fetches directly, without the system proxy: a user whose network only work
 1. `python3 -m lib.collect new` → a draft id `cd_…` and the path to write `collect.py` to.
 2. Write `tmp/collect/<cd>/collect.py` to the contract.
 3. Register it:
-   `python3 -m lib.collect draft <cd> --name "外資未平倉" --what "<the user's request, ≤200 chars>" --freq tdays --field net_oi:淨未平倉 --domain www.taifex.com.tw --cron "0 15 * * 1-5" --human "每個交易日 15:00"`
+   `python3 -m lib.collect draft <cd> --name "外資未平倉" --what "<the user's request, ≤200 chars>" --freq tdays --field net_oi:淨未平倉 --domain openapi.taifex.com.tw --cron "0 8 * * 1-5" --human "每個交易日 08:00"`
    - `--freq` = how often a new row is expected: `daily` (calendar days — data that also comes on weekends, e.g. sentiment), `tdays` (every Taiwan market trading day), `weekly`, `none`.
    - `--cron`: 5 numeric fields in Taipei time, the minute one number (at most hourly). `--human` is how the app shows it. For market data use `M H * * 1-5` with `--human "每個交易日 HH:MM"`: the user's 「每個交易日」 choice then also skips Taiwan market holidays.
    - A refusal names the line and the rule; fix and run `draft` again.

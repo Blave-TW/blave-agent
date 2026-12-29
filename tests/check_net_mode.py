@@ -88,10 +88,12 @@ check(mode(ob, "binance", ENV, "BTCUSDT") is None,
 import json  # noqa: E402
 import tempfile  # noqa: E402
 import threading  # noqa: E402
+import time  # noqa: E402
 import lib.portfolio as pf  # noqa: E402
 os.chdir(tempfile.mkdtemp(prefix="netmode-"))
 os.makedirs("state", exist_ok=True)
 pf._ACCOUNT_SHORT_MIN_S = 0
+pf.book_venue = lambda: "binance"   # the exchange is known: a read is not noted without one
 SENT = []
 fake = type("O", (), {})()
 fake.place_market_order = lambda env, sym, d, q, client_order_id=None, reduce_only=False: \
@@ -126,12 +128,16 @@ exit_({**row, "netted": 0.005})
 exit_({**row, "netted": 0.005})
 check(SENT == [("short", 0.005, False)], f"never more than the recorded netted amount ({SENT})")
 
-# ── recording: only a one-way account nets; hedge or unknown records nothing ──
+# ── recording: only a one-way account nets; hedge, or a lib with no mode to read, records nothing ──
 POS.update(long=0.0, short=0.03)
 for m, want in ((True, 0.03), (False, 0.0), (None, 0.0)):
     MODE[0] = m
     got = venue_wiring._netted_room({}, "binance", fake, "BTCUSDT", "long")
     check(got == want, f"netted room with mode {m}: {got} (want {want})")
+MODE[0], fake.get_position_mode = None, lambda env: "?"
+got = venue_wiring._netted_room({}, "binance", fake, "BTCUSDT", "long")
+check(got is None, f"…a lib that has a mode to read, and it does not read: not known, the entry waits ({got})")
+del fake.get_position_mode
 MODE[0] = True
 
 # ── the book: an exit of the netted share lowers `netted` by what it restored ──
@@ -398,6 +404,72 @@ chase_tools = {"venue": "binance", "bbo": lambda: (100.0, 100.1),
                "cancel": lambda oid: {"status": "canceled"}}
 ex._chase_thread("BTCUSDT", -1000.0, None, True, "binance", [], chase_tools, threading.Event())
 check(not PLACED and FIN, f"chase: an exit under a book hold places nothing and still books ({PLACED})")
+
+# an empty account read that is not trusted yet (manager/reconciler EMPTY_READS): the round is skipped, and what
+# already runs opens nothing more; its closes go on
+WAIT = {"empty_seen": {"venue": "binance", "since": time.time(), "last": time.time(), "reads": 1}}
+
+
+def _slice_sent(state, reduce_only):
+    _hold(state)
+    del SLICES[:]
+    why_, stop_ = {}, threading.Event()
+    try:
+        ex._make_slice_fn("BTCUSDT", None, reduce_only, "binance", "buy", stop_, {"id": "binance"}, why_)("BTCUSDT", "buy", 50.0)
+    except RuntimeError:
+        pass
+    return len(SLICES), stop_.is_set(), why_.get("stop")
+
+
+check(_slice_sent(WAIT, False) == (0, True, "account_hold"), "TWAP: no entry slice while the empty read waits")
+check(_slice_sent(WAIT, True) == (1, False, None), "…an exit slice still goes out")
+check(_slice_sent({"empty_seen": {**WAIT["empty_seen"], "venue": "okx"}}, False)[0] == 1, "…another venue's count holds nothing")
+check(_slice_sent({"empty_seen": {**WAIT["empty_seen"], "last": time.time() - ex._EMPTY_SEEN_MAX_S - 1}}, False)[0] == 1,
+      "…nor one whose last empty read is too old to count: a count the disk would not let go of stops no entry for good")
+
+
+def _chase(reduce_only, when, window):
+    """When the empty read lands: before the chase, while its limit rests, or after the last look before the window ends."""
+    did = {"place": 0, "cancel": 0}
+    del SLICES[:], FIN[:]
+    _hold(WAIT if when == "before" else {})
+
+    def place(*a, **k):
+        did["place"] += 1
+        return {"order_id": "1", "status": "new"}
+
+    def status(oid):
+        if when == "resting":
+            _hold(WAIT)
+        return {"status": "canceled" if did["cancel"] else "new", "executed_qty": 0.0, "avg_price": 0.0}
+
+    def cancel(oid):
+        if when == "window end":
+            _hold(WAIT)
+        did["cancel"] += 1
+        return {"status": "canceled"}
+
+    kept = ex._CHASE_POLL_S, ex._CHASE_TIMEOUT_S
+    ex._CHASE_POLL_S, ex._CHASE_TIMEOUT_S = 0.02, window
+    try:
+        ex._chase_thread("BTCUSDT", 1000.0, None, reduce_only, "binance", [],
+                         {"venue": "binance", "bbo": lambda: (100.0, 100.1), "place": place, "status": status,
+                          "cancel": cancel}, threading.Event())
+    finally:
+        ex._CHASE_POLL_S, ex._CHASE_TIMEOUT_S = kept
+    return did["place"], did["cancel"], len(SLICES), FIN[-1]["halted"]
+
+
+HELD = "exchange account unconfirmed"
+got = _chase(False, "before", 0.3)
+check(got == (0, 0, 0, HELD), f"chase: an entry posts nothing while the empty read waits ({got})")
+t0 = time.monotonic()
+got, took = _chase(False, "resting", 3.0), time.monotonic() - t0
+check(got == (1, 1, 0, HELD) and took < 2, f"…one that rests is cancelled at the next look, no market remainder ({got})")
+got = _chase(False, "window end", 0.1)
+check(got == (1, 1, 0, HELD), f"…landing as the window ends: no market remainder ({got})")
+got = _chase(True, "resting", 0.3)
+check(got[0] == 1 and got[2] == 1 and got[3] is False, f"…a close finishes: its remainder goes at market ({got})")
 os.remove(guard.ACCOUNT_GUARD_PATH)
 
 print("\n" + ("all ok" if not fails else f"{fails} FAILED"))

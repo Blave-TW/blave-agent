@@ -643,6 +643,7 @@ _DESKTOP_PUBLIC_DATA = frozenset({
     "fetch_txf_daily_public", "fetch_twmarket_index_public", "fetch_twmarket_institutional_public",
     "fetch_twmarket_margin_public", "fetch_twmarket_turnover_public",
     "fetch_twse_day_all_public", "tw_market_public_allowed",
+    "fetch_mc_bars",   # a local file the user imported from their own MultiCharts: no request
     # 台股日K:電腦版沒有資料權限時改走公開 CDN(lib/data.py _twstock_daily / _twstock_batch,2010 起),不需要 Blave 資料 key
     "fetch_twstock_price", "fetch_twstock_price_adj", "fetch_twstock_price_batch", "fetch_twstock_price_adj_batch",
     "fetch_twstock_wide",
@@ -654,6 +655,8 @@ _DESKTOP_PUBLIC_DATA = frozenset({
     "fetch_userdata", "align_userdata",
     # 達錢籌碼:本機 worker 寫的檔,不打 Blave(沒有檔就是空表)
     "fetch_twfutures_touchance_chips",
+    # the user's MultiCharts history (lib/mc_data.py): local files, never Blave
+    "fetch_mc_bars",
 })
 _BLAVE_DATA = frozenset({
     "fetch_capital_shortage", "fetch_cme_cot", "fetch_cvd_coin", "fetch_cvd_spot_perp", "fetch_cvd_table",
@@ -705,11 +708,13 @@ _TW_CDN_FIRST_DAY = "2010-01-04"   # = lib/data.py _TW_CDN_FIRST_DAY
 # Classes and constants that carry no fetch. BASE is deliberately absent: a
 # strategy that takes it builds its own Blave URL.
 _DATA_INERT = frozenset({
-    "DataAccessError", "BatchIncomplete", "UnknownFetcher", "TwPublicUnavailable", "TwCdnUnavailable",
+    "DataAccessError", "BatchIncomplete", "UnknownFetcher", "TwPublicUnavailable", "TwHistoryShort",
+    "TwCalendarUnavailable", "TwCdnUnavailable",
     "UsStockUnavailable", "UsStockNotHere", "UsStockNotFound", "FeedNotPublished", "closed_bars_only", "live_feeds",
     "ForexUnavailable", "ForexNotHere", "ForexNotFound",
+    "FeedDiscontinued",
     "BinanceUnavailable", "BinanceSymbolNotFound", "BingXBusy",
-    "us_live_strategy", "UserDataNotHere",
+    "us_live_strategy", "UserDataNotHere", "McDataNotLive",
     "FEED_TIMING", "TW_FLOWS", "TWSE_INDUSTRY_NAMES", "PUBLIC_SOURCE_EN", "TW_CLOSED_TYPES",
 })
 # Shipped lib modules that call Blave themselves (the report builders; paper_data's
@@ -887,6 +892,8 @@ def _check_synthetic(tree: ast.AST) -> list[dict]:
 # a path into userdata/, or the writer's module name in any spelling a string can carry
 # ("lib.userdata" for importlib / __import__ / `python -m lib.userdata` in a subprocess)
 _USERDATA_PATH = re.compile(r"(^|[./\\])userdata([/\\]|$)")
+# mcdata/ (lib/mc_data.py) is read through lib.data.fetch_mc_bars only: that call is what names it in the report
+_MCDATA_PATH = re.compile(r"(^|[/\\])mcdata([/\\]|$)|(^|\s)lib\.mc_data(\s|\.|$)")
 
 
 def _check_userdata_write(tree: ast.AST) -> list[dict]:
@@ -910,6 +917,14 @@ def _check_userdata_write(tree: ast.AST) -> list[dict]:
                 and _USERDATA_PATH.search(node.value):
             hit(node, f"path {node.value[:40]!r}")
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs \
+                and _MCDATA_PATH.search(node.value) or isinstance(node, ast.ImportFrom) and not node.level and (
+                node.module == "lib.mc_data" or node.module == "lib" and any(a.name == "mc_data" for a in node.names)) \
+                or isinstance(node, ast.Import) and any(a.name == "lib.mc_data" for a in node.names):
+            if node.lineno not in seen:
+                seen.add(node.lineno)
+                findings.append(_c(node.lineno, "MultiCharts data — a strategy reads it with lib.data.fetch_mc_bars "
+                                                "only (references/multicharts-import.md)"))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs \
                 and "BLAVE_STRATEGY_RUN" in node.value:
             hit(node, "BLAVE_STRATEGY_RUN")
         elif isinstance(node, ast.ImportFrom) and not node.level and (
@@ -918,6 +933,28 @@ def _check_userdata_write(tree: ast.AST) -> list[dict]:
         elif isinstance(node, ast.Import) and any(a.name == "lib.userdata" for a in node.names):
             hit(node, "import lib.userdata")
     return findings
+
+
+def reads_mcdata_path(source) -> bool:
+    """strategy.py spells a path into mcdata/ (lib.runner stops a live run on it): 'mcdata/…' in a string, or a bare
+    'mcdata' inside Path(…), a join(…) or a `/`. Anywhere else that word is a column name; docstrings do not count."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    skip, parts = set(), set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Expr):
+            skip.add(id(n.value))
+        elif isinstance(n, ast.Subscript):
+            skip.add(id(n.slice))
+        elif isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", "")) in ("Path", "join", "joinpath"):
+            parts.update(map(id, n.args))
+        elif isinstance(n, ast.BinOp) and isinstance(n.op, ast.Div):
+            parts.update((id(n.left), id(n.right)))
+    return any(isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in skip
+               and (re.search(r"(^|[/\\])mcdata[/\\]|[/\\]mcdata$", n.value) or n.value == "mcdata" and id(n) in parts)
+               for n in ast.walk(tree))
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────

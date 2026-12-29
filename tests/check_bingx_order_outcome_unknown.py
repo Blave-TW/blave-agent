@@ -213,6 +213,21 @@ except ob.OrderNotConfirmed:
     check(False, "a plain rejection is not an unknown outcome")
 except ob.BingXError as e:
     check(e.code == 101204 and len(CALLS["POST"]) == 1, "a plain rejection is still BingXError, sent once")
+# a close under the contract's minimum: its own codes, and 101400 (which has other reasons) where the rules say so
+RULES, MARK = {"min_qty": 0.0001, "min_notional": 2.0}, {"px": 1000.0}
+keep = ob.get_contract_rules, ob.get_mark_price
+ob.get_contract_rules, ob.get_mark_price = lambda env, s: RULES, lambda env, s: float(MARK["px"])
+for code, px, close, small in ((101202, 9e9, True, True), (101485, 9e9, True, True), (110422, 9e9, True, True), (101400, 1000.0, True, True),
+                               (101400, 3000.0, True, False), (101400, 1000.0, False, False), (101400, None, True, False), (101204, 1000.0, True, False)):
+    wire([err(code, "refused")], [FILLED])
+    MARK["px"] = px
+    try:
+        ob.place_market_order(ENV, "BTCUSDT", "long", 0.001, client_order_id="t1", reduce_only=close)
+        check(False, f"{code} must raise")
+    except ob.BingXError as e:
+        check(str(e).startswith("[order_reject:below_min_size]") == small and e.code == code and len(CALLS["POST"]) == 1,
+              f"{code}, {'a close' if close else 'an entry'} at a price of {px or 'nothing readable'}: {'too small' if small else 'an error as before'} ({e})")
+ob.get_contract_rules, ob.get_mark_price = keep
 wire([Resp(403, None, "<html>forbidden</html>")], [FILLED])
 try:
     place()

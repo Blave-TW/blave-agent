@@ -12,11 +12,20 @@ Imported two ways: capital_worker.py runs as a bare script with lib/ on
 sys.path (`import capital_vault`), order_capital.py as `lib.capital_vault`.
 Keep it free of other lib imports (winreplace aside: stdlib only, same two ways).
 """
+import contextlib
 import hashlib
+import hmac
 import json
+import logging
 import os
+import threading
 import time
 
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
 try:
     if __package__ == "lib":  # never a same-named file elsewhere on sys.path
         from lib.winreplace import atomic_replace
@@ -89,7 +98,6 @@ def mark_order_sent():
             f.write(repr(_last_order_mem))
         atomic_replace(LAST_ORDER_PATH + ".tmp", LAST_ORDER_PATH)
     except OSError as e:
-        import logging
         logging.warning(f"capital: last-order marker not written ({type(e).__name__}) — "
                         f"other processes will not see this order")
 
@@ -128,7 +136,7 @@ def fingerprint(login_id, password):
     return hashlib.sha256(f"capital-vault-v1\0{login_id}\0{password}".encode()).hexdigest()[:16]
 
 
-BLOCK_UNREADABLE = 300  # = runtime/capital_connect._UNREADABLE_BLOCK: shown as 「重新輸入交易密碼」
+BLOCK_UNREADABLE = 300  # = runtime/capital_connect: 群益 did not answer it (login_block says which it is)
 
 
 def _read_block(login_id, password):
@@ -139,11 +147,103 @@ def _read_block(login_id, password):
         block = load_json(BLOCK, encoding="utf-8")
     except FileNotFoundError:
         return None
-    except (OSError, ValueError):
-        return {"code": BLOCK_UNREADABLE, "unreadable": True}
+    except OSError:
+        return {"code": BLOCK_UNREADABLE, "unreadable": "read"}
+    except ValueError:
+        block = None
     if not isinstance(block, dict):
-        return {"code": BLOCK_UNREADABLE, "unreadable": True}
-    return block if isinstance(block, dict) and block.get("fp") == fingerprint(login_id, password) else None
+        return {"code": BLOCK_UNREADABLE, "unreadable": "broken"}
+    return block if block.get("fp") == fingerprint(login_id, password) else None
+
+
+# ── one login at a time ──────────────────────────────────────────────────────
+# A login that has had no answer for LOGIN_HOLD_S lets the next one go: SKCenterLib_Login cannot be
+# given a limit, and a program hanging in it must not keep every close from logging in. The wait is
+# longer than that, and well under runtime/hang_watch.HANG_STALL_S (an order leg waits inside it).
+LOGIN_HOLD_S = 45
+LOGIN_WAIT_S = 50
+
+
+class LoginBusy(RuntimeError):
+    """No login was made: another one on this machine is still waiting for 群益's answer."""
+    login_busy = True
+
+
+def _os_lock(fd, take):
+    if fcntl:
+        fcntl.flock(fd, (fcntl.LOCK_EX | fcntl.LOCK_NB) if take else fcntl.LOCK_UN)
+    else:
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK if take else msvcrt.LK_UNLCK, 1)
+
+
+@contextlib.contextmanager
+def login_turn():
+    """One 群益 login at a time on this machine (worker, --once, orders), from reading the credentials
+    and their block to the answer being recorded: two logins in flight would each send a password
+    群益 is about to refuse. Yields the function that ends the turn early. An OS lock (flock /
+    msvcrt), dropped by the OS when its holder dies. LoginBusy when it is not free in time. A lock
+    file that cannot be opened does not stop a login: the block is still read before each."""
+    path = _beside("capital_login.lock")
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd = read_retry(os.open, path, os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError as e:
+        logging.warning(f"capital: login lock not opened ({type(e).__name__}) — logging in without it")
+        yield lambda: None
+        return
+    deadline = time.monotonic() + LOGIN_WAIT_S
+    while True:
+        try:
+            _os_lock(fd, True)
+            break
+        except OSError:
+            if time.monotonic() > deadline:
+                os.close(fd)
+                raise LoginBusy("群益 login not attempted: another login on this machine is still waiting "
+                                "for its answer") from None
+            time.sleep(0.1)
+    ended, once = threading.Event(), threading.Lock()
+
+    def end():
+        with once:
+            if ended.is_set():
+                return
+            ended.set()
+            try:
+                _os_lock(fd, False)
+            except OSError:
+                pass
+            os.close(fd)
+
+    threading.Thread(target=lambda: ended.wait(LOGIN_HOLD_S) or end(), daemon=True, name="capital-login-turn").start()
+    try:
+        yield end
+    finally:
+        end()
+
+
+# Which password a login was made with, for the process that made it: a hash under a key drawn anew in
+# each process, so it says nothing outside it. Kept in memory only.
+_MARK_KEY = os.urandom(32)
+
+
+def _mark(fp):
+    return hmac.new(_MARK_KEY, fp.encode(), "sha256").digest()
+
+
+def login_mark(login_id, password):
+    return _mark(fingerprint(login_id, password))
+
+
+def stored_mark(env):
+    """login_mark of the credentials `env` points at now, without opening the vault (its sentinel
+    carries their fingerprint). None when there are none."""
+    env = {k.casefold(): v for k, v in env.items()}
+    login_id, password = env.get("capital_api_key") or env.get("capital_id"), env.get("capital_password") or ""
+    if password.startswith(PW_PREFIX):
+        return _mark(password[len(PW_PREFIX):]) if password != PW_PREFIX else None
+    return login_mark(login_id, password) if login_id and password else None
 
 
 def _write_block(block):
@@ -163,21 +263,27 @@ def login_blocked(login_id, password, consume_retry=False):
     retry the runtime granted (`allow_once` + `grant`) is taken by CREATING its
     claim file exclusively — of two probes racing for it, one wins — then the
     block is written back as spent, and only then is this one call let through."""
+    return login_block(login_id, password, consume_retry)[0]
+
+
+def login_block(login_id, password, consume_retry=False):
+    """(login_blocked's code, None), or (BLOCK_UNREADABLE, why) when it is not 群益's answer: the
+    block file is "broken", or could not be "read" this time."""
     block = _read_block(login_id, password)
     if not block:
-        return None
+        return None, None
     if block.get("unreadable"):
-        return BLOCK_UNREADABLE
+        return BLOCK_UNREADABLE, block["unreadable"]
     grant = block.get("grant")
     if consume_retry and block.get("allow_once") and isinstance(grant, str) and grant.isalnum():
         try:
             fd = os.open(f"{BLOCK}.claim-{grant}", os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             os.close(fd)
         except OSError:
-            return block.get("code")  # another probe took it (or it cannot be claimed): no login
+            return block.get("code"), None  # another probe took it (or it cannot be claimed): no login
         if _write_block(dict(block, allow_once=False, unlock_used=True)):
-            return None
-    return block.get("code")
+            return None, None
+    return block.get("code"), None
 
 
 def block_login(login_id, password, code, auto=False):
@@ -220,8 +326,12 @@ def notify_stopped(min_age=0):
     writer of a block this long to send it itself. Never raises: a notice must not cost a login."""
     try:
         block = load_json(BLOCK, encoding="utf-8")
-        if not isinstance(block, dict) or not block.get("auto") or block.get("notified") \
+        if not isinstance(block, dict) or not block.get("auto") \
                 or time.time() - float(block.get("at") or 0) < min_age:
+            return
+        if block.get("notified"):   # sent, but the record of it did not land, or is from before it existed
+            if not os.path.exists(_beside(TOLD)):
+                _write_beside(TOLD, {"at": block.get("at")})
             return
         if __package__ == "lib":
             from lib.events import emit
@@ -229,9 +339,107 @@ def notify_stopped(min_age=0):
             from events import emit
         if emit("venue_login_blocked", venue="capital", reason=STOP_REASONS.get(block.get("code"), "UNKNOWN"),
                 positions=_held_rows()) is not None:
+            _write_beside(TOLD, {"at": block.get("at")})
             _write_block(dict(block, notified=True))
     except (OSError, ValueError, TypeError, ImportError):
         pass
+
+
+# Two files beside BLOCK, both dropped with the binding (runtime/capital_connect.drop_vault):
+# TOLD  the user was told of a stop. Kept apart from the block, which another answer rewrites and an
+#       answer past the password check clears although that login did not get through.
+# HOLD  a stop whose block is gone (new password saved, or the confirming login passed) while the
+#       order program is not back yet: the report's `login_stop` goes on with it. Written by the runtime.
+TOLD = "capital_login_told.json"  # = runtime/capital_connect's "told" path
+HOLD = "capital_login_hold.json"  # = runtime/capital_connect's "hold" path
+_READS_MAX_AGE_S = 300  # = lib/account_capital._STALE_S
+
+
+def _beside(name):
+    return os.path.join(os.path.dirname(BLOCK), name)
+
+
+def _write_beside(name, doc):
+    path = _beside(name)
+    tmp = f"{path}.{os.getpid()}.tmp"  # the worker, the order program and a probe may all write
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(doc, f)
+        atomic_replace(tmp, path)
+        return True
+    except OSError:
+        return False
+
+
+def _worker_reads(since):
+    """The account worker reads, and has since the stop was held; not while capital_finish restarts it
+    (runtime/capital_connect's `worker` step), nor once that restart failed: it is its own login then."""
+    try:
+        snap = load_json(_beside("capital_account.json"), encoding="utf-8")
+        read_at = float(snap.get("read_at") or 0)
+        if snap.get("ok") is not True or read_at <= since or time.time() - read_at > _READS_MAX_AGE_S:
+            return False
+        try:
+            step = load_json(_beside("capital_connect.json"), encoding="utf-8").get("worker") or {}
+        except FileNotFoundError:
+            return True
+        return step.get("status") != "running" and not (step.get("status") == "failed" and (step.get("at") or 0) >= since)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+
+
+def login_up(began, by):
+    """After a login that got all the way through (certificate and accounts too). `began`: when it
+    started; `by`: "probe" (--once), "worker" (its loop) or "orders" (lib/order_capital). "sent" is an
+    order 群益 took on a login made before (`began` = now): that login never ended either, so nobody would
+    log in again; it says nothing to the user, a login that got through does.
+    A stop the user was told of: one venue_login_recovered, whoever logs in first. The held stop ends
+    when the worker is back, or when the order program logged in while the worker reads (a worker
+    that never stopped does not log in again): orders go then, closes too. False: something is left
+    to do, call again. Never raises."""
+    try:
+        done = by == "sent" or _tell_recovered()
+        if by == "probe":
+            return done
+        try:
+            hold = load_json(_beside(HOLD), encoding="utf-8")
+        except FileNotFoundError:
+            return done
+        except ValueError:
+            hold = {}
+        hold = hold if isinstance(hold, dict) else {}
+        since = float(hold.get("since") or 0)
+        if began < since or (by != "worker" and not _worker_reads(since)):
+            return done
+        read_retry(os.remove, _beside(HOLD))
+        return done
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def _tell_recovered():
+    try:
+        told = load_json(_beside(TOLD), encoding="utf-8")
+    except FileNotFoundError:
+        return True
+    except ValueError:
+        told = {}
+    try:
+        read_retry(os.remove, _beside(TOLD))  # of several programs logging in at once, the one that takes it tells
+    except FileNotFoundError:
+        return True
+    try:
+        if __package__ == "lib":
+            from lib.events import emit
+        else:  # run as a script: lib/ is sys.path[0]
+            from events import emit
+        if emit("venue_login_recovered", venue="capital") is not None:
+            return True
+    except (OSError, ValueError, TypeError, ImportError):
+        pass
+    _write_beside(TOLD, told)
+    return False
 
 
 def stopped(env):
@@ -345,6 +553,20 @@ def _local_secrets():
 
 
 def resolve(env):
+    """_resolve(env), its id remembered so that no text of this process shows it (president_vault.mask_id)."""
+    login_id, password = _resolve(env)
+    try:
+        if __package__ == "lib":
+            from lib import president_vault
+        else:   # run as a script: the copy the worker masks with, not a second one
+            import president_vault
+        president_vault.remember_id(login_id)
+    except (ImportError, AttributeError):   # half-updated workspace: the shapes alone
+        pass
+    return login_id, password
+
+
+def _resolve(env):
     """(login_id, password) for SKCOM login from a parsed .env mapping; the
     vault when .env holds the sentinel. (None, None) when nothing is bound."""
     env = {k.casefold(): v for k, v in env.items()}  # the desktop may send CAPITAL_API_KEY

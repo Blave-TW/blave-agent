@@ -182,10 +182,10 @@ gap = cc["txf_close"].iloc[-1] - cc["cost"].iloc[-1]     # points above (+) / be
 - **Limits — say them when it matters:** an estimate from daily aggregates, not the institution's
   real fills; futures only (options hedges, especially dealers', are not in it); history from
   **2023-10-18** (TAIFEX keeps about three years). Source TAIFEX (三大法人-區分各期貨契約, 期貨每日交易行情).
-- **Timing:** day D's row lands after TAIFEX publishes (Blave jobs 15:40 / 17:40 Taipei). In a
+- **Timing:** day D's row lands the next morning (Blave jobs 06:55 / 07:40 Taipei). In a
   strategy use `join_tw_flow(df, 'carrying_cost', INTERVAL, START, END, hdrs, id='foreign')`
-  (columns `cc_*`); `FEED_TIMING['twfutures_carrying_cost']` = D 17:50. `df.attrs['stale']` True =
-  the server is behind the last published day, so the newest row may be missing.
+  (columns `cc_*`); `FEED_TIMING['twfutures_carrying_cost']` = D+1 07:50. `df.attrs['stale']` True =
+  the newest trading day's row is not in yet (normal from that afternoon to the next morning).
 - No local cache — one request returns the whole history.
 
 ---
@@ -275,10 +275,10 @@ TOUCHANCE answers the forming minute too; a bar is taken as closed 5 s after its
 closes only.
 
 **Known limits:** a tick that alternates between a feed and Blave restarts the outage clock each time,
-so an on-off outage may page later than 5 minutes or not at all. A quiet stretch with no trade is not `lag`
+so an on-off outage may be written later than 5 minutes or not at all. A quiet stretch with no trade is not `lag`
 (TOUCHANCE still answers volume-0 bars and their labels move `raw_last_label`, though the bars
 themselves are dropped). Only a fallback that ends on
-the Blave cache and lasts 5 minutes sends `tw_feed_fallback` (`label_mismatch` and `lag` count; market
+the Blave cache and lasts 5 minutes writes `tw_feed_fallback` to the event list (a row on the page, no message; `label_mismatch` and `lag` count; market
 closed never does).
 
 ---
@@ -293,12 +293,17 @@ Wednesday, or the next trading day when that Wednesday is closed. No price adjus
 
 `fetch_twfutures_ohlcv('TXF' | 'MXF' | 'TMF', '1d', start, end, headers)` on the desktop app
 (`BLAVE_AGENT_LOCAL=1`) reaches back to **1998-07-21** with TAIFEX's own daily bars, no Blave data
-needed (`fetch_txf_daily_public(start, end)` — 期貨每日交易行情 `futDataDown`). They come from the
-Blave CDN (the same TAIFEX bars, published daily ~15:35 Taipei; a cold 1998→today fetch takes
-seconds, cached under `cache/twfutures_cdn/`); the days TAIFEX has published since (from ~14:50)
-come from TAIFEX. When the CDN cannot serve, a printed ⚠️ line says so and the bars come from
-TAIFEX one request per month (`cache/twfutures_public_1d_TXF/`; a cold 1998→today backfill is
-~340 requests at one per second, ~8 minutes, resumable):
+needed (`fetch_txf_daily_public(start, end)` — 期貨每日交易行情). They come from the Blave CDN
+(TAIFEX's own numbers; a cold 1998→today fetch takes seconds, cached under
+`cache/twfutures_cdn/`). When the CDN cannot be reached the cached copy is served; with nothing
+cached the call raises `TwPublicUnavailable` — there is no other key-free source of the history
+(TAIFEX's website refuses programs, its open data holds the latest day only), so do not write a
+scraper for it.
+**A trading day's bar arrives the next morning, by ~07:50 Taipei** (Friday's on Saturday): a live
+key-free `'1d'` strategy computes before the 08:45 open, not at 15:00 the same afternoon. With
+Blave data the bar is in at ~13:46 the same day. A backtest that ran on the key-free bars has
+`txf_daily_free: true` in `stats.json` (written by the runner; its fills are still at 15:00, so
+live results will differ) — the app shows this on the backtest page.
 - **No Blave data access this turn:** the whole frame is TAIFEX — `df.attrs['source']` = `TAIFEX`.
 - **With Blave data:** the Blave series is unchanged (from 2011-01-03, the same bars a cloud
   machine trades on) and a `start` before that gets the TAIFEX bars in front of it, up to the
@@ -347,7 +352,7 @@ batch = fetch_stock_futures_batch_daily(['CDF', 'DHF'], "2025-01-01", "2025-05-3
 ```
 
 **Notes:**
-- **No Blave data needed on the desktop app** (`BLAVE_AGENT_LOCAL=1`): with no Blave data access this turn, `fetch_stock_futures_batch_daily` returns the same columns and dtypes from TAIFEX's own daily quotes (Blave CDN, published daily ~15:35 Taipei; TAIFEX directly, one request per contract-month, when the CDN cannot serve — a printed ⚠️ line says so). Every frame's `attrs['source']` is `TAIFEX` — cite it with the TAIFEX attribution line in *TXF daily bars back to 1998*. A `-` cell in TAIFEX's file is `0` here, as in the Blave rows: filter `volume > 0` before using a price, and expect `max` / `min` of `0` on a session that traded at one price (`open` == `close`). Differences from the Blave rows: no calendar-spread rows (`contract_date` with `/`), a contract-month that traded only through spread legs has `open` / `close` `0` here (the Blave rows put the settlement price there), and a day appears once the CDN has published it (`attrs['asof']`). History from 2010-01-25; delisted 股票期貨 ids are there too. With Blave data, and on a cloud machine, it is the Blave endpoint as before.
+- **No Blave data needed on the desktop app** (`BLAVE_AGENT_LOCAL=1`): with no Blave data access this turn, `fetch_stock_futures_batch_daily` returns the same columns and dtypes from TAIFEX's own daily quotes (Blave CDN; a trading day arrives the next morning, by ~07:50 Taipei; `TwPublicUnavailable` when the CDN cannot serve and nothing is cached). Every frame's `attrs['source']` is `TAIFEX` — cite it with the TAIFEX attribution line in *TXF daily bars back to 1998*. A `-` cell in TAIFEX's file is `0` here, as in the Blave rows: filter `volume > 0` before using a price, and expect `max` / `min` of `0` on a session that traded at one price (`open` == `close`). Differences from the Blave rows: no calendar-spread rows (`contract_date` with `/`), a contract-month that traded only through spread legs has `open` / `close` `0` here (the Blave rows put the settlement price there), and a day appears once the CDN has published it (`attrs['asof']`). History from 2010-01-25; delisted 股票期貨 ids are there too. With Blave data, and on a cloud machine, it is the Blave endpoint as before.
 - `fetch_twfutures_daily(futures_id, ...)` (*Futures Daily Rows* above) also works for any individual stock futures id, with Blave data only — `fetch_stock_futures_batch_daily` is the parallel/batch form (max 250 ids per call), matching `fetch_twstock_batch` for stocks, and the one to use without Blave data.
 - **Daily OHLCV covers every listed stock future.** Intraday/minute bars (`fetch_twfutures_ohlcv(symbol, schema, ...)`) do NOT — that same function also accepts individual stock futures ids as `symbol`, but only `TXF` plus whichever ones currently have backfilled minute-line data (a dynamically-growing subset, nowhere near all of them). Passing an unsupported symbol gets a 400.
 - **Check `fetch_stock_futures_ohlcv_symbols(hdrs)` first** to get the current list of symbols supported by `fetch_twfutures_ohlcv` — no need to trial-and-error against the 400:
@@ -401,6 +406,7 @@ df = fetch_twfutures_pcr("2024-01-01", "2024-12-31", hdrs)
 ```
 
 **Notes:**
+- Day D's row lands the next morning (`FEED_TIMING['twfutures_pcr']` = D+1 07:50 Taipei).
 - This is the official PCR endpoint (`/studio/market/twfutures/option/pcr`). It is NOT the same as the `put/call` ratio computed by hand from `fetch_twoption_large_traders` / `fetch_twoption_institutional` above. Use this function when you need the official value — do not recompute it.
 - `pcr > 100` (ratio > 1.0) tends to be bearish, `< 100` bullish, but in practice read the relative level and trend rather than an absolute threshold.
 

@@ -153,7 +153,7 @@ check(sr.strategy_market_hint(None, None) is None and sr.strategy_market_hint(b"
 # zero diff: strategy_market over every shipped example / template is what it was before market_hint
 SHIPPED = {"examples/btc_sma_cross/strategy.py": "crypto", "examples/btc_ti_5min/strategy.py": "crypto",
            "examples/cl_sma/strategy.py": "global_futures", "examples/tsmc_ma/strategy.py": "tw_stock",
-           "examples/tw100_foreign_zscore/strategy.py": "tw_stock", "examples/tw2317_broker_zscore/strategy.py": "tw_stock",
+           "examples/tw100_foreign_zscore/strategy.py": "tw_stock", "examples/tw2317_inst_zscore/strategy.py": "tw_stock",
            "examples/twstock_momentum/strategy.py": "tw_stock", "examples/txf_ma_1m/strategy.py": "tw_index_futures",
            "strategies/TEMPLATE_A.py": "crypto", "strategies/TEMPLATE_C.py": None}
 for rel, want in SHIPPED.items():

@@ -79,6 +79,7 @@ write("manager/portfolio_config.json", {"amounts": {"s1": 100}, "exchanges": {"s
 import command_listener as cl  # noqa: E402
 
 cl._workspace_python = lambda: sys.executable
+cl._cloud_key_check = lambda vid, env: None  # the exchange is never asked here (tests/check_cloud_key_check.py does)
 cl._sync_strategy_crons = lambda names: None
 cl._binance_bind_check = lambda env: {"checked": True, "code": "OK"}
 cl._ensure_reconciler_running = lambda: "reconciler already running"

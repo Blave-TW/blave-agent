@@ -33,6 +33,8 @@ Scenarios (each in its own child process and scratch dir):
       did the reduce — nothing is sent, the book comes down to 1 on the confirmed read (it
       used to sell the last lot, leave the book at 1 over an empty account, and never notice);
       the exit then sells exactly that 1 lot.
+  A7  the user closes both of the bot's lots, the signal only halves (target 1): the book comes down to 0,
+      the 1 lot is not bought back, the user is told once; the next new signal enters as usual.
   A5  the user closes 1 of the bot's 3, the signal goes to 1/3 (target 1): sells 1, not 2,
       and the book ends at what the account holds.
   A6  the bot holds 3 in this month; two reads in a row show this root only in the NEXT month
@@ -435,6 +437,15 @@ def child(venue, sid, tmp):
         except (OSError, ValueError):
             return []
 
+    def said():
+        return [e["qty"] for e in errors() if e.get("kind") == "ledger_short"]
+
+    def follow_reads():   # an empty account: three reads, about three minutes (lib/portfolio.follow_account)
+        for _ in range(3):
+            let_time_pass(61)
+            r = round_("a minute later")
+        return r
+
     log = []
     boot()
     w.signal(1)
@@ -562,17 +573,15 @@ def child(venue, sid, tmp):
         round_("user closed it in the app, signal unchanged")
         w.signal(0)
         round_("signal -> 0")
-        let_time_pass(5.5)
-        last = round_("next round, >=5 s later")
+        last = follow_reads()
         sent_after = [o for r in log[2:] for o in r["sent"]]
-        ok = not sent_after and w.net() == 0 and ledger_txf(last) == 0
+        ok = not sent_after and w.net() == 0 and ledger_txf(last) == 0 and said() == [2]
         why = f"after the manual close: sent={sent_after}, broker={w.rows}, book TXF={ledger_txf(last)}"
     elif sid == "A2":
         w.rows = {k: v - 1 for k, v in w.rows.items()}
         w.signal(0)
         round_("user closed 1 of 2, signal -> 0")
-        let_time_pass(5.5)
-        last = round_("next round, >=5 s later")
+        last = follow_reads()
         sent_after = [o for r in log[2:] for o in r["sent"]]
         ok = [o["lots"] for o in sent_after] == [1] and w.net() == 0 and ledger_txf(last) == 0
         why = f"after closing 1 by hand: sent={sent_after}, broker={w.rows}, book TXF={ledger_txf(last)}"
@@ -580,8 +589,8 @@ def child(venue, sid, tmp):
         w.rows = {k: v - 1 for k, v in w.rows.items()}
         w.signal(0.5 if sid == "A4" else 1 / 3)
         round_("user closed 1 by hand, signal cut to 1 lot")
-        let_time_pass(5.5)
-        round_("next round, >=5 s later")
+        let_time_pass(61)
+        round_("a minute later")
         mid = round_("converged")
         sent_mid = [o["lots"] for r in log[2:] for o in r["sent"]]
         held_mid, book_mid = w.net(), ledger_txf(mid)
@@ -589,16 +598,32 @@ def child(venue, sid, tmp):
         last = round_("signal -> 0")
         ok = (sent_mid == ([] if sid == "A4" else [1]) and held_mid == 1 and book_mid == 1
               and [o["lots"] for o in last["sent"]] == [1] and w.net() == 0 and ledger_txf(last) == 0
-              and not errors() and not last["halt"])
+              and said() == [1] and len(errors()) == 1 and not last["halt"])
         why = (f"after closing 1 by hand and a partial reduce: sent={sent_mid}, broker net={held_mid}, "
                f"book TXF={book_mid}; then signal 0 sent={last['sent']}, broker={w.rows}, "
                f"book TXF={ledger_txf(last)}")
+    elif sid == "A7":
+        w.rows = {}
+        w.signal(0.5)
+        round_("user closed both in the app, signal cut to 1 lot")
+        follow_reads()
+        mid = round_("signal still 0.5")
+        sent_mid = [o for r in log[2:] for o in r["sent"]]
+        w.signal(0)
+        round_("signal -> 0")
+        w.signal(0.5)
+        last = round_("a new signal")
+        ok = (not sent_mid and ledger_txf(mid) == 0 and said() == [2] and len(errors()) == 1
+              and [o["lots"] for o in last["sent"]] == [1] and w.net() == 1 and ledger_txf(last) == 1)
+        why = (f"both closed by hand while the signal only halves: sent={sent_mid}, book TXF={ledger_txf(mid)}, "
+               f"told={said()}; at the new signal sent={last['sent']}, broker={w.rows}, book TXF={ledger_txf(last)}")
     elif sid == "A6":
         w.fake = {code(2026, 11): 1}
         w.signal(1 / 3)
         round_("read shows the root only in November, signal cut to 1 lot")
         let_time_pass(5.5)
         r2 = round_("next round, >=5 s later: still only November")
+        let_time_pass(200)   # past what a loss of the bot's lots takes to come off the book
         r3 = round_("one more round")
         held_mid, book_mid = w.net(), ledger_txf(r3)
         errs_mid = [e for e in errors() if "月份對不上" in e.get("error", "")]
@@ -618,8 +643,7 @@ def child(venue, sid, tmp):
         w.rows = {}
         w.signal(-1)
         r1 = round_("user closed it in the app, signal flips to -1")
-        let_time_pass(5.5)
-        round_("next round, >=5 s later")
+        follow_reads()
         last = round_("converged")
         nets = [sum(r["broker"].values()) for r in log]
         ok = w.net() == -2 and ledger_txf(last) == -2 and min(nets) >= -2 and not r1["sent"]
@@ -887,7 +911,7 @@ def main():
     verbose = "-v" in sys.argv
     failed, xfail = [], []
     for venue in venues:
-        for sid in ("A", "A2", "A3", "A4", "A5", "A6", "F", "M", "M2", "Z", "R1", "R2", "B1", "B2", "B2R", "B3", "B5", "H1", "H2",
+        for sid in ("A", "A2", "A3", "A4", "A5", "A6", "A7", "F", "M", "M2", "Z", "R1", "R2", "B1", "B2", "B2R", "B3", "B5", "H1", "H2",
                     "L1", "L2", "L3", "C1", "C2", "N", "N2", "N0", "P", "P2"):
             if sid[0] in "NP" and venue != "president":
                 continue  # the 查無資料 read is 統一's (lib/president_worker.read_account)

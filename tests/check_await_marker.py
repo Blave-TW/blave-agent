@@ -28,7 +28,7 @@ def ok(name, cond, detail=""):
 
 MARKS = ("<await", "<form", "<handoff", "<answers", "</answers")  # 澄清表單、搬策略動作卡、答案鈕的標記同一套列舉(chunk 內容歸 tests/check_clarify_form.py、check_answer_buttons.py)
 BODY = "我需要你先選一個：\n1. 4h 均線交叉\n2. 1h RSI\n"
-REPLY = BODY + '<answers>\n重跑回測\n先不要\n</answers>\n<form id="txf_backtest" prod="mxf"/>\n<handoff dir="up" name="momo_2"/>\n<await/>\n<suggest>\n掃一下參數\n</suggest>'
+REPLY = BODY + '<answers>\n重跑回測\n先不要\n</answers>\n<form>\n? 標的\n- QQQ\n- SPY\n</form>\n<handoff dir="up" name="momo_2"/>\n<await/>\n<suggest>\n掃一下參數\n</suggest>'
 
 
 def has_mark(s):
@@ -115,14 +115,15 @@ chunks = []
 at._post_report = lambda url, token, chunk, timeout=15: chunks.append(chunk)
 
 
-def drive(cls):
-    """建一個 sink、餵帶標記的回覆、finalize;回傳 (回傳值, 這個 sink 送出去的東西)。"""
+def drive(cls, card=False):
+    """建一個 sink、餵帶標記的回覆、finalize;回傳 (回傳值, 這個 sink 送出去的東西)。card:外殼帶了 --form-ask。"""
     captured.clear()
     chunks.clear()
     if cls is at.TelegramSink:
         sink = cls("tok", "chat")
     else:
         sink = cls("http://x/report", "t", "s1") if cls is at.WebSink else cls("s1")
+    sink.form_ask = card
     out = io.StringIO()
     real_stdout, sys.stdout = sys.stdout, out
     try:
@@ -166,8 +167,8 @@ for cls_name in sorted(mod_sinks):
             sug = [c for c in chunks if c.get("type") == "suggestions"]
             ok(f"{cls_name}: 建議列照常剝出", sug and sug[-1]["items"] == ["掃一下參數"], sug)
             order = [c.get("type") for c in chunks if c.get("type") != "text"]
-            ok(f"{cls_name}: chunk 順序 text_replace → form → handoff → suggestions → done",
-               order == ["text_replace", "form", "handoff", "suggestions", "done"], order)
+            ok(f"{cls_name}: 沒帶 --form-ask:chunk 順序 text_replace → handoff → suggestions → done(表單退成文字版)",
+               order == ["text_replace", "handoff", "suggestions", "done"] and "- QQQ（建議）" in rep[-1]["text"], (order, rep))
             ho = [c for c in chunks if c.get("type") == "handoff"]
             ok(f"{cls_name}: handoff chunk 只有 type／dir／name", ho and ho[-1] == {"type": "handoff", "dir": "up",
                "name": "momo_2", **({"session_id": ho[-1]["session_id"]} if "session_id" in ho[-1] else {})}, ho)
@@ -175,6 +176,11 @@ for cls_name in sorted(mod_sinks):
         ok(f"{cls_name}: 不送 form／handoff chunk(TG 沒有卡)",
            not any(c.get("type") in ("form", "handoff") for c in chunks), chunks)
 ok("列舉完整:每個 sink 類別都被餵過", covered == mod_sinks, mod_sinks - covered)
+for cls in (at.WebSink, at.LocalSink):
+    reply, emitted, sink = drive(cls, card=True)
+    order = [c.get("type") for c in chunks if c.get("type") != "text"]
+    ok(f"{cls.__name__} 帶 --form-ask:text_replace → form → handoff → done(畫了表單不送建議句),回傳值沒有標記",
+       order == ["text_replace", "form", "handoff", "done"] and not has_mark(reply), (order, reply))
 
 # ── 4. done 契約:沒標記 → awaiting False;被 Stop 截斷 → False;kinds 是這一輪的分類計數 ──
 chunks.clear()

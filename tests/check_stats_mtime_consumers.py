@@ -77,6 +77,7 @@ ALLOWED = {
     "runtime/command_listener.py:_stats_sig",             # the refresh.s before/after signature (mtime_ns, size): did the run write it?
     "runtime/command_listener.py:_sweep_members",          # pre-report sweep: skip if refreshed < 1 h ago
     "runtime/command_listener.py:_stats_written_since",    # strategy_import: did the transfer backtest write it?
+    "runtime/agent_turn.py:_library_strategy",             # 首開改一版:同一支官方策略裝了幾份時,挑最近回測的那份
     "runtime/strategy_reporter.py:_read_transfer",         # a failed transfer record answered by a later backtest
     # change-detection caches, draft-only or existence-only for deployed strategies
     "runtime/strategy_reporter.py:_stats_marker",          # draft → mtime; live/deployed → "exists"

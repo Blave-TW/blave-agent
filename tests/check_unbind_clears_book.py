@@ -9,6 +9,9 @@ whole on a full unbind, only what names the venue on a partial one). Nothing is
 parked any more. Other venues, `seeded_at` and `own_only_basis` never change, and
 ledger_seed.json is edited, never rewritten fresh. A key rotation is not an unbind.
 A workspace lib without reset_venue_book keeps today's behaviour.
+群益 has no account id to compare: connected again beside a book an earlier connection
+left, that book restarts before the keys land, or nothing is bound (12); the report says so (halt.book_restarted)
+while paused, until 啟動下單.
 
 Runtime + a workspace copy of lib, no network, no supervisor. Keys are
 not-a-real-* strings.
@@ -56,6 +59,7 @@ cl._stop_reconciler = lambda: True
 cl._stray_reconciler_pids = lambda: []
 cl._reconciler_supervised = lambda: False
 cl._sync_strategy_crons = lambda names: None
+cl._cloud_key_check = lambda vid, env: None  # the exchange is never asked here (tests/check_cloud_key_check.py does)
 
 fails = 0
 
@@ -192,7 +196,18 @@ try:
     json.dump({"o2": {"symbol": "TXF", "qty": 1}}, open(PRES_SENT + ".unsaved", "w"))
     json.dump({"root": "TXF"}, open(PRES_SENT + ".1-2.unparked", "w"))
     cl.president_connect.drop_vault = lambda *a, **k: None
+    OE = os.path.join(WS, "manager", "order_errors.json")
+    wait = lambda n, venue="president", **k: {"kind": "order_unconfirmed", "ts": "2026-01-02T03:04:05", "symbol": n, "exchange": venue, "error": "x", **k}  # noqa: E731
+    json.dump([wait("IN", park_id="president:TMFK6@1", entry_waits=True), wait("OUT", unparked=True, close_waits=True),
+               wait("ALL", kind="close_unconfirmed", park_id="president:TMFK6@2"), wait("DONE", park_id="president:TMFK6@3", released=True, filled=True),
+               wait("LATER", park_id="president:TMFK6@4", ts="2099-01-01T00:00:00"), wait("OTHER", "capital", park_id="capital:TMF@1"),
+               wait("A2", park_id="president:TMFK6@5", account="president__a2"), wait("QUOTA", kind="close_quota_out", lots=1, park_id="president:TMFK6@6")], open(OE, "w"))
     unbind(PRES)
+    got = {r["symbol"]: (r.get("released"), r.get("filled"), r.get("unsure")) for r in json.load(open(OE))}
+    none = (None, None, None)
+    check(got == {"IN": (True, False, True), "OUT": (True, False, True), "QUOTA": (True, False, True), "ALL": (None, None, True), "DONE": (True, True, None),
+                  "LATER": none, "OTHER": none, "A2": none},
+          "…the rows of its orders sent before stop waiting, told as not known; another broker's, another account's and a later one stay" + f" ({got})")
     check(not os.path.exists(PRES_SENT) and qty("president") is None,
           "統一 unbound: president_pending_sent.json deleted (a rebind has nothing to claim), book empty")
     check(not os.path.exists(PRES_SENT + ".unsaved"),
@@ -401,6 +416,320 @@ try:
         for n, f in real.items():
             setattr(rec, n, f)
         rec.guard.audit = real_audit
+
+    # ── 12. 群益 connected again beside the book of an earlier connection: from zero ──
+    CAP = {"capital_api_key": "A123456789", "capital_password": "not-a-real-pw"}
+    CAP_SENT = os.path.join(WS, "state", "capital_pending_sent.json")
+    HALT = os.path.join(WS, "state", "HALT")
+    ENTRY = {"key": "TMF", "venue": "capital", "sign": 1, "signed_diff": 50.0, "parked_at": 0, "reads": 0, "manual": False}
+    cc = cl.capital_connect
+
+    def bind_cap(**over):
+        return cl.dispatch({"cmd": "credentials", "args": {"env": dict(CAP, **over)}})
+
+    def left_behind(*others):
+        machine("capital", *others)
+        env_file(CAP)
+        json.dump({"o1": {"root": "TMF", "lots": 1}}, open(CAP_SENT, "w"))
+        json.dump({"root": "TMF"}, open(CAP_SENT + ".1-2.unparked", "w"))
+        open(CAP_SENT + ".lock", "w").close()
+        unbind(CAP, clear=False)
+        check(bool(qty("capital")) and "park-capital" in parked_ids() and os.path.exists(cl.PARKED_ACCOUNT_STATE),
+              "setup: 群益 unbound by an old page — its book, its parked order and its snapshot are still here")
+
+    def is_empty(name):
+        s = seed()
+        check(not portfolio.ledger_positions("capital") and "capital" in s.get("venue_reset", {})
+              and not any(k.startswith("capital|") for k in s.get("pending", {})),
+              f"{name}: 群益's book is empty — what is on the account is the user's")
+        check(s["seeded_at"] == SEEDED_AT and s["own_only_basis"] == 1 and portfolio.book_ready({}),
+              f"{name}: …the seed's basis is kept, so no baseline is taken from the account")
+        check("park-capital" not in parked_ids() and not any(n.startswith("capital_pending_sent.json")
+                                                             and not n.endswith(".lock") for n in os.listdir(os.path.join(WS, "state"))),
+              f"{name}: …its parked order and its sent-but-unclaimed ones are gone")
+        check(os.path.exists(HALT), f"{name}: …orders stay paused until 啟動下單")
+
+    left_behind()
+    sent_at = time.time() - 60
+    bind_cap()
+    is_empty("the same login again")
+    check(not os.path.exists(SNAP) and not os.path.exists(GUARD) and not os.path.exists(cl.PARKED_ACCOUNT_STATE),
+          "…the old snapshot does not come back with it")
+    _, reason, _ = rec.account_guard_decide({}, "capital", None, rec._last_actual(), target, {}, False)
+    check(rec._last_actual() == {} and reason is None, f"…first round: the empty-read guard does not trip ({reason})")
+    check(portfolio.book_late_fill("TMF", "capital", "TMF202701", 1, park_id=f"TMF202701@{sent_at}") is None
+          and not portfolio.ledger_positions("capital"), "…a fill of an order sent before is not booked")
+    check(portfolio.book_late_fill("TMF", "capital", "TMF202701", 1, park_id=f"TMF202701@{time.time() + 5}") is True
+          and bool(portfolio.ledger_positions("capital")), "…a fill of one sent since is")
+
+    left_behind()
+    bind_cap(capital_api_key="B223456789", capital_password="not-a-real-pw-2")
+    is_empty("another login")
+
+    machine("capital", "okx")
+    env_file(CAP)
+    cl.dispatch({"cmd": "credentials", "args": {"env": dict(OKX)}})
+    check(bool(qty("capital")) and "park-capital" in parked_ids(), "okx in 群益's place: 群益's book is kept, as every evicted one")
+    bind_cap()
+    is_empty("back in okx's place")
+    check(qty("okx") == 0.02 and "okx" not in seed()["venue_reset"] and parked_ids() == {"park-okx"},
+          "…okx's book and parked order untouched")
+
+    # nothing of the old connection but an order still looked for
+    machine("okx")
+    env_file()
+    json.dump({"park-capital": ENTRY}, open(PARK, "w"))
+    bind_cap()
+    is_empty("a parked order alone")
+
+    # the pause is on before the keys are
+    left_behind()
+    os.remove(HALT)
+    from lib import guard  # noqa: E402
+    real_trip, seen = guard.trip_halt, []
+    guard.trip_halt = lambda *a, **k: (seen.append((a[1], qty("capital"), "capital_password" in open(ENV).read())), real_trip(*a, **k))[1]
+    try:
+        bind_cap()
+    finally:
+        guard.trip_halt = real_trip
+    check(len(seen) == 1 and seen[0][0] == "web" and seen[0][1] and seen[0][2] is False and os.path.exists(HALT)
+          and not qty("capital") and "capital_password" in open(ENV).read(),
+          f"no pause on: one is set before the book is emptied and the keys land ({seen})")
+
+    # any of it failing: nothing is bound
+    def turned_down(name):
+        os.path.exists(HALT) and os.remove(HALT)
+        env_then, seed_then, parks = open(ENV).read(), open(SEED).read(), parked_ids()
+        try:
+            bind_cap()
+            said = ""
+        except ValueError as e:
+            said = str(e)
+        check(said.startswith("BOOK_NOT_RESET: ") and cc._BIND_REFUSED["WORKER_NOT_STOPPED"] in said, f"{name} → BOOK_NOT_RESET ({said})")
+        check(open(ENV).read() == env_then and open(SEED).read() == seed_then and parked_ids() == parks and not os.path.exists(HALT),
+              f"{name}: .env, the book, the parked orders and the pause as they were")
+
+    left_behind()
+    real_reset = portfolio.reset_venue_book
+
+    def no_reset(*_a, **_k):
+        raise OSError("disk full")
+
+    portfolio.reset_venue_book = no_reset
+    try:
+        turned_down("the reset fails")
+        del portfolio.reset_venue_book
+        turned_down("a workspace lib without it")
+        portfolio.reset_venue_book = no_reset
+        halt_events = lambda: [json.loads(l)["event"] for l in open(guard.AUDIT_PATH) if '"halt_' in l]   # noqa: E731
+        n = len(halt_events())
+        turned_down("the reset fails again")
+        check(halt_events()[n:] == ["halt_tripped", "halt_cleared"] and guard.halted() is False,
+              f"the pause it set is off again, in this process too, and the log says so ({halt_events()[n:]})")
+        # a pause that was on, or one put there meanwhile, is not its own
+        for name, meanwhile in (("the user's pause was on", False), ("another pause lands meanwhile", True)):
+            os.path.exists(HALT) and os.remove(HALT)
+            user = json.dumps({"ts": "2026-12-29T00:00:00", "reason": "stopped by the user", "source": "user"})
+
+            def reset_over(*_a, **_k):
+                meanwhile and open(HALT, "w").write(user)
+                raise OSError("disk full")
+
+            portfolio.reset_venue_book = reset_over
+            meanwhile or open(HALT, "w").write(user)
+            try:
+                bind_cap()
+                said = ""
+            except ValueError as e:
+                said = str(e)
+            check(said.startswith("BOOK_NOT_RESET: ") and open(HALT).read() == user, f"{name}: it stays as it is ({said[:14]})")
+        os.remove(HALT)
+        guard.release_memory_halt()
+    finally:
+        portfolio.reset_venue_book = real_reset
+    open(SEED, "w").write("{torn")
+    turned_down("the book cannot be read")
+
+    # emptied, then the bind failed: the next try still pauses before the keys land, and no old snapshot comes back
+    def no_pause(*_a, **_k):
+        raise OSError("disk full")
+
+    def no_write(*_a, **_k):
+        raise RuntimeError("not written")
+
+    for name, where, attr, broken in (("the pause fails", guard, "trip_halt", no_pause),
+                                      (".env is not written", cc, "divert_credentials", no_write)):
+        left_behind()
+        os.remove(HALT)
+        kept_fn = getattr(where, attr)
+        setattr(where, attr, broken)
+        try:
+            bind_cap()
+            said = ""
+        except Exception as e:
+            said = type(e).__name__
+        finally:
+            setattr(where, attr, kept_fn)
+        check(said and "capital_password" not in open(ENV).read(), f"{name}: nothing is bound ({said})")
+        if broken is no_pause:
+            check(bool(qty("capital")) and "park-capital" in parked_ids() and os.path.exists(CAP_SENT) and os.path.exists(cl.PARKED_ACCOUNT_STATE),
+                  f"{name}: the book, the parked order, the sent ones and the snapshot are as they were")
+        os.path.exists(HALT) and os.remove(HALT)
+        bind_cap()
+        is_empty(f"{name}, then bound again")
+        check(not os.path.exists(SNAP) and not os.path.exists(cl.PARKED_ACCOUNT_STATE), f"{name}: …without the old snapshot")
+
+    # the page's flag: only while paused, on a book that really started from zero, until 啟動下單
+    import portfolio_reporter as pr  # noqa: E402
+    flag = lambda: pr.halt_state(hb=1, last={}).get("book_restarted")  # noqa: E731
+    pause = lambda: cl._in_workspace(guard.trip_halt, "stopped by the user", "user")  # noqa: E731
+    kept_block, cl._routing_block = cl._routing_block, lambda: None
+    kept_start, cl._ensure_reconciler_running = cl._ensure_reconciler_running, lambda *a, **k: None
+    try:
+        for cmd in ("resume", "resume_wait"):
+            left_behind()
+            before = flag()
+            bind_cap()
+            on = flag()
+            pause()
+            still = flag()
+            cl.dispatch({"cmd": cmd, "args": {}})
+            pause()
+            check((before, on, still, flag()) == (None, "capital", "capital", None),
+                  f"book_restarted: not before, on after the bind and under another pause, gone after {cmd} ({before}, {on}, {still}, {flag()})")
+        left_behind()
+        bind_cap()
+        os.remove(HALT)   # taken off by lib/halt_release: no 啟動下單
+        off = pr.halt_state(hb=1, last={})
+        pause()
+        check(off["halted"] is False and "book_restarted" not in off and flag() is None, "…gone too when the pause is taken off another way")
+        left_behind()
+        bind_cap()
+        env_file(OKX)
+        check(flag() is None, "…not while 群益 is not connected")
+        left_behind()
+        env_file(OKX)
+        os.path.exists(HALT) and os.remove(HALT)
+        bind_cap()
+        check("okx" in json.load(open(HALT))["reason"] and flag() == "capital", "…on when it takes another exchange's place, whose pause is the one that stands")
+        machine("capital")
+        env_file(CAP)
+        unbind(CAP)
+        bind_cap()
+        check(os.path.exists(HALT) and flag() is None, "…not when the unbind had emptied the book: its dialog said so")
+        left_behind()
+        bind_cap()
+        on = flag()
+        unbind(CAP)
+        bind_cap()
+        check((on, flag()) == ("capital", None), f"…an unbind takes an earlier connection's note with it ({on}, {flag()})")
+        left_behind()
+        bind_cap()
+        on = flag()
+        cl.dispatch({"cmd": "credentials", "args": {"env": dict(OKX)}})
+        gone = not os.path.exists(cc._book_restarted_path())
+        check(on == "capital" and gone, f"…and so does another exchange taking its place ({on}, {gone})")
+        left_behind()
+        bind_cap()
+        kept_conn = cc.connected
+        try:
+            def unreadable():
+                raise ValueError("not text")
+            cc.connected = unreadable
+            st = pr.halt_state(hb=1, last={})
+            check(st["halted"] is True and "book_restarted" not in st, "…a note that cannot be judged leaves the rest of the pause report as it is")
+        finally:
+            cc.connected = kept_conn
+        left_behind()
+        portfolio.reset_venue_book = no_reset
+        try:
+            bind_cap()
+        except ValueError:
+            pass
+        finally:
+            portfolio.reset_venue_book = real_reset
+        env_file(CAP)
+        pause()
+        check(flag() is None and bool(qty("capital")), "…not when the book was not emptied")
+    finally:
+        cl._routing_block, cl._ensure_reconciler_running = kept_block, kept_start
+
+    # connected all along: the new password keeps everything
+    before = machine("capital")
+    env_file(CAP)
+    bind_cap(capital_password="not-a-real-pw-2")
+    check(open(SEED).read() == before and bool(qty("capital")) and parked_ids() == {"park-capital"} and os.path.exists(SNAP)
+          and not os.path.exists(HALT), "a new password while connected: book, parked order and snapshot untouched, no pause")
+
+    # nothing of 群益's here: the bind writes no book and sets no pause
+    for n in os.listdir(os.path.join(WS, "state")):
+        if n.startswith("capital_pending_sent.json"):
+            os.remove(os.path.join(WS, "state", n))
+    machine("okx")
+    env_file()
+    before = open(SEED).read()
+    bind_cap()
+    check(open(SEED).read() == before and parked_ids() == {"park-okx"} and not os.path.exists(HALT),
+          "群益 never here before, beside another exchange's book: nothing written")
+    json.dump({}, open(CAP_SENT, "w"))   # what a claimed send leaves, with its lock file
+    open(CAP_SENT + ".lock", "w").close()
+    env_file()
+    bind_cap()
+    check(open(SEED).read() == before and not os.path.exists(HALT), "…nor over an empty sent file and its lock")
+
+    # a workspace from before the files 群益's sends are kept in: nothing of the kind was ever written there
+    from lib import president_vault  # noqa: E402
+    def older(*gone, without=("unparked_files",), bind=bind_cap):
+        """One bind on a lib without the modules `gone` and president_vault's `without`."""
+        kept_fns, kept_mods = {n: getattr(president_vault, n) for n in without}, {m: sys.modules.get(m) for m in gone}
+        for n in without:
+            delattr(president_vault, n)
+        sys.modules.update({m: None for m in gone})
+        env_file()
+        try:
+            bind()
+            return ""
+        except ValueError as e:
+            return str(e)
+        finally:
+            for n, f in kept_fns.items():
+                setattr(president_vault, n, f)
+            for m, mod in kept_mods.items():
+                sys.modules.pop(m) if mod is None else sys.modules.__setitem__(m, mod)
+
+    import lib.unconfirmed  # noqa: E402,F401
+    for name, gone in (("without unparked_files", ()), ("without lib.unconfirmed", ("lib.unconfirmed",)),
+                       ("without lib.president_vault either", ("lib.unconfirmed", "lib.president_vault"))):
+        said = older(*gone)
+        check(not said and "capital_password" in open(ENV).read() and open(SEED).read() == before and not os.path.exists(HALT),
+              f"an older workspace {name}, nothing of 群益's here: connected as before ({said})")
+    inner = ModuleNotFoundError("No module named 'lib.other'", name="lib.other")
+    try:
+        cl._ws_lib_or_none("lib.unconfirmed", lambda: (_ for _ in ()).throw(inner))
+        said = None
+    except ModuleNotFoundError as e:
+        said = e
+    check(said is inner, f"…the file is there and what it imports is not: raised, not taken for an older workspace ({said})")
+    left_behind()
+    os.path.exists(HALT) and os.remove(HALT)
+    kept_reset, was = portfolio.reset_venue_book, open(SEED).read()
+    del portfolio.reset_venue_book
+    try:
+        for local, code in (("1", "LIB_OUTDATED"), ("", "BOOK_NOT_RESET")):
+            os.environ["BLAVE_AGENT_LOCAL"] = local
+            said = older(bind=cl._restart_capital_book if local else bind_cap)   # the bind's own step: only paper binds through dispatch there
+            check(said.startswith(code + ": ") and "capital_password" not in open(ENV).read() and open(SEED).read() == was
+                  and not os.path.exists(HALT), f"…with an earlier book it cannot empty, {'this computer' if local else 'cloud'}: {code}, nothing changed ({said})")
+    finally:
+        os.environ.pop("BLAVE_AGENT_LOCAL")
+        portfolio.reset_venue_book = kept_reset
+    machine("okx")
+    json.dump({}, open(CAP_SENT, "w"))
+    for p in (SEED, ORDERS, PARK, CAP_SENT):
+        os.remove(p)
+    env_file()
+    bind_cap()
+    check(not os.path.exists(SEED) and not os.path.exists(HALT), "a first bind on a new machine: no seed file is made")
 
     # ── 9. workspace lib without reset_venue_book: today's behaviour ─────────
     real = portfolio.reset_venue_book

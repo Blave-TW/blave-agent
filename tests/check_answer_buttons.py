@@ -125,7 +125,7 @@ for name, kw, text in [
     ("外殼沒宣告(--answer-buttons 沒帶)", {"buttons": False}, REPLY),
     ("被 Stop 截斷", {"interrupted": True}, REPLY),
     ("沒寫 <await/>", {}, Q + "\n" + BLOCK),
-    ("同輪有表單", {}, Q + "\n" + BLOCK + '\n<form id="txf_backtest"/>\n<await/>'),
+    ("同輪有表單", {}, Q + "\n" + BLOCK + '\n<form>\n? 標的\n- QQQ\n- SPY\n</form>\n<await/>'),
     ("只有 1 個選項", {}, Q + "\n<answers>\n重跑回測\n</answers>\n<await/>"),
     ("超過 32 字", {}, Q + "\n<answers>\n重跑回測\n" + "字" * 33 + "\n</answers>\n<await/>"),
 ]:

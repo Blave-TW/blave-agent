@@ -8,8 +8,8 @@ here. While parked, its symbol gets no entry legs; reduce-only closes of what th
 book holds still go out (stops keep working). Each round the order is queried
 first: a fill is booked from the venue's numbers, a terminal no-fill releases it,
 anything else keeps it parked — never a HALT. A reminder after REMIND_AFTER_S,
-then every REMIND_EVERY_S. resolve() is the agent's way out after the user read
-the position on the venue. An unknown outcome that cannot be parked (no ids, or
+then at REMIND_AGAIN_S and every REMIND_EVERY_S (counted from the park).
+resolve() is the agent's way out after the user read the position on the venue. An unknown outcome that cannot be parked (no ids, or
 this file cannot be written) is a HALT instead (lib/portfolio.park_or_halt).
 canon notifications.md §3 `order_unconfirmed`.
 
@@ -52,7 +52,8 @@ except ImportError:  # half-updated workspace (lib/accounts.py not landed): lib.
 PATH = p("state/order_unconfirmed.json")
 LOCK_PATH = p("state/order_unconfirmed.lock")
 REMIND_AFTER_S = 3600
-REMIND_EVERY_S = 86400
+REMIND_AGAIN_S = (86400, 3 * 86400)
+REMIND_EVERY_S = 7 * 86400
 # how long a reconciler / agent call waits for the park lock (a 全部平倉 holds it for its whole
 # run) before treating the file as unreadable for that call — never a hung round
 LOCK_TIMEOUT_S = 5
@@ -238,6 +239,7 @@ def park(key, err, signed_diff, reduce_only, asset_spec=None, contributors=None,
             **({"sending": True} if sending else {}),
             **({"book_cap": float(book_cap)} if book_cap is not None else {}),
             **({"book_cap_cost": float(book_cap_cost)} if book_cap_cost is not None else {}),
+            **({"ask": dict(err.ask)} if getattr(err, "ask", None) else {}),
         }
         _write(rows)
     return pid
@@ -294,14 +296,31 @@ def settle(pid, book):
 
 
 def remind_due(entry, now):
-    """True when the parked order is owed a reminder: first after REMIND_AFTER_S,
-    then every REMIND_EVERY_S."""
+    """True when the parked order is owed a reminder: first after REMIND_AFTER_S, then one for each
+    REMIND_AGAIN_S / REMIND_EVERY_S mark passed since the last (several missed while stopped = one)."""
+    at = float(entry.get("parked_at") or now)
+    last = _reminded_at(entry, at)
+    if last is None:
+        return now - at >= REMIND_AFTER_S
+    return _marks(now - at) > _marks(float(last) - at)
+
+
+def repeat_days(entry, now):
+    """Whole days parked when this reminder repeats one already sent, None for the first."""
+    at = float(entry.get("parked_at") or now)
+    return None if _reminded_at(entry, at) is None else int((now - at) // 86400)
+
+
+def _reminded_at(entry, at):
     last = entry.get("reminded_at")
     if last is None and entry.get("reminded") is True:  # a park written before reminded_at
-        last = float(entry.get("parked_at") or now) + REMIND_AFTER_S
-    if last is None:
-        return now - float(entry.get("parked_at") or now) >= REMIND_AFTER_S
-    return now - float(last) >= REMIND_EVERY_S
+        return at + REMIND_AFTER_S
+    return last
+
+
+def _marks(age):
+    age = max(age, 0)
+    return sum(age >= s for s in REMIND_AGAIN_S) + int(age // REMIND_EVERY_S)
 
 
 def outcome(order, terminal):
@@ -318,9 +337,38 @@ def outcome(order, terminal):
     return qty, price
 
 
+def _is_stop(entry):
+    return str(entry.get("client_order_id") or "").startswith("cwstop.")
+
+
+def _stop_answered(entry, qty):
+    """True = the parked "order" is a stop of Blave's (lib/order_coinw): that lib keeps what it closed, not the book."""
+    if not _is_stop(entry):
+        return False
+    from lib import order_coinw
+    return order_coinw.stop_answered(entry["client_order_id"], qty)
+
+
+def _refuse_while_it_rests(entry, qty):
+    """ValueError while CoinW still lists the parked entry, or one just like it, or its lists cannot be read: less than all of it filled is
+    not its end then, and the next round would enter beside it. Other venues' parked limit orders are found by our id and taken off."""
+    if str(entry.get("venue") or "").split("__")[0] != "coinw" or not entry.get("limit") or qty >= float(entry.get("book_cap") or math.inf) * (1 - 1e-9):
+        return
+    from lib import order_coinw
+    from lib.venue_wiring import read_env
+    try:
+        left = order_coinw.still_rests(read_env(), entry["venue_symbol"], entry.get("order_id"), entry.get("client_order_id"))
+    except Exception as e:
+        raise ValueError(f"not released: CoinW's open orders cannot be read now ({type(e).__name__}: {str(e)[:120]}). Call this again in a minute") from e
+    if left:
+        raise ValueError(f"not released: CoinW still lists an unfilled {left['side']} order of {left['contracts']} contracts at {left['price']} "
+                         f"(id {left['order_id']}) that may be this one. Ask the user to cancel it in the CoinW app. None of it filled: it is then "
+                         f"let go by itself in about half a minute, no answer needed; some of it filled: call this again with how much")
+
+
 def resolve(symbol, filled_qty, avg_price=None, park_id=None):
     """The user checked the venue: book what filled (base units, the venue's average
-    fill price — required when anything filled) and release the symbol's parked
+    fill price — required when anything filled, not for a stop's `cwstop.…`) and release the symbol's parked
     order. 0 = nothing filled. Returns the released entry. For the agent, after the
     user has said how much filled; never guess the numbers. One parked order per
     call: park_id when given (a symbol can have two — an entry and a close), else the
@@ -328,8 +376,6 @@ def resolve(symbol, filled_qty, avg_price=None, park_id=None):
     filled_qty = abs(float(filled_qty))
     if not math.isfinite(filled_qty) or (avg_price is not None and not math.isfinite(float(avg_price))):
         raise ValueError("filled_qty and avg_price must be numbers — read them off the venue again")
-    if filled_qty > 0 and not (avg_price and float(avg_price) > 0):
-        raise ValueError("avg_price is required when anything filled — the book needs the cost")
     from lib.portfolio import book_unconfirmed, market_key, split_key
 
     def canon(k):
@@ -347,13 +393,22 @@ def resolve(symbol, filled_qty, avg_price=None, park_id=None):
         raise KeyError(f"{symbol} has no parked order" + (f" {park_id}" if park_id else ""))
     pid = hits[0][1]
     entry = rows[pid]
+    if filled_qty > 0 and not _is_stop(entry) and not (avg_price and float(avg_price) > 0):
+        raise ValueError("avg_price is required when anything filled — the book needs the cost")
+
+    _refuse_while_it_rests(entry, filled_qty)
 
     def book(e):
+        if _stop_answered(e, filled_qty):
+            return
         if filled_qty > 0:
             book_unconfirmed(e["key"], e, filled_qty, float(avg_price), source="user", pid=pid)
 
     if not settle(pid, book):
         raise KeyError(f"{symbol}: the parked order was settled meanwhile")
+    if str(entry.get("venue") or "").split("__")[0] == "coinw" and entry.get("limit") and entry.get("client_order_id"):
+        from lib import order_coinw
+        order_coinw._forget(entry["client_order_id"])   # answered: not one a restart left behind
     from lib.portfolio import mark_park_released
     mark_park_released(pid, filled_qty > 0)
     logging.info(f"[unconfirmed] {entry['key']} park {pid} resolved by the user: filled {filled_qty:g}")

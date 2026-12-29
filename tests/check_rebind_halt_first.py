@@ -45,6 +45,7 @@ def _no_account_id(env):
 
 _okx.get_account_id = _bingx.get_account_id = _no_account_id
 cl._sync_strategy_crons = lambda names: None
+cl._cloud_key_check = lambda vid, env: None  # the exchange is never asked here (tests/check_cloud_key_check.py does)
 
 fails = 0
 

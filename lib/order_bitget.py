@@ -112,6 +112,7 @@ _CANCEL_GONE = {"40768", "43001", "40109"}  # classic cancel: 43001 measured liv
 # ORDER_ABSENT (success with no order in it)
 ORDER_ABSENT = "order_absent"
 _V3_ORDER_GONE = {"25204", "40109", ORDER_ABSENT}
+_ENDED_NO_FILL = "ended_no_fill"   # ours (_norm)
 _PLAN_GONE = {"43025"}
 UNVERIFIED = acct.UNVERIFIED
 # the order may have landed — query by clientOid (UTA Place-Order doc names the first three);
@@ -150,8 +151,7 @@ class OrderNotConfirmed(_OutcomeUnknown):
     to the POST and no clientOid match, or no terminal state read before the confirm timeout.
     It MAY HAVE FILLED — query it, never resubmit. A market order carries venue /
     venue_symbol (canonical) / order_id or client_order_id so lib/portfolio can park it, and
-    so does a limit order taken without an orderId; one whose answer was lost carries no venue
-    (HALT)."""
+    so does a limit order (`limit`: it may rest)."""
 
 
 class _SendUnknown(Exception):
@@ -251,7 +251,8 @@ def _request(method, path, env, params=None, retries=3):
         p = params or {}
         cid = p.get("clientOid")
         guard.audit("order_unknown", error=str(e), client_order_id=cid, **fields)
-        # only a market order is looked up again (resolve_unknown_order)
+        # a market order is looked up again (resolve_unknown_order), a limit one once
+        # place_limit_order gave it its venue
         market = str(p.get("orderType") or "") == "market"
         raise OrderNotConfirmed(
             f"bitget order {cid} sent, no answer ({e}) — it may have filled; check the position, "
@@ -439,8 +440,10 @@ def get_contract_rules(env, symbol):
     status = str(row.get("symbolStatus") or "")
     if status in ("off", "restrictedAPI"):
         why = "已下架" if status == "off" else "不開放 API 下單，只能在 Bitget App 手動交易"
-        raise BitgetError(f"Bitget 的 {vsym} {why}（symbolStatus={status}）",
-                          kind=reject_token.SYMBOL_UNAVAILABLE)
+        e = BitgetError(f"Bitget 的 {vsym} {why}（symbolStatus={status}）",
+                        kind=reject_token.SYMBOL_UNAVAILABLE)
+        e.wont_clear = "symbol"   # lib/portfolio._wont_clear: Bitget's own word
+        raise e
     equity = _equity(vsym)
     rules = {
         "step": str(row["sizeMultiplier"]),
@@ -616,7 +619,11 @@ def _norm(o):
         raise BitgetError(f"bitget: order reply has no state ({str(o)[:160]})")
     v3 = "orderStatus" in o
     raw = str(o.get("orderStatus") if v3 else o.get("state") or "").lower()
-    executed = abs(float((o.get("cumExecQty") if v3 else o.get("baseVolume")) or 0))
+    # how much an ended order filled not given, or a filled one with 0, is no answer: read as nothing filled it is sent again
+    said = o.get("cumExecQty") if v3 else o.get("baseVolume")
+    if (raw in _FILLED or raw in _GONE) and (said in (None, "") or raw in _FILLED and not float(said)):
+        raise BitgetError(f"bitget: order {raw} without how much it filled ({said!r})", code=_ENDED_NO_FILL)
+    executed = abs(float(said or 0))
     if raw in _FILLED:
         status = "filled"
     elif raw in _GONE:
@@ -950,7 +957,7 @@ def _cancel_v3(env, symbol, order_id, client_order_id):
             # only an explicit "no such order" is gone (cancelled API orders are kept only 2 h);
             # anything else — 5xx, 40010, clock, permission — is UNKNOWN and raises: a live
             # order read as gone is re-placed by the chase and fills twice
-            if e2.code in _V3_ORDER_GONE:
+            if e2.code in _V3_ORDER_GONE or e2.code == _ENDED_NO_FILL:   # ended: nothing left to cancel, its fill is get_order's to say
                 return {"status": "order_not_found", "order_id": order_id}
             raise e from e2
         if o["status"] != "open":
@@ -1003,6 +1010,10 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None,
                              force="post_only" if post_only else str(time_in_force).lower())
     try:
         placed = _post_order(env, api, body)
+    except OrderNotConfirmed as e:
+        # the canonical symbol: the parked order is queried and cancelled with it
+        e.venue, e.venue_symbol, e.limit = "bitget", symbol, True
+        raise
     except BitgetError as e:
         if e.code in BELOW_MIN:
             return False
@@ -1019,9 +1030,11 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None,
         if post_only and o["status"] == "canceled":
             return {"status": "post_only_rejected", "order_id": oid}
         if not oid:
-            raise OrderNotConfirmed(
+            err = OrderNotConfirmed(
                 f"bitget limit order {cid} accepted without an id and not found by ours ({why}) — it may rest "
                 f"or have filled; do not resubmit", venue="bitget", venue_symbol=symbol, client_order_id=cid)
+            err.limit = True
+            raise err
     return {"order_id": str(oid), "client_order_id": cid, "status": "open"}
 
 
@@ -1284,8 +1297,9 @@ def _report_stops_failure(sym, err):
     try:
         from lib import portfolio
         fresh = portfolio._order_error_fresh(sym, msg, "protective")
-        portfolio._record_order_error(sym, "bitget", msg, repeat=not fresh)
-        if fresh:
+        written = portfolio._record_order_error(sym, "bitget", msg, repeat=not fresh)
+        tells = getattr(portfolio, "platform_tells", None)   # an older lib/portfolio has none: sent from here
+        if fresh and not (tells and tells(written)):
             from lib import notify
             notify.send_text(f"⚠️ {msg}")
     except Exception as e:

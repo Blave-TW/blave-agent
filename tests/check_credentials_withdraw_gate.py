@@ -264,9 +264,10 @@ for name, env in (
           and f"{sorted(env)[0]}=" in open(ENV_PATH).read(),
           f"{name}: bound without asking Binance anything, binance=None in the ack")
 
-# 5. a cloud box writes an OKX / BingX / Bybit key with no call to the venue at all —
-#    the withdrawal question is gone (Wei 2026-10-15). The libs still ship
-#    withdraw_enabled (older desktop runtimes ask it); nothing here may.
+# 5. the withdrawal question is gone (Wei 2026-10-15): the libs still ship withdraw_enabled
+#    (older desktop runtimes ask it); nothing here may. The account read a cloud box makes
+#    before the write is a child's (tests/check_cloud_key_check.py): never this process's own,
+#    and none at all on a workspace with no lib, as here.
 import importlib  # noqa: E402
 
 ENV_OF = {"OKX": {"OKX_API_KEY": "k", "OKX_SECRET_KEY": "s", "OKX_PASSPHRASE": "p"},
@@ -298,7 +299,7 @@ for vid, venv in ENV_OF.items():
         body = open(ENV_PATH).read()
         check(out["binance"] is None and all(f"{k}={v}" in body for k, v in venv.items())
               and not asked,
-              f"cloud {vid}: written without asking about equity or withdrawals ({asked})")
+              f"cloud {vid}: written, this process asked neither equity nor withdrawals ({asked})")
     finally:
         mod.get_equity = real_eq
         if real_wd is None:

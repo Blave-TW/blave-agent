@@ -303,7 +303,7 @@ check(LX["cancels"] == ["rcL1", "rcL1"] and not unconfirmed.load() and held == {
 sys.path.append(os.path.join(ROOT, "manager"))  # close_symbol imports `flatten` as a sibling
 import close_symbol as cs  # noqa: E402
 
-cs.wait_inflight = lambda sym: []
+cs.wait_inflight = lambda ctx: []
 acct = types.ModuleType("lib.account_fakex")
 acct.get_equity = lambda env: {"equity": 1000}
 acct.get_positions = lambda env: [{"symbol": "BTCUSDT", "side": "long", "size": 0.01,

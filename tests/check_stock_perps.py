@@ -5,8 +5,8 @@ is pushed through venue_name and back through canonical: a name that does not co
 position the reconciler reads as flat and buys again. The misses are pinned so a rule change
 shows up as a diff, and no Binance coin may ever pick up a stock name. Then the libs' own entry
 points (BingX swap name, positions, open orders; Bybit rules, positions, open orders), the BingX
-pause hold, and the stock_agreement rejections (Binance -4411, Bybit 110126 — both measured on the
-venues' demo accounts).
+pause hold, and the stock_agreement rejections (OKX 54092 from its docs; Binance -4411, Bybit
+110126 — both measured on the venues' demo accounts).
 Run: cd blave-agent && .venv/bin/python tests/check_stock_perps.py
 """
 import json, os, sys, tempfile, time
@@ -16,7 +16,7 @@ sys.path.insert(0, ROOT)
 os.chdir(tempfile.mkdtemp(prefix="stockperps-"))
 
 import requests  # noqa: E402
-from lib import (account_bingx, account_bybit, order_binance, order_bingx, order_bybit,  # noqa: E402
+from lib import (account_bingx, account_bybit, order_binance, order_bingx, order_bybit, order_okx,  # noqa: E402
                  portfolio, reject_token, stock_perps as sp, venue_wiring as vw)
 
 fails = 0
@@ -297,13 +297,23 @@ check(not callers, f"nothing under lib/ manager/ runtime/ calls sign_stock_agree
 
 # ── the agreement wall ──────────────────────────────────────────────────────
 e = str(order_binance.BinanceError(-4411, "Please sign TradFi-Perps agreement contract", "/fapi/v1/order"))
-check(e.startswith("[order_reject:stock_agreement] 要先簽 Binance 股票永續（TradFi-Perps）協議：") and "幫我簽 Binance 股票合約協議" in e,
+check(e.startswith("[order_reject:stock_agreement] 要先簽 Binance 股票永續（TradFi-Perps）協議：") and "幫我簽 Binance 股票永續協議" in e,
       f"Binance -4411 -> stock_agreement, Chinese first ({e[:80]})")
 e = str(order_bybit.BybitError("bybit /v5/order/create retCode=110126: You must sign the required "
                                "agreement before trading this contract", code=110126))
 check(e.startswith("[order_reject:stock_agreement] 要先簽 Bybit 股票永續協議：請用主帳戶"),
       f"Bybit 110126 -> stock_agreement, Chinese first ({e[:80]})")
 check(reject_token.plain(e).startswith("要先簽 Bybit"), "the notice text drops the token")
+okx_e = order_okx._okx_error("54092", "Please acknowledge the statement by placing a TradFi perpetual order first. " * 3, "/api/v5/trade/order")
+check(str(okx_e).startswith("[order_reject:stock_agreement] OKX TradFi 永續聲明還沒接受。到 OKX 用這個帳戶試下單，接受聲明。"),
+      f"OKX 54092 -> stock_agreement, Chinese first ({str(okx_e)[:80]})")
+for venue, text in (("Binance", str(order_binance.BinanceError(-4411, "Please sign TradFi-Perps agreement contract", "/fapi/v1/order"))),
+                    ("Bybit", e), ("OKX", str(okx_e))):
+    kept = portfolio._reject_front(text)[:200]
+    check(("約 1 小時內自動再下（" if venue == "OKX" else "約 1 小時內會自動再下（") in kept and "下一輪自動再下" not in text,
+          f"{venue}: when it goes out again is true (the wait is capped at 1 h) and survives the 200-character cut ({kept[-60:]!r})")
+check("stock_agreement" in portfolio.REJECT_CAP_1H and "stock_agreement" not in portfolio._REJECT_NO_BACKOFF
+      and "54092" not in reject_token.credential_codes("okx"), "OKX 54092 waits like a refusal: no key trouble, no HALT, not resent every round")
 check(reject_token.STOCK_AGREEMENT in reject_token.KINDS, "stock_agreement is a known kind")
 check(portfolio._order_error_fresh("AMDUSDT", e, now=1000.0) is True
       and portfolio._order_error_fresh("AMDUSDT", e, now=1060.0) is False,

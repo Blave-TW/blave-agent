@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BROKERS = {"capital": ("TM2611", "TM2611", "capital_api_key=1\ncapital_password=2\n"),
@@ -47,13 +48,16 @@ def format_qty(env, symbol, qty, price=None):
 def _close(qty):
     """mode: None = filled and reported (before the open: taken, no report, queued); nosend = no report, never got there;
     cancelled = no fill, and the broker said so; reduced = 統一 0001, not an end; unknown = it never answered;
-    a code = 統一 took it (0000) and refused it later with that code."""
+    a code = 統一 took it (0000) and refused it later with that code; part = 2 filled and the broker said the rest is over,
+    partopen = 2 filled and nothing of the rest yet; none = the order lib answered nothing at all."""
     st = json.load(open("sim.json"))
     st["sent"] += 1
     if st["mode"] is None and st["shut"]:
         st["queue"].append(float(qty))
     elif st["mode"] is None:
         st["size"] -= float(qty)
+    elif st["mode"] in ("part", "partopen"):
+        st["size"] -= 2.0
     json.dump(st, open("sim.json", "w"))
     try:
         from lib.{venue}_vault import mark_order_sent
@@ -64,9 +68,13 @@ def _close(qty):
         return float(qty), "filled", "Filled"
     if st["mode"] == "unknown":
         return 0.0, "unknown", None
+    if st["mode"] in ("part", "partopen"):
+        return 2.0, "filled", {{"part": "Cancelled", "partopen": "PartFilled"}}[st["mode"]]
     return 0.0, "sent", {{"cancelled": "Cancelled", "reduced": "Reduced"}}.get(st["mode"], st["mode"] if str(st["mode"]).isdigit() else "Submitted")
 def close_position_partial(env, symbol, direction, qty, client_order_id=None, book_months=None):
     got, status, broker = _close(qty)
+    if json.load(open("sim.json"))["mode"] == "none":
+        return None
     return {{"executed_qty": got, "avg_price": 100.0, "status": status, "broker_status": broker, "statuscode": {{"Submitted": "0000", "Cancelled": "0002", "Reduced": "0001"}}.get(broker, broker), "resolved_symbol": "{contract}"}}
 '''
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE")}
@@ -189,6 +197,10 @@ def said(ws, kind, reason, text, **want):
     return ok, row
 
 
+def row_has(ws, k):
+    return (get(ws, "manager/order_errors.json") or [{}])[-1].get(k) is not None
+
+
 def soon(lo, hi):
     """A whole minute between lo and hi seconds from now."""
     return lambda t: isinstance(t, int) and t % 60 == 0 and lo <= t - time.time() <= hi
@@ -277,12 +289,72 @@ press(ws, 2)
 ok, row = said(ws, "manual_close_required", "queued", "沒替群益平倉：上一筆單的結果還沒確定。到群益 app 看過委託再平。", until=soon(950, 1025))
 check(ok and sent(ws) == 1, "capital:盤中再按,照舊那句", (get(ws, "sim.json"), row))
 
+def left(ws, venue, filled=0.0):
+    """The reconciler reads the account a while after the send, `filled` more lots gone: the newest row then."""
+    st = get(ws, "sim.json")
+    put(ws, "sim.json", {**st, "size": st["size"] - filled})
+    r = run(ws, ["-c", NETS % BROKERS[venue][1] + f"for i in range(3): r._{venue}_claim_pending(time.time() + 2000 + i)\n"])
+    return get(ws, "manager/order_errors.json")[-1] if r.returncode == 0 else r.stderr[-600:]
+
+
+for venue in BROKERS:   # 群益 never says that the rest is over: here only for the row
+    ws = world(venue, "part", False)
+    press(ws, 1)
+    ok, row = said(ws, "close_unconfirmed", "no_report", f"平倉單只成交一部分，其餘部位還在。到{NAME[venue]} app 平掉。")
+    check(ok and [row.get(k) for k in ("part_filled", "still_open", "close_waits_short", "unparked")] == [True, True, None, None]
+          and 0 <= row["still_open_at"] / 1000 - datetime.fromisoformat(row["ts"] + "+00:00").timestamp() < 1 and row.get("park_id"),
+          f"{venue}:券商說結束、只成交一部分:一開始就說其餘部位還在、到 app 平掉,不說還沒回報", row)
+    put(ws, "state/kept.json", get(ws, "manager/order_errors.json"))
+    after = left(ws, venue)
+    check([after.get(k) for k in ("still_open", "still_open_at")] == [True, row["still_open_at"]], f"{venue}:…對帳讀過、沒再成交:照舊,不變成新的一件", after)
+    put(ws, "manager/order_errors.json", get(ws, "state/kept.json"))
+    run(ws, ["-c", f"import sys\nsys.path[:0] = ['.']\nimport lib.portfolio as p\np.mark_park_released({row.get('park_id')!r}, False, unsure=True)"])
+    after = get(ws, "manager/order_errors.json")[-1]
+    check([after.get(k) for k in ("unsure", "still_open", "still_open_at")] == [True, None, None] and after["error"].endswith("看過委託再平。"),
+          f"{venue}:…不知道其餘的有沒有成交:不叫他去平", after)
+    ws = world(venue, "part", False)
+    press(ws, 1)
+    after = left(ws, venue, 3.0)
+    check(after.get("kind") == "close_unconfirmed" and "still_open" not in after and "still_open_at" not in after
+          and after["error"] == f"close-all: {NAME[venue]}平倉已成交一部分，其餘還沒回報。到{NAME[venue]} app 看過委託再平。", f"{venue}:…其餘的後來也成交了:不再叫他去平,字也換掉", after)
+
+for venue in BROKERS:
+    ws = world(venue, "partopen", False)
+    press(ws, 1)
+    until = {"until": soon(950, 1025)} if venue == "capital" else {}
+    ok, row = said(ws, "close_unconfirmed", "no_report", f"{NAME[venue]}平倉已成交一部分，其餘還沒回報。查到結果前（盤中約 2 分鐘）不要自己買賣這個標的，之後部位還在，再到{NAME[venue]} app 平掉。",
+                   **{k: v for k, v in until.items() if row_has(ws, k)})
+    check(ok and [row.get(k) for k in ("part_filled", "still_open", "close_waits_short")] == [True, None, True], f"{venue}:已成交一部分、其餘還沒回報:等 2 分鐘,不叫他先平", row)
+    ws = world(venue, "none", False)
+    press(ws, 1)
+    row = get(ws, "manager/order_errors.json")[-1]
+    check([row.get(k) for k in ("kind", "reason", "symbols", "part_filled", "still_open")] == ["close_unconfirmed", "no_report", "TMF", None, None]
+          and row["error"] == f"close-all: {NAME[venue]}還沒回報平倉有沒有成交。到{NAME[venue]} app 看過委託再平。", f"{venue}:下單程式什麼都沒回:說還沒回報,不說被拒", row)
+
 for venue in ("sinopac", "president"):   # the broker never answered: the same wait, the sentence does not say it has the order
     ws = world(venue, "unknown", True)
     press(ws, 1)
     check(*first(ws, venue, False))
     press(ws, 2)
     check(sent(ws) == 1, f"{venue}:開盤前沒收到回覆的那張也扣住第二張", get(ws, "sim.json"))
+
+# in session: only a close the broker never answered, once the park record has it, is known to take about 2 minutes (the pages say so)
+for venue, mode, shut, bad, want in (("sinopac", "unknown", False, False, True), ("sinopac", "nosend", False, False, None), ("sinopac", "unknown", False, True, None),
+                                     ("sinopac", "unknown", True, False, None), ("president", "unknown", False, False, True),
+                                     ("capital", "unknown", False, False, True), ("capital", "nosend", False, False, None)):
+    ws = world(venue, mode, shut)
+    if bad:
+        os.makedirs(os.path.join(ws, "state"), exist_ok=True)
+        with open(os.path.join(ws, "state", f"{venue}_pending_sent.json"), "w") as f:
+            f.write("{")
+    press(ws, 1)
+    row = (get(ws, "manager/order_errors.json") or [{}])[-1]
+    check(sent(ws) == 1 and row.get("kind") == "close_unconfirmed" and row.get("close_waits_short") is want and (isinstance(row.get("park_id"), str) or bad),
+          f"{venue}:{'開盤前' if shut else '盤中'}平倉{'沒收到回覆' if mode == 'unknown' else '已收單、沒回報'}{'、停放檔讀不到' if bad else ''}:{'帶' if want else '不帶'} close_waits_short", (sent(ws), row))
+    zh = {"sinopac": "永豐", "president": "統一", "capital": "群益"}[venue]
+    soon_known = f"close-all: {zh}還沒回報平倉有沒有成交。查到結果前（盤中約 2 分鐘）不要自己買賣這個標的，之後部位還在，再到{zh} app 平掉。"
+    check((row.get("error") == soon_known) is bool(want) and (not want or "看過委託再平" not in row["error"]),
+          f"{venue}:{'帶' if want else '不帶'} close_waits_short 的那列{'請他查到結果前不要自己買賣' if want else '不寫 2 分鐘'}", row)
 
 ws = world("sinopac", None, True)   # this machine's clock is 4 minutes fast: the times told are the real ones
 with open(os.path.join(ws, "lib", "tw_clock.py"), "a", encoding="utf-8") as f:

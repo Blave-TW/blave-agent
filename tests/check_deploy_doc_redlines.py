@@ -48,6 +48,8 @@ check(not promise, f"「排程停了會通知你」 only appears as something ne
 check("**not installed on any machine** and you never install it" in dep, "deployment.md › Deployment Healthcheck: never installed")
 check("`Signal: BUY|SELL|SHORT|COVER @ <price>`" in flow and "a resize of the same position sends none" in flow
       and "Type C sends none" in flow and "not a promise" in flow, "the Type A Signal: message is described as it is today")
+check("**With an amount set: nothing.**" in flow and "**With no amount (only signals):**" in flow
+      and "There is no setting that brings these messages back" in flow, "…and who gets it: only a strategy with no amount")
 
 hc = [f"{n}:{i + 1}" for n, t in docs.items() for i, l in enumerate(t.splitlines())
       if re.search(r"health[- ]?check", l, re.I) and re.search(r"added only when|when the user (then )?asks for it", l)]

@@ -1,4 +1,3 @@
-# Strategy: [strategy name]
 # Type:     C (multi-asset, weight-based, periodic rebalancing)
 # Universe: [description of asset pool]
 # Signal:   [what drives the weights — z-score, rank, momentum, etc.]

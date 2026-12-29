@@ -180,14 +180,16 @@ def one_read():
 
 def _read_mode(env):
     """The mode the money below is read by: standard or unified, open for entries or not. Another mode's balance is not
-    known where to read, so it raises."""
+    known where to read, so it raises (the positions are read all the same: `positions_in`)."""
     _require_open()
     main = _address(env)
     if _round is not None and main in _round:
         return _round[main]
     mode = account_mode(env)
     if mode not in MODE_WORDS.values():
-        raise HyperliquidError(f"Hyperliquid account mode {str(mode)[:30]!r}: its balance is not one we can read", UNVERIFIED)
+        e = HyperliquidError(f"Hyperliquid account mode {str(mode)[:30]!r}: its balance is not one we can read", UNVERIFIED)
+        e.positions_in = CURRENCY   # only the money cannot be read: runtime/account_reader goes on to the positions
+        raise e
     if _round is not None:
         _round[main] = mode
     return mode

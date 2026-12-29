@@ -33,10 +33,12 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import _own_tmp  # noqa: E402
+
 BASELINE = "012df4e"   # the last commit before the quantity book
 
 STRATEGY = '''MODE = "live"
@@ -93,6 +95,7 @@ def child(case):
     # to back, so the gap is 0 unless a case is about the gap itself
     if hasattr(portfolio, "_ACCOUNT_SHORT_MIN_S"):
         portfolio._ACCOUNT_SHORT_MIN_S = case.get("short_gap", 0)
+    portfolio._FOLLOW_S = portfolio._FOLLOW_EMPTY_S = case.get("short_gap", 0)
     from lib import account_paper
     real_positions = account_paper.get_positions
     if case.get("fast_async"):
@@ -232,7 +235,7 @@ def child(case):
 
 # ── driver ──────────────────────────────────────────────────────────────────
 
-TMP = tempfile.mkdtemp(prefix="self-ledger-qty-")
+TMP = _own_tmp.use()   # each child process has one in it
 _n = [0]
 
 
@@ -408,7 +411,7 @@ def on_mode_checks(root):
           "one lot long, mark x2.5, flip: the close leg goes out; the 0.44-lot short "
           "stays under the entry gate and nothing is re-sent", str(s[1]))
     # ...and only the whole-position close: a partial reduce keeps half a lot
-    # (the 2026-09-09 churn gate), and cost under the flat floor stays dust
+    # (the 2026-09-09 churn gate)
     r = run(root, {"self_ledger": True, "lot": 0.001, "steps": [
         {"mark": 100000, "pos": 1}, {"mark": 100000, "pos": 0.96, "idle_round": True}]})
     s = r["steps"]
@@ -418,8 +421,13 @@ def on_mode_checks(root):
     r = run(root, {"self_ledger": True, "pre_seed": OLD_SEED, "pre_log": dust, "steps": [
         {"mark": 100000, "manual": 0.00005}, {"mark": 250000, "pos": 0, "idle_round": True}]})
     s = r["steps"]
+    check(s[1]["fills"] == [["sell", 0.00005, 250000.0]] and s[1]["book"] == {} and not s[1]["idle_calls"],
+          "a book costing less than the flat threshold is sold with its signal, its quantity being known", str(s[1]))
+    r = run(root, {"self_ledger": True, "pre_seed": OLD_SEED, "pre_log": [old_leg("2026-02-01T00:00:00", 5.0)], "steps": [
+        {"mark": 100000, "manual": 0.00005}, {"mark": 250000, "pos": 0, "idle_round": True}]})
+    s = r["steps"]
     check(not s[1]["calls"] and not s[1]["idle_calls"] and s[1]["book"] != {},
-          "a book costing less than the flat threshold is still left alone", str(s[1]))
+          "...one without a quantity is still left alone", str(s[1]))
 
     # a remainder under one lot: written off once, audited, never re-sent
     r = run(root, {"self_ledger": True, "steps": [
@@ -432,37 +440,39 @@ def on_mode_checks(root):
           f"{s[1]['fills']} book={s[1]['book']} writeoffs={r['writeoffs']}")
 
     # the user closed the bot's position by hand; the signal then goes flat.
-    # ONE read saying so is not believed; the second one is.
+    # An account that reads empty is not believed before the third read (portfolio.follow_account).
     gone = [{"mark": 100000, "pos": 1}, {"mark": 100000, "manual": -0.01}]
+    once = {"mark": 100000, "reconcile": True, "max_rounds": 1}
     r = run(root, {"self_ledger": True, "lot": 0.001, "steps": gone + [
-        {"mark": 100000, "pos": 0, "max_rounds": 1},
-        {"mark": 100000, "reconcile": True, "max_rounds": 1, "idle_round": True},
+        {"mark": 100000, "pos": 0, "max_rounds": 1}, once, {**once, "idle_round": True},
         {"mark": 100000, "pos": 1}]})
     s = r["steps"]
-    check(s[2]["writeoffs"] == 0 and s[2]["book"] != {} and not s[2]["fills"],
-          "account read empty ONCE: the book is kept", str(s[2]))
-    check(s[3]["writeoffs"] == 1 and s[3]["book"] == {} and not s[3]["fills"]
-          and not s[3]["idle_calls"]
-          and r["writeoffs"][0]["reason"] == "account holds none of it"
+    for n, i in (("ONCE", 2), ("TWICE", 3)):
+        check(s[i]["writeoffs"] == 0 and s[i]["book"] != {} and not s[i]["fills"],
+              f"account read empty {n}: the book is kept", str(s[i]))
+    check(s[4]["writeoffs"] == 1 and s[4]["book"] == {} and not s[4]["fills"]
+          and not s[4]["idle_calls"]
+          and r["writeoffs"][0]["reason"] == "the account holds less, by no order of the bot's"
           and "short_first" in r["writeoffs"][0],
-          "account read empty TWICE: written off, audited with both reads, nothing re-sent",
-          f"{s[3]} {r['writeoffs']}")
-    check(s[4]["fills"] == [["buy", 0.01, 100000.0]],
+          "account read empty THREE times: written off, audited with the reads, nothing re-sent",
+          f"{s[4]} {r['writeoffs']}")
+    check(s[5]["fills"] == [["buy", 0.01, 100000.0]],
           "account already flat: the next entry signal really enters")
 
     r = run(root, {"self_ledger": True, "lot": 0.001, "short_gap": 5, "steps": gone + [
-        {"mark": 100000, "pos": 0, "max_rounds": 1},
-        {"mark": 100000, "reconcile": True, "max_rounds": 1}]})
-    check(r["steps"][3]["writeoffs"] == 0 and r["steps"][3]["book"] != {},
-          "two empty reads inside one poll interval are still one read", str(r["steps"][3]))
+        {"mark": 100000, "pos": 0, "max_rounds": 1}, once, once]})
+    check(r["steps"][4]["writeoffs"] == 0 and r["steps"][4]["book"] != {},
+          "three empty reads inside one poll interval are still one read", str(r["steps"][4]))
 
     # the position IS there and the venue's read drops it (OKX markPx, a read a
     # beat behind a fill): the close must still go out — not a silent zero that
     # leaves 0.01 BTC on the account with nobody managing it
+    sell = [["sell", 0.01, 100000.0]]
+    short_ = {"BTCUSDT": {"qty": -0.01, "cost": -1000.0, "legacy": False}}
     r = run(root, {"self_ledger": True, "lot": 0.001, "steps": [
         {"mark": 100000, "pos": 1}, {"mark": 100000, "pos": 0, "misread": True}]})
     s = r["steps"]
-    check(s[1]["fills"] == [["sell", 0.01, 100000.0]] and s[1]["paper_qty"] == 0
+    check(s[1]["fills"] == sell and s[1]["paper_qty"] == 0
           and s[1]["writeoffs"] == 0 and s[1]["book"] == {},
           "position misread as empty: closed by an order, never written off", str(s[1]))
 
@@ -473,25 +483,21 @@ def on_mode_checks(root):
         {"mark": 100000, "pos": 1},
         {"mark": 100000, "pos": 0, "misread": True, "max_rounds": 1}]})
     s = r["steps"]
-    check(s[3]["fills"] == [["sell", 0.01, 100000.0]] and s[3]["writeoffs"] == 0,
+    check(s[3]["fills"] == sell and s[3]["writeoffs"] == 0,
           "a misread on the NEXT position starts its own count", str(s[3]))
 
     # flip while the close leg has no verdict: the new side must wait
     r = run(root, {"self_ledger": True, "lot": 0.001, "steps": gone + [
-        {"mark": 100000, "pos": -1, "max_rounds": 1},
-        {"mark": 100000, "reconcile": True}]})
+        {"mark": 100000, "pos": -1, "max_rounds": 1}, once, {**once, "idle_round": True}]})
     s = r["steps"]
-    check(not s[2]["fills"] and s[2]["writeoffs"] == 0,
-          "flip, close leg unconfirmed: the entry leg is held back", str(s[2]))
-    check(s[3]["fills"] == [["sell", 0.01, 100000.0]] and s[3]["paper_qty"] == -0.01
-          and s[3]["book"] == {"BTCUSDT": {"qty": -0.01, "cost": -1000.0, "legacy": False}},
-          "flip, confirmed next round: written off, then the short opens — book = account",
-          str(s[3]))
+    check(not s[2]["fills"] and not s[3]["fills"] and s[3]["writeoffs"] == 0,
+          "flip, close leg unconfirmed: the entry leg is held back", f"{s[2]} {s[3]}")
+    check(s[4]["fills"] == sell and s[4]["paper_qty"] == -0.01 and s[4]["writeoffs"] == 1 and s[4]["book"] == short_,
+          "flip, confirmed: written off, then the short opens — book = account", str(s[4]))
     r = run(root, {"self_ledger": True, "lot": 0.001, "steps": [
         {"mark": 100000, "pos": 1}, {"mark": 100000, "pos": -1, "misread": True}]})
     s = r["steps"]
-    check(s[1]["paper_qty"] == -0.01
-          and s[1]["book"] == {"BTCUSDT": {"qty": -0.01, "cost": -1000.0, "legacy": False}},
+    check(s[1]["paper_qty"] == -0.01 and s[1]["book"] == short_,
           "flip with the long misread as empty: net position and book still agree",
           f"{s[1]['fills']} qty={s[1]['paper_qty']} book={s[1]['book']}")
 
@@ -710,8 +716,6 @@ if __name__ == "__main__":
             off_mode_checks(head)
     finally:
         if fails:
-            print(f"\n(workspaces kept: {TMP})")
-        else:
-            shutil.rmtree(TMP, ignore_errors=True)
+            print("\n(BLAVE_KEEP_TMP=1 keeps the workspaces)")
     print("FAILED: " + "; ".join(fails) if fails else "all ok")
     sys.exit(1 if fails else 0)

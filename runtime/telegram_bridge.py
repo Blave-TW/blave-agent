@@ -60,6 +60,8 @@ OFFSET_PATH = os.environ.get("BLAVE_AGENT_TG_OFFSET", f"{BASE}/state/tg_offset")
 # workspace,訊息裡給相對路徑 tmp/inbound/... 它自己 Read 得到
 WORKSPACE = os.environ.get("BLAVE_AGENT_WORKSPACE", f"{BASE}/workspace")
 INBOUND_DIR = f"{WORKSPACE}/tmp/inbound"
+# a MultiCharts workspace holds broker account fields: only that tool reads it (= shell/attach.js NOTE_WSP)
+WSP_READ = "請用 python3 -m lib.mc_import 讀，不要直接打開"
 
 # 目前正在處理的那一輪(SIGTERM handler 要知道該通知誰)。比照 web_bridge。
 _current_turn = {"token": None, "chat_id": None}
@@ -484,6 +486,8 @@ def main():
                     continue
                 attachment_name = saved
                 note = f"[用戶傳了檔案：tmp/inbound/{saved}，請先讀取檔案內容再回應]"
+                if saved.lower().endswith(".wsp"):
+                    note = f"[用戶傳了檔案：tmp/inbound/{saved}，{WSP_READ}]"
                 caption = msg.get("caption") or ""
                 message_text = f"{caption}\n{note}" if caption else note
             else:

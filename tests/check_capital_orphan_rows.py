@@ -42,6 +42,17 @@ def run(pending, errs):
 
 # old rows on machines are matched by these words: changing them would release unparked sends
 check(reconciler.CAPITAL_UNPARKED_WORDS == "Blave 記不進待確認紀錄", "the unparked words are the ones old rows carry")
+# what an unparked send's row says now, whole within the 200 characters a row keeps
+from lib import portfolio, venue_traits
+_lang, _long = portfolio._machine_lang, []
+for code in ("zh", "cn", "en"):
+    portfolio._machine_lang = lambda code=code: code
+    _long += [(len(t), t) for v in (venue_traits.PRESIDENT, venue_traits.CAPITAL, venue_traits.SINOPAC, venue_traits.FUBON)
+              for said in ("took", "none", "odd") for close in (True, False)
+              for t in (reconciler._unparked_words(v, "TMF", 30, close, "0000000000010" if v == venue_traits.CAPITAL and said == "took" else None, said),)
+              if len(t) > 200 or reconciler.CAPITAL_UNPARKED_WORDS in t]
+portfolio._machine_lang = _lang
+check(not _long, f"…today's words are others, and fit a row ({_long})")
 
 # filled: a row naming its seq only by a 群益 late fill of that seq — not by a later TMF fill (the
 # cleared send re-sent), not by a 統一 order number that happens to match; a row naming no seq (TXF)

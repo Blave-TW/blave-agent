@@ -183,7 +183,7 @@ ok = ok and wait_for(lambda: running(ws, "binance") and running(ws, "binance__a2
 check(ok, "1b an account added on a one-account machine: after the 78 the watchdog runs one per account",
       {a: events(ws, a)[-1:] for a in ("single", "binance", "binance__a2")})
 log = open(os.path.join(os.path.dirname(ws), "watchdog.log")).read()
-check(log.count("✅ Auto-trading started") <= 1, "1b …without a second 'started' notice")
+check("✅" not in log, "1b …and starting sends no notice")
 stop(p, ws, ["single", "binance", "binance__a2"])
 
 # 1c. plan() itself broken (a half-written lib/accounts.py): the single loop, said once (audit B P2-2)

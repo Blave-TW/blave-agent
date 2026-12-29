@@ -176,7 +176,8 @@ code = ast.get_source_segment(src, stmt)
 
 def open_list(modes):
     stub = types.SimpleNamespace(LOCAL_OPEN_VENUES=frozenset({"PAPER"}),
-                                 venue_traits=types.SimpleNamespace(SINOPAC="sinopac", verified_modes=lambda v: tuple(modes) if v == "bitget" else ()))
+                                 venue_traits=types.SimpleNamespace(SINOPAC="sinopac", FUBON="fubon", verified_modes=lambda v: tuple(modes) if v == "bitget" else (),
+                                                                    readable=lambda v: False))
     ns = {"cl": stub}
     exec(code, ns)
     return stub.LOCAL_OPEN_VENUES

@@ -8,9 +8,10 @@ P1 halt / order_error were silently dropped.
 
 Asserts: same diff twice inside the window → ONE emit; window elapsed → emits
 again; a different diff inside the window → emits (new fact, not a repeat);
-unreadable / unwritable stamp → still emits (fail-open); the Telegram half's
-24h stamp is untouched by all of this; and the event stamp lives next to the
-existing Telegram stamp under state/.
+unreadable / unwritable stamp → still emits (fail-open); an event that landed
+is the platform's to send (P2), so the machine sends nothing; one that did not
+land is sent from here, once per 24h; and the event stamp lives next to the
+Telegram stamp under state/.
 
 Run: cd blave-agent && .venv/bin/python tests/check_ui_override_event_cooldown.py
 """
@@ -27,7 +28,8 @@ os.chdir(WS)
 
 emitted = []
 ev._appender = lambda t, p: (emitted.append(t), 1)[1]
-notify.send_text = lambda *a, **k: None  # the Telegram half is not under test
+texts = []
+notify.send_text = lambda m, *a, **k: texts.append(m)
 
 fails = 0
 def check(cond, msg):
@@ -45,13 +47,24 @@ check(emitted == ["ui_override"], f"same diff twice → one emit ({emitted})")
 check(os.path.dirname(pf._UI_EVENT_STAMP_PATH) == os.path.dirname(pf._UI_ALERT_STAMP_PATH),
       "event stamp sits next to the Telegram stamp")
 check(os.path.exists(pf._UI_EVENT_STAMP_PATH), "event stamp written")
-check(os.path.exists(pf._UI_ALERT_STAMP_PATH), "Telegram 24h stamp still written")
+check(texts == [] and not os.path.exists(pf._UI_ALERT_STAMP_PATH), f"it landed: the platform sends it, this machine does not ({texts})")
 
 # ── 2. a different diff inside the window is a new fact → emits ──────────
 pf._ui_override_alert(DIFF_B)
 check(len(emitted) == 2, f"different diff in window → emits ({emitted})")
 pf._ui_override_alert(DIFF_B)
 check(len(emitted) == 2, f"…and the new diff is then deduped too ({emitted})")
+
+# ── 2b. it does not land → this machine sends it, once per 24h ────────────
+lands, ev._appender = ev._appender, lambda t, p: None
+for diff in (DIFF_A, DIFF_B, DIFF_A):
+    pf._ui_override_alert(diff)
+check(texts == [pf._UI_ALERT_MSG] and os.path.exists(pf._UI_ALERT_STAMP_PATH), f"not landed: one message, its 24h stamp written ({texts})")
+old = pf.time.time() - pf._UI_ALERT_COOLDOWN_S - 1
+os.utime(pf._UI_ALERT_STAMP_PATH, (old, old))
+pf._ui_override_alert(DIFF_B)
+check(len(texts) == 2, f"…a day later: again ({len(texts)})")
+ev._appender = lands
 
 # ── 3. window elapsed → emits again ───────────────────────────────────────
 old = pf.time.time() - pf._UI_EVENT_COOLDOWN_S - 1

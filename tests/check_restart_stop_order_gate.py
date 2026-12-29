@@ -49,12 +49,13 @@ CHOKE = {
     "binance": "_request", "bingx": "_request", "bybit": "_request",
     "gateio": "_request", "okx": "_request",
     # sinopac: futures only — request files for lib/sinopac_worker.py, checked again there (below)
-    "paper": "_gate", "capital": "_send", "sinopac": "_submit_futures",
+    "paper": "_gate", "capital": "_send", "sinopac": "_submit_futures", "fubon": "_submit_futures",
     "president": "_send", "stockcoin": "_request", "bitget": "_request", "bitunix": "_request",
+    "coinw": "_request",
     # hyperliquid: every signed action (order, cancel, noop) passes _account_gates first
     "hyperliquid": "_account_gates",
 }
-HTTP = {"binance", "bingx", "bybit", "gateio", "okx", "stockcoin", "bitget", "bitunix", "hyperliquid"}
+HTTP = {"binance", "bingx", "bybit", "gateio", "okx", "stockcoin", "bitget", "bitunix", "hyperliquid", "coinw"}
 # non-GET _send calls outside _request, each with the reason it is not an order
 SEND_OUTSIDE_REQUEST_OK = {
     ("gateio", "set_leverage"): "leverage change — neither opens nor closes anything",
@@ -64,7 +65,8 @@ SEND_OUTSIDE_REQUEST_OK = {
 PAPER_UNGATED_OK = {"_settle"}
 ACCOUNT_POST_OK = {("account_binance", "/sapi/v1/asset/get-funding-asset"),  # reads
                    ("account_bitunix", "/api/spot/v1/deposit/page"),
-                   ("account_bitunix", "/api/spot/v1/withdraw_transfer/page")}
+                   ("account_bitunix", "/api/spot/v1/withdraw_transfer/page"),
+                   ("account_coinw", "/api/v1/private")}
 # non-GET paths with no intent, each not an order
 UNCLASSIFIED_OK = {("bingx", "/openApi/swap/v2/trade/getVst"): "demo VST top-up"}
 
@@ -179,7 +181,7 @@ for v in libs:
                     and n.func.attr in ("order", "replace_order")
                     and getattr(_func_of(n), "name", None) != "_send"):
                 stray.append(f"dtrade.{n.func.attr} in {getattr(_func_of(n), 'name', '<module>')}")
-    elif v == "sinopac":
+    elif v in ("sinopac", "fubon"):
         for n in ast.walk(t):
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "place_order":
                 fn = _func_of(n)
@@ -297,6 +299,25 @@ check(any(isinstance(w, ast.With) and ast.unparse(w.items[0].context_expr) == "_
           and any(isinstance(b, ast.Expr) and _is_guard_call(b.value, "check_restart_stop") for b in w.body)
           for w in _psend.body), "president: _send runs guard.check_restart_stop inside the send lock")
 
+# 富邦's: its SDK call goes out of _send, which execute() alone calls, past the gates before and again after the account
+# read (the SDK's place_order is handed to the caller thread, so it is named there and not called — any mention outside
+# _send is a second way out)
+_ft = _tree(os.path.join(ROOT, "lib", "fubon_worker.py"))
+_fsend = [n for n in ast.walk(_ft) if isinstance(n, ast.Attribute) and n.attr == "place_order"]
+_fcalls = [n for n in ast.walk(_ft) if isinstance(n, ast.Call) and _call_name(n) == "_send"]
+_fgates = [c for c in ast.walk(_ft) if _is_guard_call(c, "check_restart_stop")]
+_fok = len(_fsend) == 1 and _func_of(_fsend[0]).name == "_send" and len(_fcalls) == 1 and _func_of(_fcalls[0]).name == "execute"
+if _fok:
+    _at = {n: [c.lineno for c in ast.walk(_func_of(_fcalls[0])) if isinstance(c, ast.Call) and _call_name(c) == n]
+           for n in ("_check_gates", "read_positions")}
+    # the gate itself is under no `if` in _check_gates: one `with`, for the user's passes
+    _fok = (len(_fgates) == 1 and _func_of(_fgates[0]).name == "_check_gates" and len(_at["read_positions"]) == 1
+            and any(isinstance(w, ast.With) and any(isinstance(b, ast.Expr) and b.value is _fgates[0] for b in w.body)
+                    for w in _func_of(_fgates[0]).body)
+            and any(n < _at["read_positions"][0] for n in _at["_check_gates"])
+            and any(_at["read_positions"][0] < n < _fcalls[0].lineno for n in _at["_check_gates"]))
+check(_fok, "fubon_worker: place_order in _send alone, _send in execute alone, after the gates before and after the read")
+
 for path in sorted(glob.glob(os.path.join(ROOT, "lib", "account_*.py"))):
     name = os.path.basename(path)[:-3]
     if name == "account_TEMPLATE":
@@ -398,6 +419,14 @@ CASES = {  # lib: (call builder, {intent: request}) — intents as each lib clas
         "cancel": ("POST", "/api/v1/futures/trade/cancel_orders", {"symbol": "BTCUSDT",
                                                                     "orderList": [{"orderId": "1"}]}),
         "cancel_all": ("POST", "/api/v1/futures/trade/cancel_all_orders", {"symbol": "BTCUSDT"})}),
+    # CoinW: a close is a DELETE of the position; every order POST opens
+    "coinw": (lambda m, meth, path, body: m._request(meth, path, {}, body), {
+        "entry": ("POST", "/v1/perpum/order", {"instrument": "BTC", "direction": "long", "quantity": "1"}),
+        "reduce": ("DELETE", "/v1/perpum/positions", {"id": "1", "positionType": "execute", "closeNum": 1}),
+        "protective": ("POST", "/v1/perpum/addTpsl", {"id": 1, "instrument": "BTC", "closePiece": 1}),
+        "protective_change": ("POST", "/v1/perpum/updateTpsl", {"id": 1, "instrument": "BTC", "closePiece": 1}),
+        "cancel": ("DELETE", "/v1/perpum/order", {"id": "1"}),
+        "cancel_all": ("DELETE", "/v1/perpum/batchOrders", {"posType": "stopProfitLoss", "sourceIds": ["1"]})}),
     # Bitget UTA (v3): a hedge close is side sell + posSide long, no tradeSide — the gate reads it as reduce
     "bitget_uta": (lambda m, meth, path, body: m._request(meth, path, {}, body), {
         "entry": ("POST", "/api/v3/trade/place-order", {"category": "USDT-FUTURES", "symbol": "BTCUSDT",
@@ -413,6 +442,7 @@ import importlib  # noqa: E402
 MODULE = {"bitget_uta": "bitget"}  # a second request dialect of the same lib
 importlib.import_module("lib.account_bitget").VERIFIED_MODES = frozenset({"uta", "classic"})  # its own gate sits in front
 importlib.import_module("lib.account_bitunix").VERIFIED_MODES = frozenset({"one_way", "hedge"})  # same
+importlib.import_module("lib.account_coinw").VERIFIED_MODES = frozenset({"cross", "isolated"})  # same
 for v, (call, reqs) in CASES.items():
     m = importlib.import_module(f"lib.order_{MODULE.get(v, v)}")
     sent = []
@@ -666,8 +696,9 @@ check(writers == ["runtime/command_listener.py"],
 # 永豐 futures: flatten's close goes out of lib/sinopac_worker.py, another process. The request says
 # whether its sender held the pass (lib/order_sinopac); the worker honours it for that one reduce
 # (tests/check_halt_freeze.py P4 pins the shape, tests/check_sinopac_futures.py the behaviour)
-check(relays == ["lib/sinopac_worker.py"] and relay_flags == ["lib/order_sinopac.py"],
-      f"the relayed close-all pass: read by lib/order_sinopac.py, honoured by lib/sinopac_worker.py, "
+check(sorted(relays) == ["lib/fubon_worker.py", "lib/sinopac_worker.py"]
+      and sorted(relay_flags) == ["lib/order_fubon.py", "lib/order_sinopac.py"],
+      f"the relayed close-all pass: read by lib/order_sinopac.py and lib/order_fubon.py, honoured by their workers, "
       f"nothing else ({relays}, {relay_flags})")
 
 PASS_FILE = os.path.join(TMP, guard.CLOSE_ALL_PASS_PATH)
@@ -941,13 +972,13 @@ check("tb" not in paused and "tb" in running,
 check("tc" in paused and "no crontab entry" in paused,
       f"H2: during the pause a STRUCTURAL problem (crontab line gone) is still reported ({paused[:90]})")
 
-# Part 3 — 群益／統一／永豐 cancels (0.1.37 audit s2 third round): today cancel_order / modify_order are
+# Part 3 — 群益／統一／永豐／富邦 cancels (0.1.37 audit s2 third round): today cancel_order / modify_order are
 # NotImplementedError stubs (sinopac has none). The day one is implemented it must pass the same gate as every
 # order — the turn order lock lives in check_restart_stop, and an agent turn's "cancel the old stop, place the
 # new one" must stop at its first step when another turn is placing orders. Enumerated, so a new cancel-like
 # function is red until it is either a stub or reaches the gate.
 CANCEL_RE = re.compile(r"(cancel|modify|amend|replace|change)", re.I)
-for venue in ("capital", "president", "sinopac"):
+for venue in ("capital", "president", "sinopac", "fubon"):
     path = os.path.join(ROOT, "lib", f"order_{venue}.py")
     src3 = open(path, encoding="utf-8").read()
     tree3 = ast.parse(src3)

@@ -9,6 +9,7 @@ can trade after it, the pause is one the user set, and the audit line lands; any
   E  Blave's own book still holds a position / reads the whole account → refused
   G  the audit line cannot be written → refused
   H  an account the user paused stays paused
+  L  a turn whose message answers a form → refused; any other turn, or one that is over, as before
   K  AGENTS.md, references/lib.md and references/portfolio-steps.md name the exception and its script
 
 No network, no process. Run: .venv/bin/python tests/check_release_self_ordering_halt.py
@@ -29,6 +30,7 @@ sys.path.insert(0, ROOT)
 BASE = tempfile.mkdtemp(prefix="release-own-halt-")
 os.chdir(BASE)
 os.environ.pop("BLAVE_ACCOUNT", None)
+os.environ.pop("BLAVE_FORM_ANSWER", None)
 
 from lib import guard, halt_release  # noqa: E402
 
@@ -141,6 +143,19 @@ refused_cleanly("A5 a pre-amounts config (weights × account value)", "btc_trend
 case(files={"manager/amounts.ui.json": {"amounts": {"btc_trend": 300}, "exchanges": {"btc_trend": "binance"}}})
 refused_cleanly("A6 the UI mirror's amount wins over a 0 in portfolio_config.json", "btc_trend")
 
+# ── L: a turn that answers a form (lib/guard.form_answer_refusal) ─────────────
+case()
+os.environ["BLAVE_FORM_ANSWER"] = str(os.getpid())
+refused_cleanly("L1 the turn answers a form", "in their own words")
+check("in their own words" in " ".join(halt_release.preview().get("refused") or ()), "L2 the dry run says the same")
+os.environ["BLAVE_FORM_ANSWER"] = str(2 ** 22 + 1)   # past every platform's largest pid
+out, why = attempt()
+check(out and out["released"] == ["halt"], f"L3 a process left over from such a turn: released ({why})")
+del os.environ["BLAVE_FORM_ANSWER"]
+case()
+out, why = attempt()
+check(out and out["released"] == ["halt"], f"L4 any other turn: released ({why})")
+
 # ── B: automatic pauses ──────────────────────────────────────────────────────
 # Wei 12-15 ruling 13: every automatic pause and the agent's own emergency trip lift too (amounts 0, empty book,
 # dry run first) — except an order whose outcome is unknown, an account waiting to be confirmed, an unfinished
@@ -150,6 +165,8 @@ EN_UNVERIFIED = ("SinoPac TXF: an order with no fill report may not be booked. A
 ZH_UNEXPLAINED = "群益 TXF 買 1 口沒回報成交，帳戶讀了 3 次都對不上（送單前 0 口、現在 1 口）。自動下單已全部暫停。"
 ZH_OVERFILL = "永豐回報 TXF 成交 2 口，比送出的 1 口多。Blave 沒有記這筆。自動下單已全部暫停。"
 EN_OVERFILL = "Capital reported 2 lots filled on TXF, 1 sent. Not booked. All trading paused, closes and stops too."
+FB_OVERFILL = ("富邦回報 TMF 成交 2 口，比送出的 1 口多。Blave 沒有記這筆。自動下單已全部暫停。",
+               "Fubon reported 2 lots filled on TMF, 1 sent. Not booked. All trading paused, closes and stops too.")
 EN_LATE = "SinoPac TXF: a late 1-lot fill wasn't recorded. All trading paused, closes and stops too."
 ZH_LATE = "永豐 TXF 有 1 口晚到的成交記不進帳本。自動下單已全部暫停。"
 LIFTS = (   # (label, source, reason, extra fields)
@@ -664,8 +681,9 @@ SITES = {   # (file, source, reason expression, keyword fields) → (class, samp
      "verify positions before resuming'", ()): (TEXT, ["an order died"]),
     ("lib/execute.py", "'execute'", "f'TWAP crashed mid-run for {symbol} — its fills may be missing from the ledger; "
      "verify positions before resuming'", ()): (TEXT, ["TWAP crashed"]),
-    ("lib/execute.py", "'execute'", "f'{symbol}: chase order {oid} outcome unknown and not parked'", ()):
-        (TEXT, ["BTCUSDT: chase order 1 outcome unknown and not parked"]),
+    ("lib/execute.py", "'reconciler'", "f'{UNPARKED_TAG} {symbol}: chase order {oid} outcome unknown and not parked — check the "
+     "position, tell the agent what filled'[:200]", ()):
+        (TEXT, ["[order_unconfirmed_unparked] BTCUSDT: chase order 1 outcome unknown and not parked"]),
     ("lib/portfolio.py", "'reconciler'", "reason[:200]", ("unconfirmed",)): (TEXT, ["binance timeout"]),
     # a line of orders.jsonl that cannot be read; a strategy whose state cannot be read and is held nowhere; a fill
     # whose quantity is not a number, in a half-updated workspace
@@ -688,7 +706,7 @@ SITES = {   # (file, source, reason expression, keyword fields) → (class, samp
     ("manager/close_symbol.py", "'close_symbol'", "f\"{tag} {sym}: a close's outcome is unknown and Blave cannot track it — "
      "check the position, tell the agent what filled\"[:200]", ("unconfirmed",)): (TEXT, ["x"]),
     ("manager/flatten.py", "'flatten'", "'close all positions'", ()): (LIFT, ["close all positions"]),
-    ("manager/reconciler.py", "'reconciler'", "msg", ()): (TEXT, [ZH_UNEXPLAINED, ZH_OVERFILL, EN_OVERFILL, ZH_LATE, EN_LATE]),
+    ("manager/reconciler.py", "'reconciler'", "msg", ()): (TEXT, [ZH_UNEXPLAINED, ZH_OVERFILL, EN_OVERFILL, *FB_OVERFILL, ZH_LATE, EN_LATE]),
     ("manager/reconciler.py", "'reconciler'", "msg", ("park_mismatch",)): (TEXT, [ZH_UNEXPLAINED]),
     ("manager/reconciler.py", "'reconciler'", "reason", ("**keep",)): (LIFT, [   # _halt: key rejected, read errors —
         "the exchange rejected the API key (binance -2015)",                   # its account trips leave
@@ -703,6 +721,8 @@ SITES = {   # (file, source, reason expression, keyword fields) → (class, samp
     ("runtime/command_listener.py", "hang_watch.HALT_SOURCE", "hang_watch.HALT_REASON", ()): (LIFT, ["reconciler hung"]),
     ("runtime/command_listener.py", "'web'", "f\"exchange unbound ({'/'.join(sorted(dropped_ids))})\"", ()):
         (LIFT, ["exchange unbound (binance)"]),
+    ("runtime/command_listener.py", "'web'", "f'exchange unbound ({venue_traits.CAPITAL})'", ()):
+        (LIFT, ["exchange unbound (capital)"]),
     ("runtime/command_listener.py", "'web'", "'close all positions'", ()): (LIFT, ["close all positions"]),
     ("runtime/command_listener.py", "'web'", "f'close {acct}: .env unreadable — the whole machine is paused, nothing closed'", ()):
         (LIFT, ["close binance__a2: .env unreadable — the whole machine is paused, nothing closed"]),
@@ -710,7 +730,7 @@ SITES = {   # (file, source, reason expression, keyword fields) → (class, samp
         (LIFT, ["venue rebind (paper evicted)"]),
     ("runtime/local_daemon.py", "hang_watch.HALT_SOURCE", "hang_watch.HALT_REASON", ()): (LIFT, ["reconciler hung"]),
 }
-COUNTS = {("manager/reconciler.py", "'reconciler'", "msg", ()): 4, ("manager/flatten.py", "'flatten'", "'close all positions'", ()): 2}
+COUNTS = {("manager/reconciler.py", "'reconciler'", "msg", ()): 5, ("manager/flatten.py", "'flatten'", "'close all positions'", ()): 2}
 FIELDS_OF = {"mismatch": ["mismatch"], "unconfirmed": ["unconfirmed"], "**keep": []}
 from collections import Counter  # noqa: E402
 seen = Counter()

@@ -255,9 +255,11 @@ def error_of(env, r, path):
         return BitgetError(f"bitget {path} code={code}: 這個 Bitget 帳戶是統一帳戶（UTA）（{msg}）",
                            code=code, http_status=r.status_code)
     if code == COPY_TRADING:
-        return BitgetError(f"這組 Bitget 金鑰屬於跟單或帶單帳戶 {COPY_KEY_TAG}（code={code}），Bitget 不讓它讀一般帳戶或下單："
-                           f"請用一般帳戶在 Bitget「API 管理」建交易金鑰（讀取＋交易，不開提領）再綁（{msg[:80]}）",
-                           code=code, http_status=r.status_code)
+        e = BitgetError(f"這組 Bitget 金鑰屬於跟單或帶單帳戶 {COPY_KEY_TAG}（code={code}），Bitget 不讓它讀一般帳戶或下單："
+                        f"請用一般帳戶在 Bitget「API 管理」建交易金鑰（讀取＋交易，不開提領）再綁（{msg[:80]}）",
+                        code=code, http_status=r.status_code)
+        e.wont_clear = False   # lib/portfolio._wont_clear: 'key' is answered with "turn on trading", which is not what it lacks
+        return e
     if code == ELIGIBILITY:
         return BitgetError(f"Bitget 依所在地區或帳戶資格不開放這項交易給這個帳戶 {ELIGIBILITY_TAG}（code={code}），跟策略本身無關："
                            f"換一個能交易的標的，或洽 Bitget 客服確認帳戶資格（{msg[:120]}）",
@@ -337,9 +339,11 @@ def _probe(env):
                 raise
             _require_verified("uta")  # UTA not open: "tick the read permission" would be wasted effort
             # a UTA whose key cannot read the account settings (where the hold mode lives)
-            raise BitgetError(
+            unread = BitgetError(
                 f"這組 Bitget 金鑰的帳戶是統一帳戶 [{MODE_TAG}:uta]，但讀不到帳戶設定（{e}）：請在 Bitget 建金鑰時勾選統一帳戶的讀取權限",
-                code=MODE_UNSUPPORTED, kind=reject_token.KEY_PERMISSION) from e
+                code=MODE_UNSUPPORTED, kind=reject_token.KEY_PERMISSION)
+            unread.wont_clear = False   # lib/portfolio._wont_clear: it lacks a read permission, not the trading one
+            raise unread from e
         return "classic", None
     am = str((st or {}).get("accountMode") or "")
     if am == "unified":
@@ -356,8 +360,10 @@ def _probe(env):
             if e.code != UTA_MODE:
                 raise
     # hybrid and anything newer: not measured — refuse in words rather than trade a guess
-    raise BitgetError(f"Bitget 帳戶模式是 {am or '（空白）'}，Blave 還沒支援這種模式：請改綁經典帳戶或統一帳戶的金鑰，或改綁其他交易所",
-                      code=MODE_UNSUPPORTED, kind=reject_token.KEY_PERMISSION)
+    e = BitgetError(f"Bitget 帳戶模式是 {am or '（空白）'}，Blave 還沒支援這種模式：請改綁經典帳戶或統一帳戶的金鑰，或改綁其他交易所",
+                    code=MODE_UNSUPPORTED, kind=reject_token.KEY_PERMISSION)
+    e.wont_clear = "mode" if am else False   # lib/portfolio._wont_clear: not the key's fault; a blank one did not read
+    raise e
 
 
 def _hold_error(why):
@@ -613,9 +619,11 @@ def _require_verified(mode):
     ok = "、".join(_MODE_NAMES[m] for m in sorted(VERIFIED_MODES)) or "（還沒有）"
     tag = f" [{MODE_TAG}:{mode}]" if mode in _MODE_NAMES else ""
     # not "switch the account back": an upgraded Bitget sub-account cannot return to classic
-    raise BitgetError(f"這組 Bitget 金鑰的帳戶是{_MODE_NAMES.get(mode, mode)}{tag}，Blave 還不支援 Bitget 的"
-                      f"{_MODE_NAMES.get(mode, mode)}（目前只支援{ok}）：請改綁{ok}的金鑰，或改綁其他交易所", code=UNVERIFIED,
-                      kind=reject_token.KEY_PERMISSION)
+    e = BitgetError(f"這組 Bitget 金鑰的帳戶是{_MODE_NAMES.get(mode, mode)}{tag}，Blave 還不支援 Bitget 的"
+                    f"{_MODE_NAMES.get(mode, mode)}（目前只支援{ok}）：請改綁{ok}的金鑰，或改綁其他交易所", code=UNVERIFIED,
+                    kind=reject_token.KEY_PERMISSION)
+    e.wont_clear = "mode"
+    raise e
 
 
 def switched(env, cause):

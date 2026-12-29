@@ -1,6 +1,7 @@
 """A close under the venue's minimum order value while the user holds the same coin (Hyperliquid: part of a position under
-$10; Bybit: anything under $5). The bot's share cannot be closed there, and nothing may say it was:
-  - a strategy exit / flip / chase: tried once, the book written off, nothing sent again, no order_errors row;
+$10; elsewhere whatever the exchange says to it). The bot's share cannot be closed there, and nothing may say it was:
+  - a strategy exit / flip / chase: tried once, the book written off, nothing sent again, one row that says the account
+    still holds some;
   - a shrink: the position stays, no row (it is tried again next round);
   - 暫停並關閉部位: not flat, the book kept, no fill in the order log, one row that says the position is still open, and the
     parked-order mark of a send that was answered is gone.
@@ -150,7 +151,7 @@ def lib_child(vid):
     if vid == "bybit":
         order.get_contract_rules = lambda env, s: {"step": "0.00001", "min_qty": 0.00001, "min_notional": 5.0}
         order._position_rows = lambda env, s: [{"markPrice": "70000", "positionIdx": 0, "side": "Buy", "size": str(MINE)}]
-        order._request = refuse(AssertionError("sent"))
+        order._send = refuse(order.BybitError("Order notional value below the lower limit", code=110094))   # below _request, as binance's
     elif vid == "binance":
         order.format_qty = lambda env, s, q, price=None: f"{q:.5f}"
         order.get_position_mode = lambda env: "oneway"
@@ -207,22 +208,28 @@ def run(what):
 
 
 OFF = "below the venue minimum"
+
+
+def left(r):
+    return [(e.get("kind"), e.get("side"), e.get("rest")) for e in r["errors"]] == [("exit_leftover", "long", "position")]
+
+
 r = run({"user": True, "from": 1, "to": 0})
-check(r["held"] == 0.00013 and not r["sent"] and r["book"] == {} and r["offs"] == [OFF] and not r["errors"] and r["pos"] == round(MINE + 0.00013, 8),
-      "exit: nothing signed or sent in 5 rounds, the book written off, no error row, the account untouched", r)
+check(r["held"] == 0.00013 and not r["sent"] and r["book"] == {} and r["offs"] == [OFF] and left(r) and r["pos"] == round(MINE + 0.00013, 8),
+      "exit: nothing signed or sent in 5 rounds, the book written off, the user told once what is left, the account untouched", r)
 r = run({"user": True, "from": 1, "to": 0, "style": {"type": "chase"}})
-check(r["book"] == {} and r["offs"] == [OFF] and not r["errors"] and not r["sent"],
-      "exit by chase: nothing sent, written off, no error row", r)
+check(r["book"] == {} and r["offs"] == [OFF] and left(r) and not r["sent"],
+      "exit by chase: nothing sent, written off, told once", r)
 TWAP = {"type": "twap", "duration_min": 4}
 for user in (True, False):   # a slice under $10 is not the whole book: the rest goes out in one order, nothing is written off
     r = run({"user": user, "from": 1, "to": 0, "usd": 60, "px": 45000.0, "rounds": 2, "style": TWAP})
     check([abs(s[0]) for s in r["sent"]] == [0.0006] and r["book"] == {} and not r["offs"] and not r["errors"] and r["pos"] == (MINE if user else 0),
           f"TWAP exit of 60 USDC, slices too small{', the user holds it too' if user else ''}: closed at market, none written off", r)
 r = run({"user": True, "from": 1, "to": 0, "style": TWAP})
-check(r["book"] == {} and r["offs"] == [OFF] and not r["errors"] and not r["sent"], "TWAP exit, all of it under $10: written off, no error row", r)
+check(r["book"] == {} and r["offs"] == [OFF] and left(r) and not r["sent"], "TWAP exit, all of it under $10: written off, told once", r)
 r = run({"user": True, "from": 1, "to": -1})
-check(len(r["sent"]) == 1 and r["sent"][0][1] is False and r["book"].get("BTCUSDT", 0) < 0 and r["offs"] == [OFF] and not r["errors"],
-      "flip: the old side written off, the new side goes out", r)
+check(len(r["sent"]) == 1 and r["sent"][0][1] is False and r["book"].get("BTCUSDT", 0) < 0 and r["offs"] == [OFF] and left(r),
+      "flip: the old side written off and told once, the new side goes out", r)
 r = run({"user": True, "from": 2, "to": 1, "rounds": 3})
 check(not r["sent"] and r["book"] == {"BTCUSDT": 0.00025} and not r["offs"] and not r["errors"], "shrink: nothing sent round after round, the position stays, no error row", r)
 r = run({"user": False, "from": 1, "to": 0})
@@ -237,7 +244,7 @@ LABEL = {"bybit": "Bybit", "binance": "Binance", "bitget": "Bitget", "okx": "OKX
 for vid, label in LABEL.items():
     r = run(vid)
     check(r["flat"] is False and r["book"] == {"BTCUSDT": 6e-05} and not r["log"] and [e["error"] for e in r["errors"]] == [SAID.format(label)]
-          and r["sent"] == (0 if vid == "bybit" else 1) and not any(r["parked"].values()),
+          and r["sent"] == 1 and not any(r["parked"].values()),
           f"{vid}: a close of about 4 USDC not taken — not flat, book kept, no fill logged", r)
 r = run("paper:")
 check(r["flat"] is False and [e["error"] for e in r["errors"]] == ["close-all: 這筆平倉沒有成交，部位還在。跟 agent 說要平倉。"], "paper has no app: ask the agent", r)

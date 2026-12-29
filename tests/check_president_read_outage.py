@@ -193,7 +193,7 @@ rec.get_positions = lambda: ap.get_positions({})
 rec._read_env = lambda: {}
 HALTS, EMITTED, GUARDED = [], [], []
 rec._halt = lambda reason, message=None, **k: HALTS.append(reason)
-rec.events.emit = lambda t, **p: EMITTED.append((t, p))
+rec.events.emit = lambda t, **p: EMITTED.append((t, p)) or 1   # the real one returns the event id
 rec.send_telegram = lambda m: None
 rec._president_no_data_held = lambda venue=None: None
 rec._read_account_id = lambda venue, env: (None, None, False)

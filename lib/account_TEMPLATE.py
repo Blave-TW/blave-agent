@@ -60,6 +60,15 @@ def get_positions(env: dict) -> list:
     raise NotImplementedError
 
 
+# OPTIONAL — only once the field was read on a real account with a position (cross and isolated), with a
+# resting order alone (it must not count), and flat. Without it an account that reads empty is taken for empty
+# after 3 reads over about 3 minutes (references/manager.md § What the account loses).
+#
+# def position_margin(env: dict) -> float | None:
+#     """Margin held by open positions, whole account, or None when the reply does not say (never 0 for
+#     "unknown"; with two fields, one unreadable = None). Asked only while get_positions answers []."""
+
+
 # OPTIONAL — implement when the venue has wallets holding coins outside the
 # derivatives account (spot/funding). DISPLAY ONLY: the platform shows these
 # on the web; they are NEVER positions and never reach the reconciler (a spot

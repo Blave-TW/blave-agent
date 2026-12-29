@@ -191,7 +191,7 @@ EXPECT = {
     "examples/btc_ti_5min/strategy.py": True,         # fetch_taker_intensity
     "examples/cl_sma/strategy.py": True,              # fetch_db_kline
     "examples/tw100_foreign_zscore/strategy.py": True,
-    "examples/tw2317_broker_zscore/strategy.py": True,
+    "examples/tw2317_inst_zscore/strategy.py": True,
     "examples/drawn_line/strategy.py": False,         # plain crypto bars
     "examples/txf_ma_1m/strategy.py": True,           # fetch_twfutures_ohlcv
 }

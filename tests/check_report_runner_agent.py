@@ -279,15 +279,15 @@ OTHER_HOSTS = ("coindesk.com", "cointelegraph.com", "decrypt.co", "money.udn.com
 FIXED_SOURCES = ("https://news.cnyes.com/news/cat/headline",
                  "https://news.cnyes.com/news/cat/bc_crypto",
                  "https://www.twse.com.tw/rwd/zh/news/newsList?response=json",
-                 "https://www.taifex.com.tw/cht/11/announcement",
                  "https://www.binance.com/en/support/announcement",
                  "https://www.okx.com/help/section/announcements-latest-announcements")
 check("WebSearch" not in ds and "WebFetch" in ds and "licensed" in ds
       and all(u in ds for u in FIXED_SOURCES)
+      and "taifex" not in ds.lower()   # 期交所網站回 403 給程式,開放資料沒有公告
       and all(h in ds for h in OTHER_HOSTS) and ds.index("news.cnyes.com") < ds.index("coindesk.com")
       and "forbid" not in ds and "do not fetch" not in ds and "robots" not in ds
       and "few_sources" in ds and "switching model" in ds,
-      "DeepSeek 排程 prompt:優先清單=鉅亨兩個授權列表頁+TWSE/TAIFEX/Binance/OKX 公告頁+授權候選連結,"
+      "DeepSeek 排程 prompt:優先清單=鉅亨兩個授權列表頁+TWSE/Binance/OKX 公告頁+授權候選連結,"
       "其他新聞站排在後面當備援;沒有「對方條款 / robots 禁 AI 所以不抓」的句子(Wei 09-28);"
       "湊不滿 3 站走 few_sources 照發,絕不提換模型")
 check(R.scheduled_prompt({"id": "x", "title": "t", "prompt": "p"}, None).count("WebFetch only") == 1

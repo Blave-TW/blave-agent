@@ -808,6 +808,18 @@ check(st.get("probe", {}).get("status") == "failed" and st.get("probe", {}).get(
       and len(starts()) == n0 and len(probe_calls) == 1,
       "8b …KEY: probe.state key, worker idle, no WANTED, the supervisor starts nothing",
       (os.path.exists(WANTED_P), w.running(), len(starts()), n0, probe_calls))
+# …and the row can tell it from a first connect: ok_at stays, so the next set entered goes on by itself again
+check(isinstance((st.get("worker") or {}).get("ok_at"), int), "8b …worker.ok_at outlives the key change", st.get("worker"))
+probe_calls.clear()
+answers[:] = ["KEY"]
+sl.local_dispatch({"op": "bind", "sealed": seal(dict(BUNDLE, api_key="k4b", secret_key="s4b"))}, _D)
+check(wait_unlocked() and len(probe_calls) == 1 and isinstance(((sc.read_status() or {}).get("worker") or {}).get("ok_at"), int),
+      "8b …the next set after it: one login by itself, ok_at still there", (probe_calls, sc.read_status()))
+sc._update("worker", reset=True, status="idle")
+probe_calls.clear()
+sl.local_dispatch({"op": "bind", "sealed": seal(dict(BUNDLE, api_key="k4c", secret_key="s4c"))}, _D)
+check(wait_unlocked() and probe_calls == [] and "ok_at" not in ((sc.read_status() or {}).get("worker") or {}),
+      "8b a connect that never finished: nothing by itself, no ok_at", (probe_calls, sc.read_status()))
 # a first connect (no WANTED): bind only, as before — the box walks setup / sign / start
 probe_calls.clear()
 answers[:] = []

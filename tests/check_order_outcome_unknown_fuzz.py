@@ -299,6 +299,8 @@ def _snapshot():
 
 
 def restart(snap):
+    for t in sys.modules["lib.portfolio"]._follow_timers.values():   # a round it had asked for ends with the process
+        t.cancel()
     for (name, attr), val in snap.items():
         mod = sys.modules[name]
         cur = getattr(mod, attr, None)

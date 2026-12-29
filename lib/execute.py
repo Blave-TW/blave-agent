@@ -6,6 +6,7 @@ import os
 import re
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from lib import guard, venue_traits
 
@@ -265,7 +266,8 @@ def run_twap(
             consec_err += 1
             refused = getattr(e, "no_backoff", None) is True   # the user puts it right at the venue: no slice will go
             logging.error(f"TWAP slice {i+1}/{n_slices} error: {e}")
-            _notify(f"TWAP {i+1}/{n_slices} ERROR: {e}")
+            if not getattr(e, "none_there", False):
+                _notify(f"TWAP {i+1}/{n_slices} ERROR: {e}")
         else:
             slip_str  = f" | slip={slippage_bps:+.1f}bps" if slippage_bps is not None else ""
             slice_msg = f"TWAP {i+1}/{n_slices}: {fill_qty} @ {fill_price}{slip_str}"
@@ -410,6 +412,10 @@ _REDUCE_ESCAPE_S = 600       # overdue + stopped this long, a REDUCE leg may
 
 _inflight = {}               # symbol key -> run dict (thread/stop/sign/...)
 _inflight_lock = threading.Lock()
+_ended = {}                  # symbol key -> (the how-manieth end in this process, whether an order of it was left unanswered)
+_ends = 0                    # ends so far: a round notes it before it reads the account and the book (ends_so_far)
+_settle_ended = {}           # symbol → when its chase ended for a funding settlement (ended_for_settlement)
+_round = threading.local()   # what dispatch_order goes by of the round that is calling it (since_read)
 
 # ── durable in-flight markers (audit P1 #1/#3/#4) ───────────────────────────
 # The in-memory registry above dies with the process; these marker files are
@@ -595,9 +601,8 @@ def reap_dead_inflight(cause=None):
         # exits the process instead of trading on a book known to be missing
         # fills (the in-memory flag halts this process either way; exiting
         # also keeps the markers for the next boot to retry).
-        # 事件落檔與下面的 Telegram 並行(dual-write)——見 lib/events。兩個分支
-        # (halt 寫成功/寫失敗)是同一件事,事件只發一則。帶帳戶的那支:事件落了檔就由平台送,
-        # 不再直送第二則(同 manager/wait_for_bar 的幾型)
+        # 兩個分支(halt 寫成功/寫失敗)是同一件事,事件只發一則。事件落了檔就由平台送,
+        # 落不了才直送 Telegram(同 manager/wait_for_bar 的幾型);halt 寫不進去那支照送
         landed = None
         try:
             from lib.events import emit
@@ -625,10 +630,8 @@ def reap_dead_inflight(cause=None):
         logging.error(f"[execute] {msg}")
         acct = os.environ.get("BLAVE_ACCOUNT")
         try:
-            if not acct:
-                _get_notify()(msg)
-            elif not landed:
-                _get_notify()(_account_interrupted_msg(acct, [m.get("key") for m in dead]))
+            if not landed:
+                _get_notify()(_account_interrupted_msg(acct, [m.get("key") for m in dead]) if acct else msg)
         except Exception:
             pass
     else:
@@ -661,6 +664,83 @@ def _get_notify():
             logging.warning(f"[execute] telegram unavailable ({e}) — log only")
             _notify_fn = lambda m: logging.warning(f"[notify-unavailable] {m}")
     return _notify_fn
+
+
+def _row_tells(written):
+    """lib.portfolio.platform_tells, asked from here: False = the row's notice is this machine's to send."""
+    try:
+        from lib.portfolio import platform_tells
+    except ImportError:   # half-updated workspace (lib/portfolio.py not landed)
+        return False
+    return platform_tells(written)
+
+
+def _tell_stuck(symbol, style, kind, msg):
+    """The platform sends execution_stuck once the event is in the file; not in it, this machine does."""
+    logging.error(f"[execute] {msg}")
+    landed = None
+    try:
+        from lib.events import emit
+        landed = emit("execution_stuck", symbol=symbol, style=str(style)[:32], kind=kind)
+    except Exception:
+        pass
+    if not landed:
+        _get_notify()(msg)
+
+
+def _tell_parked(symbol, venue, error, contributors, got):
+    """An async style's order of unknown outcome: the platform sends its row (parked) or the HALT; without either this
+    machine does. True = one of them does. Never raises: the execution's own accounting is still to come."""
+    try:
+        from lib import portfolio
+        names = portfolio._strategy_names(contributors)
+        said = portfolio.unconfirmed_notice(symbol, portfolio.order_venue(venue, error), error, names, got)
+        if said:
+            _get_notify()(said[1].format(**said[2]))
+        return True
+    except Exception as e:
+        logging.warning(f"[execute] {symbol}: the unknown outcome's notice was not sent ({type(e).__name__}: {e})")
+        return False
+
+
+def _tell_failed(symbol, venue, error, style, filled, signed_diff, reduce_only, contributors, msg, route=None, now=False):
+    """An execution that did not finish, or filled nothing: its order_errors row says which style (`exec_style`: chase / twap /
+    custom) and whether some of it filled (`exec_filled`; not there = not known), so it need not be read as an order the
+    venue refused. A reader that knows neither shows the row as it always did. msg = what this machine sends when the
+    platform cannot; None = already sent. route = what it is counted under when `venue` is where it went: _not_failed's.
+    When it is told: lib.portfolio._told_at, as a refused order. now = not counted, told this time: a TWAP that crashed."""
+    from lib import portfolio
+    more = {"exec_style": style.split(":")[0], **({} if filled is None else {"exec_filled": bool(filled)}),
+            **_about_close(symbol, reduce_only, error)}
+    if not now:
+        try:   # the next one is not held back for it
+            return portfolio.queue_async_result(symbol, route or venue, error, signed_diff, reduce_only, contributors,
+                                                hold=False, went=venue, **more)
+        except (AttributeError, TypeError) as e:   # half-updated workspace (lib/portfolio.py not landed)
+            logging.warning(f"[execute] {symbol}: not counted ({e}) — told at once")
+    names = portfolio._strategy_names(contributors)
+    if names:
+        more["strategies"] = names
+    if not _row_tells(portfolio._record_order_error(symbol, venue, error, extra=more)) and msg:
+        _get_notify()(msg)
+
+
+def _about_close(symbol, reduce_only, error):
+    """What the row of a close that did not go out says of it: `closes` = 'all' of the position or 'part' (since_read's leaving,
+    kept on the thread by _launch; not there = not known), `unseen` = the account shows none of it."""
+    if not reduce_only:
+        return {}
+    from lib import venue_wiring
+    whole = getattr(threading.current_thread(), "leaving", None)
+    # a program that failed by itself may have sent no order: ZERO_READ is then an older close's
+    unseen = getattr(venue_wiring, "_reads_zero", lambda s: False)(symbol) or (
+        symbol in getattr(venue_wiring, "ZERO_READ", ()) and getattr(error, "wont_clear", None) != "custom")
+    return {**({} if whole is None else {"closes": "all" if whole else "part"}), **({"unseen": True} if unseen else {})}
+
+
+def _not_failed(symbol, venue, signed_diff, reduce_only):
+    """A chase or an executor went to its end with a fill: the next one that fails counts from 1."""
+    _queue_result(symbol, venue, None, signed_diff, reduce_only)
 
 
 def _touch_kick():
@@ -885,17 +965,13 @@ def _venue_sizes_usd(symbol, floor):
 def _fallback_market(symbol, reason, signed_diff, asset_spec, reduce_only, exchange, contributors=None):
     """The user picked a style we cannot run. Doing nothing strands the
     position; silently doing market instead is the worse silence — so market
-    order + a loud Telegram, every time it happens."""
+    order + an event the platform tells the user about."""
     msg = f"⚠️ {symbol}: execution style unusable ({reason}) — placed a market order instead"
     logging.error(f"[execute] {msg}")
     try:
         from lib.events import emit
         emit("execution_fallback_market", symbol=symbol,
              exchange=exchange, reason=str(reason)[:200])
-    except Exception:
-        pass
-    try:
-        _get_notify()(msg)
     except Exception:
         pass
     from lib.venue_wiring import auto_place_order
@@ -914,6 +990,114 @@ def _check_entry():
         fn(env)
 
 
+def _stop_if_flipped(key, run, new_sign, now):
+    """Signal flipped while an ENTRY execution runs: stop before the next slice; the
+    completion kick re-diffs what actually filled. A reduce (close) leg in flight is
+    left alone — an opposite-sign request there is just the flip's second leg queueing up."""
+    if run["reduce_only"] or new_sign == run["sign"]:
+        return
+    if not run["stop"].is_set():
+        logging.info(f"[execute] {key}: target flipped — stopping in-flight {run['style']}")
+    run["stop"].set()
+    run.setdefault("stop_at", now)
+
+
+def stop_opposite_entry(symbol, signed_diff):
+    """The reconciler, for an order it holds back (a settlement window): an in-flight entry the other way must
+    not go on meanwhile."""
+    with _inflight_lock:
+        run = _inflight.get(str(symbol))
+        if run and run["thread"].is_alive():
+            _stop_if_flipped(str(symbol), run, 1 if signed_diff > 0 else -1, time.time())
+
+
+def stop_entries(over):
+    """The reconciler, every round: an in-flight entry nothing wants any more stops before its next order. The book has none of
+    it until it ends, so there may be no order of the round to stop it with. over(symbol, sign, strategies, exchange) → True =
+    stop; an error stops nothing. A close goes on."""
+    with _inflight_lock:
+        runs = [(k, r) for k, r in _inflight.items() if r["thread"].is_alive() and not r["reduce_only"]]
+    for key, run in runs:
+        try:
+            if not over(key, run["sign"], run.get("strategies") or (), run.get("exchange")):
+                continue
+        except Exception as e:
+            logging.error(f"[execute] {key}: whether the running entry is still wanted cannot be told ({type(e).__name__}: {e}) — it goes on")
+            continue
+        if not run["stop"].is_set():
+            logging.info(f"[execute] {key}: no longer wanted — stopping in-flight {run['style']}")
+        run["unwanted"] = True   # before the stop: read as the run ends (_unwanted)
+        run.setdefault("stop_at", time.time())
+        run["stop"].set()
+
+
+def _unwanted(key):
+    """On the execution's own thread: stop_entries ended it, so having filled nothing is no failed order."""
+    run = _inflight.get(key)
+    return _UNWANTED if run and run["thread"] is threading.current_thread() and run.get("unwanted") else False
+
+
+def stop_overdue():
+    """The reconciler, at the start of every round: a run past its deadline may have no order of the round to be seen with."""
+    with _inflight_lock:
+        for key, run in _inflight.items():
+            if run["thread"].is_alive():
+                _stop_if_overdue(key, run, time.time())
+
+
+def _stop_if_overdue(key, run, now):
+    """Under _inflight_lock. True = past its deadline and the grace: told to stop, and the user told once per run."""
+    if now <= run["deadline"] + _OVERDUE_GRACE_S:
+        return False
+    run["stop"].set()
+    run.setdefault("stop_at", now)
+    if not run["overdue"]:
+        run["overdue"] = True
+        _tell_stuck(key, run["style"], "overdue",
+                    f"⚠️ {key}: {run['style']} execution overdue — stop "
+                    f"requested; orders for this symbol wait until it exits")
+    return True
+
+
+def _venue_trait(trait):
+    """The auto-wired venue's id when lib/venue_traits gives it this trait, else None."""
+    from lib.venue_wiring import detect_venue, read_env
+    vid = detect_venue(read_env())
+    return vid if vid and venue_traits.has(venue_of(vid), trait) else None
+
+
+def settle_hold_until(symbol, reduce_only=False):
+    """Epoch at which the venue takes orders on this symbol again after a funding settlement, None = it does now
+    (every venue but one with the settle_window trait). Unreadable → None: the order lib waits too."""
+    try:
+        vid = _venue_trait("settle_window")
+        if vid is None:
+            return None
+        return importlib.import_module(f"lib.order_{venue_of(vid)}").settle_hold_until(symbol, reduce_only=reduce_only)
+    except Exception as e:
+        logging.warning(f"[execute] {symbol}: settlement window not read ({e})")
+        return None
+
+
+def ended_for_settlement():
+    """Symbols whose chase ended for a funding settlement in the last minutes: what is left of the entry, or its outcome, is for the round after it."""
+    return {k for k, at in list(_settle_ended.items()) if 0 <= time.time() - at < 120}
+
+
+def entry_hold_until(symbol):
+    """Epoch at which to ask again whether an entry may go, None = it may. Only a venue whose stops follow the book holds one:
+    what an earlier stop of the bot's did there is not known yet. Not waited for inside an execution: it ends without an
+    order error, and the round that finds the way clear prices it afresh."""
+    try:
+        vid = _venue_trait("stops_follow_book")
+        if vid is None:
+            return None
+        return importlib.import_module(f"lib.order_{venue_of(vid)}").entry_hold_until(symbol)
+    except Exception as e:
+        logging.warning(f"[execute] {symbol}: whether an entry may go is not read ({e})")
+        return None
+
+
 def dispatch_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
                    exchange=None, contributors=None):
     """Reconciler place_order entry point for auto-wired venues.
@@ -921,10 +1105,11 @@ def dispatch_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
     Same contract as place_order: False = intentionally skipped (below
     minimum, or the leg was handed to / deferred behind an async executor),
     dict = exchange-confirmed fills (synchronous market path only), raise =
-    real failure. Async executions report their own fills to Telegram,
-    manager/twap/*.jsonl and manager/orders.jsonl on completion.
+    real failure. Async executions write their own fills to
+    manager/twap/*.jsonl and manager/orders.jsonl on completion (no message for a fill).
     """
     from lib import guard
+    from lib import venue_wiring
     from lib.venue_wiring import auto_place_order, instrument_gate, route_gate
 
     if hasattr(guard, "refuse_in_preview"):   # an older guard kept by an update has none
@@ -936,31 +1121,8 @@ def dispatch_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
         run = _inflight.get(key)
         if run and run["thread"].is_alive():
             now = time.time()
-            if now > run["deadline"] + _OVERDUE_GRACE_S:
-                run["stop"].set()
-                run.setdefault("stop_at", now)
-                if not run["overdue"]:
-                    run["overdue"] = True
-                    msg = (f"⚠️ {symbol}: {run['style']} execution overdue — stop "
-                           f"requested; orders for this symbol wait until it exits")
-                    logging.error(f"[execute] {msg}")
-                    try:
-                        from lib.events import emit
-                        emit("execution_stuck", symbol=symbol,
-                             style=str(run["style"])[:32], kind="overdue")
-                    except Exception:
-                        pass
-                    _get_notify()(msg)
-            elif not run["reduce_only"] and new_sign != run["sign"]:
-                # signal flipped while an ENTRY execution runs: stop before the
-                # next slice; the completion kick re-diffs what actually filled.
-                # A reduce (close) leg in flight is left alone — an opposite-
-                # sign request there is just the flip's second leg queueing up.
-                if not run["stop"].is_set():
-                    logging.info(f"[execute] {key}: target flipped — stopping "
-                                 f"in-flight {run['style']}")
-                run["stop"].set()
-                run.setdefault("stop_at", now)
+            if not _stop_if_overdue(key, run, now):
+                _stop_if_flipped(key, run, new_sign, now)
             # Escape hatch, clocked from WHEN STOP WAS REQUESTED (not from the
             # deadline — a wedged 24h custom run must not trap a close for a
             # day): a run that ignored its stop for _REDUCE_ESCAPE_S is wedged;
@@ -971,16 +1133,9 @@ def dispatch_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
                     and now - run.get("stop_at", now) > _REDUCE_ESCAPE_S):
                 abandoned = True
                 _inflight.pop(key, None)
-                msg = (f"⚠️ {symbol}: abandoning wedged {run['style']} run to "
-                       f"let a close order through")
-                logging.error(f"[execute] {msg}")
-                try:
-                    from lib.events import emit
-                    emit("execution_stuck", symbol=symbol,
-                         style=str(run["style"])[:32], kind="abandoned")
-                except Exception:
-                    pass
-                _get_notify()(msg)
+                _tell_stuck(symbol, run["style"], "abandoned",
+                            f"⚠️ {symbol}: abandoning wedged {run['style']} run to "
+                            f"let a close order through")
             if not abandoned:
                 if run["stop"].is_set():
                     logging.info(f"[execute] {key}: {run['style']} stopping — leg deferred")
@@ -989,6 +1144,11 @@ def dispatch_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
                 return False
         elif run:  # finished thread that has not been reaped
             _inflight.pop(key, None)
+            _note_end(key)
+        if _ended_since_read(key):
+            logging.info(f"[execute] {key}: an execution ended after this round read the book — leg left to the next round")
+            _touch_kick()
+            return False
 
     # Native-unit rows (futures_contracts / shares — signed_diff is lots) are
     # always a single market leg: every slicing style below sizes in account
@@ -1003,6 +1163,12 @@ def dispatch_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
         return auto_place_order(symbol, signed_diff, asset_spec, reduce_only, exchange,
                                 contributors=contributors)
 
+    # the account shows none of it, maybe by mistake: one order the exchange fills or refuses, and no thread —
+    # what it was answered has to reach the round (lib.portfolio._exit_goes)
+    if reduce_only and getattr(venue_wiring, "_reads_zero", lambda s: False)(symbol):
+        return auto_place_order(symbol, signed_diff, asset_spec, reduce_only, exchange,
+                                contributors=contributors)
+
     # before any style launches a thread: refused here, the failure reaches reconcile's
     # order-error notice (one per cooldown), not a per-round executor crash
     route_gate(symbol, exchange, reduce_only, contributors)   # here too: a chase never reaches auto_place_order
@@ -1012,7 +1178,8 @@ def dispatch_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
         return False
     stype = str(spec.get("type", "market"))
 
-    if stype == "market":
+    # a close this small is the whole of a position (lib.portfolio._own_whole): no style places a remainder under _RESIDUAL_USD
+    if stype == "market" or reduce_only and abs(signed_diff) <= _RESIDUAL_USD:
         return auto_place_order(symbol, signed_diff, asset_spec, reduce_only, exchange,
                                 contributors=contributors)
 
@@ -1038,6 +1205,9 @@ def dispatch_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
 
     if stype == "chase":
         from lib.venue_wiring import auto_limit_toolkit
+        if reduce_only and _venue_trait("close_market_only"):
+            return auto_place_order(symbol, signed_diff, asset_spec, reduce_only, exchange,
+                                    contributors=contributors)
         try:
             tools = auto_limit_toolkit(symbol, reduce_only=reduce_only)
         except Exception as e:
@@ -1083,11 +1253,45 @@ def dispatch_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
                             signed_diff, asset_spec, reduce_only, exchange, contributors)
 
 
-def _reap_own(key):
+def ends_so_far():
+    with _inflight_lock:
+        return _ends
+
+
+@contextmanager
+def since_read(mark, leaving=False):
+    """Around a round's place_order_fn: `mark` is ends_so_far() from before it read the account and the book. An execution of
+    the symbol that ended after that (_note_end) may have filled what this leg asks for, and the round cannot know:
+    dispatch_order leaves the symbol to the next one. `leaving`: the leg takes the whole position off, which is sized off the
+    book as it is sent, so it goes — but for an order of that execution nobody has answered for yet, which only the next
+    round's parks take off the size."""
+    _round.mark, _round.leaving = mark, leaving
+    try:
+        yield
+    finally:
+        _round.mark = None
+
+
+def _note_end(key, unknown=False):
+    """Under _inflight_lock, after the execution's fills were booked."""
+    global _ends
+    _ends += 1
+    _ended[key] = (_ends, unknown)
+
+
+def _ended_since_read(key):
+    """Under _inflight_lock."""
+    mark, (end, unknown) = getattr(_round, "mark", None), _ended.get(key, (0, False))
+    return mark is not None and end > mark and (unknown or not _round.leaving)
+
+
+def _reap_own(key, unknown=False):
     """Registry cleanup that only removes the CALLING thread's own entry — an
     abandoned (wedged) thread waking up late must not pop the entry of the
-    replacement run that took over its symbol."""
+    replacement run that took over its symbol. It ended all the same (_note_end).
+    `unknown`: an order of this run has no known outcome."""
     with _inflight_lock:
+        _note_end(key, unknown)
         run = _inflight.get(key)
         if run and run["thread"] is threading.current_thread():
             _inflight.pop(key, None)
@@ -1095,14 +1299,19 @@ def _reap_own(key):
 
 
 def _launch(key, style, target, args, signed_diff, reduce_only, deadline_s):
+    exchange, contributors = args[4:6]   # as each of the three threads takes them
     stop = threading.Event()
     t = threading.Thread(target=target, args=args + (stop,),
                          daemon=True, name=f"exec-{key}")
+    if getattr(_round, "mark", None) is not None:
+        t.leaving = _round.leaving
     with _inflight_lock:
         _inflight[key] = {
             "thread": t, "stop": stop, "style": style,
             "sign": 1 if signed_diff > 0 else -1, "reduce_only": reduce_only,
             "deadline": time.time() + deadline_s, "overdue": False,
+            "exchange": exchange,   # with the strategies that had a share in it: what stop_entries judges it by
+            "strategies": tuple(c.get("strategy") for c in contributors or () if c.get("contribution", 1)),
         }
         # started inside the lock: registered-but-not-alive must never be
         # observable, or a concurrent dispatch would reap it as finished
@@ -1119,10 +1328,13 @@ def _sold_kw(venue_seen):
 
 
 _UNKNOWN_STOP = "order outcome unknown"
+_OTHER_UNREAD = "the user's side of the account did not read"
 # the reasons a chase stops on without an order error: 暫停, machine-restart stop, account hold,
-# an order parked with an unknown outcome (its P1 is the park's own row)
+# an order parked with an unknown outcome (its P1 is the park's own row), an entry the order lib holds (entry_hold_until)
+_HELD_STOP = "the venue takes no entry yet, the next round looks again"
+_UNWANTED = "nothing wants it any more"   # _unwanted
 _CHASE_STOPS = ("state/HALT set", "machine restarted", "exchange account unconfirmed",
-                _UNKNOWN_STOP)
+                _UNKNOWN_STOP, "the account shows none of it", _HELD_STOP)
 
 
 def _is_outcome_unknown(e):
@@ -1146,6 +1358,21 @@ def _account_held(exchange):
         except Exception:
             venue = None
     return bool(venue) and guard.account_held(str(venue).lower())
+
+
+_EMPTY_SEEN_MAX_S = 900   # manager/reconciler EMPTY_GAP_S: an older count is over, whether or not the file could drop it
+
+
+def _entry_waits(exchange, reduce_only):
+    """An entry while this account reads back empty and that is not trusted yet (manager/reconciler
+    EMPTY_READS): no new order goes out. A close goes on."""
+    from lib import guard
+    try:
+        seen = None if reduce_only else (guard.load_json(guard.ACCOUNT_GUARD_PATH) or {}).get("empty_seen")
+        return bool(seen) and 0 <= time.time() - float(seen["last"]) <= _EMPTY_SEEN_MAX_S \
+            and (not exchange or seen.get("venue") == str(exchange).lower())
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return False   # no file; one that does not read: _account_held already stops both sides
 
 
 def _with_price(symbol, placed):
@@ -1176,6 +1403,70 @@ def _with_price(symbol, placed):
     raise e
 
 
+_NONE_THERE = "the account shows none of it"
+
+
+def _other_unread(symbol, reduce_only):
+    """This entry was not sent because the user's side of the account did not read (venue_wiring._netted_room): the execution
+    ends as it is, without a word and with no market order for the rest; a later round takes it up again."""
+    from lib import venue_wiring
+    return not reduce_only and symbol in getattr(venue_wiring, "OTHER_UNREAD", ())
+
+
+def _none_there(symbol, reduce_only, error=None):
+    """This close did not fill on an account that shows none of the symbol: the execution ends without a word, and the
+    round settles whether it is gone (lib.portfolio.follow_account). A refusal known for something else is not that."""
+    from lib import venue_wiring
+    if not reduce_only or symbol not in getattr(venue_wiring, "ZERO_READ", ()):
+        return False
+    if error is None:
+        return True
+    from lib.portfolio import _reject_kind
+    return (not isinstance(error, guard.Halted) and not _is_outcome_unknown(error)
+            and _reject_kind(error) in (None, "reduce_only_rejected"))
+class _Stopped(RuntimeError):
+    """An execution told to stop before its next order: why["stop"] says by what, unset = a flip or an overdue run."""
+
+
+def _check_go(symbol, stop, why, venue, reduce_only):
+    """Raise _Stopped when this execution may not send its next order. A pause is a full freeze: exits stop too — the
+    fills so far are booked (_finish) and the rest re-diffs after 啟動下單."""
+    from lib import guard
+    if (why or {}).get("stop") == "below_min":
+        # the last shot after a slice below the minimum: `stop` is this run's own there, a flip since leaves stop_at
+        if "stop_at" in (_inflight.get(str(symbol)) or {}):
+            raise _Stopped("execution stopped")
+    elif stop.is_set():
+        raise _Stopped("execution stopped")
+    for hit, reason, text in (
+            (guard.restart_stopped, "restart", "machine restarted — stopping execution until 啟動下單"),
+            (guard.halted, "halt", "state/HALT set — stopping execution"),
+            (lambda: _account_held(venue) or _entry_waits(venue, reduce_only), "account_hold", "exchange account unconfirmed — stopping execution")):
+        if hit():
+            if why is not None:
+                why["stop"] = reason
+            stop.set()
+            raise _Stopped(text)
+
+
+def _wait_settled(symbol, reduce_only, exchange, stop, why):
+    """Hold a slice or a market remainder through the venue's settlement window, asked every second whether it still may
+    go — once more after the wait. Not slept in the order lib: it would wake after a pause was lifted and open on a
+    signal that is gone."""
+    waited = False
+    while settle_hold_until(symbol, reduce_only) is not None:
+        waited = True
+        _check_go(symbol, stop, why, exchange, reduce_only)
+        time.sleep(1.0)
+    if waited:
+        _check_go(symbol, stop, why, exchange, reduce_only)
+    if not reduce_only and entry_hold_until(symbol) is not None:
+        if why is not None:
+            why["stop"] = "held"
+        stop.set()
+        raise _Stopped(_HELD_STOP)
+
+
 def _place_or_park(symbol, signed, asset_spec, reduce_only, exchange, contributors, stop,
                    why=None, **kw):
     """auto_place_order for the async styles. An order whose outcome is unknown
@@ -1183,6 +1474,7 @@ def _place_or_park(symbol, signed, asset_spec, reduce_only, exchange, contributo
     parked — or HALTs when it cannot be — and the whole execution stops: treating it as a failed
     slice would book it as unfilled and the completion re-diff would send it again (audit v034 P1-2)."""
     from lib.venue_wiring import auto_place_order
+    _wait_settled(symbol, reduce_only, exchange, stop, why)
     try:
         placed = auto_place_order(symbol, signed, asset_spec, reduce_only, exchange,
                                   contributors=contributors, **kw)
@@ -1201,6 +1493,8 @@ def _place_or_park(symbol, signed, asset_spec, reduce_only, exchange, contributo
         except ImportError:
             raise e
         if not isinstance(e, OrderOutcomeUnknown):
+            if why is not None and _called_small(e, reduce_only):
+                why["small"] = e
             raise
         from lib.portfolio import park_or_halt
         # limit=True: looked up by its order id where it was sent (a spot order on the spot side)
@@ -1209,6 +1503,7 @@ def _place_or_park(symbol, signed, asset_spec, reduce_only, exchange, contributo
         if why is not None:
             why["stop"] = "unknown"
         stop.set()
+        _tell_parked(symbol, exchange, e, contributors, got)
         raise RuntimeError(f"order outcome unknown — {got}, stopping execution") from e
 
 
@@ -1251,42 +1546,35 @@ def _make_slice_fn(symbol, asset_spec, reduce_only, exchange, side, stop, venue_
     venue_seen['base'] accumulates the real base filled (the book's other
     half, and the `sold` the next slice is capped against); venue_seen
     ['writeoff'] carries the wiring's verdict on a remainder, applied by _finish."""
-    from lib import guard
-    from lib.venue_wiring import auto_place_order
-
     def _slice(_sym, _side, usd):
         if stop.is_set():
             raise RuntimeError("execution stopped")
-        if guard.restart_stopped():
-            # the machine rebooted: no further slice of either direction
-            if why is not None:
-                why["stop"] = "restart"
-            stop.set()
-            raise RuntimeError("machine restarted — stopping execution until 啟動下單")
-        if guard.halted():  # a full freeze: a reduce stops at its next slice too
-            if why is not None:
-                why["stop"] = "halt"
-            stop.set()
-            raise RuntimeError("state/HALT set — stopping execution")
-        if _account_held(venue_seen.get("id") or exchange):
-            # exits too: the fills so far are booked (_finish), the rest re-diffs
-            # once the account is confirmed and 啟動下單 is pressed
-            if why is not None:
-                why["stop"] = "account_hold"
-            stop.set()
-            raise RuntimeError("exchange account unconfirmed — stopping execution")
+        _check_go(symbol, stop, why, venue_seen.get("id") or exchange, reduce_only)
         signed = usd if side == "buy" else -usd
-        placed = _place_or_park(symbol, signed, asset_spec, reduce_only, exchange, contributors,
-                                stop, why, **_sold_kw(venue_seen))
+        try:
+            placed = _place_or_park(symbol, signed, asset_spec, reduce_only, exchange, contributors,
+                                    stop, why, **_sold_kw(venue_seen))
+        except Exception as e:
+            if not (why or {}).get("stop") and _none_there(symbol, reduce_only, e):
+                if why is not None:
+                    why["stop"] = "none_there"
+                stop.set()
+                e.none_there = True
+            elif why is not None and not why.get("stop") and not isinstance(e, _Stopped):
+                why["error"] = e   # nothing fills at all: the row says this, the venue's own words (_finish)
+            raise
         if isinstance(placed, dict) and placed.get("writeoff"):
             venue_seen["writeoff"] = placed["writeoff"]
             if not float(placed.get("executed_qty") or 0):
                 placed = False  # nothing was sent
         if placed is False:
+            gone, unread = _none_there(symbol, reduce_only), _other_unread(symbol, reduce_only)
             if why is not None:
-                why["stop"] = "below_min"
+                why["stop"] = "none_there" if gone else "other_unread" if unread else "below_min"
             stop.set()
-            raise RuntimeError("slice below exchange minimum — stopping execution")
+            e = RuntimeError(_NONE_THERE if gone else _OTHER_UNREAD if unread else "slice below exchange minimum — stopping execution")
+            e.none_there = gone
+            raise e
         price = float(placed.get("avg_price") or 0)
         if not price:   # _place_or_park: only an order that filled nothing comes back without one
             raise RuntimeError(f"venue filled nothing: {placed}")
@@ -1295,6 +1583,7 @@ def _make_slice_fn(symbol, asset_spec, reduce_only, exchange, side, stop, venue_
         # the book gets the coins that moved (a spot buy's fee comes out of the coin)
         venue_seen["base"] = venue_seen.get("base", 0.0) + float(placed.get("book_qty", base))
         venue_seen["netted"] = venue_seen.get("netted", 0.0) + float(placed.get("netted_qty") or 0)
+        venue_seen["netted_exit"] = venue_seen.get("netted_exit", False) or bool(placed.get("netted_exit"))
         _add_leg_fields(venue_seen, placed)
         if placed.get("unit_cost"):
             venue_seen["book"] = True
@@ -1307,7 +1596,7 @@ def _make_slice_fn(symbol, asset_spec, reduce_only, exchange, side, stop, venue_
 def _finish(symbol, signed_diff, asset_spec, reduce_only, exchange, contributors,
             style, filled_usd, vwap, aborted, below_min=False,
             already_reported=False, filled_base=None, writeoff=None, netted_qty=0.0,
-            halted=False, leg_fields=None):
+            halted=False, leg_fields=None, netted_exit=False, error=None, route=None):
     """Async completion: one orders.jsonl entry (the web 交易歷史 source of
     truth) mirroring the synchronous reconcile entry shape.
 
@@ -1328,9 +1617,11 @@ def _finish(symbol, signed_diff, asset_spec, reduce_only, exchange, contributors
     here, AFTER the fill is logged (the zero row is a cutoff). Off, neither
     argument is read.
 
+    error = what the venue last refused a slice with: the row's text when nothing filled. route = _tell_failed's.
+
     halted=True (or the stop's reason, _CHASE_STOPS): the user's 暫停, a machine-restart stop or
     an account hold stopped it; a zero fill then is that stop, not an order error."""
-    from lib.portfolio import _append_reconciler_log, _record_order_error
+    from lib.portfolio import _append_reconciler_log
     bad = _not_numbers({"filled_usd": filled_usd, "vwap": vwap, "filled_base": filled_base,
                         "netted_qty": netted_qty}, ("filled_usd", "vwap", "filled_base", "netted_qty"))
     if bad:
@@ -1370,7 +1661,9 @@ def _finish(symbol, signed_diff, asset_spec, reduce_only, exchange, contributors
             logging.info(f"[execute] {symbol} {style}: zero fill after an error "
                          f"already recorded — not recording a second one")
         else:
-            _record_order_error(symbol, exchange, f"{style}: no slices filled")
+            error = error or f"{style}: no slices filled"
+            _tell_failed(symbol, exchange, error, style, False, signed_diff, reduce_only, contributors,
+                         f"⚠️ Order failed {symbol}: {error}", route=route)
         return
     leg = {"signed_diff": round(filled_usd if signed_diff > 0 else -filled_usd, 2),
            "reduce_only": reduce_only, "exchange": exchange}
@@ -1383,6 +1676,8 @@ def _finish(symbol, signed_diff, asset_spec, reduce_only, exchange, contributors
         if netted_qty and not reduce_only:
             # the slices' entries that netted into the user's opposite position
             leg["netted_qty"] = min(float(netted_qty), float(filled_base))
+        if netted_exit and reduce_only:
+            leg["netted_exit"] = True   # slices that gave the user's share back (venue_wiring._netted_exit)
         if vwap and reduce_only:
             leg["signed_diff"] = round((1 if signed_diff > 0 else -1) * filled_base * vwap, 2)
     leg.update({k: v for k, v in (leg_fields or {}).items() if v is not None})
@@ -1424,11 +1719,12 @@ def _park_unknown_fill(symbol, signed_diff, asset_spec, reduce_only, exchange, c
 
 
 _TWAP_STOPS = {"halt": "state/HALT set", "restart": "machine restarted",
-               "account_hold": "exchange account unconfirmed", "unknown": "order outcome unknown"}
+               "account_hold": "exchange account unconfirmed", "unknown": "order outcome unknown",
+               "none_there": _NONE_THERE, "other_unread": _OTHER_UNREAD, "held": _HELD_STOP}
 
 
 def _queue_result(symbol, exchange, error, signed_diff, reduce_only, contributors=None):
-    """How the execution ended, for the next round's rejection count (3 in a row = one notice)."""
+    """How the execution ended, for the count of refused orders (lib.portfolio._told_at)."""
     try:
         from lib.portfolio import queue_async_result
     except ImportError:  # files reach a machine one at a time
@@ -1436,7 +1732,28 @@ def _queue_result(symbol, exchange, error, signed_diff, reduce_only, contributor
             from lib.portfolio import _record_order_error
             _record_order_error(symbol, exchange, error)
         return
-    queue_async_result(symbol, exchange, error, signed_diff, reduce_only, contributors)
+    about = {} if error is None else _about_close(symbol, reduce_only, error)
+    try:
+        queue_async_result(symbol, exchange, error, signed_diff, reduce_only, contributors, **about)
+    except TypeError:   # an older lib/portfolio.py takes none of them
+        if not about:
+            raise
+        queue_async_result(symbol, exchange, error, signed_diff, reduce_only, contributors)
+
+
+def _called_small(error, reduce_only):
+    """A close not taken as too small that is still on the book (lib.venue_wiring._too_small): each round sends it again,
+    so an execution it left with nothing filled is counted (_queue_result), not told each time."""
+    from lib import venue_wiring
+    return reduce_only and (getattr(error, "still_booked", False)
+                            or getattr(venue_wiring, "_refused_as_small", lambda e: False)(error))
+
+
+def _count_small(symbol, venue, error, signed_diff, reduce_only, contributors):
+    from lib import venue_wiring
+    if hasattr(venue_wiring, "note_still_booked"):
+        venue_wiring.note_still_booked(symbol, signed_diff, error)
+    _queue_result(symbol, venue, error, signed_diff, reduce_only, contributors)
 
 
 def _twap_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
@@ -1449,6 +1766,7 @@ def _twap_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
     twap_key = f"{symbol.replace('@', '_').lower()}_{'long' if signed_diff > 0 else 'short'}"
     venue_seen = {"id": exchange}
     why = {}
+    called_off = False   # its last market order was not sent: told to stop meanwhile
     filled = 0.0
     notify = _get_notify()
     try:
@@ -1456,8 +1774,7 @@ def _twap_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
             symbol, side, total, duration_min, n_slices,
             _make_slice_fn(symbol, asset_spec, reduce_only, exchange, side, stop,
                            venue_seen, why, contributors=contributors),
-            twap_key, signal_price=_venue_mark_price(symbol),
-            send_telegram_fn=notify, stop_event=stop, notify_slices=False)
+            twap_key, signal_price=_venue_mark_price(symbol), stop_event=stop)
         filled = float(summary.get("total_filled") or 0)
         vwap = summary.get("vwap")
         aborted = bool(summary.get("aborted"))
@@ -1468,11 +1785,16 @@ def _twap_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
         if why.get("stop") == "below_min" and remaining > _RESIDUAL_USD:
             from lib import guard
             try:
+                if not reduce_only:   # told to stop since: an entry nobody wants is not finished
+                    _check_go(symbol, stop, why, venue_seen.get("id") or exchange, reduce_only)
                 placed = _place_or_park(symbol, remaining if signed_diff > 0 else -remaining,
                                         asset_spec, reduce_only, exchange, contributors, stop, why,
                                         **_sold_kw(venue_seen))
             except guard.Halted as e:
                 placed, why["stop"] = None, "halt"
+                logging.info(f"[execute] {key} {style}: remainder not sent ({e})")
+            except _Stopped as e:
+                placed, called_off = None, why.get("stop") == "below_min"   # else its own reason: a pause, a hold
                 logging.info(f"[execute] {key} {style}: remainder not sent ({e})")
             except Exception as e:
                 # the slices' fills are still booked below; parked = its row is the notice
@@ -1488,6 +1810,7 @@ def _twap_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                 base = float(placed.get("executed_qty") or 0)
                 venue_seen["base"] = venue_seen.get("base", 0.0) + float(placed.get("book_qty", base))
                 venue_seen["netted"] = venue_seen.get("netted", 0.0) + float(placed.get("netted_qty") or 0)
+                venue_seen["netted_exit"] = venue_seen.get("netted_exit", False) or bool(placed.get("netted_exit"))
                 _add_leg_fields(venue_seen, placed)
                 usd = base * float(placed.get("unit_cost") or price)
                 if usd > 0:
@@ -1495,58 +1818,65 @@ def _twap_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                             if filled + usd > 0 else price)
                     filled += usd
                     aborted = False
-                notify(f"TWAP {symbol}: slices under the venue minimum — "
-                       f"remainder ${usd:,.2f} filled at market")
+                logging.info(f"[execute] {key} {style}: slices under the venue minimum — "
+                             f"remainder ${usd:,.2f} filled at market")
             # placed False = even one market order is under the minimum:
             # nothing to do, stay quiet (matches the market path's semantics)
         if filled > 0 and why.get("stop") not in ("error", "unknown"):
             _queue_result(symbol, exchange, None, signed_diff, reduce_only)
+        elif why.get("small") and not why.get("stop"):
+            why["stop"] = "error"
+            _count_small(symbol, exchange, why["small"], signed_diff, reduce_only, contributors)
         _finish(symbol, signed_diff, asset_spec, reduce_only, venue_seen["id"],
                 contributors, style, filled, vwap, aborted,
                 below_min=why.get("stop") == "below_min",
                 already_reported=why.get("stop") == "error",
                 filled_base=venue_seen.get("base"), writeoff=venue_seen.get("writeoff"),
-                netted_qty=venue_seen.get("netted", 0.0),
+                netted_qty=venue_seen.get("netted", 0.0), netted_exit=venue_seen.get("netted_exit", False),
                 leg_fields=venue_seen.get("leg_fields"),
-                halted=_TWAP_STOPS.get(why.get("stop"), False))
+                halted=_TWAP_STOPS.get(why.get("stop"), False) or not why.get("error") and _unwanted(key),
+                error=why.get("error"), route=exchange)
     except Exception as e:
         logging.error(f"[execute] {key} {style} crashed: {e}")
-        from lib.portfolio import _record_order_error
-        _record_order_error(symbol, venue_seen["id"], e)
-        notify(f"⚠️ TWAP execution error {symbol}: {e}")
+        landed = lost = said = False
         # A crash between run_twap's fills and _finish leaves those fills out
         # of orders.jsonl — unlike chase, the filled total lives inside
         # run_twap's frame and can't be recovered here, so under self_ledger
         # the only honest move is HALT + ask the user to verify (2026-08-20
         # audit #2). `filled` stays 0 so the finally below never kicks a
-        # re-diff against the understated book.
+        # re-diff against the understated book. execution_interrupted says all
+        # of it, so no order_errors row beside it — unless it did not land.
         try:
             from lib import guard
-            if _own_only() and not guard.halted():
-                landed, acct = None, os.environ.get("BLAVE_ACCOUNT")
+            if _own_only():
+                lost, acct = True, os.environ.get("BLAVE_ACCOUNT")
                 try:
                     from lib.events import emit
                     landed = emit("execution_interrupted", keys=f"{symbol}(twap)"[:200])
                 except Exception:
                     pass
-                guard.trip_halt(
-                    f"TWAP crashed mid-run for {symbol} — its fills may be missing "
-                    f"from the ledger; verify positions before resuming", "execute")
-                if not acct:
-                    notify(f"🚨 {symbol} TWAP 執行中斷,成交可能沒有記進帳本。已自動"
+                if not guard.halted():
+                    guard.trip_halt(
+                        f"TWAP crashed mid-run for {symbol} — its fills may be missing "
+                        f"from the ledger; verify positions before resuming", "execute")
+                if not landed:   # landed: the platform sends it (reap_dead_inflight)
+                    notify(_account_interrupted_msg(acct, [symbol]) if acct else
+                           f"🚨 {symbol} TWAP 執行中斷,成交可能沒有記進帳本。已自動"
                            f"暫停下單——請先核對「交易所實際部位」再啟動。")
-                elif not landed:   # landed: the platform sends it (reap_dead_inflight)
-                    notify(_account_interrupted_msg(acct, [symbol]))
+                    said = True
         except Exception as e2:
             logging.error(f"[execute] {key} crash-path halt failed: {e2}")
+        if not landed:   # lost: how much of what filled is in the book is not known
+            _tell_failed(symbol, venue_seen["id"], e, style, None if lost else venue_seen.get("base", 0.0), signed_diff,
+                         reduce_only, contributors, None if said else f"⚠️ TWAP execution error {symbol}: {e}", now=True)
     finally:
-        _reap_own(key)
+        _reap_own(key, why.get("stop") == "unknown")
         # kick only when a re-reconcile can achieve something: fills moved the
         # position, or an EXTERNAL stop (flip) asked for a re-diff. Internal
         # stops (below_min/halt) with zero fill would re-dispatch into the same
         # failure every few seconds — let the 5-min heartbeat retry instead
         # (halt trips its own mtime wake-up anyway).
-        if filled > 0 or (stop.is_set() and "stop" not in why):
+        if filled > 0 or called_off or (stop.is_set() and why.get("stop") in (None, "none_there")):
             _touch_kick()
 
 
@@ -1558,9 +1888,11 @@ _HALT_POLL_S = 0.05
 _CHASE_TIMEOUT_S = 45.0    # total chase window; the remainder then goes market
 _CHASE_MAX_REPLACES = 20   # cancel-replace budget (thin books re-quote fast)
 # an ended order whose fill does not read yet: read again after each gap, within MAX_S, then
-# parked. Short on purpose: 全部平倉 waits 30 s for a running chase (manager/flatten)
+# parked. An order lib that needs longer says so (FILL_READ_S, read on every 2 s): it has to fit what a
+# close waits for a running chase (manager/flatten 90 s, manager/close_symbol 30 s and what is over MAX_S)
 _FILL_READ_GAPS_S = (0.5, 1.0, 2.0, 4.0)
 _FILL_READ_MAX_S = 10.0
+_ZERO_AGAIN_S = 1.0
 
 
 def _rest_wait(stop, seconds):
@@ -1600,20 +1932,25 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
         rate = None
     seen = {"book": bool(rate)}   # _sold_kw / writeoff carrier
     # how much of this entry nets into the user's opposite position (one-way
-    # account): read before the first fill, capped by what fills at the end
+    # account): read before the first fill, capped by what fills at the end.
+    # Not known (None): nothing is sent, the next round tries again
     try:
-        room = float(tools["netted_room"](buy)) if is_entry and "netted_room" in tools else 0.0
+        room = tools["netted_room"](buy) if is_entry and "netted_room" in tools else 0.0
     except Exception as e:
         logging.warning(f"[execute] {key} chase: netted room unreadable ({e})")
-        room = 0.0
+        room = None
     notify = _get_notify()
     aborted = False
     crashed = False
-    reason = None
-    below_min = False       # venue refused every size — a no-op, not a failure
+    below_min = unread = room is None   # venue refused every size, or nothing sent — a no-op, not a failure
+    reason = _OTHER_UNREAD if unread else None
+    room = float(room or 0.0)
 
     active_oid = None       # resting order, if the thread dies mid-flight
     cancel_uncertain = False
+    unsure_told = False     # …and the user is told of that order
+    waited = False          # a venue took long to say what a cancelled order filled
+    settling = False        # ended for the venue's funding settlement
 
     def _known(st):
         """Both the order's end and its fill are certain. A fill with no price is not (nothing
@@ -1637,15 +1974,23 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
         """Count what an ended order filled. False = still not known after _FILL_READ_*: never
         read as nothing filled — under self_ledger no later round corrects the book, so the
         same amount would be bought again."""
-        give_up = time.monotonic() + _FILL_READ_MAX_S
-        for gap in (0.0, *_FILL_READ_GAPS_S):
+        nonlocal waited
+        began, own = time.monotonic(), tools.get("fill_read_s")
+        give_up = began + (own or _FILL_READ_MAX_S)
+        for gap in (0.0, *_FILL_READ_GAPS_S, *((2.0,) * int(own / 2) if own else ())):
             if time.monotonic() + gap > give_up:
                 break
             time.sleep(gap)
             try:
                 st = tools["status"](oid)
+                if _known(st) and not st["executed_qty"] and tools.get("venue") != "paper":
+                    # "canceled" may be read a moment before what filled ahead of it: only two zeros are none
+                    # (paper: its own ledger, whole at the first read)
+                    time.sleep(_ZERO_AGAIN_S)
+                    st = tools["status"](oid)
                 if _known(st):
                     _count(st)
+                    waited = waited or bool(own) and time.monotonic() - began > _FILL_READ_MAX_S
                     return True
                 got = f"{st['status']}, {st['executed_qty']:g} at {st['avg_price']:g}"
             except Exception as e:
@@ -1657,7 +2002,7 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
         """An order of ours whose end or fill is not known: parked under its order id (the
         record its fill is booked from), and the chase ends — no re-post, no market remainder,
         no kick."""
-        nonlocal reason, aborted, cancel_uncertain
+        nonlocal reason, aborted, cancel_uncertain, unsure_told
         reason, aborted, cancel_uncertain = _UNKNOWN_STOP, True, True
         stop.set()
         venue = tools.get("venue") or exchange
@@ -1673,9 +2018,16 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
             got = park_or_halt(symbol, venue, e, remaining if buy else -remaining, reduce_only,
                                asset_spec, contributors, limit=True)
             logging.warning(f"[execute] {key} chase: order {oid} {why} — {got}")
+            unsure_told = _tell_parked(symbol, venue, e, contributors, got)
         except Exception as pe:
             logging.error(f"[execute] {key} chase: order {oid} {why}, not parked ({pe})")
-            guard.trip_halt(f"{symbol}: chase order {oid} outcome unknown and not parked", "execute")
+            try:   # tagged and from the reconciler, as park_or_halt's: the platform tells that pause, in those words
+                from lib.portfolio import UNPARKED_TAG
+                guard.trip_halt(f"{UNPARKED_TAG} {symbol}: chase order {oid} outcome unknown and not parked — check the "
+                                f"position, tell the agent what filled"[:200], "reconciler")
+            except Exception as he:   # the in-memory flag is set first (lib/guard)
+                logging.error(f"[execute] {key} chase: the pause for order {oid} did not persist ({he})")
+            unsure_told = _tell_parked(symbol, venue, None, contributors, "halted")
 
     _CANCEL_GONE = ("already_gone", "gone", "canceled", "cancelled",
                     "order_not_found", "order_finished", "order_closed",
@@ -1695,19 +2047,18 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                            reduce_only, asset_spec, contributors, limit=True)
         cid = getattr(e, "client_order_id", None)
         logging.warning(f"[execute] {key} chase: limit post outcome unknown ({cid}) — {got}")
-        if not cid or "cancel_cid" not in tools:
-            return
-        for _ in range(2):
+        for _ in range(2) if cid and "cancel_cid" in tools else ():
             try:
                 res = tools["cancel_cid"](cid)
                 if got == "parked" and isinstance(res, dict) and res.get("found_order_id"):
                     # from here on it is read by the venue's id: ours may not find an ended order
                     from lib import unconfirmed
                     unconfirmed.update(unconfirmed.park_id(e), order_id=str(res["found_order_id"]))
-                return
+                break
             except Exception as ce:
                 logging.warning(f"[execute] {key} chase: cancel by client id {cid} failed ({ce})")
                 time.sleep(1.0)
+        _tell_parked(symbol, tools.get("venue") or exchange, e, contributors, got)   # after the cancel, never in its way
 
     def _retire(oid):
         """Cancel + CONFIRM terminal. True only when the venue says the order
@@ -1738,8 +2089,6 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
         nonlocal active_oid
         if not _retire(oid):
             _park_order(oid, "its cancel is not confirmed")
-            notify(f"⚠️ {symbol}: chase could not confirm its resting order was cancelled — "
-                   f"not re-posting until its outcome is known")
         elif not _account(oid):
             _park_order(oid, "ended, but what it filled could not be read")
         else:
@@ -1751,8 +2100,8 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
     try:
         deadline = time.time() + _CHASE_TIMEOUT_S
         replaces = 0
-        start_notified = False
-        while (remaining > _RESIDUAL_USD and not stop.is_set()
+        started = False
+        while (remaining > _RESIDUAL_USD and not stop.is_set() and not unread
                and time.time() < deadline and replaces < _CHASE_MAX_REPLACES):
             if guard.restart_stopped():
                 stop.set()
@@ -1762,9 +2111,15 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                 stop.set()
                 reason = "state/HALT set"
                 break
-            if _account_held(tools.get("venue") or exchange):
+            if _account_held(tools.get("venue") or exchange) or _entry_waits(tools.get("venue") or exchange, reduce_only):
                 stop.set()
                 reason = "exchange account unconfirmed"
+                break
+            if settle_hold_until(symbol, reduce_only) is not None:
+                break   # no post until the settlement is over
+            if not reduce_only and entry_hold_until(symbol) is not None:
+                stop.set()
+                reason = _HELD_STOP
                 break
             bid, ask = tools["bbo"]()
             px = bid if buy else ask
@@ -1772,6 +2127,10 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
             try:
                 placed = tools["place"](remaining, px, None, buy, **_sold_kw(seen))
             except Exception as e:
+                if _none_there(symbol, reduce_only, e):
+                    reason, aborted = _NONE_THERE, True
+                    stop.set()
+                    break
                 if not _is_outcome_unknown(e):
                     raise
                 _park_post(e, remaining)
@@ -1779,16 +2138,20 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                 reason, aborted, cancel_uncertain = _UNKNOWN_STOP, True, True
                 stop.set()
                 break
+            if placed is False and _none_there(symbol, reduce_only):
+                reason, aborted = _NONE_THERE, True
+                stop.set()
+                break
             if placed is False:
                 reason = "below venue minimum"
                 below_min = True
                 break
-            if not start_notified:
+            if not started:
                 # only after the venue accepts working this size — a below-min
-                # order must not announce a chase every heartbeat retry
-                start_notified = True
-                notify(f"Chase start: {'BUY' if buy else 'SELL'} ${total:,.2f} "
-                       f"{symbol} (post-only, {int(_CHASE_TIMEOUT_S)}s window)")
+                # order must not log a chase every heartbeat retry
+                started = True
+                logging.info(f"Chase start: {'BUY' if buy else 'SELL'} ${total:,.2f} "
+                             f"{symbol} (post-only, {int(_CHASE_TIMEOUT_S)}s window)")
             if placed.get("status") == "post_only_rejected":
                 replaces += 1
                 stop.wait(0.2)  # book moved through us — re-read and re-post
@@ -1808,9 +2171,15 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                     stop.set()  # cancelled right below; a fill before the cancel lands is booked like any fill
                     reason = "state/HALT set"
                     break
-                if _account_held(tools.get("venue") or exchange):
+                if _account_held(tools.get("venue") or exchange) or _entry_waits(tools.get("venue") or exchange, reduce_only):
                     stop.set()  # cancelled right below; a cancel is not an order
                     reason = "exchange account unconfirmed"
+                    break
+                if settle_hold_until(symbol, reduce_only) is not None:
+                    # cancelled right below, before the settlement: filled inside it, no stop could follow until it is over
+                    settling = True
+                    stop.set()
+                    reason = _HELD_STOP
                     break
                 try:
                     st = tools["status"](oid)
@@ -1819,9 +2188,9 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                     # one failed read ends nothing: asked again next poll, settled at the deadline
                     logging.warning(f"[execute] {key} chase: poll of order {oid} failed ({e})")
                     continue
-                if _known(st):
+                if _known(st) and st["executed_qty"] > 0:
                     # canceled = venue-side (expiry/ADL) — counted either way, from
-                    # the row we already hold
+                    # the row we already hold; with nothing filled _settle reads it again
                     _count(st)
                     active_oid = None
                     break
@@ -1833,8 +2202,18 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                 if not _settle(oid):
                     break
                 replaces += 1
+                if waited:
+                    break   # every re-post would cost that wait again: the remainder goes market now
             remaining = max(0.0, total - sum(f["fill_qty"] for f in fills))
 
+        if remaining > _RESIDUAL_USD and not stop.is_set() and _entry_waits(tools.get("venue") or exchange, reduce_only):
+            stop.set()   # the window ran out while the account's empty read waits: no market remainder
+            reason = "exchange account unconfirmed"
+        if remaining > _RESIDUAL_USD and not stop.is_set() and not unread and settle_hold_until(symbol, reduce_only) is not None:
+            # not waited for in here: what filled so far is booked now, and the round after the settlement sends the rest
+            settling = True
+            stop.set()
+            reason = _HELD_STOP
         if stop.is_set() and reason is None:
             reason = "stopped"
             aborted = True
@@ -1843,21 +2222,34 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
         # unless the platform asked us to stop (flip/HALT re-diffs instead),
         # or the old resting order's fate is unknown (double-fill risk).
         remaining = max(0.0, total - sum(f["fill_qty"] for f in fills))
-        if remaining > _RESIDUAL_USD and not stop.is_set() and not cancel_uncertain:
+        if remaining > _RESIDUAL_USD and not stop.is_set() and not cancel_uncertain and not unread:
             seen["base"] = sum(f["base"] for f in fills)
             why = {}
             try:
                 placed = _place_or_park(symbol, remaining if buy else -remaining,
                                         asset_spec, reduce_only, exchange, contributors, stop,
                                         why, **_sold_kw(seen))
-            except RuntimeError:
-                if why.get("stop") != "unknown":
+            except _Stopped as e:
+                placed, aborted = None, True
+                reason = _TWAP_STOPS.get(why.get("stop"), "stopped")
+                logging.info(f"[execute] {key} chase: remainder not sent ({e})")
+            except Exception as e:
+                placed = None
+                if _none_there(symbol, reduce_only, e) and why.get("stop") != "unknown":
+                    reason, aborted = _NONE_THERE, True
+                    stop.set()
+                elif isinstance(e, RuntimeError) and why.get("stop") == "unknown":
+                    # parked by _place_or_park: its row is the P1, not a crash
+                    reason, aborted, cancel_uncertain = _UNKNOWN_STOP, True, True
+                else:
                     raise
-                placed = None  # parked by _place_or_park: its row is the P1, not a crash
-                reason, aborted, cancel_uncertain = _UNKNOWN_STOP, True, True
+            if placed is False and _none_there(symbol, reduce_only):
+                reason, aborted = _NONE_THERE, True
+                stop.set()
             if isinstance(placed, dict):
                 if placed.get("writeoff"):
                     seen["writeoff"] = placed["writeoff"]
+                seen["netted_exit"] = bool(placed.get("netted_exit"))
                 price = float(placed.get("avg_price") or 0)
                 qty = float(placed.get("executed_qty") or 0)
                 if qty:
@@ -1871,10 +2263,10 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
         filled = sum(f["fill_qty"] for f in fills)
         vwap = (round(sum(f["fill_price"] * f["fill_qty"] for f in fills) / filled, 8)
                 if filled > 0 else None)
-        if filled > 0 or stop.is_set():
+        if filled > 0 or stop.is_set() and reason not in (_NONE_THERE, _HELD_STOP):
             tail = f" ({reason})" if reason else ""
-            notify(f"Chase done: {'BUY' if buy else 'SELL'} "
-                   f"${filled:,.2f}/${total:,.2f} {symbol} | VWAP={vwap}{tail}")
+            logging.info(f"Chase done: {'BUY' if buy else 'SELL'} "
+                         f"${filled:,.2f}/${total:,.2f} {symbol} | VWAP={vwap}{tail}")
         else:
             logging.info(f"[execute] {key} chase ended with no fills ({reason})")
     except guard.Halted as e:
@@ -1895,8 +2287,8 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
         filled = sum(f["fill_qty"] for f in fills)
         if filled > 0:
             vwap = round(sum(f["fill_price"] * f["fill_qty"] for f in fills) / filled, 8)
-            notify(f"Chase done: {'BUY' if buy else 'SELL'} "
-                   f"${filled:,.2f}/${total:,.2f} {symbol} | VWAP={vwap} ({reason})")
+            logging.info(f"Chase done: {'BUY' if buy else 'SELL'} "
+                         f"${filled:,.2f}/${total:,.2f} {symbol} | VWAP={vwap} ({reason})")
     except Exception as e:
         crashed = True
         logging.error(f"[execute] {key} chase crashed: {e}")
@@ -1904,9 +2296,13 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
             # dying with a resting order: ended and counted like any other, or parked —
             # its fill must reach the book before the next round re-dispatches
             _settle(active_oid)
-        from lib.portfolio import _record_order_error
-        _record_order_error(symbol, tools.get("venue"), e)
-        notify(f"⚠️ Chase execution error {symbol}: {e}")
+        if unsure_told:   # nothing more goes out until that order's outcome is known, and that is what it says
+            pass
+        elif not fills and _called_small(e, reduce_only):
+            _count_small(symbol, tools.get("venue"), e, signed_diff, reduce_only, contributors)
+        else:
+            _tell_failed(symbol, tools.get("venue"), e, "chase", fills, signed_diff, reduce_only, contributors,
+                         f"⚠️ Chase execution error {symbol}: {e}")
     finally:
         # Accounting record in the FINALLY, like _custom_thread (2026-08-20
         # audit #2): a crash after real fills used to skip _finish entirely —
@@ -1921,20 +2317,50 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
             _finish(symbol, signed_diff, asset_spec, reduce_only, tools.get("venue"),
                     contributors, "chase", filled, vwap, aborted or crashed,
                     below_min=below_min, already_reported=crashed,
-                    halted=reason if reason in _CHASE_STOPS else False,
+                    halted=reason if reason in _CHASE_STOPS else _unwanted(key),
                     filled_base=sum(f.get("book", f["base"]) for f in fills),
                     writeoff=seen.get("writeoff"),
-                    netted_qty=min(room, sum(f["base"] for f in fills)))
+                    netted_qty=min(room, sum(f["base"] for f in fills)),
+                    netted_exit=seen.get("netted_exit", False))
+            if filled > 0 and not aborted and not crashed:
+                _not_failed(symbol, tools.get("venue"), signed_diff, reduce_only)
         except Exception as e2:
             logging.error(f"[execute] {key} chase completion record failed: {e2}")
-        _reap_own(key)
-        # cancel_uncertain: do NOT kick — an immediate re-dispatch would post a
-        # new order while the ambiguous one may still rest (the exact double-
-        # fill this abort exists to prevent). The 5-min heartbeat retries after
-        # the venue has had time to settle.
-        if not cancel_uncertain and (sum(f["fill_qty"] for f in fills) > 0
-                                     or stop.is_set()):
+        _reap_own(key, cancel_uncertain)
+        # cancel_uncertain: not kicked from here. When this ended inside a round
+        # dispatch_order asks for the next one all the same: that round reads the
+        # parked order before it sends anything, and cancels it if it still rests.
+        # Except around a settlement: that round is the last that can take it off in time.
+        settling = settling or cancel_uncertain and settle_hold_until(symbol) is not None
+        if settling:
+            _settle_ended[key] = time.time()
+        if settling or not cancel_uncertain and (sum(f["fill_qty"] for f in fills) > 0
+                                                 or stop.is_set()):
             _touch_kick()
+
+
+def _programs_own(error, fn, why):
+    """Did the user's executor `fn` raise this itself: a fault in the program, there until it is changed? Not when an order of
+    this run was refused, nor when it, or what it was raised from, came out of anything the program called (a request that
+    timed out): nobody knows what that is. A size place_slice does not take is the program's."""
+    if why.get("error") or why.get("small") or why.get("stop"):
+        return False
+    own = getattr(getattr(fn, "__code__", None), "co_filename", None)
+    folder = os.path.abspath(_EXECUTORS_DIR) + os.sep
+    seen = []
+    while error is not None and error not in seen:
+        seen.append(error)
+        tb = error.__traceback__
+        while tb is not None and tb.tb_next is not None:
+            tb = tb.tb_next
+        if tb is None:
+            return False
+        code = tb.tb_frame.f_code
+        if not (code.co_filename == own or os.path.abspath(code.co_filename).startswith(folder)
+                or code.co_filename == __file__ and code.co_name in ("place_slice", "_tracked")):
+            return False
+        error = error.__cause__ or error.__context__
+    return True
 
 
 class ExecutionContext:
@@ -1959,8 +2385,8 @@ class ExecutionContext:
         return self._place("_", "_", usd)
 
     def stop_requested(self):
-        """True once the platform wants this execution to end (signal flip,
-        overdue, HALT). Check it in every loop and return promptly."""
+        """True once the platform wants this execution to end (the signal went
+        flat or the other way, overdue, HALT). Check it in every loop and return promptly."""
         return self._stop.is_set()
 
     def sleep(self, seconds):
@@ -2005,35 +2431,48 @@ def _custom_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
 
     ctx = ExecutionContext(_tracked, stop, notify,
                            lambda: _venue_mark_price(symbol))
-    aborted = False
+    aborted = told = False
     try:
-        notify(f"Executor {module} start: {side.upper()} ${total:,.2f} {symbol}")
+        logging.info(f"Executor {module} start: {side.upper()} ${total:,.2f} {symbol}")
         fn(symbol, side, total, ctx)
     except Exception as e:
         aborted = True
         logging.error(f"[execute] {key} {style} raised: {e}")
-        notify(f"⚠️ Executor {module} error {symbol}: {e}")
+        # stopped (a pause, a flip, an order parked): how it ends is that stop's to say; called too small: counted below
+        if not stop.is_set() and (fills or not why.get("small")):
+            told = True
+            if _programs_own(e, fn, why):
+                e.wont_clear = "custom"
+            _tell_failed(symbol, venue_seen["id"], e, style, fills, signed_diff, reduce_only, contributors,
+                         f"⚠️ Executor {module} error {symbol}: {e}", route=exchange)
     finally:
         filled = 0.0
         try:
             filled = sum(f["fill_qty"] for f in fills)
             vwap = (round(sum(f["fill_price"] * f["fill_qty"] for f in fills) / filled, 8)
                     if filled > 0 else None)
+            small = why.get("small") if not fills and not why.get("stop") else None
+            if small:
+                _count_small(symbol, exchange, small, signed_diff, reduce_only, contributors)
             # the accounting record comes FIRST — a notify hiccup must never
             # leave real fills out of orders.jsonl
             _finish(symbol, signed_diff, asset_spec, reduce_only, venue_seen["id"],
                     contributors, style, filled, vwap, aborted or stop.is_set(),
+                    already_reported=told or bool(small), error=why.get("error"), route=exchange,
                     filled_base=venue_seen.get("base"),
-                    netted_qty=venue_seen.get("netted", 0.0),
+                    netted_qty=venue_seen.get("netted", 0.0), netted_exit=venue_seen.get("netted_exit", False),
                     leg_fields=venue_seen.get("leg_fields"),
                     writeoff=venue_seen.get("writeoff"),
-                    halted="order outcome unknown" if why.get("stop") == "unknown" else False)
-            notify(f"Executor {module} done: {side.upper()} "
-                   f"${filled:,.2f}/${total:,.2f} {symbol} | VWAP={vwap}")
+                    halted=_TWAP_STOPS[why["stop"]] if why.get("stop") in ("unknown", "none_there", "other_unread", "held")
+                    else not why.get("error") and _unwanted(key))
+            if filled > 0 and not aborted and not stop.is_set():
+                _not_failed(symbol, exchange, signed_diff, reduce_only)
+            logging.info(f"Executor {module} done: {side.upper()} "
+                         f"${filled:,.2f}/${total:,.2f} {symbol} | VWAP={vwap}")
         except Exception as e:
             logging.error(f"[execute] {key} {style} completion record failed: {e}")
-        _reap_own(key)
+        _reap_own(key, why.get("stop") == "unknown")
         # same internal-stop gating as TWAP: a below_min/halt self-stop with
         # zero fill must not re-dispatch itself every few seconds
-        if filled > 0 or (stop.is_set() and "stop" not in why):
+        if filled > 0 or (stop.is_set() and why.get("stop") in (None, "none_there")):
             _touch_kick()

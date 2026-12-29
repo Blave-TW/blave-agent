@@ -18,7 +18,8 @@ import sys
 # The bare names lib/president_worker.py, lib/capital_worker.py and runtime/president_test_order.py (and what those
 # import in turn) use when run as scripts. tests/check_secret_code_graph.py fails on a bare import not listed here.
 SCRIPT_SIBLINGS = frozenset({"president_vault", "president_quote", "president_contracts", "capital_vault",
-                             "capital_quote", "twf_feed", "winreplace", "events", "sinopac_vault", "venue_traits"})
+                             "capital_quote", "twf_feed", "winreplace", "events", "sinopac_vault", "fubon_vault",
+                             "venue_traits"})
 
 
 class _SourceOnly(importlib.machinery.SourceFileLoader):

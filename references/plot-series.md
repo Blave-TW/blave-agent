@@ -14,7 +14,7 @@ This is display-only: it never affects signals, PnL, or live execution.
 ```python
 # Sub-pane (default) — an oscillator drawn in its own panel below the price chart.
 # The string names a column of the DataFrame fetch_data returns (added by _add_indicators):
-PLOT_SERIES = {"Broker Flow Z-Score": "zscore"}
+PLOT_SERIES = {"Institutional Flow Z-Score": "zscore"}
 
 # Overlay — drawn on the price chart itself (moving averages, bands):
 PLOT_SERIES = {
@@ -133,16 +133,16 @@ from (raw volume, unsmoothed flow) usually add noise, not explanation.
 
 ## Complete example
 
-`examples/tw2317_broker_zscore/strategy.py` — a contrarian strategy entering when the
-broker-flow z-score drops below `ENTRY_Z` and exiting above `EXIT_Z` (the shipped
+`examples/tw2317_inst_zscore/strategy.py` — a contrarian strategy entering when the
+institutional-flow z-score drops below `ENTRY_Z` and exiting above `EXIT_Z` (the shipped
 example declares the plain `"zscore"` form; shown here with its thresholds added):
 
 ```python
-ENTRY_Z = -0.77
-EXIT_Z  =  0.29
+ENTRY_Z = -1.0
+EXIT_Z  =  0.5
 
 # the column _add_indicators adds, with the two thresholds drawn in the same pane
-PLOT_SERIES = {"Broker Flow Z-Score": ("zscore", {"levels": {"Entry": ENTRY_Z, "Exit": EXIT_Z}})}
+PLOT_SERIES = {"Institutional Flow Z-Score": ("zscore", {"levels": {"Entry": ENTRY_Z, "Exit": EXIT_Z}})}
 
 def _add_indicators(df, ...):
     ...
@@ -154,9 +154,9 @@ After `run()` completes, `stats.json` contains:
 
 ```json
 "panes": [
-  {"name": "Broker Flow Z-Score", "overlay": false,
+  {"name": "Institutional Flow Z-Score", "overlay": false,
    "points": [[1651017600, -1.23], [1651104000, -0.98], ...],
-   "levels": [{"value": -0.77, "label": "Entry"}, {"value": 0.29, "label": "Exit"}]}
+   "levels": [{"value": -1.0, "label": "Entry"}, {"value": 0.5, "label": "Exit"}]}
 ]
 ```
 

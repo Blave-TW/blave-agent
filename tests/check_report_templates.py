@@ -451,7 +451,7 @@ pub = {"fetch_twmarket_index_public": lambda s, e: _src(saved["fetch_twmarket_in
        "fetch_twmarket_turnover_public": lambda s, e: _src(saved_mkt["fetch_twmarket_turnover"](s, e, H), "TWSE"),
        "fetch_twmarket_institutional_public": lambda s, e: _src(saved_mkt["fetch_twmarket_institutional"](s, e, H), "TWSE"),
        "fetch_twmarket_margin_public": lambda s, e: _src(saved_mkt["fetch_twmarket_margin"](s, e, H), "TWSE"),
-       "fetch_twfutures_institutional_public": lambda fid, s, e: _src(saved_mkt["fetch_twfutures_institutional"](fid, s, e, H), "TAIFEX")}
+       "fetch_twfutures_institutional_public": lambda fid, s, e, partial: _src(saved_mkt["fetch_twfutures_institutional"](fid, s, e, H), "TAIFEX")}
 saved_pub = {k: getattr(d, k) for k in pub}
 for k, fn in pub.items():
     setattr(d, k, fn)
@@ -473,12 +473,14 @@ for why, fn, miss in (("台股大盤晨報", lambda: T.tw_market_brief("2026-09-
     labels = [i["label"] for x in b if x["type"] == "kpi_row" for i in x["items"]]
     check(p.skip is None and [m["name"] for m in p.missing] == miss
           and {"加權指數", "成交值", "外資買賣超", "融資餘額", "外資期貨淨多單"} <= set(labels)
-          and items.get("src_twse") == d._TWSE_SOURCE_ZH and items.get("src_taifex") == d._TAIFEX_SOURCE_ZH
+          and items.get("src_twse") == d._TWSE_SOURCE_ZH and items.get("src_taifex") == d._TAIFEX_OPENDATA_SOURCE_ZH
+          and items["src_taifex"].endswith(" https://data.gov.tw/license")
           and "本機直接取自交易所" in items["src"] and "經 Blave API" not in items["src"] and ("blave" in items) == bool(miss)
           and (why != "台股收盤報告" or any("休市表無法取得（沒有 Blave 資料權限）" in n for n in p.notes)),
           f"{why}(access=0、電腦版):走 TWSE/TAIFEX 照樣 publish,尾註帶兩所顯名、不說經 Blave,missing={miss}(休市表只進 notes,不叫人綁卡)")
     en = {i["id"]: i["text"] for i in json.load(open(tpub(p, NAR, lang="en")))["blocks"][-1]["items"]}
-    check(en["src_twse"] == d._TWSE_SOURCE_EN and en["src_taifex"] == d._TAIFEX_SOURCE_EN, f"{why} lang=en:兩所顯名換成英文")
+    check(en["src_twse"] == d._TWSE_SOURCE_EN and en["src_taifex"] == d._TAIFEX_OPENDATA_SOURCE_EN
+          and en["src_taifex"].endswith(" https://data.gov.tw/license"), f"{why} lang=en:兩所顯名換成英文,授權連結留著")
 d.fetch_twmarket_margin_public = lambda s, e: (_ for _ in ()).throw(ConnectionError("twse down"))
 p = T.tw_market_brief("2026-09-02", H)
 check(p.skip is None and "融資餘額" not in [m["name"] for m in p.missing] and any("融資餘額 免費資料抓取失敗（ConnectionError" in n for n in p.notes)

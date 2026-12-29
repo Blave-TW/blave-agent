@@ -12,6 +12,7 @@ A cloud machine (no BLAVE_AGENT_LOCAL) keeps its old behaviour on both counts.
 
 Run: cd blave-agent && .venv/bin/python tests/check_capital_wake_reset.py  (or /usr/bin/python3)
 """
+import contextlib
 import os
 import shutil
 import sys
@@ -172,7 +173,8 @@ center = types.SimpleNamespace(SKCenterLib_Login=lambda i, p: login_calls.append
 login_calls = []
 saved = (oc._init_com, oc.capital_vault, getattr(oc, "comtypes", None), getattr(oc, "sk", None))
 oc._init_com = lambda: None
-oc.capital_vault = types.SimpleNamespace(resolve=lambda env: ("A123456789", "pw"), login_blocked=lambda *a: None,
+oc.capital_vault = types.SimpleNamespace(resolve=lambda env: ("A123456789", "pw"), login_blocked=lambda *a: None, login_turn=contextlib.nullcontext,
+                                         BLOCK_CODES=(300, 307), login_mark=lambda *a: b"m", stored_mark=lambda env: b"m",
                                          set_log_path=lambda c: None, record_login=lambda *a, **k: None)
 oc.comtypes = types.SimpleNamespace(client=types.SimpleNamespace(CreateObject=lambda cls, interface=None: center,
                                                                  GetEvents=lambda o, e: None))
@@ -225,7 +227,8 @@ check(loaded('{"n": 999999999, "until": %f}' % (now + 10))[0] <= 16, "a huge n i
 # ── the user's close (flatten / close_symbol) neither waits out nor stretches the reconciler's backoff ──
 saved = (oc._init_com, oc.capital_vault, oc.comtypes, oc.sk)
 oc._init_com = lambda: None
-oc.capital_vault = types.SimpleNamespace(resolve=lambda env: ("A123456789", "pw"), login_blocked=lambda *a: None,
+oc.capital_vault = types.SimpleNamespace(resolve=lambda env: ("A123456789", "pw"), login_blocked=lambda *a: None, login_turn=contextlib.nullcontext,
+                                         BLOCK_CODES=(300, 307), login_mark=lambda *a: b"m", stored_mark=lambda env: b"m",
                                          set_log_path=lambda c: None, record_login=lambda *a, **k: None)
 oc.comtypes = types.SimpleNamespace(client=types.SimpleNamespace(CreateObject=lambda cls, interface=None: center,
                                                                  GetEvents=lambda o, e: None))

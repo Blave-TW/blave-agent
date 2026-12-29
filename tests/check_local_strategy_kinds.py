@@ -171,11 +171,28 @@ try:
           and got.get("btc_trend", {}).get("type") == "B",
           "a strategy whose classification raises is listed as unknown; the others are still there", got)
 
+    # which strategies the app's start box says trade the next morning: TXF daily, and no Blave data now
+    put("txf_1d", '# Type: A\nSTRATEGY_NAME = "txf one"\nSYMBOL = "TXF"\nINTERVAL = "1d"\nfrom lib.data import fetch_twfutures_ohlcv\n')
+    put("mxf_mix", '# Type: A\nSYMBOL = "MXFR1"\nINTERVAL = "1d"\nfrom lib.data import fetch_txf_daily_public, fetch_usstock_price\n')
+    put("txf_1h", '# Type: A\nSYMBOL = "TXF"\nINTERVAL = "1h"\nfrom lib.data import fetch_twfutures_ohlcv\n')
+    put("cdf_1d", '# Type: A\nSYMBOL = "CDF"\nINTERVAL = "1d"\nfrom lib.data import fetch_twfutures_ohlcv\n')
+    put("tmf_etf", '# Type: A\nSYMBOL = "TMF"\nINTERVAL = "1d"\nfrom lib.data import fetch_usstock_price\n')
+    lc = {}
+    got = ld.strategy_kinds(SD, cfg, lc)
+    check(ld.txf_daily_late(lc, {"BLAVE_DATA_ACCESS": "0", "BLAVE_DATA_ACCESS_WHY": "no_plan"}) == ["mxf_mix", "txf one", "txf_1d"],
+          "no Blave data: TXF / MXF on daily bars, by folder and by STRATEGY_NAME; not 1h, a stock future or the US ETF TMF",
+          ld.txf_daily_late(lc, {"BLAVE_DATA_ACCESS": "0"}))
+    check(ld.txf_daily_late(lc, {"BLAVE_DATA_ACCESS": "1"}) == ["mxf_mix"] and ld.txf_daily_late(lc, {}) == ["mxf_mix"],
+          "Blave data, the user's own key, or not known yet: only the one that calls fetch_txf_daily_public itself")
+    check("txf_daily" not in got["txf_1d"], "the entries the app's telemetry reads keep their shape")
+
     # wired into the status file, failures contained
     src = real_open(os.path.join(ROOT, "runtime", "local_daemon.py"), encoding="utf-8").read()
     check('doc["strategy_kinds"] = strategy_kinds(\n                    os.path.join(self.ws, "strategies"), doc.get("config"), self._kinds_cache)' in src
           and 'doc["strategy_kinds"] = None' in src,
           "write_status adds strategy_kinds from the report's config; an exception writes None")
+    check('doc["txf_daily_late"] = txf_daily_late(self._kinds_cache, self.cl._data_access_flags())' in src,
+          "write_status adds txf_daily_late, by the data-access file a live tick reads")
 finally:
     shutil.rmtree(BASE, ignore_errors=True)
 

@@ -16,6 +16,8 @@ and the exchange, no other name suggested, nothing written. Desktop and cloud ru
   - the cloud bridge's venv has no `requests` (this process imports it as None, as there): the
     lists are read by the workspace interpreter, and no lib.order_* — a custom exchange's
     agent-written one included — is imported into this process
+  - the real lib/order_okx.py (its own get_contract_rules, not the stub): AMZN, a SYMBOL without
+    USDT, is refused before the exchange is asked
 No network: the workspace's lib.order_okx / order_bybit / stock_perps are the real files with
 get_contract_rules / get_spot_rules / binance_rows replaced, driven by stub.json.
 
@@ -291,6 +293,25 @@ CALLS.clear()
 ok, err = saved({"a_dash": 100, "c_dash": 100})
 check(ok and CALLS and all("-" not in s for _, s in CALLS),
       f"Bybit: BTC-USDT (Type A SYMBOL, Type C key) is judged as BTCUSDT and saves ({err}, {CALLS})")
+
+# the real OKX lib: only its instrument read is cut off (no network)
+stubbed_okx = open(os.path.join(LIB, "order_okx.py")).read()
+real_then("order_okx.py", f"""
+def _instrument(env, inst_id, inst_type):
+    with open({CALLS_LOG!r}, "a") as f:
+        f.write('["%s", "%s"]\\n' % (inst_type, inst_id))
+    raise requests.exceptions.ConnectionError("no network in this test")
+""")
+bind(OKX)
+CALLS.clear()
+ok, err = refused("a_amzn", {"a_amzn": 100}, "AMZN", "OKX")
+check(ok and not CALLS, f"real OKX lib: AMZN is refused without asking the exchange ({err}, {CALLS})")
+CALLS.clear()
+ok, err = saved({"a_amznusdt": 100})
+check(ok and ("SWAP", "AMZN-USDT-SWAP") in CALLS,
+      f"real OKX lib: AMZNUSDT gets as far as the exchange's list ({err}, {CALLS})")
+with open(os.path.join(LIB, "order_okx.py"), "w") as f:
+    f.write(stubbed_okx)
 
 # one budget for the whole save: two strategies on a venue slower than it
 bind(OKX)

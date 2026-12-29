@@ -4,7 +4,7 @@ refreshing after a filing deadline. No network: fetchers are stubbed.
 
   - join_tw_flow on TXF 60m bars (naive UTC) = align_feed with bar_tz='UTC', columns
     prefixed; on daily stock bars (naive Taipei dates) bar D carries D; a Series feed
-    (broker_total) becomes one column; live with today's row missing → FeedNotPublished
+    becomes one column; live with today's row missing → FeedNotPublished
   - a strategy written with join_tw_flow passes the runner's look-ahead check (feed replayed
     by publication time), and the same flow joined by date onto intraday bars is refused
   - FEED_TIMING: 金融保險業 Q2 → 9/1, 保險業 revenue → the 15th from 2026, api day-cache
@@ -54,12 +54,12 @@ FUT = pd.DataFrame({"foreign_net_oi": rng.normal(0, 1, len(DAYS)), "dealer_net_o
                    index=DAYS)
 STOCK = pd.DataFrame({"Open": 100.0, "Close": 100 + rng.normal(0, 1, len(DAYS)).cumsum()}, index=DAYS)
 INST = pd.DataFrame({"foreign_net": rng.normal(0, 1e3, len(DAYS))}, index=DAYS)
-BROKER = pd.Series(rng.normal(0, 1e3, len(DAYS)), index=DAYS, name="net")
+SERIES = pd.Series(rng.normal(100, 10, len(DAYS)), index=DAYS, name="pcr")
 
 D.fetch_twfutures_ohlcv = lambda symbol, schema, start, end, headers: TXF.copy()
 D.fetch_twfutures_institutional = lambda futures_id, start, end, headers: FUT.copy()
 D.fetch_twstock_institutional = lambda stock_id, start, end, headers: INST.copy()
-D.fetch_twstock_all_broker_net = lambda stock_id, start, end, headers, **k: BROKER.copy()
+D.fetch_twfutures_pcr = lambda start, end, headers: SERIES.copy()
 
 # ── the helper ───────────────────────────────────────────────────────────────────
 got = D.join_tw_flow(TXF, "futures_institutional", "60m", "2025-01-01", None, {}, id="TX")
@@ -78,9 +78,9 @@ check(day_bar["fut_foreign_net_oi"] == FUT["foreign_net_oi"].shift(1).loc[d_day]
 daily = D.join_tw_flow(STOCK, "stock_institutional", "1d", "2025-01-01", None, {}, id="2330")
 check(daily["inst_foreign_net"].equals(INST["foreign_net"]),
       "stock_institutional on daily bars (naive Taipei dates): bar D carries D")
-bt = D.join_tw_flow(STOCK, "broker_total", "1d", "2025-01-01", None, {}, id="2330")
-check("broker_net" in bt.columns and bt["broker_net"].equals(BROKER),
-      "broker_total (a Series feed) → one column broker_net")
+one = D.join_tw_flow(STOCK, "pcr", "1d", "2025-01-01", None, {})
+check("pcr" in one.columns and one["pcr"].equals(SERIES.shift(1)),
+      "a feed that comes as a Series (PCR, out the next morning) → one column, bar D carries D-1")
 D.fetch_twstock_institutional = lambda stock_id, start, end, headers: INST.iloc[:-1].copy()
 try:
     with D.live_feeds():

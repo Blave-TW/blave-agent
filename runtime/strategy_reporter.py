@@ -386,15 +386,29 @@ def strategy_market(src):
     kinds = {_PRICE_FETCHERS[n] for n in fetchers}
     if _TW_FUTURES in kinds:
         kinds.discard(_TW_FUTURES)
-        sym = re.sub(r"[^A-Z0-9]", "", symbol.upper()) if symbol else ""
-        if sym.endswith("R1") and len(sym) > 2:
-            sym = sym[:-2]
+        sym = _tw_futures_root(symbol)
         # an undecidable futures leg next to another market is still two markets
         kinds.add(("tw_index_futures" if sym in _TW_INDEX_FUTURES else "tw_stock_futures")
                   if sym else None)
     if len(kinds) > 1:
         return "mixed"
     return kinds.pop() if kinds else None
+
+
+def txf_daily(src):
+    """"free" | "any" | None: does the strategy trade TXF / MXF / TMF on daily bars from lib.data's Taiwan futures
+    fetchers (same rule as lib/runner._on_free_txf_daily, read from the source). "free" = it calls
+    fetch_txf_daily_public itself, so its bars are the key-free ones with Blave data too."""
+    fetchers, symbol = _referenced_fetchers(src)
+    if not any(_PRICE_FETCHERS[n] == _TW_FUTURES for n in fetchers) or _tw_futures_root(symbol) not in _TW_INDEX_FUTURES \
+            or re.search(r'^\s*INTERVAL\s*=\s*["\']\d+d["\']', src, re.M) is None:
+        return None
+    return "free" if "fetch_txf_daily_public" in fetchers else "any"
+
+
+def _tw_futures_root(symbol):
+    sym = re.sub(r"[^A-Z0-9]", "", symbol.upper()) if symbol else ""
+    return sym[:-2] if sym.endswith("R1") and len(sym) > 2 else sym
 
 
 def _hint_scan(src):

@@ -681,6 +681,7 @@ REVIEWED = {
     ("president_connect.py", "_spawn"): "president_worker.log rotation (desktop): renames the log, writes nothing",
     ("capital_local.py", "_spawn"): "capital_worker.log rotation (desktop): renames the log, writes nothing",
     ("sinopac_local.py", "_spawn"): "sinopac_worker.log rotation (desktop): renames the log, writes nothing",
+    ("fubon_local.py", "_spawn"): "fubon_worker.log rotation (desktop): renames the log, writes nothing",
     ("touchance_local.py", "_spawn"): "touchance_worker.log rotation (desktop): renames the log, writes nothing",
     ("web_bridge.py", "_load_queue"): "moves a corrupt queue aside, writes nothing",
     ("skill_sync.py", "main"): "directory swap of the skill clone",

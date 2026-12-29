@@ -548,6 +548,13 @@ check(sl["side"] == tp["side"] == "SELL_CLOSE" and sl["orderType"] == "STOP" and
       "SL and TP = STOP SELL_CLOSE at market, the long leg's available contracts, trigger at the book's decimals",
       (sl, tp))
 check(set(prot) == {"sl", "tp"}, "both placed and verified in the open STOP list")
+from lib import venue_wiring  # noqa: E402
+venue_wiring.read_env = lambda *a, **k: ENV
+open_stops = open_rows
+route("GET", "/futures/orders/open", lambda p: Resp([{**o, "clientOrderId": STOPS[o["orderId"]]["clientOrderId"]} for o in open_stops(p).json()]))
+check([venue_wiring.own_stops_standing("NVDAUSDT", s, "stockcoin") for s in ("long", "short")] == [True, False],
+      "own_stops_standing: ours by the client id, on that leg only")
+route("GET", "/futures/orders/open", open_rows)
 cancelled = order.cancel_protective_orders(ENV, "NVDAUSDT")
 check(not STOPS and all(d.get("orderType") == "STOP" for d in DELETED), "cancel_protective_orders cancels with orderType=STOP")
 check([c["status"] for c in cancelled] == ["canceled", "canceled"], "a STOP cancel replied ORDER_CANCELED is canceled", cancelled)

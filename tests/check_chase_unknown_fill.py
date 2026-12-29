@@ -21,9 +21,13 @@ One-symbol toolkits on lib.execute._chase_thread:
   K13 Bybit / Bitget: the read-back of an accepted post-only order fails → still handed over by its
       id (raising left it resting, tracked by nobody)
   K14 a filled quantity or price that is not a finite number (audit fix-028-hand-close-ledger-seed C4) → parked, not nothing filled
+  K15 the ended order reads 0 filled once, then what filled before the cancel → counted; two zeros → nothing filled
+  K16 the fill reads, only late: re-posted as ever (straight to market is for an order lib that says FILL_READ_S)
   K12 the re-reads end inside the time 全部平倉 waits for a running chase
 Each venue's own lookup of a parked limit order, part-filled then cancelled:
   V1  perp ×8 (Hyperliquid: R1) and spot ×5: its filled part and price; still open → unknown; a spot buy net of its fee
+  V2  an ended order whose filled quantity is not given, or filled with 0 → unknown; cancelled with 0 → nothing filled
+  V3  …in the answer to a market order, through reconcile: sent once, parked, booked when the venue gives it
 Hyperliquid through real reconcile rounds (tests/hyperliquid_fake.py), its switch off:
   R1  the fill rows answer 429: account = book = target, one order
   R2  a partly filled order, the price moves, the rows lag: the same
@@ -32,11 +36,13 @@ Hyperliquid through real reconcile rounds (tests/hyperliquid_fake.py), its switc
   R5  …and Hyperliquid knows no such order, only its fill rows, one of them missing: nothing booked or sent until the row
       comes, the oid on the rows finds the order, or the user says what filled; an entry and a close, beside the user's
       own position, across a restart
+  R6  a market order filled, the answer without totalSz / avgPx: one order, booked from its status
 Hyperliquid's switch:
   S1  限價追價 selected → a market order and the notice, no resting order
 
 Run: cd blave-agent && .venv/bin/python tests/check_chase_unknown_fill.py
 """
+import contextlib
 import importlib
 import json
 import os
@@ -232,6 +238,20 @@ chase(d)
 check(d.bought() == booked() and len(d.orders) == 2 and not parked() and not market,
       f"K1 two failed reads: counted late, the rest re-posted, no park (bought {d.bought()}, booked {booked()}, {parked()})")
 
+# K16
+def slowly(i, row):
+    _sleep(execute._FILL_READ_MAX_S + 0.02)
+    return row
+
+
+keep, execute._FILL_READ_MAX_S = execute._FILL_READ_MAX_S, 0.05
+reset()
+d = Desk(after=slowly)
+chase(d)
+execute._FILL_READ_MAX_S = keep
+check(d.bought() == booked() and len(d.orders) == 2 and not parked() and not market,
+      f"K16 a read that answers past the limit: the rest still re-posted, not sent to market ({len(d.orders)} posts, market {market})")
+
 # K2
 reset()
 d = Desk(after=fails_for(ALWAYS))
@@ -311,7 +331,7 @@ reset()
 d = Desk(cancel=lambda o: {"status": "cancel_accepted"})
 chase(d)
 held(d, "K6 cancel never confirmed")
-check(sum("could not confirm" in n for n in notes) == 1, f"K6 one notice ({notes})")
+check(sum("下單結果不明" in n for n in notes) == 1, f"K6 one notice ({notes})")
 asked = []
 real_q, real_c = bn.resolve_unknown_order, bn.cancel_order
 bn.cancel_order = lambda env, sym, order_id=None, client_order_id=None: asked.append((sym, order_id)) or {}
@@ -403,6 +423,28 @@ check(asked == [("ETHUSDT", "1")] and booked() == 0.3
       and [r["legs"][0]["exchange"] for r in rows()] == ["binance__a2"],
       f"K11 asked of Binance's lib and booked under the account's id ({asked}, {rows()})")
 
+# K15
+def zero_for(n):
+    return lambda i, row: {**row, "executed_qty": 0.0, "avg_price": 0.0} if i <= n else row
+
+
+def ends_itself(d):
+    """The venue cancels the resting order on its own: the poll reads its end, not our cancel."""
+    def poll():
+        d.orders["1"]["status"] = "canceled"
+    return poll
+
+
+for who in ("our cancel", "the venue's own"):
+    for zeros, fill, name in ((1, 0.3, "0 once, then 0.3"), (ALWAYS, 0.0, "0 each time")):
+        reset()
+        d = Desk(fill=(fill, "all"), after=zero_for(zeros))
+        if who != "our cancel":
+            d.poll = ends_itself(d)
+        chase(d)
+        check(d.bought() == booked() and len(d.orders) == 2 and not parked() and not market,
+              f"K15 {who}, {name}: bought {d.bought()}, booked {booked()}, {len(d.orders)} posts, {len(parked())} parked")
+
 # K12
 gaps, most = SHIPPED
 check(gaps and sum(gaps) <= most <= 15, f"K12 re-reads are bounded in count and time ({SHIPPED})")
@@ -476,7 +518,8 @@ SPOT = {
 }
 
 
-def lookup(venue, answer, spot=False, sign=1):
+@contextlib.contextmanager
+def faked(venue, answer):
     lib = importlib.import_module(f"lib.order_{venue}")
     fakes = {"_request": lambda *a, **k: answer, "_send": lambda *a, **k: answer,
              "_instrument": lambda *a, **k: {"ct_val": 0.1}, "_futures_rules": lambda *a, **k: {"multiplier": 0.01},
@@ -489,14 +532,19 @@ def lookup(venue, answer, spot=False, sign=1):
     if mode:
         lib.acct.account_mode = lambda env: "classic"
     try:
-        return venue_wiring.query_parked_order(
-            {"key": "ETHUSDT@spot" if spot else "ETHUSDT", "venue": venue, "venue_symbol": "ETHUSDT",
-             "order_id": "7", "client_order_id": None, "sign": sign, "limit": True, "parked_at": time.time()})
+        yield lib
     finally:
         for k, v in real.items():
             setattr(lib, k, v)
         if mode:
             lib.acct.account_mode = mode
+
+
+def lookup(venue, answer, spot=False, sign=1):
+    with faked(venue, answer):
+        return venue_wiring.query_parked_order(
+            {"key": "ETHUSDT@spot" if spot else "ETHUSDT", "venue": venue, "venue_symbol": "ETHUSDT",
+             "order_id": "7", "client_order_id": None, "sign": sign, "limit": True, "parked_at": time.time()})
 
 
 def near(got, qty):
@@ -513,6 +561,70 @@ for venue, (open_row, gone_row) in SPOT.items():
           f"V1 {venue} spot: resting → unknown, a buy net of its fee, a sell whole {got}")
 unpriced = [{**r, "avg_deal_price": "0"} for r in SPOT["gateio"]]
 check(lookup("gateio", unpriced[1], True) is None, "V1 gateio spot: filled with no price → unknown, not zero")
+
+FIELD = {"okx": "accFillSz", "bybit": "cumExecQty", "gateio": "left", "bitget": "baseVolume", "bitunix": "tradeQty"}
+DONE = {"okx": "filled", "bybit": "Filled", "gateio": "finished", "bitget": "filled"}
+
+
+def said(venue, answer, field, ended="gone", **put):
+    """The venue's ended row with its filled quantity replaced (`put`), or taken out; ended "done" = as filled."""
+    out = json.loads(json.dumps(answer))
+    row = out[0] if isinstance(out, list) else out["list"][0] if "list" in out else out.get("order", out)
+    row.pop(field)
+    row.update({field: v for v in put.values()})
+    if ended == "done":
+        row[{"okx": "state", "bybit": "orderStatus", "bitget": "state"}.get(venue, "status")] = DONE.get(venue, "FILLED")
+        if "finish_as" in row:
+            row["finish_as"] = "filled"
+    return out
+
+
+for venue, (_, gone_row) in GONE.items():
+    f, zero = FIELD.get(venue, "executedQty"), 100 if venue == "gateio" else "0"
+    bad = [lookup(venue, a) for a in (said(venue, gone_row, f), said(venue, gone_row, f, "done"), said(venue, gone_row, f, qty=""),
+                                      said(venue, gone_row, f, "done", qty=zero))]
+    none = lookup(venue, said(venue, gone_row, f, qty=zero))
+    check(bad == [None] * 4 and none is not None and none[0] == 0,
+          f"V2 {venue}: ended without its filled quantity, or filled with 0 → unknown; cancelled with 0 → nothing filled ({bad}, {none})")
+for venue, (_, gone_row) in SPOT.items():
+    f = "filled_total" if venue == "gateio" else FIELD.get(venue, "executedQty")
+    bad, none = lookup(venue, said(venue, gone_row, f), True), lookup(venue, said(venue, gone_row, f, qty="0"), True)
+    check(bad is None and none is not None and none[0] == 0, f"V2 {venue} spot: the same ({bad}, {none})")
+
+for venue, (_, gone_row) in GONE.items():
+    f = FIELD.get(venue, "executedQty")
+    for ended, name in (("done", "filled"), ("gone", "cancelled part-filled")):
+        reset(usd=500, style="market")
+        cfg = json.load(open("manager/portfolio_config.json"))
+        json.dump({**cfg, "exchanges": {"s1": venue}}, open("manager/portfolio_config.json", "w"))
+        sends, skew = [], [0.0]
+
+        def go(*a, **k):
+            sends.append(a)
+            env, sym = {}, "ETHUSDT"
+            if venue in ("okx", "gateio"):
+                return lib._confirm(env, sym, "7", lib.get_order, venue=venue)
+            if venue in ("binance", "bingx"):
+                return lib.confirm_order(env, sym, "7")
+            return lib._confirm(env, sym, "7", *(["rc1"] if venue == "bitget" else []))
+
+        def round_():
+            portfolio.reconcile(get_positions_fn=lambda: {}, place_order_fn=go, threshold=10, send_telegram_fn=notes.append)
+
+        with faked(venue, said(venue, gone_row, f, ended)) as lib:
+            clock, lib.time = lib.time, type("T", (), {"time": staticmethod(lambda: time.time() + skew[0]), "strftime": time.strftime,
+                                                       "gmtime": time.gmtime, "sleep": staticmethod(lambda s: skew.__setitem__(0, skew[0] + s))})
+            try:
+                for _ in range(3):
+                    round_()
+            finally:
+                lib.time = clock
+        p = parked()
+        check(len(sends) == 1 and len(p) == 1 and p[0]["order_id"] == "7" and not p[0]["manual"] and not booked(),
+              f"V3 {venue} {name}, its quantity not given: sent once in 3 rounds, parked ({len(sends)} sent, {p}, booked {booked()})")
+        with faked(venue, gone_row) as lib:
+            round_()
+        check(booked() == 0.25, f"V3 {venue} {name}: booked when the venue gives it ({booked()})")
 
 # ── Hyperliquid through reconcile ─────────────────────────────────────────────
 venue_wiring.read_env = lambda path=".env": dict(hf.ENV)
@@ -637,6 +749,21 @@ for side, lost, late in ((s, l, n) for s in ("entry", "close") for l in ({"cloid
         rounds(3)
     check(book() == 0 and not parked() and account(v) == 0.5, f"{name}: out in the end, the user's 0.5 left ({account(v)})")
 
+for gone in ("totalSz", "avgPx"):
+    v = desk()
+    reset(usd=50, style="market")
+    real_submit = hl._submit
+
+    def short(*a, real=real_submit, gone=gone, **k):
+        s, cid = real(*a, **k)
+        return ({"filled": {x: y for x, y in s["filled"].items() if x != gone}} if "filled" in s else s), cid
+
+    hl._submit = short
+    rounds(3)
+    hl._submit = real_submit
+    rounds(2)
+    same(v, f"R6 filled, {gone} not in the answer", 1)
+
 # ── the switch ────────────────────────────────────────────────────────────────
 hl.CHASE_OFF = shipped_switch
 v = desk()
@@ -645,8 +772,8 @@ rounds()
 sent = [json.dumps(a) for a in v.sent()]
 check(bool(shipped_switch) and len(sent) == 1 and "Ioc" in sent[0] and "Alo" not in sent[0],
       f"S1 限價追價 on Hyperliquid goes out as one market order ({sent})")
-check([e for e, _ in emitted] == ["execution_fallback_market"] and any("market order instead" in n for n in notes),
-      f"S1 and the user is told ({emitted}, {notes})")
+check([e for e, _ in emitted] == ["execution_fallback_market"] and not any("market order instead" in n for n in notes),
+      f"S1 and the event tells the user, no machine Telegram beside it ({emitted}, {notes})")
 
 print("ALL OK" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

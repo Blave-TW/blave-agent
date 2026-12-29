@@ -105,6 +105,36 @@ own copy off the code; `message` stays the redacted engine text.
   build from scratch (`scratch:<market>`). An older shell ignores the type. The phone relay does not
   forward it.
 
+### Making it the user's own: `first_change`, `--first-change`, `first_compare`
+
+- When a first-run turn produced its first backtest (read from this turn's iterate ledger and the version
+  index, not from the reply), the runtime sends two concrete changes right before `done`, with
+  `awaiting: false`. For an official strategy the labels come from `agent_turn.FIRST_CHANGES` (an id
+  outside the table sends nothing); for a web idea they are the two lines the model wrote in `<answers>`.
+  `strategy` and `version` are the backtest they start from:
+
+```json
+{"type": "first_change", "src": "official:102", "strategy": "<folder>", "version": 1, "items": ["…", "…"], "session_id": "<sid>"}
+```
+
+- Pressing one sends its label as the user's message with `--first-change=<src>:<1|2>`. Only `LocalSink`
+  reads the flag; an odd value, an id outside the table or an original that is no longer on this computer
+  is ignored and the turn runs as a normal one. Rules: `agent_turn.first_change_rule` (one change, one
+  backtest, the result stays even when it is worse; an official original is never edited).
+- The official original is held for that turn (`agent_turn.FirstBaseGuard`): its folder is closed to the edit
+  tools, and at the end of the turn any of its `.py` files this turn's own tool calls changed is put back to what
+  it was when the turn started. A change that cannot be told apart from the user's own is left as it is.
+- When that turn backtested exactly one new version, the runtime sends it before `done`. Not sent when the
+  original's code changed during the turn, or when `strategy.py` is no longer the code of that version:
+
+```json
+{"type": "first_compare", "src": "official:102", "n": 1, "strategy": "<folder>", "version": 1, "session_id": "<sid>"}
+```
+
+- The desktop shell compares the two version files over the dates both cover and writes the sentence itself
+  (`shell/firstrun.js` `compareOf`); two versions whose code differs only in its text (name, `DESCRIPTION`,
+  `VERSION_NOTE`, `LOGIC`, comments) get no card. An older shell ignores both types; the phone relay does not forward them.
+
 ## `error.code` `no_credit` (runtime fault code)
 
 - A turn that started no tool and hit the Blave AI proxy's 402 (`API Error: 402`,
@@ -135,55 +165,80 @@ own copy off the code; `message` stays the redacted engine text.
 - Desktop shell reads `awaiting` from the `done` line on stdout and keeps its own per-conversation
   store; the api fields above do not apply to it.
 
-## The `<form …/>` marker and `form` chunk (clarify form)
+## The `<form>` block and `form` chunk (clarify form, agent-written)
 
-- Written by the model only when this turn's rule (`_FORM_RULE`, attached per turn when the surface
-  passes `--clarify-form`) asks for it: a TAIFEX futures backtest with two or more of contract / bar
-  interval / period / strategy type unstated. Shape: `<form id="txf_backtest" prod="mxf" tf="m5"/>`
-  on its own line after the two-sentence body, then `<await/>`; no `<suggest>`. Attributes are only
-  the values the user already stated.
-- The catalog (questions, options, defaults, start years, the data note) lives in the runtime
-  (`_FORM_CATALOG`); the model only picks the id and fills stated values. Unknown attribute values
-  fall back to the catalog default; an unknown id, a missing id, `</form>`, paired or malformed tags
-  are stripped and trigger nothing.
-- Stripped in every sink like `<await/>` (pattern `</?form\b[^<>]*>`): `WebSink`, `LocalSink`,
-  `ReportSink` send the chunk; `TelegramSink` only strips (no card; listed proposals per
-  AGENTS.md). `tests/check_await_marker.py` enumerates the sinks.
-- Surfaces: desktop shell passes `--clarify-form` unconditionally (runtime ships in the package);
-  web sends `context.clarify_form: true`, the api forwards it untouched, `web_bridge` passes the flag
-  only when the value is `true` itself. Telegram never.
+- Written by the model when this turn's rule (`_FORM_RULE`, attached on every turn a person is in —
+  web, desktop, phone, Telegram; not scheduled, not the desktop first-run turn) asks for it: the user
+  wants a new strategy and has not said how it enters and exits. The agent picks the questions and
+  options. Shape: a one-sentence body, then `<form>` alone on a line, lines starting with `?`
+  (question) and `-` (option, the first one is the agent's recommendation), `</form>` alone on a
+  line, then `<await/>`; no `<suggest>`. The last complete block in a reply counts.
+- Parsing, dropping and the text version are in `runtime/form_ask.py`; `tests/form_ask_vectors.json`
+  pins every result and the api history fold runs the same file. In order:
+  1. Strip and skip blank lines; drop paired `**` `__` and backticks; drop a trailing `？` `：` from
+     questions. Any other line (numbering, a sentence, JSON) → no card, the block is pasted as written
+     (`form_bad: shape`).
+  2. A question whose text or any option asks about orders, amounts, purchases, card binding, keys
+     (`money`) or stopping a running strategy, closing current positions, lifting a halt (`stop`) is
+     dropped whole; the question and each option are also read together. Exit rules (a time or a market
+     condition) stay. All dropped → no card, no text version, the body ends with a fixed sentence
+     (`form_bad: gone`); some dropped → the rest is drawn (`form_bad: act`).
+  3. Limits: 1–5 questions, 2–6 options (surfaces add 「其他，自己描述」 as the last one), question 1–40
+     and option 1–32 code points, no characters nobody sees (`HIDDEN` in `form_ask.py`: Cc, Cf, default
+     ignorables, U+2800; the same table is `hidden` in the vectors; U+FE0F, the emoji-style selector, is
+     shown as written and removed before comparing), no duplicates after NFKC + lower-case + collapsed
+     spaces. Out of limits → text version (`form_bad: count` / `len` / `char` / `dup`).
+- Card or text: the card is drawn only when the surface passed `--form-ask` (desktop) or
+  `context.form_ask: true` (web; `web_bridge` takes the value `true` itself). Everything else —
+  Telegram, phone turns, a web page that sends only the old `clarify_form`, a stopped turn, the turn
+  right after a form (`form_bad: again`) — gets the text version after the body:
+
+```
+標的
+- QQQ（建議）
+- SPY
+
+回「好」就照建議，或直接打字。
+```
+
+  English when the questions have no Chinese: ` (recommended)` and `Reply "OK" to use the
+  recommended ones, or just type.` The pasted-as-written fallback has no last line.
 
 ```json
-{"type": "form", "session_id": "<sid>", "id": "txf_backtest",
+{"type": "form", "session_id": "<sid>", "id": "ask",
  "questions": [
-   {"key": "prod", "options": ["txf", "mxf", "tmf"], "value": "mxf"},
-   {"key": "tf", "options": ["d", "m1", "m5", "m15"], "value": "m5", "note": "nodata"},
-   {"key": "per", "options": ["all", "y3", "y1"], "value": "all", "years": {"txf": 1998, "mxf": 2001, "tmf": 2024}},
-   {"key": "st", "options": ["ma", "ch", "other"], "value": "ma"}
+   {"q": "標的", "options": ["QQQ", "SPY"]},
+   {"q": "怎麼進出場", "options": ["站上長期均線才持有", "跌深了才買"]}
  ]}
 ```
 
-- Order on the wire: `text_replace` → `export` → `form` → `answers` → `suggestions` → `done`. Not sent
-  when the turn was stopped or failed.
-- `value` — always present, always one of `options` (the model's value or the catalog default);
-  surfaces keep no default table of their own.
-- `note` — only on `tf`, only on the desktop with `BLAVE_DATA_ACCESS=0`: `nodata_signed_out` when
-  `BLAVE_DATA_ACCESS_WHY` is `signed_out`, `nodata` for any other or missing reason. Surfaces must
-  tolerate its absence; web never shows it.
-- `years` — only on `per`: cloud `2011` for all three; desktop `txf 1998 / mxf 2001 / tmf 2024`,
-  with `tmf 2011` when the turn has Blave data.
-- Not persisted anywhere: history keeps only the two sentences.
-- Ship order for this chunk is the reverse of the rest of this file: api first, then the runtime
-  (an un-updated api would put a live `<form>` element into web history and forward the raw chunk).
+- No keys: order is identity, `options[0]` is the recommendation. A drawn form forces
+  `done.awaiting = true` and no `suggestions` chunk follows.
+- Order on the wire: `text_replace` → `export` → `form` → `handoff` → `answers` → `suggestions` → `done`.
+  Not sent when the turn was stopped or failed.
+- History (session store, api history, phone): the body plus the text version, never the card.
+- The sentence a submitted form sends: one `題目：答案` line per question (full-width colon when the
+  question has Chinese, `: ` otherwise); typed text with line breaks starts on the next line. The next
+  turn gets the answer rule instead of `_FORM_RULE`; after a stop, a resend that starts with a
+  question and a colon still counts (`session_meta.form_ask`).
+- `done.form_bad` — the first reason this turn's form is not a clean card: `shape` / `gone` / `act` /
+  `count` / `len` / `char` / `dup` / `again`. Absent when the form is clean, there is no form, or the
+  turn was stopped. The desktop shell logs `clarify_bad` from it; the api drops it when it rebuilds
+  `done` (nothing else reads it yet).
+- Old runtimes still send `{"id": "txf_backtest", "questions": [{"key", "options", "value", …}]}`;
+  the api keeps accepting that shape until the fleet has moved, and new surfaces draw both.
+- Ship order: api first (an old api refuses the new chunk whole, so the card never shows), then web,
+  then the runtime.
 
 ### api (`openclaw/webchat.py`)
 
-- `_clean_turn_text` strips `<form…>` / `</form>` and `<await…>` from the durable history (it folds
-  raw text deltas and never sees `text_replace`).
-- `/report` rebuilds `form` from validated fields only — `id` `[a-z_]{1,24}`; 1–5 questions; `key`
-  `[a-z_]{1,16}`; 1–7 `options` `[a-z0-9_]{1,16}`; `value` in `options`; `note` only `nodata` /
-  `nodata_signed_out`; `years` keys `[a-z0-9_]{1,16}`, values ints 1900–2100. Any field out of shape →
-  the whole chunk is refused with `400 invalid form chunk` and nothing is published. No
+- `_clean_turn_text` runs the same steps on the raw text deltas (it never sees `text_replace`):
+  block → body + text version, or pasted block, or fixed sentence; meta sentence dropped; linear scan.
+- `/report` rebuilds `form` from validated fields only. New shape: `id` `ask`; 1–5 questions; `q`
+  1–40, each option 1–32 code points; 2–6 options; no `HIDDEN` character; no duplicates (same
+  normalisation as above). Old shape: `id` `[a-z_]{1,24}`; `key` `[a-z_]{1,16}`; 1–7 `options` `[a-z0-9_]{1,16}`;
+  `value` in `options`; `note` only `nodata` / `nodata_signed_out`; `years` keys `[a-z0-9_]{1,16}`,
+  values ints 1900–2100. Any field out of shape → `400 invalid form chunk`, nothing published. No
   `session_id` → dropped like every per-turn chunk. The desktop relay does not carry it.
 
 ## The `<answers>` block and `answers` chunk (answer buttons)

@@ -14,6 +14,7 @@ Usage:
 Prints the assistant's reply text to stdout; everything else goes to stderr.
 """
 import argparse
+import ast
 import asyncio
 import calendar
 import http.client
@@ -26,6 +27,7 @@ import re
 import shlex
 import shutil
 import site
+import stat
 import socket
 import ssl
 import subprocess
@@ -45,6 +47,7 @@ sdk = sdk_pin.load()
 
 import atomic_file  # noqa: E402
 import exec_style  # noqa: E402
+import form_ask  # noqa: E402
 import model_prefs  # noqa: E402
 import sched_pack  # noqa: E402
 import session_store as ss  # noqa: E402
@@ -92,6 +95,28 @@ def background_model_env(model):
     if not model or "deepseek" not in str(model).lower():
         return {}
     return {"ANTHROPIC_SMALL_FAST_MODEL": BACKGROUND_MODEL, "ANTHROPIC_DEFAULT_HAIKU_MODEL": BACKGROUND_MODEL}
+
+
+# 引擎 2.1.354 對自訂網址改了三個預設,這裡釘回升級前的樣子(claude-5-6 spec §5)。只給 Blave AI 與自帶金鑰;
+# 用戶自己的 Claude 不設,跟著 Claude Code 走。
+#   ENABLE_TOOL_SEARCH:新引擎會先藏起 WebFetch、WebSearch 與 MCP 工具,模型要多呼叫一次 ToolSearch 才拿得到
+#   DISABLE_1M_CONTEXT:對話維持累積到 20 萬 token 就壓縮;放到 100 萬,長對話每一輪都變貴
+ENGINE_DEFAULTS_ENV = {"ENABLE_TOOL_SEARCH": "false", "CLAUDE_CODE_DISABLE_1M_CONTEXT": "1"}
+# 新引擎把這幾個型號的預設思考深度從 high 降到 medium;沒指定深度的對話維持 high(Wei)。Opus 一直是 medium,不補。
+HIGH_EFFORT_MODELS = ("claude-sonnet-5-5", "claude-sonnet-5-6", "claude-fable-5-2")
+# Sonnet 的單次輸出上限在新引擎是 128,000;排程只留 SCHEDULED_STEP_MARGIN_USD 的餘裕,維持 32,000
+SCHEDULED_OUTPUT_CAP = {"claude-sonnet-5-5": "32000", "claude-sonnet-5-6": "32000"}
+
+
+def _bare_model(model):
+    return str(model or "").removeprefix("anthropic/")
+
+
+def default_effort(model, effort):
+    """這一輪的思考深度:用戶選的照用;走 Blave AI 又沒選的,HIGH_EFFORT_MODELS 補 high。"""
+    if effort or _relay_mode() or not os.environ.get("BLAVE_PROXY_TOKEN"):
+        return effort
+    return "high" if _bare_model(model) in HIGH_EFFORT_MODELS else effort
 
 
 def _relay_mode():
@@ -395,97 +420,10 @@ def extract_await(text):
 
 
 # ── 澄清表單(form)───────────────────────────────────────────────────────────
-# 要做台指期回測、缺兩個以上設定時,模型在正文後自成一行寫 <form id="txf_backtest" prod="mxf" …/>(_FORM_RULE,
-# 只在 --clarify-form 時掛)。題目、選項、預設、年份、資料那一句都由這裡的型錄與環境決定,模型只選用與填用戶
-# 講過的值——弱模型會掰預設與年份。格式不合只剝不觸發;四個 sink 都剝(tests/check_await_marker.py 列舉)。
+# agent 自己出題(spec clarify-form-v2-2026-12-16 C3、C4):模型在正文後寫獨立成行的 <form> … </form> 區塊,
+# `?` 題目、`-` 選項。解析、刪題、文字版、刪光固定句都在 runtime/form_ask.py(api 歷史摺疊照同一份測資手寫一份)。
+# 外殼帶 --form-ask 才畫卡,其餘表面(Telegram、手機、舊網頁、等回答的那一輪)一律接文字版。
 # chunk 契約:references/turn-events.md。
-_FORM_CATALOG = {
-    "txf_backtest": {
-        "questions": [
-            {"key": "prod", "options": ["txf", "mxf", "tmf"], "default": "txf"},
-            {"key": "tf", "options": ["d", "m1", "m5", "m15"], "default": "d", "note": True},
-            {"key": "per", "options": ["all", "y3", "y1"], "default": "all", "years": True},
-            {"key": "st", "options": ["ma", "ch", "other"], "default": "ma"},
-        ],
-    },
-}
-FORM_MAX_QUESTIONS = 5      # Miller 7 以下再留餘地;超過整個表單丟
-FORM_MAX_OPTIONS = 7        # canon Perceptual principles #4:單選 ≤7
-# 「全部可用資料」的起始年,值來自 references/twfutures.md;改資料來源時兩處同改。
-_FORM_YEARS = {"txf": 1998, "mxf": 2001, "tmf": 2024}   # 電腦版沒 Blave 資料:期交所日線
-_FORM_YEAR_CLOUD = 2011
-_FORM_YEAR_TMF_WITH_DATA = 2011
-_FORM_TAG_RE = re.compile(r'[ \t]*<form\s+id="([a-z_]{1,24})"((?:\s+[a-z]{1,8}="[a-z0-9_]{1,16}")*)\s*/>[ \t]*\n?')
-_FORM_ATTR_RE = re.compile(r'\s+([a-z]{1,8})="([a-z0-9_]{1,16})"')
-_FORM_STRIP_RE = re.compile(r"[ \t]*</?form\b[^<>]*>[ \t]*\n?")
-
-
-def _form_why():
-    """電腦版這一輪沒 Blave 資料的原因(外殼帶的 BLAVE_DATA_ACCESS_WHY),有資料或雲端回 None。WHY 缺當 unknown。"""
-    if os.environ.get("BLAVE_DATA_ACCESS") != "0":
-        return None
-    return os.environ.get("BLAVE_DATA_ACCESS_WHY") or "unknown"
-
-
-def _form_chunk(form_id, attrs, cloud, why):
-    picked = dict(_FORM_ATTR_RE.findall(attrs or ""))
-    questions = []
-    specs = _FORM_CATALOG[form_id]["questions"]
-    if len(specs) > FORM_MAX_QUESTIONS or any(len(q["options"]) > FORM_MAX_OPTIONS for q in specs):
-        return None
-    for spec in specs:
-        options = spec["options"]
-        value = picked.get(spec["key"])
-        q = {"key": spec["key"], "options": list(options),
-             "value": value if value in options else spec["default"]}
-        if spec.get("note") and why is not None:
-            q["note"] = "nodata_signed_out" if why == "signed_out" else "nodata"
-        if spec.get("years"):
-            if cloud:
-                q["years"] = {k: _FORM_YEAR_CLOUD for k in _FORM_YEARS}
-            else:
-                q["years"] = dict(_FORM_YEARS)
-                if why is None:
-                    q["years"]["tmf"] = _FORM_YEAR_TMF_WITH_DATA
-        questions.append(q)
-    return {"type": "form", "id": form_id, "questions": questions}
-
-
-def extract_form(text, cloud, why):
-    """回傳 (清理後文字, form chunk 或 None)。取最後一個合法標記;id 不在型錄 → None;屬性值不在該題
-    options → 型錄預設。why = _form_why()(雲端傳 None);None 只有一個意思:有資料。"""
-    if not text or ("<form" not in text and "</form" not in text):
-        return text, None
-    tags = _FORM_TAG_RE.findall(text)
-    chunk = None
-    if tags and tags[-1][0] in _FORM_CATALOG:
-        chunk = _form_chunk(tags[-1][0], tags[-1][1], cloud, why)
-    return _FORM_STRIP_RE.sub("", text).rstrip(), chunk
-
-
-# 有表單的回合,正文裡講內部判斷的那一句(「用戶只講了小台…」「先給你一張表單」)刪掉(spec clarify-form-v2 B3 第 2 點)。
-# 主要的修法是 _FORM_RULE 的例句,這裡是第二道。「用戶」只在句首或「這個／這位／因為／由於」後面才算,免得刪到
-# 「活躍用戶有 3 萬」「用戶要先綁卡」這種講事實的句子;「提供」不算「提」,「給你看表單裡的…」不算講表單。
-_FORM_META_RES = (
-    re.compile(r"(?:^[-*•·]?\s*|這個|这个|這位|这位|因為|因为|由於|由于)\s*(?:用戶|用户|使用者).{0,6}?(?:講|讲|說|说|提(?!供)|指定)"),
-    re.compile(r"(?:(?:給|给)你(?!看)|(?:給|给|出)了?(?:一張|一张|張|张)).{0,4}?(?:表單|表单)|(?:表單|表单)(?:標記|标记)|寫標記|写标记"),
-    re.compile(r"\bthe user (?:only|did(?:n['’]t)?|hasn['’]t|wants|said)\b|\bform marker", re.I),
-)
-_FORM_META_SPLIT_RE = re.compile(r"(?<=[。！？!?\n])|(?<=\.)(?=\s|$)")
-
-
-def drop_form_meta(text):
-    """刪掉命中 _FORM_META_RES 的句子;刪到沒有字就補一句(有漢字用中文)。沒命中原樣回傳。"""
-    parts = _FORM_META_SPLIT_RE.split(text or "")
-    kept = [p for p in parts if not (p.strip() and any(rx.search(p.strip()) for rx in _FORM_META_RES))]
-    if len(kept) == len(parts):
-        return text
-    out = re.sub(r"\n{3,}", "\n\n", "".join(kept)).strip()
-    if out:
-        return out
-    return "可以，先選這幾項。" if re.search(r"[\u4e00-\u9fff]", text) else "Sure. Pick these first."
-
-
 # ── 答案鈕(answers)────────────────────────────────────────────────────────────
 # 等回答的回合,模型在 <await/> 前寫 <answers default="N"> 區塊、一行一個選項(_ANSWERS_RULE,只在 --answer-buttons 時掛)。
 # 不編號;建議的那一個用 default(1 起算)標出,畫面預選它(Wei 11-20)。規則要正文不列選項,所以凡是畫不出鈕的地方
@@ -734,7 +672,7 @@ def visible_text(text):
     text, _ = extract_suggestions(text)
     text, _, _ = extract_answers(text)
     text, _ = extract_await(text)
-    text = _FORM_STRIP_RE.sub("", text)
+    text = form_ask.strip_tags(text)
     return _NAV_STRIP_RE.sub("", _EXPORT_STRIP_RE.sub("", text)).strip()
 
 
@@ -930,6 +868,82 @@ def _display_name(workspace, code, cache=None):
     if cache is not None:
         cache[code] = name
     return name
+
+
+# 用戶在聊天裡要求改名,模型常直接改檔,沒走 lib.strategy.rename,還原舊版本時名字就變回去。所以回合開始前記下每支
+# 策略的全文,結束時自己認:名字變了、程式沒變、新名字在用戶這則訊息裡 → 記成用戶取的。程式也變了的不記:
+# 「改做 ETH 均線交叉」之後的新名字講的是新程式,記了,還原回舊程式會掛著不對的名字。
+_NAME_WORDS = ("DISPLAY_NAME", "DESCRIPTION", "LOGIC", "VERSION_NOTE")
+
+
+def _strategy_texts(workspace=None):
+    """{代號: 策略檔全文}。壞一支只少那一支。"""
+    sdir, out = os.path.join(workspace or WORKSPACE, "strategies"), {}
+    try:
+        entries = sorted(os.listdir(sdir))
+    except OSError:
+        return out
+    for e in entries:
+        if e.startswith((".", "TEMPLATE")) or e == "__pycache__":
+            continue
+        full = os.path.join(sdir, e)
+        if os.path.isdir(full):
+            code, path = e, os.path.join(full, "strategy.py")
+        elif e.endswith(".py") and e[:-3] not in out:
+            code, path = e[:-3], full
+        else:
+            continue
+        try:
+            with open(path, encoding="utf-8-sig") as f:
+                out[code] = f.read()
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+def _code_without_words(text):
+    """去掉註解與描述用的字串後的程式:兩份相等 = 會跑的部分沒變。"""
+    tree = ast.parse(text)
+    tree.body = [n for n in tree.body
+                 if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))
+                 and not (isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str)
+                          and all(isinstance(t, ast.Name) and t.id in _NAME_WORDS for t in n.targets))]
+    return ast.dump(tree)
+
+
+def _name_fold(s):
+    """比對用:全半形、大小寫、空白與標點不算(名稱不能帶「：」這類字,模型會換掉)。"""
+    return "".join(c for c in unicodedata.normalize("NFKC", s).casefold() if c.isalnum())
+
+
+def note_chat_renames(before, message, workspace=None):
+    """回合結束:把用戶在這則訊息裡取的名字寫進 versions/user_name.json(= lib.strategy.USER_NAME,restore() 讀它)。
+    跟別支策略同名的不記(lib.strategy.rename 也不收):那多半是訊息裡提到別支。回傳記了哪幾支。任何一支出錯只略過那支。"""
+    ws, said, done = workspace or WORKSPACE, _name_fold(message or ""), []
+    after = _strategy_texts(ws) if before and said else {}
+    for code, old in before.items():
+        new = after.get(code)
+        if new is None or new == old:
+            continue
+        try:
+            name = (strategy_reporter.strategy_consts(new).get("DISPLAY_NAME") or "").strip()
+            was = (strategy_reporter.strategy_consts(old).get("DISPLAY_NAME") or "").strip()
+            key = _name_fold(name)
+            # 名稱規則同 lib.strategy.name_problem:它不認的名字寫下去等於沒有紀錄,還會蓋掉原本那筆
+            if (name == was or not key or key not in said or len(name) > 60 or not _name_ok(name)
+                    or '"' in name or "\\" in name or (name.startswith("[") and name.endswith("]"))
+                    or _code_without_words(new) != _code_without_words(old)
+                    or key in {_name_fold(strategy_reporter.strategy_consts(x).get("DISPLAY_NAME") or c)
+                               for c, x in after.items() if c != code}):
+                continue
+            vdir = os.path.join(ws, "strategies", code, "versions")
+            os.makedirs(vdir, exist_ok=True)
+            with atomic_file.replacing(os.path.join(vdir, "user_name.json"), encoding="utf-8") as f:
+                json.dump({"name": name, "at": int(time.time())}, f, ensure_ascii=False)
+            done.append(code)
+        except Exception as e:
+            print(f"[agent_turn] chat rename not recorded: {type(e).__name__}", file=sys.stderr)
+    return done
 
 
 def _named(workspace, code, cache=None):
@@ -1275,7 +1289,7 @@ def _no_lang_evidence(message):
 
 
 # 傳檔時補在訊息尾端給 agent 的那幾行(shell/attach.js、web_bridge.py、telegram_bridge.py 逐字同):不是用戶打的字
-_ATTACH_NOTES_RE = re.compile(r"(?:(?:^|\n)\[用戶(?:傳了檔案：tmp/inbound/[^\n\]]+，請先讀取檔案內容再回應|附了一個檔案但接收失敗，請告知用戶重傳)\]\s*)+\Z")
+_ATTACH_NOTES_RE = re.compile(r"(?:(?:^|\n)\[用戶(?:傳了檔案：tmp/inbound/[^\n\]]+，(?:請先讀取檔案內容再回應|請用 python3 -m lib\.mc_import 讀，不要直接打開)|附了一個檔案但接收失敗，請告知用戶重傳)\]\s*)+\Z")
 
 
 def _typed(message):
@@ -1822,7 +1836,7 @@ def cli_supports_updated_input(version):
 # listing piped into a reader, is not caught (tests/check_cred_guard.py KNOWN_GAPS).
 CRED_BASH_DENY_RE = re.compile(
     r"\b(?:capital|president|sinopac|hyperliquid)_vault\.json\b|\b(?:capital|president|sinopac)_pfx_key\b"
-    r"|\b(?:president|sinopac)\.pfx\b"
+    r"|\b(?:president|sinopac|fubon)\.pfx\b"
     r"|\bcapital_stage\b|\bpresident_logs\b"
     r"|(?:credentials|creden~\d)[\\/]+[^\s;&|'\"`<>]*(?:[*?\[]|~\d|\.pfx\b)"
     r"|\bctpro_route\.json\b|\bhyperliquid_public\.json\b"  # see CREDENTIAL_SECRET_GLOBS
@@ -1880,7 +1894,7 @@ def cred_bash_denied(cmd):
 _WS_RE = r"[\\/]".join(re.escape(p) for p in re.split(r"[\\/]", os.path.abspath(WORKSPACE)))
 _PATH_START = r"(?:(?<![^\s'\"`=(:,;&|<>])|(?i:" + _WS_RE + r")[\\/])(?:\.[\\/])?"
 _NAMES_ALT = "|".join(re.escape(os.path.basename(f)[:-3]) for f in FROZEN_CODE
-                      if re.search(r"president|capital|sinopac|vault|winreplace|reconciler|flatten", f))
+                      if re.search(r"president|capital|sinopac|fubon|vault|winreplace|reconciler|flatten", f))
 _PATHS_ALT = "|".join(re.escape(f).replace("/", r"[\\/]") for f in FROZEN_CODE)
 _SECRET_CODE_NAME_RE = re.compile(
     r"(?:^|[\\/\s'\"`=(:,])(?:" + _NAMES_ALT + r")\.py\b|" + _PATH_START + r"(?:" + _PATHS_ALT + r")\b", re.IGNORECASE)
@@ -2301,6 +2315,134 @@ def _viewing_env_segment(cloud_mcp):
             "仍是對那台主機做事,照上面走。]")
 
 
+# ── 這條對話最後做或改的策略 ─────────────────────────────────────────────────────────────────────
+# 對話紀錄只有文字,沒有策略代號:用戶說「優化」時模型會從「還沒上線」那行挑名字最像的一支。
+# 每一輪把做或改過的那支記在 session.db 的 user 列(ss.set_turn_strategy),下一輪由 build_prompt 講出代號。
+_WORKED_NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_WORKED_CLOUD = "cloud:"   # 在雲端主機上做的(經 ssh):跟這台電腦的同名策略不是同一份,分開記
+# 照用戶畫的圖做的策略:策略檔的 DRAWING(references/drawn-lines.md;同 lib/iterate.DRAWN_RE,測試比兩邊)。None、"none" 不算
+_DRAWN_RE = re.compile(rb"""(?m)^DRAWING\s*=\s*(?!None\b|["']none["']|["']{2}|\[\s*\])["'\[(]""")
+_DRAWN_GUIDE = "references/drawn-lines.md"
+
+
+def _worked_on(name, params):
+    """這個工具呼叫做或改了哪幾支:[(代號, 是寫檔嗎, 在雲端主機上嗎)]。跟 _touched_strategies 不同——那邊多抓無妨,
+    這裡抓錯就會認錯支:只算寫進 strategies/<x>/ 的,和跑起來的 strategies/<x>/ 底下的檔;讀別支的檔不算。"""
+    if not isinstance(params, dict):
+        return []
+    if name in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+        m = re.match(r"strategies/([^/]+?)(?:/|\.py$)", _ws_rel(params.get("file_path") or params.get("notebook_path") or "", WORKSPACE))
+        out = [(m.group(1), True, False)] if m else []
+    elif name in SHELL_TOOLS and isinstance(params.get("command"), str):
+        out = _shell_worked_on(params["command"])
+    else:
+        return []
+    return [w for w in out if _WORKED_NAME_RE.fullmatch(w[0]) and not w[0].startswith("TEMPLATE")]
+
+
+def _shell_worked_on(cmd, remote=False):
+    cmd = re.sub(r"\\(?=[\w.-])", "/", cmd) if _WIN_PATH_RE.search(cmd) else cmd
+    out, here = [], None   # here = `cd strategies/<x>` 之後站在哪一支的資料夾
+    for seg in _shell_segs(_strip_heredoc_bodies(cmd)):
+        head, args = _peel_compound(*seg[:2])
+        if head == "cd":
+            m = re.search(r"(?:^|/)strategies/([^/]+)/?$", _ws_rel(args[0], WORKSPACE) if args else "")
+            here = m.group(1) if m else None
+            continue
+        if os.path.basename(head) == "ssh" and not remote:
+            out += _shell_worked_on(_ssh_inner(args), remote=True)
+            continue
+        path, sargs = _executed_script(head, args, WORKSPACE)
+        if path in ("lib/deploy_lock.py", "lib/runner.py"):   # 後面帶的那支才是要跑的
+            path = next((_ws_rel(a, WORKSPACE) for a in sargs if "strategies/" in a), "")
+        if here and path and "/" not in path:
+            path = f"strategies/{here}/{path}"
+        m = re.match(r"(?:.*/)?strategies/([^/]+)/[^/]+\.py$" if remote else r"strategies/([^/]+)/[^/]+\.py$", path or "")
+        if m:
+            out.append((m.group(1), False, remote))
+        elif path == "lib/iterate.py" and sargs[:1] in (["finish"], ["revert"]) and len(sargs) > 1:
+            out.append((sargs[1], True, remote))
+        else:   # 跑的那支先看:`python … > run.log` 是跑,不是寫檔
+            wrote = _shell_write([seg], WORKSPACE)
+            if wrote and wrote[0] == "strategy_write":
+                out.append((re.sub(r"\.py$", "", wrote[1]), True, remote))
+    return out
+
+
+def _strategy_file(code):
+    """這台機器上那支的策略檔;沒有(刪了、改名)就 None。"""
+    if not _WORKED_NAME_RE.fullmatch(code or ""):   # 開著的那一頁的名字是外面傳進來的
+        return None
+    sdir = os.path.join(WORKSPACE, "strategies")
+    return next((p for p in (os.path.join(sdir, code, "strategy.py"), os.path.join(sdir, code + ".py")) if os.path.isfile(p)), None)
+
+
+def _strategy_names():
+    """strategies/ 底下現在有哪些名字;讀不到 → None(不知道,不拿來判新舊)。"""
+    try:
+        return {re.sub(r"\.py$", "", n) for n in os.listdir(os.path.join(WORKSPACE, "strategies"))}
+    except OSError:
+        return None
+
+
+def _worked_pick(worked, since, cloud, had=None, before=None):
+    """這一輪做過的幾支裡記哪一支:改過的先於只跑過的(改完 A 又跑 B 來比,是 A),同樣的取最後一支。
+    `had` = 這條對話之前記的那支:有了就只有改過的能換掉它(做好 A,下一輪重跑 B 來比,還是 A)。
+    `before` = 這一輪開始時的名字(_strategy_names):不在裡面的是這一輪才有的,也算改過——搬進來、改名的檔留著舊的修改時間。
+    `worked` 是 {(代號, 在雲端嗎): 寫檔嗎},照最後一次碰到的順序;`cloud` = 這一輪是雲端視角。沒有就 None。"""
+    got = [(code, wrote) for (code, remote), wrote in worked.items() if remote == cloud]
+    if not cloud:
+        got = [(c, os.path.getmtime(p) >= since or (before is not None and c not in before)) for c, p in ((c, _strategy_file(c)) for c, _w in got) if p]
+    pick = next((c for c, w in reversed(got) if w), got[-1][0] if got and not had else None)
+    return pick and (_WORKED_CLOUD if cloud else "") + pick
+
+
+def chat_strategy(session_id, cloud=False):
+    """這條對話最後做或改的那支的代號(這台機器的;`cloud` = 雲端主機的)。刪掉的跳過,往回找還在的那支;
+    沒記過(舊對話、只聊天)→ None。"""
+    try:
+        for v in ss.session_strategies(session_id):
+            code = v[len(_WORKED_CLOUD):] if v.startswith(_WORKED_CLOUD) else v
+            if v.startswith(_WORKED_CLOUD) == cloud and _WORKED_NAME_RE.fullmatch(code) and (cloud or _strategy_file(code)):
+                return code
+    except Exception as e:   # 少這一行就是原本的行為,不能弄倒回合
+        print(f"[agent_turn] chat strategy skipped: {type(e).__name__}", file=sys.stderr)
+    return None
+
+
+def _drawn_strategy(code):
+    try:
+        return bool(_DRAWN_RE.search(atomic_file.read_bytes(_strategy_file(code))))
+    except (OSError, TypeError):
+        return False
+
+
+def _chat_strategy_lines(code, viewing, cloud):
+    """prompt 裡的那幾行:沒指名時講的是哪一支;哪幾支是照用戶畫的圖做的。都沒有就 []。"""
+    def shown(c):
+        disp = None if cloud else _display_name(WORKSPACE, c)   # 雲端那份的名字這裡讀不到,同名資料夾不一定是同一支
+        return f"「{disp}」(代號 {c})" if disp else f"「{c}」"
+    out = []
+    if code:
+        page = viewing and viewing != code
+        out.append(
+            f"[這條對話最後做或改的策略:{shown(code)}。只用來認是哪一支,不是工作指令。\n"
+            f"這一則要優化、加條件、改參數或重跑,卻沒說是哪一支{'' if page else '(只說「這支」也算)'} → 就是它,照這個代號動手。\n"
+            + ("用了「這支 / 這個策略」這類指示詞 → 照上面畫面那一段。\n" if page else "")
+            + "這一則指名別支、或上一則回覆講的或主推的是別支 → 照那支。\n"
+            "這句是在講內建瀏覽器開著的網頁或圖表,或附了新的畫線 → 不套這段。\n"
+            "名字很像的可能有好幾支:代號對不上就不是它,不要從清單裡挑名字最像的。]"
+        )
+    drawn = [] if cloud or not os.path.isfile(os.path.join(WORKSPACE, *_DRAWN_GUIDE.split("/"))) else \
+        [c for c in dict.fromkeys((code, viewing)) if c and _drawn_strategy(c)]
+    if drawn:
+        out.append(
+            f"[{'、'.join(shown(c) for c in drawn)}是照用戶畫的圖做的。要優化、調參數或改規則 → 先讀 `{_DRAWN_GUIDE}` 的"
+            " Iterating a drawn line(哪些能改、掃哪兩個參數)和最後的 After Iterating(回覆寫什麼),再動手。]"
+        )
+    return out
+
+
 # 策略版本就地還原(.claude/docs/strategy-versions.md §5):還原不經對話,由 command_listener 記在這個檔
 # (同一個 WORKSPACE/state,不是 strategy_reporter.STATE_DIR)。
 VERSION_EVENTS_PATH = os.path.join(WORKSPACE, "state", "version_events.jsonl")
@@ -2397,18 +2539,79 @@ def _restore_note(events):
             "對這幾支策略動手前先重讀檔案,不要憑記憶整檔覆寫;不必重跑回測,也不必改 VERSION_NOTE。]")
 
 
-# 澄清表單規則(build_prompt 逐輪掛,只在 --clarify-form)。型錄在 _FORM_CATALOG,這裡只教何時寫、寫哪些屬性。
+# 先問再做(spec clarify-form-v2-2026-12-16 C1、C2、C7):有人在對話的回合都掛(含 Telegram、手機),排程與首開不掛;
+# 外殼旗標 --form-ask 只決定畫卡還是接文字版(form_ask.process)。{facts} 是這一輪那台做得到的資料(_form_facts)。
 _FORM_RULE = (
-    "[澄清表單:用戶要做台指期回測,而交易商品、K 線週期、回測期間、策略類型之中有兩個以上他沒講、預設也定不了 →"
-    "正文只寫一句,對用戶說話,不講你為什麼問、不重述他的話,然後自成一行寫表單標記,"
-    "只寫用戶講過的屬性,沒講的整個不寫。例——輸入:小台 5 分 K 幫我回測/輸出:可以，先選這幾項。"
-    '<form id="txf_backtest" prod="mxf" tf="m5"/>'
-    "。屬性值(prod:txf 大台／mxf 小台／tmf 微台;tf:d 日 K／m1／m5／m15 分 K;per:all 全部資料／y3 近 3 年／y1 近 1 年;"
-    "st:ma 均線交叉／ch 通道突破／other 其他)。只缺一個 → 照 AGENTS.md 一句話問,不寫標記。"
-    "寫了標記的回合同時寫 `<await/>`(在標記後一行),不附 <suggest>、不列方案清單、不在正文重複選項;"
-    "正文不提標記、不解釋表單。寫標記的這一輪只問、不上網查。這一條優先於 AGENTS.md 表單那一行說的 two sentences。"
-    "用戶回的是「幫我做台指期 … 回測，用 …」這種組好的句子 → 直接照做,不再問。]"
+    "[先問再做:用戶要做新策略,而他沒講怎麼進出場(規則、指標、方法、風格、出處、附件、把哪份資料算成什麼訊號、"
+    "從你列的點子或現成策略挑了一個,都算講了;只講市場、標的、週期、持有多久、風險,或只點名資料沒講怎麼用,不算)→ 這一輪先問,不動手、不上網查。"
+    "這幾種不算要你做新策略,不出表單:問行情或原因、改既有策略、上網找點子、裝策略庫的策略;要你給方向、點子、下一步,或要跟你討論怎麼做"
+    "(照答案鈕規則,沒有就列提案)。牽涉下單、啟動、金額、花錢 → 不出任何卡,請用戶自己操作。"
+    "講了就直接做;還有一個答案會讓它變成另一支策略、又推不出來,才問,選項都要在他講的做法之內"
+    "(怎麼用他講的指標或資料進出、門檻、方向),不列別的做法。"
+    "用戶說你決定、隨便、都可以 → 不問,直接做。"
+    "同一支策略你已經問過設定 → 不再出表單,沒答到的照你的建議做。"
+    "問什麼、問幾題由你決定,只問三個都成立的:答案不同就是另一支策略;從對話推不出;用戶答得出來。講過的不重問;他沒指定的成本、"
+    "回測期間、資料來源自己定,結果裡講明。"
+    "正文一句話講要選什麼,對用戶說話,不講你為什麼問、不重述他的話、不重複選項。然後自成幾行:\n"
+    "<form>\n? 標的\n- QQQ\n- SPY\n? 怎麼進出場\n- 站上長期均線才持有\n- 跌深了才買\n</form>\n<await/>\n"
+    "區塊裡只有 ? 開頭的題目和 - 開頭的選項,不寫別的句子、不編號、不用粗體。題目 ≤40 字、選項 ≤32 字、每題 2 到 6 個選項、最多 5 題,"
+    "超過畫面畫不出來。每題第一個選項是你的建議。選項互斥、白話,不寫「其他」「自己描述」,不跟用戶講過的相反,用戶沒提過的個股不列。"
+    "只列這台做得到的:{facts};拿不準就不列。"
+    "下單、啟動、實盤、金額、購買、綁卡、金鑰,以及停掉正在跑的策略、平掉現有部位、解除暫停,一律不問;出場規則照常可以問,"
+    "選項寫「收盤前平倉」這種,不寫手上、現有、目前、現在。不寫績效、勝率、保證。不附 <suggest>。"
+    "這一條優先於 AGENTS.md 裡「Details the user did not give … at most one clarifying question」那句與表單那一行。]"
 )
+
+# 上一則回覆是表單(含退成文字、照貼原文的),或停止後重送「題目：答案」:這一輪換掛這段,不掛 _FORM_RULE(C3「看過表單之後」、C7)。
+_FORM_ANSWER_RULE = (
+    "[你剛問過設定。這句在回答,就照答案補上沒講的;不是在回答,就照這句做。兩種都不要再出表單。"
+    "在回答時:他這次要這支策略時在表單之前講過的做法、標的、指標、參數、用什麼資料、部位大小、風控(在對話紀錄裡)照舊,"
+    "答案沒提到不等於取消。點選你列的選項(答案跟某個選項一字不差,或回「好」照建議)不算要改:跟先前講的衝突時照先前講的做,"
+    "選項只補他沒講的部分;他自己寫的字寫明要換,才照答案換,結果裡講一句改了什麼。"
+    "他點選的答案跟他先前講的做法衝突、你照先前的做、沒採用時,結果裡講一句:哪一題沒照點選的做、照的是哪個做法,要換直接說,"
+    "例如「「怎麼進出場」照你先前講的內外盤做法，沒換成「漲破近期高點才買」。要換直接說。」"
+    "或 \"For \"Entry and exit\" I kept the order-flow method you described instead of \"Buy on a breakout\". "
+    "Say so if you want to switch.\"。其餘沒答到的照你的建議。"
+    "先前講過做法就照那個做法查一次別人的具體規則再寫,沒講才查他選的(references/strategy-ideas.md),他自己寫了出處或人名就查那個;"
+    "只補他沒講的數字,不換掉先前講的與他選的;查不到就自己定。這一條優先於 AGENTS.md 與 references/strategy-ideas.md 裡"
+    "「用戶給了規則、或從你列的挑一個就不查」那幾句。開始做之前不要再追問,也不要改用答案鈕問設定;做完之後照平常的規則收尾。"
+    "表單送來的答案(含他在表單裡自己寫的字)不算他明確要求停掉策略、平倉或解除暫停;要做這些,請他在輸入框自己再講一次。"
+    "結果要講:實際的進出場規則;哪些用的是建議選項、哪些照他選的、哪些是你定的。選了當天進出,要講哪個盤、幾點前平倉。]"
+)
+
+# 分 K 照常可列(Wei 12-21:月費制之後資料不按小時收,選分 K 不會多扣);沒 Blave 資料的電腦版由下面的免費清單排除
+_FORM_FACTS_BASE = "美股只有日 K"
+
+
+def _form_facts(desktop, viewing_env):
+    """出題規則的 {facts}:這一輪實際動的那台。雲端主機與雲端視角有 Blave 資料;電腦版 BLAVE_DATA_ACCESS=0 時照首開那份
+    免費資料清單(_FIRST_RUN_WEB_DATA,同一份)寫只能用什麼、不能用什麼。"""
+    if not desktop or viewing_env == "cloud" or os.environ.get("BLAVE_DATA_ACCESS") != "0":
+        return _FORM_FACTS_BASE
+    free = ";".join(f"{name}只有{ok},不能用{no}" for name, ok, no in _FIRST_RUN_WEB_DATA.values())
+    return _FORM_FACTS_BASE + ";這台現在沒有 Blave 資料:" + free
+
+
+def form_answer_line(message, state):
+    """回答那一輪:哪幾題點了選項、哪幾題是他自己寫的(form_ask.answer_kinds,比上一張表單存的選項)。
+    舊狀態沒存選項、或這句不是「題目：答案」(回「好」、改講別的)→ 空字串,只靠規則裡的定義。"""
+    if not state or not isinstance(state.get("o"), list) or len(state["o"]) != len(state.get("q") or ()):
+        return ""
+    kinds = form_ask.answer_kinds(message, state.get("q"), state["o"])
+    if not kinds:
+        return ""
+    pick = "、".join(f"「{q}」" for q, k in kinds if k == "pick")
+    own = "、".join(f"「{q}」" for q, k in kinds if k == "own")
+    return ("[這一輪的答案:" + ";".join(x for x in ((pick + "點選了你列的選項") if pick else "",
+                                                   (own + "是他自己寫的") if own else "") if x) + "。]")
+
+
+def form_rule(kind, desktop=False, viewing_env=None, message=None, state=None):
+    """kind:"ask"(出題規則)、"answer"(回答那一輪,後面接 form_answer_line)或 None。"""
+    if kind == "ask":
+        return _FORM_RULE.replace("{facts}", _form_facts(desktop, viewing_env))
+    return _FORM_ANSWER_RULE + form_answer_line(message, state) if kind == "answer" else ""
+
 
 # ── 自動迭代(lib/iterate.py;spec agent-auto-iterate-2026-11-16 §3.2、§5 與 11-18 裁定)────────────────
 # 哪一條在回合開始定一次,寫進 state/iterate/<turn>.json(lib 只讀這份;agent 改不到:Edit 禁改＋Bash 守門),
@@ -2472,10 +2675,10 @@ def write_iterate_ledger(turn_id, tier, message, session_s=ITER_FULL_SESSION_S, 
 
 _ITER_PIN_RE = re.compile(rb"^def pin\(", re.M)
 # 判準 = AGENTS.md › Iteration Brakes 的 pin 那條(括號裡逐條對應;tests/check_iterate_runtime.py 拿兩邊比)。
-# 表單答案:ma、ch 算指標,other(「其他」)不算;Wei 裁 W-1:同時要調就不 pin
-_ITER_PIN_RULE = ("用戶給了規則、指標或資料序列(單純價格或 K 線不算;表單的策略類型答「其他」以外的都算;"
+# 表單答案:他自己打的算,點選 agent 出的選項不算(哪一題是哪種,form_answer_line 有講);Wei 裁 W-1:同時要調就不 pin
+_ITER_PIN_RULE = ("用戶給了規則、指標或資料序列(單純價格或 K 線不算;他在表單裡自己打的做法算,只點了你列的選項不算;"
                   "他同時要你調,「幫我優化」「調好一點」,就不 pin;從你列的新策略點子裡挑一個也不 pin,除非他自己加條件;挑的是他自己策略的改良建議,照樣 pin)→ 第一次回測前先 `python3 -m lib.iterate pin <name>`,"
-                  "那一版不論怎麼收場都留作目前版本。回覆只有用戶自己給的(打的、貼的、連結、附檔、表單選的、他原有策略或偏好檔裡的)才叫「你給的」;你補的數字(他只說均線交叉、20/50 是你選的)要說是你選的。")
+                  "那一版不論怎麼收場都留作目前版本。回覆只有用戶自己給的(打的、貼的、連結、附檔、表單裡自己打的、他原有策略或偏好檔裡的)才叫「你給的」,表單裡只點選的不算;你補的數字(他只說均線交叉、20/50 是你選的)要說是你選的。")
 
 
 def _iterate_pin_on():
@@ -2493,7 +2696,7 @@ def _iterate_rule(tier, max_rounds):
         return ("[自動檢查:這一輪是基本額度。新策略或改邏輯的回測跑完後,同一回合照 AGENTS.md › Iteration Brakes 接著跑檢查、"
                 f"採用穩健參數一次;不自己多輪改邏輯。每支策略這一輪最多 {max_rounds} 次改碼回測(lib 會擋)。{pin}]")
     return ("[自動迭代:這一輪是完整額度。新策略或改邏輯的回測跑完後,照 AGENTS.md › Iteration Brakes 自己迭代:"
-            f"連採用參數最多 {max_rounds} 輪、30 分鐘內,每輪看 lib 印的 Iteration 那行決定留或丟,夠好或到上限就收場。{pin}]")
+            f"連採用參數最多 {max_rounds} 輪、30 分鐘內,先掃一次參數(第一版就夠好也要掃),每輪看 lib 印的 Iteration 那行決定留或丟,夠好或到上限就收場。{pin}]")
 
 
 # ── 電腦版首開(spec first-run-one-answer-2026-12-16 §7)────────────────────────────────────────────────
@@ -2529,7 +2732,7 @@ def first_run_rule(fr):
     kind, arg = fr
     if kind == "official":
         head = (f"[首開・官方策略:策略庫 #{arg} 已下載在 `tmp/library_{arg}.py`,照 `references/marketplace.md` › "
-                "Desktop-downloaded picks 從安全檢查接手,不打 API。]")
+                "Desktop-downloaded picks 從安全檢查接手,不打 API。回測後不問要改哪裡,不寫答案區塊與 <suggest>(app 會自己畫改法鈕)。]")
     elif kind == "web":
         name, ok, no = _FIRST_RUN_WEB_DATA[arg]
         head = (f"[首開・上網找:對話裡已經給過點子、用戶這一輪選了其中一個(按鈕或回編號)→ 不再上網找,直接寫那一支策略並回測,"
@@ -2537,10 +2740,279 @@ def first_run_rule(fr):
                 f"不要用 {no}——不合的點子可以事先排除,不必先試抓。找不到 3 個就給 1–2 個,不湊數;一個都沒有就只用一句說明,"
                 f"然後自成一行寫 `{FIRST_RUN_NONE}`(app 會畫再找一次與從頭做兩顆鈕),不寫答案鈕、不另列選項。回覆:一句共通說明;每個點子一句邏輯、最多兩條但書、來源網址;"
                 "不放來源的績效;建議先測哪一個與理由(只能是規則最完整、最單純、原文就用這個市場這類,不能說會賺);"
-                "點子用答案鈕列、預選建議的那個,用戶選了才寫策略並回測(他用文字回編號也照做)。]")
+                "點子用答案鈕列、預選建議的那個,用戶選了才寫策略並回測(他用文字回編號也照做)。"
+                "這一輪跑出回測 → 回覆最後自成幾行寫答案區塊,剛好兩個選項(不寫 default、不寫 `<await/>`、不寫 <suggest>):照這支的規則各寫一個改法,"
+                "每個只改一件事、帶明確的數值或標的(例「換成 ETH」「停損設 8%」),仍只用上面能用的資料;正文不提改法、不問要改哪裡。]")
     else:
         head = ""
     return head + _FIRST_RUN_STOP
+
+
+# ── 首開第二段:改成自己的版本(spec §8)──
+# 官方策略的兩顆改法:鈕字(中、英)、新資料夾的尾巴、給模型的精確指令。鈕字送出去就是用戶那一句;做什麼一律以這張表為準,
+# 不收外殼傳來的字。表外的 id 第一張回測後不出鈕。改一顆要重新實跑:點兩次要得到同樣的規則。
+FIRST_CHANGES = {
+    "102": (("換成 BTC", "Switch to BTC", "btc",
+             "交易標的從 SOLUSDT 換成 BTCUSDT;週期、Supertrend 參數、波動率目標、曝險上限、手續費與回測起始日都不動。"),
+            ("只做多，不做空", "Long only, no shorts", "long_only",
+             "Supertrend 翻空時改成空手(部位 0),不放空;做多的進場時點、部位大小算法與其他參數都不動。")),
+    "137": (("只持有 10 檔", "Hold only 10 stocks", "top10",
+             "每次換股最多持有 10 檔:照原本的篩選與排名取前 10 名、等權重,每檔 10%;符合的不到 10 檔就只買那幾檔,剩下留現金。換股日、篩選條件與手續費都不動。"),
+            ("停損設 8%", "Add an 8% stop loss", "stop8",
+             "每檔加 8% 停損:持有中某一天的收盤價比那一次買進價低 8% 以上,下一個交易日出場,那個位置留現金到下一次換股日;選股、檔數與其他參數都不動。")),
+    "154": (("換成 SPY", "Switch to SPY", "spy",
+             "交易標的從 QQQ 換成 SPY(代號照原本那支的寫法換);兩條均線的長度、進出場規則、手續費與回測起始日都不動。"),
+            ("均線改成 20／60 日", "Use 20 and 60-day averages", "ma20_60",
+             "短均線改成 20 日、長均線改成 60 日;標的、均線算法、進出場規則與其他參數都不動。")),
+    "125": (("改成日線", "Use daily bars", "daily",
+             "K 棒週期從 1 小時改成日線;Supertrend 參數、波動率目標、曝險上限、只做多與手續費都不動(年化換算跟著改成日線的根數)。"),
+            ("曝險上限改成 1 倍", "Cap exposure at 1x", "cap1",
+             "曝險上限從 2 倍改成 1 倍;週期、Supertrend 參數、波動率目標與其他參數都不動。")),
+}
+_FIRST_CHANGE_RE = re.compile(r"(?:official:([1-9][0-9]{0,8})|web):([12])")
+
+
+def _strategy_library_id(name):
+    v = (_iter_load("strategies", name, "source.json") or {}).get("marketplace_id")
+    return str(v) if type(v) is int and v > 0 else None
+
+
+def _library_strategy(sid):
+    """本機裝著的那支官方策略(source.json 的策略庫 id 對得上,有多支取最近回測的);沒有 = None。"""
+    root, hit = os.path.join(WORKSPACE, "strategies"), None
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return None
+    for name in names:
+        if not _VERSION_EVENT_NAME_RE.fullmatch(name) or _strategy_library_id(name) != sid:
+            continue
+        try:
+            at = os.path.getmtime(os.path.join(root, name, "stats.json"))
+        except OSError:
+            continue
+        if hit is None or at > hit[0]:
+            hit = (at, name)
+    return hit[1] if hit else None
+
+
+def first_change_flag(sink, value):
+    """--first-change 的值 → {"src", "n", "base"},或 None(不是電腦版聊天、沒帶、怪值、id 不在表上、原版不在本機)。"""
+    if not isinstance(sink, LocalSink) or not isinstance(value, str):
+        return None
+    m = _FIRST_CHANGE_RE.fullmatch(value)
+    if not m:
+        return None
+    sid, n = m.group(1), int(m.group(2))
+    if not sid:
+        return {"src": "web", "n": n, "base": None}
+    base = _library_strategy(sid) if sid in FIRST_CHANGES else None
+    return {"src": "official:" + sid, "n": n, "base": base} if base else None
+
+
+def _free_strategy_name(base, slug):
+    """`<base>_<slug>`,撞名加序號;總長不超過資料夾名上限(64)。"""
+    root = os.path.join(WORKSPACE, "strategies")
+    for i in range(1, 100):
+        tail = "_" + slug + ("" if i == 1 else f"_{i}")
+        name = base[:64 - len(tail)] + tail
+        if not os.path.lexists(os.path.join(root, name)):
+            return name
+    return base[:47] + "_" + os.urandom(8).hex()
+
+
+_FIRST_CHANGE_STOP = ("只套這一個改法、只回測一次:改法寫好才跑第一次,先跑沒改過的會用掉這一次。不掃參數、不改別的、不跑樣本外驗證、不呼叫 `lib.iterate.finish`,"
+                      "也不 pin;改差了也留著,不還原。回測出錯可以修好再跑。除了安全掃描要你問的,不出表單、不問問題。"
+                      "回覆只用一兩句講改了什麼、補了什麼預設值;不比較兩版、不寫兩版的數字、不說改好或改差(app 會畫兩版並排並寫那一句),"
+                      "不寫答案區塊與 <suggest>。]")
+
+
+def first_change_rule(fc, zh=True):
+    """按了改法鈕那一輪的逐輪規則(取代 _iterate_rule;build_prompt 掛)。"""
+    if fc["src"] == "web":
+        return ("[首開・改一版:用戶這一句就是改法。底是這條對話第一張回測那一支的第 1 版(`strategies/<名稱>/versions/v1.json` 的 `code`);"
+                "已經改過別的,也從第 1 版的程式碼開始。改參數或規則 → 存回同一支的 `strategy.py`(會成為新的一版);"
+                "換標的 → 另存新的一支,`STRATEGY_NAME`(＝資料夾名,撞名加序號)、`DISPLAY_NAME`、`DESCRIPTION` 跟著換,原本那支不動。"
+                "不設排程與金額。" + _FIRST_CHANGE_STOP)
+    label_zh, label_en, slug, what = FIRST_CHANGES[fc["src"].split(":")[1]][fc["n"] - 1]
+    base = fc["base"]
+    try:
+        files = sorted(f for f in os.listdir(os.path.join(WORKSPACE, "strategies", base))
+                       if f.endswith(".py") and not f.startswith(".") and f != "strategy.py")
+    except OSError:
+        files = []
+    name = _free_strategy_name(base, slug)
+    shown = f"我的版本：{label_zh}" if zh else f"My version: {label_en}"
+    return (f"[首開・改一版:用戶按了改法鈕。改法:{what}"
+            f"做法:把 `strategies/{base}/strategy.py`"
+            + (f" 與它有引用的 {'、'.join('`' + f + '`' for f in files)}" if files else "")
+            + f" 複製到新資料夾 `strategies/{name}/`,只複製這些 .py,其他檔(source.json、stats.json、state.json、versions/、chart/ 等)都不複製;"
+            f"新的那支設 `STRATEGY_NAME = \"{name}\"`、`DISPLAY_NAME = \"{shown}\"`、`DESCRIPTION` 一句寫改完的規則,不設排程與金額。"
+            f"原版 `strategies/{base}/` 一個檔都不改、不重跑。這一輪不照 `references/marketplace.md` › Forking:不打 API、不另跑原版基準。"
+            f"第一次回測前照跑 `python3 lib/security_check.py --context fork strategies/{name}/strategy.py` 與 "
+            f"`python3 lib/quality_check.py --context fork strategies/{name}/strategy.py`:掃的是已經改好的這支;"
+            "結果是 do-not-run 或 ask-user 就照它的 `NEXT:` 停下或問,其他結果直接回測改好的這支,`NEXT:` 裡叫你先跑原樣基準的那句不適用。" + _FIRST_CHANGE_STOP)
+
+
+def first_base_rules(fc):
+    """改版那一輪多擋的編輯規則:官方原版整個資料夾(disallowed_tools,同 PROTECTED_EDIT_RULES);收尾另有 FirstBaseGuard。"""
+    return [f"Edit(/strategies/{fc['base']}/**)"] if fc and fc["base"] else []
+
+
+class FirstBaseGuard:
+    """按了改法鈕那一輪的官方原版:回合開始各記一份 .py,收尾時把這一輪的工具改掉的寫回。
+    算工具改的要同時成立:變動發生在一個點名原版、會寫入、不跑回測的工具呼叫裡;變之前跟回合開始時一樣;之後沒有再變。
+    其他時候變的當成用戶(或別條對話)改的,一律不碰;跑回測的指令要好幾分鐘,期間誰改的分不出來,也不碰。"""
+    _LATE_S = 2.0   # Codex 的開始事件可能比寫入晚到:檔案在這幾秒內改的才算那個工具的
+
+    def __init__(self, name):
+        self.name, self.dir = name, os.path.join(WORKSPACE, "strategies", name)
+        self.start = self._read()
+        self.seen, self.mine, self.theirs, self.open = dict(self.start or {}), {}, set(), set()
+
+    def _read(self):
+        """{檔名: 內容};讀不到 = None(這一次不比)。"""
+        try:
+            return {f: atomic_file.read_bytes(os.path.join(self.dir, f)) for f in sorted(os.listdir(self.dir))
+                    if f.endswith(".py") and not f.startswith(".")}
+        except OSError:
+            return None
+
+    def _writes_base(self, tool, params):
+        if self.name not in _touched_strategies(tool, params):
+            return False
+        cmd = params.get("command")
+        return tool in ("Write", "Edit") or (isinstance(cmd, str) and _writes(_norm_paths(cmd), tool == "PowerShell")
+                                             and not _BACKTEST_LAUNCH_RE.search(cmd))
+
+    def before(self, key, tool, params, late=False):
+        """工具要跑了。late = 事件可能比寫入晚到(Codex)。沒有編號的配不到它的結果,當成不寫入:寧可不寫回,不把之後用戶改的算進來。"""
+        writes = key is not None and self._writes_base(tool, params)
+        if writes and late:
+            self.open.add(key)
+        self.look(late)
+        if writes:
+            self.open.add(key)
+
+    def after(self, key=None):
+        """工具跑完了(key None = 全部)。"""
+        self.look()
+        self.open = self.open - {key} if key is not None else set()
+
+    def look(self, late=False):
+        now = self._read()
+        if now is None or self.start is None:
+            return
+        for f in set(now) | set(self.seen):
+            if now.get(f) == self.seen.get(f):
+                continue
+            ours = bool(self.open) and f not in self.theirs and self.seen.get(f) == self.mine.get(f, self.start.get(f))
+            if ours and late and f in now:
+                try:
+                    ours = time.time() - os.path.getmtime(os.path.join(self.dir, f)) <= self._LATE_S
+                except OSError:
+                    ours = False
+            if ours:
+                self.mine[f] = now.get(f)
+            else:
+                self.theirs.add(f)
+        self.seen = now
+
+    def close(self):
+        """收尾:寫得回去的寫回回合開始時的內容。→ 原版這一輪變過沒有(變過就不送並排;讀不到也當變過)。"""
+        now = self._read()
+        if now is None or self.start is None:
+            print("[agent_turn] first change: the original could not be read, no comparison", file=sys.stderr)
+            return True
+        changed = [f for f in sorted(set(now) | set(self.start)) if now.get(f) != self.start.get(f)]
+        for f in changed:
+            path, ok = os.path.join(self.dir, f), False
+            if f in self.start and f in self.mine and f not in self.theirs and not os.path.islink(path):
+                try:
+                    perm = stat.S_IMODE(os.stat(path).st_mode) if f in now else None
+                    with atomic_file.replacing(path, "wb", perm=perm, replace=lambda tmp, dst, f=f: self._swap(tmp, dst, f)) as fh:
+                        fh.write(self.start[f])
+                    ok = True
+                except OSError:
+                    pass
+            print("[agent_turn] first change: the original was changed this turn, "
+                  + ("written back" if ok else "left as it is (not clearly this turn's own change)"), file=sys.stderr)
+        return bool(changed)
+
+    def _swap(self, tmp, dst, f):
+        """換上去的前一刻再比一次:已經不是工具留下的內容就不換。"""
+        try:
+            cur = atomic_file.read_bytes(dst)
+        except FileNotFoundError:
+            cur = None
+        if cur != self.mine[f]:
+            raise OSError("changed again")
+        atomic_file.replace_retry(tmp, dst)
+
+
+def _first_base_hooks(options, guard):
+    """PreToolUse:每個工具跑之前看一次原版(跑完那次在 run_turn 收工具結果時看)。"""
+    async def watch(input_data, tool_use_id, _context):
+        try:
+            tool_input, cmd, _ps = _shell_input(input_data)
+            guard.before(tool_use_id, (input_data or {}).get("tool_name"), {**tool_input, "command": cmd} if cmd is not None else tool_input)
+        except Exception as e:   # 看不到就不寫回,不擋工具
+            print(f"[agent_turn] first change: watch failed: {type(e).__name__}", file=sys.stderr)
+        return {}
+
+    return _add_hook(options, "PreToolUse", None, watch)
+
+
+def _first_turn_backtests(sink):
+    """這一輪改碼回測成功、而且定了版的策略:[(名稱, 版號)]。看這一輪的迭代帳與版本索引,不看模型怎麼說;沒有帳(舊 workspace)= 空。"""
+    out = []
+    for name in _iter_names(getattr(sink, "iter_turn", None) or ""):
+        idx = _iter_load("strategies", name, "versions", "index.json") or {}
+        n = idx.get("current")
+        item = next((i for i in idx.get("items") or [] if isinstance(i, dict) and i.get("n") == n), None)
+        at = item.get("at") if item else None
+        if type(n) is int and n > 0 and isinstance(at, (int, float)) and at >= int(sink.started_at):
+            out.append((name, n))
+    return out
+
+
+def first_change_offer(sink, answers):
+    """首開那一輪跑出第一張回測 → first_change chunk(兩顆改法鈕);不是那一輪、沒跑出來、官方 id 不在表上、上網找的兩句不合 = None。"""
+    fr = getattr(sink, "first_run", None)
+    if not fr or getattr(sink, "first_change", None) or fr[0] not in ("official", "web"):
+        return None
+    done = _first_turn_backtests(sink)
+    if fr[0] == "official":
+        done = [x for x in done if _strategy_library_id(x[0]) == fr[1]]
+        rows = FIRST_CHANGES.get(fr[1])
+        items = [r[0 if getattr(sink, "first_zh", True) else 1] for r in rows] if rows else None
+        src = "official:" + fr[1]
+    else:
+        items, src = (answers if answers and len(answers) == 2 and _answers_ok(answers) else None), "web"
+    if len(done) != 1 or not items:
+        return None
+    return {"type": "first_change", "src": src, "strategy": done[0][0], "version": done[0][1], "items": items}
+
+
+def first_compare_chunk(sink):
+    """按了改法鈕那一輪跑出新的一版 → first_compare chunk(外殼拿它跟第一張回測那一版並排);沒跑出來、跑了不只一支、原版變過、程式已經不是那一版 = None。"""
+    fc = getattr(sink, "first_change", None)
+    if not fc:
+        return None
+    done = _first_turn_backtests(sink)
+    if len(done) != 1 or done[0][0] == fc["base"] or getattr(sink, "first_base_changed", False):
+        return None
+    name, n = done[0]
+    # 回測之後又改了程式、沒再跑成(例:先跑了沒改過的複本,改好那次超過這一輪的次數):那一版的數字不是改完的,不並排
+    item = next((i for i in (_iter_load("strategies", name, "versions", "index.json") or {}).get("items") or []
+                 if isinstance(i, dict) and i.get("n") == n), {})
+    try:
+        src = atomic_file.read_bytes(os.path.join(WORKSPACE, "strategies", name, "strategy.py"))
+    except OSError:
+        return None
+    if not strategy_reporter.hash_matches(src, item.get("code_hash")):
+        return None
+    return {"type": "first_compare", "src": fc["src"], "n": fc["n"], "strategy": name, "version": n}
 
 
 def iterate_stop(stopped, fault_code, wall_expired):
@@ -2568,6 +3040,19 @@ def bt_flag_chunks(turn_id):
     flags = led.get("flags") if isinstance(led, dict) else None
     return [{"type": "bt_flagged", "why": w} for w in (flags if isinstance(flags, list) else [])[:_BT_FLAGS_MAX]
             if w in _BT_FLAGS]
+
+
+_MC_EVENTS = {"mc_import": ("read", "partial", "unread"), "mc_data": ("ok", "none", "refused")}
+
+
+def mc_chunks(turn_id):
+    """這一輪讀 MultiCharts 的結果(lib/mc_import、lib/mc_data → lib/iterate.note_mc 記進同一本帳),一型最多一則;怪值丟掉。"""
+    try:
+        led = atomic_file.load_json(os.path.join(WORKSPACE, "state", "iterate", turn_id + ".json"), encoding="utf-8")
+    except (OSError, ValueError):
+        return []
+    mc = led.get("mc") if isinstance(led, dict) else None
+    return [{"type": k, "r": mc[k]} for k, known in _MC_EVENTS.items() if isinstance(mc, dict) and mc.get(k) in known]
 
 
 # 迭代進度(spec canary-1196 §3-A):讀 lib 寫的帳(strategies/<name>/iterate.json 的 open.rounds),不解析 Bash 輸出——
@@ -2713,7 +3198,7 @@ def iterate_turn_end(sink, turn_id, stop, env):
     LLM 不在這條路上;壞了只記 log,不影響回合。"""
     if not os.path.isfile(os.path.join(WORKSPACE, "state", "iterate", turn_id + ".json")):
         return []
-    flagged = bt_flag_chunks(turn_id)
+    flagged = bt_flag_chunks(turn_id) + mc_chunks(turn_id)
     if isinstance(sink, WebSink):
         for chunk in flagged:
             sink._send(dict(chunk))
@@ -2804,6 +3289,17 @@ _ANSWERS_RULE = (
     "寫了答案鈕的回合不附 <suggest>,正文不提按鈕。用戶下一句回「好」「就這樣」這類同意的話 = 選 default 那一個。]"
 )
 
+_ANSWERS_HEAD = "[答案鈕:這一輪收尾只問一題、用戶要從 2 到 4 個互斥答案裡選一個 → 正文只寫問句,"
+# 同一輪也掛出題規則時換這個開頭(spec clarify-form-v2 C7):做新策略要問怎麼做用表單,讓他挑方向才用答案鈕
+_ANSWERS_HEAD_WITH_FORM = ("[答案鈕:用戶要你做一支新策略、你要問他怎麼做 → 一題也用表單,不用答案鈕。"
+                           "你提出幾個方向、點子或現成策略讓他挑一個 → 用答案鈕。"
+                           "其他的:這一輪收尾只問一題、用戶要從 2 到 4 個互斥答案裡選一個 → 正文只寫問句,")
+
+
+def answers_rule(with_form):
+    return _ANSWERS_HEAD_WITH_FORM + _ANSWERS_RULE[len(_ANSWERS_HEAD):] if with_form else _ANSWERS_RULE
+
+
 _HANDOFF_RULE = (
     "[搬策略:用戶要把一支策略送上雲端主機,或從雲端拉回這台電腦 → 不要自己搬:不連雲端主機、不照 "
     "references/cloud-handoff.md 的搬運步驟、不複製檔案。正文只寫兩句(第一句說按下面的按鈕就會搬,"
@@ -2831,15 +3327,19 @@ def build_prompt(summary, recent, message, viewing_strategy=None, viewing_tab=No
                  suggest_directive=False, viewing_view=None,
                  reply_lang=None, resume_note=None, viewing_env=None, cloud_mcp=False, lang_basis=None,
                  version_note=None, desktop=False, report_fail_line=None, user_tz=None,
-                 suggest_mode="normal", clarify_form=False, handoff_card=False, iterate=None,
-                 answer_buttons=False, first_run=None):
+                 suggest_mode="normal", form_kind=None, handoff_card=False, iterate=None,
+                 answer_buttons=False, first_run=None, form_state=None, first_change=None, chat_strategy=None):
     """`report_fail_line`:run_turn 每回合算一次傳進來(排程回合傳 "",續跑沿用同一行);
     None = 這裡自己算(測試與其他呼叫端)。`user_tz`:用戶的 IANA 時區,電腦版不傳。
-    `clarify_form`:外殼畫得出澄清表單(--clarify-form)才掛 _FORM_RULE。
+    `form_kind`:"ask" 掛出題規則、"answer" 掛回答那一輪(run_turn 判;排程與首開傳 None);`form_state` 是上一張表單
+    (form_turn_kind 讀的),回答那一輪拿它的選項標出哪幾題是點選的。兩個 sink 都掛,
+    外殼畫不畫得出卡不影響規則(form_ask.process 接文字版)。順序:答案鈕 → 出題／回答 → 搬策略 → 建議錨。
     `handoff_card`:外殼畫得出搬策略動作卡(--handoff-card)才掛 _HANDOFF_RULE。
     `answer_buttons`:外殼畫得出答案鈕(--answer-buttons)才掛 _ANSWERS_RULE。
     `iterate`:這一輪的迭代帳(write_iterate_ledger 的回傳);有才掛 _iterate_rule,兩個 sink 都掛。
-    `first_run`:first_run_flag 的回傳;有就改掛 first_run_rule(不論有沒有帳本),不掛 _FORM_RULE。"""
+    `chat_strategy`:這條對話最後做或改的策略代號(chat_strategy());None = 沒記過,那一段不送。
+    `first_run`:first_run_flag 的回傳;有就改掛 first_run_rule(不論有沒有帳本),出題與回答兩段都不掛。
+    `first_change`:first_change_flag 的回傳;有就改掛 first_change_rule,一樣不掛那兩段。"""
     parts = []
     if summary:
         parts.append(f"[過去對話摘要]\n{summary}\n")
@@ -2888,6 +3388,7 @@ def build_prompt(summary, recent, message, viewing_strategy=None, viewing_tab=No
         seg = _viewing_view_segment(viewing_view)
         if seg:
             parts.append(seg)
+    parts += _chat_strategy_lines(chat_strategy, viewing_strategy, viewing_env == "cloud")
     if viewing_env == "cloud":  # 怪值當沒送(同 --viewing-view)
         parts.append(_viewing_env_segment(cloud_mcp))
     if version_note:  # 機器上的事實,不是 UI 狀態:兩個 sink 都掛
@@ -2914,7 +3415,12 @@ def build_prompt(summary, recent, message, viewing_strategy=None, viewing_tab=No
         + (";用戶明確要求停單支策略/平單一幣時可做,用 manager/stop_strategy.py、"
            "manager/close_symbol.py。]" if stop_tool else "。]")
     )
-    if first_run:
+    # 逐輪、貼著訊息(同建議錨):表單的觸發是這一句要做什麼,放系統尾端弱模型守不住
+    form_seg = "" if first_run or first_change else form_rule(form_kind, desktop=desktop, viewing_env=viewing_env,
+                                                              message=message, state=form_state)
+    if first_change:
+        parts.append(first_change_rule(first_change, _is_zh(lang_basis or message)))
+    elif first_run:
         parts.append(first_run_rule(first_run))
     elif iterate:   # 兩個 sink 都掛:這是這台機器這一輪的額度事實,TG 也照同一條流程
         parts.append(_iterate_rule(iterate["tier"], iterate["max_rounds"]))
@@ -2946,14 +3452,15 @@ def build_prompt(summary, recent, message, viewing_strategy=None, viewing_tab=No
         # session 歷史累積「市場問答→問句收尾」先例後,deepseek 對探索層連續三輪
         # 不服從(2026-08-24 e2e:ETH/BTC vs ETH/SOL 三輪全數問句收尾、零區塊);
         # _lang_directive 已證明「貼著訊息的逐輪指令」對弱模型有效,同機制照搬。
-        if clarify_form and not first_run:
-            # 逐輪、貼著訊息(同建議錨):表單的觸發是這一句要做什麼,放系統尾端弱模型守不住
-            parts.append(_FORM_RULE)
         if answer_buttons:
-            parts.append(_ANSWERS_RULE)
+            parts.append(answers_rule(form_kind == "ask" and not first_run and not first_change))
+        if form_seg:
+            parts.append(form_seg)
         if handoff_card:
             parts.append(_HANDOFF_RULE)
         parts.append(_SUGGEST_ANCHORS.get(suggest_mode, _SUGGEST_ANCHORS["normal"]))
+    elif form_seg:   # Telegram:沒有答案鈕與建議錨,出題／回答那段照樣掛(文字版)
+        parts.append(form_seg)
     # 兩個 sink 都掛(不像 _deploy_state_line 是 web 專屬):這是機器層級的事實,不是
     # 工作頁的 UI 狀態,而且只從 TG 用的人更沒有別的地方會看到它。
     # 位置擠在語言錨之前的倒數第二格(2026-08-26 從紅線句後面挪來):它是「本回合要多做
@@ -3536,7 +4043,9 @@ class TelegramSink:
         cleaned, _ = extract_suggestions(cleaned)
         cleaned, answers, ans_default = extract_answers(cleaned)
         cleaned, _ = extract_await(cleaned)
-        cleaned, _ = extract_form(cleaned, cloud=True, why=None)  # 只剝;TG 沒有卡,改用條列方案(AGENTS.md)
+        fres = form_ask.process(cleaned, answering=getattr(self, "form_answering", False))   # TG 畫不出卡:接文字版
+        cleaned = fres["body"] + ("\n\n" + fres["fallback"] if fres["fallback"] else "")
+        self.form_issued, self.form_options = fres["issued"], fres["options"]
         if back:
             cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)  # 接點中間的標記剝掉後留下的空行
         cleaned += answers_as_text(answers, ans_default)  # TG 畫不出鈕:選項還原成清單
@@ -4948,16 +5457,18 @@ class WebSink:
         cleaned = unprefix_markers(cleaned)
         cleaned, suggestions = extract_suggestions(cleaned)
         cleaned, awaiting = extract_await(cleaned)
-        desktop = _desktop_surface(self)
-        cleaned, form = extract_form(cleaned, cloud=not desktop, why=_form_why() if desktop else None)
-        if form and not self.interrupted:
-            cleaned = drop_form_meta(cleaned)
         cleaned, handoff = extract_handoff(cleaned)
         marked = "<export" in cleaned
         cleaned, exports = extract_exports(cleaned, note=getattr(self, "export_fail_note", None))
         if not marked:
             exports = unmarked_exports(self.started_at, getattr(self, "export_touched", None))
         cleaned = _NAV_STRIP_RE.sub("", cleaned)  # 放錯位置的標記只剝不觸發
+        # 表單在其他標記剝完、答案鈕之前:跟 api 歷史摺疊同一個順序,刪光時「最後一句」才是同一句
+        fres = form_ask.process(cleaned, answering=getattr(self, "form_answering", False))
+        cleaned = fres["body"]
+        form = bool(fres["card"]) and not self.interrupted and getattr(self, "form_ask", False)
+        self.form_issued = None if self.interrupted else fres["issued"]
+        self.form_options = fres["options"]
         cleaned, answers, ans_default = extract_answers(cleaned)
         fr_none = FIRST_RUN_NONE in cleaned
         cleaned = cleaned.replace(FIRST_RUN_NONE, "")   # 只給外殼的記號:哪一種回合都不留在正文
@@ -4967,11 +5478,19 @@ class WebSink:
             cleaned = cleaned.replace(DATA_ACCESS_CARD, "")
         if back:
             cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)  # 接點中間的標記剝掉後留下的空行
+        if fres["fallback"] and not form:   # 畫不出卡:文字版或照貼原文接在正文後(歷史在回傳值另接)
+            cleaned += "\n\n" + fres["fallback"]
+        # 首開第一張回測:兩顆改法鈕走 first_change(不看 <await/>);改版那一輪送 first_compare。模型那一輪自己寫的答案鈕與建議不畫
+        change = None if self.interrupted or not getattr(self, "answer_buttons", False) else first_change_offer(self, answers)
+        compare = None if self.interrupted else first_compare_chunk(self)
+        if change or compare:
+            answers = ans_default = suggestions = None
+            awaiting = False
         # 畫得出鈕才送 chunk(歷史另接清單,重載與手機看得到);其餘一律把選項還原進正文
-        drawn = bool(answers and _answers_ok(answers) and awaiting and not form and not self.interrupted
+        drawn = bool(answers and _answers_ok(answers) and awaiting and fres["issued"] is None and not self.interrupted
                      and getattr(self, "answer_buttons", False))
-        if answers and not drawn:
-            cleaned += answers_as_text(answers, ans_default)
+        ans_txt = answers_as_text(answers, ans_default) if answers and not drawn else ""
+        cleaned += ans_txt
         if not cleaned.strip() and not visible_text(self.full_text[: self._seg_start]):
             # 最後一則只有標記(上面那條補位看 full_text 非空就不補):剝完同樣是空氣,旁白照樣補位
             narration = visible_text(getattr(self, "_last_status", ""))
@@ -4986,25 +5505,35 @@ class WebSink:
         if not self.interrupted:
             for chunk in exports:
                 self._send(chunk)
-        if form and not self.interrupted:
-            self._send(form)
+        if form:
+            self._send({"type": "form", "id": "ask", "questions": fres["card"]})
         if handoff and not self.interrupted:
             self._send(handoff)
         if drawn:
             self._send({"type": "answers", "items": answers, **({"default": ans_default} if ans_default else {})})
         if fr_none and not drawn:   # 首開・上網找一個點子都沒有:外殼畫〔再找一次〕〔從頭做並回測〕(契約:references/turn-events.md)
             self._send({"type": "first_run_none"})
-        if suggestions and not self.interrupted and not drawn:
+        for chunk in (change, compare):   # 契約:references/turn-events.md
+            if chunk:
+                self._send(chunk)
+        if suggestions and not self.interrupted and not drawn and not form:
             self._send({"type": "suggestions", "items": suggestions,
                         "kind": suggest_kind(suggestions[0])})
         # 契約:references/turn-events.md。舊外殼不認得 card,直接略過
         if self._data_card and not self.interrupted and _desktop_surface(self):
             self._send({"type": "card", "id": "data-access", "code": self._data_card})
-        # awaiting:被 Stop 截斷的回合不算(半途的標記不可信)。欄位契約:references/turn-events.md。
-        self._send({"type": "done", "awaiting": bool(awaiting and not self.interrupted),
-                    "kinds": dict(self._kinds)})
-        # 回傳值進 session.db(電腦版重載、手機轉送、下一輪的上下文):鈕只在記憶體,歷史要看得到選項
-        return self.full_text + (answers_as_text(answers, ans_default) if drawn else "")
+        # awaiting:被 Stop 截斷的回合不算(半途的標記不可信);畫了表單一律算。form_bad:這一輪的表單哪裡不合
+        # (外殼記 clarify_bad;api 收 done 時會剝掉,現在只有電腦版讀)。欄位契約:references/turn-events.md。
+        # 題目全刪光 = 當成沒出表單,不算等回答(spec C4),模型照規則寫了 <await/> 也一樣
+        done = {"type": "done", "awaiting": bool((awaiting or form) and not self.interrupted and fres["why"] != "gone"),
+                "kinds": dict(self._kinds)}
+        if fres["why"] and not self.interrupted:
+            done["form_bad"] = fres["why"]
+        self._send(done)
+        # 回傳值進 session.db(電腦版重載、手機轉送、下一輪的上下文):卡與鈕只在記憶體,歷史要看得到題目與選項
+        # 歷史一律是正文 → 文字版 → 選項清單(api 的歷史摺疊同一個順序)
+        hist = self.full_text[: len(self.full_text) - len(ans_txt)] + "\n\n" + fres["fallback"] + ans_txt if form else self.full_text
+        return hist + (answers_as_text(answers, ans_default) if drawn else answers_as_text(change["items"]) if change else "")
 
 
 # Partial-message streaming, if this SDK build has it. Absent = the loop in
@@ -6166,10 +6695,10 @@ _PAGE_CHART = ("\n- It is a TradingView chart. Before you say anything about a l
                "- Otherwise what they drew is backtested once, exactly as drawn, and that is the answer: the automatic iteration below or above, a parameter scan "
                "and a walk-forward do not run for it unless they ask for tuning.\n"
                "- Nothing drawn, or the message is about another symbol or a strategy they already have → the words alone count, handled as usual.")
-_PAGE_BLOCKED = ("The user has a page open beside this conversation that you cannot see: exchange accounts, brokers, banks, payment "
-                 "and verification pages are never shown to you. Only when the message is about that page, open your reply with this, in "
-                 "the reply's language: 「這一頁我看不到，交易所後台、銀行和付款頁我都不看。」 / \"I can't see this page. I don't look at "
-                 "exchange accounts, banks or payment pages.\" When the message is about something else, do not mention it.")
+_PAGE_BLOCKED = ("The user has a page open beside this conversation that you cannot see: exchange accounts, brokers, banks, mail, photos, document lists, "
+                 "private messages, payment and verification pages are never shown to you. Only when the message is about that page, open your reply with this, in "
+                 "the reply's language: 「這一頁我看不到，可能有私人或財務內容。」 / \"I can't see this page. It may hold private or "
+                 "financial content.\" When the message is about something else, do not mention it.")
 
 
 def user_page_note(raw):
@@ -6197,8 +6726,9 @@ def parallel_rule(sink):
             "Other conversations on this computer may be running at the same time. Right before you place or close an "
             "order, change order settings, or edit a strategy's files or `manager/portfolio_config.json`, read the "
             "exchange position and those files again — never act on what you read earlier in this turn. Only one "
-            "conversation moves money at a time: a close script may wait up to 90 s for another one, so run order and "
-            "close scripts with a command timeout of at least 180000 ms (`manager/flatten.py`: at least 300000 ms, "
+            "conversation moves money at a time: a close script may wait up to 90 s for another one, then a minute for a "
+            "funding settlement (CoinW), so run order and "
+            "close scripts with a command timeout of at least 240000 ms (`manager/flatten.py`: at least 360000 ms, "
             "660000 ms on a machine with several exchange accounts — it may also wait for running executions and for the broker's position snapshot), and if the command comes back while still "
             "running, wait for it — never start it a second time. If it says another conversation is placing an order "
             "and nothing was sent, tell the user; do not retry in a loop.\n")
@@ -6517,17 +7047,67 @@ def _remove_cloud_handoff_dir(workspace=None, session_id=None):
 HANDOFF_ROOT_STALE_S = 20 * 60   # get_ssh_access 的憑證 15 分鐘,多留 5 分鐘
 
 
+def form_turn_kind(sink, session_id, message, first_run):
+    """(上一張表單的狀態, 這一輪掛哪段)。排程、首開與按了改法鈕那一輪回 None:不掛出題也不掛回答。上一則回覆是表單(fresh),或停止後
+    重送了「題目：答案」→ "answer";其餘 "ask"。狀態讀不到就當沒問過(spec C3「看過表單之後」)。"""
+    if first_run or SCHEDULED_TURN or isinstance(sink, ReportSink):
+        return None, None
+    try:
+        state = ss.get_form_ask(session_id)
+    except Exception as e:
+        print(f"[agent_turn] form state unread: {type(e).__name__}", file=sys.stderr)
+        state = None
+    if state and (state.get("fresh") or form_ask.answers_form(message, state.get("q"))):
+        return state, "answer"
+    return state, "ask"
+
+
+def form_answer_env(message, state, kind):
+    """這句以「題目：答案」開頭 = 表單送來的答案:交給工具子行程 BLAVE_FORM_ANSWER(這支行程的 pid 與起始時間),
+    workspace lib/guard.form_answer_refusal 讀到就不停策略、不平倉、不解除暫停。上一則是表單但他自己講別的 → 不帶。"""
+    if kind != "answer" or not form_ask.answers_form(message, (state or {}).get("q")):
+        return {}
+    stamp = _proc_started(os.getpid())
+    return {"BLAVE_FORM_ANSWER": f"{os.getpid()}:{stamp}" if stamp else str(os.getpid())}
+
+
+def form_turn_end(sink, session_id, state, kind, broke):
+    """這一輪出了表單 → 存題目(下一輪是回答那一輪);正常做完 → 清掉;停止或失敗 → 不清,但不再算「上一則就是表單」,
+    之後只認重送的「題目：答案」。回答那一輪又寫了表單不再存(已經退成文字版)。"""
+    if kind is None:
+        return
+    issued = getattr(sink, "form_issued", None)
+    if broke:
+        new = {**state, "fresh": False} if state and state.get("q") is not None else None
+    elif issued is not None and kind == "ask":
+        new = {"q": issued, "fresh": True}
+        opts = getattr(sink, "form_options", None)
+        if isinstance(opts, list) and len(opts) == len(issued):   # 對不齊就不存:回答那一輪不標,只靠規則的定義
+            new["o"] = opts
+    else:
+        new = None
+    if new == state:
+        return
+    try:
+        ss.set_form_ask(session_id, new)
+    except Exception as e:
+        print(f"[agent_turn] form state not saved: {type(e).__name__}", file=sys.stderr)
+
+
 async def run_turn(session_id, message, model, sink, viewing_strategy=None, viewing_tab=None,
                    viewing_view=None, ui_lang=None,
                    engine="claude", codex_bin=None, effort=None, mcp_config=None,
-                   viewing_env=None, mcp_servers=None, suggest_mode="normal", clarify_form=False,
-                   handoff_card=False, main_market=None, iter_tier=None, answer_buttons=False, first_run=None):
+                   viewing_env=None, mcp_servers=None, suggest_mode="normal", form_ask_card=False,
+                   handoff_card=False, main_market=None, iter_tier=None, answer_buttons=False, first_run=None,
+                   first_change=None):
     # engine="codex" 是電腦版專屬(用戶自己的 Codex 訂閱),只換掉「呼叫模型並消化它的
     # 事件流」那一段;prompt、session store、兜底分類、寫回歷史全部共用。機隊不帶
     # --engine,走的是原本那條路,一行都不經過 codex 分支(閘門:
     # tests/check_codex_engine.py)。
     use_codex = engine == "codex"
     sink.answer_buttons = bool(answer_buttons) and isinstance(sink, WebSink)   # finalize 畫不畫答案鈕
+    sink.form_ask = bool(form_ask_card) and isinstance(sink, WebSink)   # finalize 畫卡還是接文字版
+    sink.form_issued = sink.form_options = None
     summary, recent = ss.get_context(session_id)
     reply_lang = _resolve_reply_lang(ui_lang)
     lang_msg = _lang_basis(message, recent)
@@ -6551,6 +7131,7 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
         cloud_mcp = "blave" in mounted
         browser_mounted = "blave_browser" in mounted
     web = desktop_web(sink, browser_mounted)
+    chat_strat = chat_strategy(session_id, cloud=viewing_env == "cloud")
     try:  # 讀在這一輪的 user 列寫進去之前:「上一輪」是這條對話在這之前最後一筆 user 列(收場寫的事件落在它與 assistant 列之間)
         version_note = version_restore_note(ss.last_turn_at(session_id, role="user"), menu=not isinstance(sink, TelegramSink))
     except Exception as e:
@@ -6568,12 +7149,18 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
     fr = first_run_flag(sink, first_run)
     sink.first_run = fr   # Codex 那條的資料權限段從 sink 讀(_codex_prompt)
     sink.first_run_web = bool(fr and fr[0] == "web")   # 首開・上網找:回合結束不送綁卡卡片、剝掉標記;一個點子都沒有 → first_run_none(finalize)
-    if iter_tier_now and fr:
+    fc = first_change_flag(sink, first_change)   # 按了改法鈕:同一種帳(basic、max_rounds 0),規則換成只改這一件
+    sink.first_change = fc
+    base_guard = FirstBaseGuard(fc["base"]) if fc and fc["base"] else None
+    sink.first_zh = _is_zh(lang_msg)   # 改法鈕的字跟著用戶那一句的語言
+    if iter_tier_now and (fr or fc):
         iter_tier_now = "basic"
+    form_state, form_kind = form_turn_kind(sink, session_id, message, fr or fc)
+    sink.form_answering = form_kind == "answer"
     if iter_tier_now:
         try:
             iter_led = write_iterate_ledger(turn_id, iter_tier_now, message, iterate_session_s(sink),
-                                            max_rounds=0 if fr else None)
+                                            max_rounds=0 if fr or fc else None)
             if isinstance(sink, WebSink):
                 sink.iter_turn = turn_id
         except OSError as e:   # no ledger = the lib treats the turn as basic (fail-closed)
@@ -6585,14 +7172,15 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
                           reply_lang=reply_lang, viewing_env=viewing_env, cloud_mcp=cloud_mcp,
                           lang_basis=lang_msg, version_note=version_note,
                           report_fail_line=report_fail_line, user_tz=prompt_tz,
-                          clarify_form=clarify_form, handoff_card=handoff_card, iterate=iter_led, answer_buttons=answer_buttons, first_run=fr,
+                          form_kind=form_kind, form_state=form_state, handoff_card=handoff_card, iterate=iter_led, answer_buttons=answer_buttons, first_run=fr, first_change=fc, chat_strategy=chat_strat,
                           desktop=_desktop_surface(sink), suggest_mode=suggest_mode)
     agents_md = load_agents_md()
 
     # Persist the user's message BEFORE calling the SDK — if the turn later
     # crashes (e.g. hits max_turns), the message must not vanish. Losing the
     # user's own words is worse than a slightly-early write.
-    ss.append_turn(session_id, "user", message)
+    turn_row = ss.append_turn(session_id, "user", message)
+    texts_before = {} if SCHEDULED_TURN or isinstance(sink, ReportSink) else _strategy_texts()
 
     # BLAVE_AGENT_DB:AGENTS.md 教 agent 用 sqlite 唯讀查自己的逐字稿;Linux 的
     # provisioning 沒設這個 env,在這裡帶最終解析值,兩個 OS 都保證看得到。
@@ -6644,6 +7232,9 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
         turn_env.pop("ANTHROPIC_API_KEY", None)
     if _relay_mode() or os.environ.get("BLAVE_PROXY_TOKEN"):
         turn_env.update(background_model_env(model))
+        turn_env.update(ENGINE_DEFAULTS_ENV)
+        if SCHEDULED_TURN and _bare_model(model) in SCHEDULED_OUTPUT_CAP:
+            turn_env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = SCHEDULED_OUTPUT_CAP[_bare_model(model)]
     turn_env.update({
         "CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS": "1800000",
         "BASH_MAX_TIMEOUT_MS": "1800000",
@@ -6665,6 +7256,7 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
     # 每一輪一個 id:lib.report_bricks 只在同一輪內重用建好的 pack(下一輪的行情可能已經變了);
     # lib/iterate 用同一個 id 找這一輪的迭代帳
     turn_env["BLAVE_TURN_ID"] = turn_id
+    turn_env.update(form_answer_env(message, form_state, form_kind))
     # lib.runner 回測圖送進聊天那張的標題語言(spec clarify-form-v2 A5):只帶 zh／en
     turn_env["BLAVE_UI_LANG"] = ui_lang_env(lang_msg, reply_lang)
     if isinstance(sink, LocalSink):
@@ -6702,7 +7294,7 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
         allowed_tools=allowed_tools(),
         # 電腦版上網只有內建瀏覽器一條路:引擎自己的 WebSearch / WebFetch 都關(開著時走 browser_search / browser_open,
         # 關著或掛不上就是不上網)。雲端與舊外殼見 web_tools_off
-        disallowed_tools=["Task", "Agent"] + NO_LATER_TOOLS + web_tools_off(web, browser_mounted) + PROTECTED_EDIT_RULES,
+        disallowed_tools=["Task", "Agent"] + NO_LATER_TOOLS + web_tools_off(web, browser_mounted) + PROTECTED_EDIT_RULES + first_base_rules(fc),
         # Keep Claude Code's own default system prompt (tool-use guidance
         # etc.) and append AGENTS.md + this surface's formatting rule on top —
         # via file, not argv (see _write_system_prompt_file). A preset without
@@ -6735,6 +7327,8 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
     # activity line shows one step at a time anyway and reasoning is far more
     # tokens than the reply. Set after construction, not as a kwarg: on an SDK
     # build without the field that would be a TypeError killing every turn.
+    if not use_codex:
+        effort = default_effort(model, effort)
     if effort:
         # 電腦版的 effort 選單。沒帶就連屬性都不碰(SDK 預設);設在建構之後,理由同下面的
         # extra_args:沒有這個欄位的 SDK build 不能因為一個 kwarg 整輪 TypeError。
@@ -6771,6 +7365,8 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
         if _mcp:
             options.mcp_servers = _mcp
     _mount_turn_hooks(options, sink, lang_msg, reply_lang)
+    if base_guard and _USER_MESSAGE is not None and _TOOL_RESULT_BLOCK is not None:   # 看不到工具結果就不知道何時跑完:不掛(變了只是不送並排)
+        _first_base_hooks(options, base_guard)
     if SCHEDULED_TURN:
         # 報告工具的狀態跟著 run_turn,不跟著 sdk.query:續跑重起 query 時 options(含 server)沿用,次數不歸零
         sched_state = sched_report_state(os.environ.get("BLAVE_SCHEDULED_JOB", ""), turn_env["BLAVE_TURN_ID"],
@@ -6799,6 +7395,26 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
     # 本回合工具碰過的策略名,隨帶 sid 的 strategies chunk 送出。只在 ToolUseBlock 時加,
     # 所以工具結果回來那一推一定已含這一步的名字。
     touched = set()
+    # 這一輪做或改過的策略(_worked_on),照最後一次碰到的順序;每個工具結果回來就記一次——被關掉的回合走不到收場
+    worked, worked_saved, turn_wall, names_before = {}, None, time.time(), _strategy_names()
+
+    def note_worked(name, params):
+        try:
+            for code, wrote, remote in _worked_on(name, params):
+                worked[(code, remote)] = worked.pop((code, remote), False) or wrote
+        except Exception as e:   # 認不出這個指令不能弄倒回合
+            print(f"[agent_turn] turn strategy not read: {type(e).__name__}", file=sys.stderr)
+
+    def save_worked():
+        nonlocal worked_saved
+        try:
+            pick = _worked_pick(worked, turn_wall, viewing_env == "cloud", chat_strat, names_before)
+            if pick and pick != worked_saved:
+                ss.set_turn_strategy(turn_row, pick)
+                worked_saved = pick
+        except Exception as e:   # 少記一支不能弄倒回合
+            print(f"[agent_turn] turn strategy not saved: {type(e).__name__}", file=sys.stderr)
+
     # 最後一則 is_error 的 ResultMessage:SDK 先把它送給呼叫端、才把錯誤包成例外
     # 拋出,所以這裡抄一份,分類就不必仰賴例外型別有沒有那些欄位。
     result_info = {}
@@ -6815,9 +7431,15 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
                 nonlocal touched
                 tool_steps.append((name, _tool_summary(name, params)))
                 touched |= _touched_strategies(name, params)
+                note_worked(name, params)
+                if base_guard:
+                    base_guard.before("codex", name, params, late=True)
 
             def _codex_tool_done():
                 nonlocal strat_sig
+                save_worked()
+                if base_guard:
+                    base_guard.after()
                 if not getattr(sink, "interrupted", False):
                     strat_sig = _maybe_push_strategies(sink, strat_sig, touched=touched)
 
@@ -6832,6 +7454,8 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
                 web_search_off=bool(web_tools_off(web, browser_mounted)))
         # 空回合續跑是為 DeepSeek 串流斷掉設的,Codex 沒有那個症狀,不重跑。
         for attempt in () if use_codex else (1, 2):
+            if base_guard and attempt == 2:
+                base_guard.after()   # 第一次被斷掉的工具不會有結果:它改的到這裡為止
             query_iter = sdk.query(prompt=prompt, options=options)
             # Text already delivered as deltas, one entry per content block, so the
             # completed TextBlocks below are not re-sent. Reconciled rather than
@@ -6847,6 +7471,7 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
             # went to the activity line) can't be mistaken for a later reply's deltas.
             streamed = {}
             preps = {}   # stream index -> ToolPrep(模型正在生的工具參數,邊生邊分類)
+            replied = False
             async for msg in query_iter:
                 if _STREAM_EVENT is not None and isinstance(msg, _STREAM_EVENT):
                     # 同下面 AssistantMessage 的第二層防線:子代理的 delta 也不能流進
@@ -6902,6 +7527,7 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
                             ))
                             touched |= _touched_strategies(getattr(block, "name", ""),
                                                            getattr(block, "input", None))
+                            note_worked(getattr(block, "name", ""), getattr(block, "input", None))
                             sink.on_tool(block)
                         # A Stop arrives via the /report response inside on_*; break
                         # at the next block boundary rather than mid-message.
@@ -6922,12 +7548,17 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
                     # 子代理的工具不進收據(同 AssistantMessage 那道第二層防線);
                     # content 是 str = 真的是注入的用戶訊息,裡面沒有工具結果。
                     on_result = getattr(sink, "on_tool_result", None)
+                    if base_guard and _TOOL_RESULT_BLOCK is not None and not isinstance(content, str):
+                        for block in content or []:
+                            if isinstance(block, _TOOL_RESULT_BLOCK):
+                                base_guard.after(block.tool_use_id)
                     if on_result and _TOOL_RESULT_BLOCK is not None \
                             and not isinstance(content, str) \
                             and not getattr(msg, "parent_tool_use_id", None):
                         for block in content or []:
                             if isinstance(block, _TOOL_RESULT_BLOCK):
                                 on_result(block)
+                    save_worked()
                     # 推在工具結果之後、不在工具請求時:請求當下工具還沒跑,那一推只會
                     # 帶到別人的變動、漏掉這一步建的檔,卻掛上這條對話的 session_id。
                     if is_web and not isinstance(content, str) \
@@ -6951,6 +7582,8 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
                             "terminal_reason": getattr(msg, "terminal_reason", None),
                             "result": getattr(msg, "result", None),
                         }
+                    else:
+                        replied = True
                 elif _SYSTEM_MESSAGE is not None and isinstance(msg, _SYSTEM_MESSAGE):
                     if getattr(msg, "subtype", None) == "init":
                         _ENGINE["cli_version"] = (getattr(msg, "data", None) or {}).get("claude_code_version")
@@ -6965,6 +7598,17 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
                     aclose = getattr(query_iter, "aclose", None)
                     if aclose:
                         await aclose()  # let the SDK tear down the subprocess/session cleanly
+                    break
+                if replied:
+                    # 回覆完就收:引擎 2.1.292 起會等逾時轉背景的指令跑完(最久 30 分鐘)、再多跑一輪,回覆後面會多接一段。
+                    # 回合結束 = 引擎追蹤的程序全部收掉(references/deployment.md)。錯誤的 result 不在這裡收:
+                    # SDK 接著會拋例外,分類靠它
+                    aclose = getattr(query_iter, "aclose", None)
+                    if aclose:
+                        try:
+                            await aclose()
+                        except Exception as e:   # 回覆已經送出去了,收引擎出錯不能把這輪變成失敗
+                            print(f"[agent_turn] closing the engine after the reply: {type(e).__name__}: {e}", file=sys.stderr)
                     break
                 if isinstance(sink, LocalSink) and time.monotonic() - t_start > _TURN_WALL_CLOCK_SEC:
                     wall_expired = True
@@ -7001,7 +7645,7 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
                                   viewing_env=viewing_env, cloud_mcp=cloud_mcp, lang_basis=lang_msg,
                                   version_note=version_note,
                                   report_fail_line=report_fail_line, user_tz=prompt_tz,
-                                  clarify_form=clarify_form, handoff_card=handoff_card, iterate=iter_led, answer_buttons=answer_buttons, first_run=fr,
+                                  form_kind=form_kind, form_state=form_state, handoff_card=handoff_card, iterate=iter_led, answer_buttons=answer_buttons, first_run=fr, first_change=fc, chat_strategy=chat_strat,
                                   desktop=_desktop_surface(sink), suggest_mode=suggest_mode)
             options.max_budget_usd = budget if options.max_budget_usd is not None else None
             options.max_turns = max(TURN_MAX_TURNS - spent_turns, _RESUME_MIN_TURNS)
@@ -7065,6 +7709,7 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
                                                touched=touched)
         except Exception as e:
             print(f"[agent_turn] pre-done strategy push failed: {e}", file=sys.stderr)
+    save_worked()   # 收場的放回與重跑在這之後:那不是用戶叫它動的
     stopped = getattr(sink, "interrupted", False)
     if stopped:
         note = _stop_note(sorted(getattr(sink, "stop_left_running", None) or ()),
@@ -7075,8 +7720,13 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
         print(f"[agent_turn] scheduled tools used: {sched_tools_used(tool_steps)}", file=sys.stderr)
     sink.export_fail_note = _export_fail_note(lang_msg, reply_lang)
     sink.export_touched = touched
+    if base_guard:
+        base_guard.after()   # 被停下的工具沒有結果:它改的到這裡為止
+    note_chat_renames(texts_before, message)   # 在收場之前:收場可能放回舊版本,那時就要認得用戶的名字
     if iter_led is not None:
         iterate_turn_end(sink, turn_id, iterate_stop(stopped, fault_code, wall_expired), {**os.environ, **turn_env})
+    if base_guard:
+        sink.first_base_changed = base_guard.close()   # 迭代收場之後:收場會放回它自己記的那一版
     reply_text = sink.finalize()
     # 收據摘要只進 session sqlite(下一輪模型的 context),不進用戶看得到的任何表面。
     # 被停止的回合也要:下一輪得知道剛才做到哪、哪支還在背景跑。
@@ -7084,6 +7734,7 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
     if fault_code in (FAULT_PARTIAL, FAULT_MAX_TURNS) or stopped:
         history_text += _fault_receipt_suffix(tool_steps)
     ss.append_turn(session_id, "assistant", history_text)
+    form_turn_end(sink, session_id, form_state, form_kind, stopped or bool(getattr(sink, "error_text", None)))
     ss.maybe_compact(session_id)
 
     return reply_text
@@ -7167,8 +7818,10 @@ def main():
     parser.add_argument("--effort", default=None)
     # 客戶端這一輪畫不畫建議(電腦版 main.js、web_bridge 只帶非預設值,兩邊都先篩過值域)
     parser.add_argument("--suggest-mode", default="normal", choices=["normal", "reduced", "off"])
-    # 外殼畫得出澄清表單(電腦版無條件帶、web_bridge 看 context.clarify_form);Telegram 永遠不帶
+    # 舊外殼的澄清表單旗標(台指期四題)。出題規則改成有人在對話就掛之後不再有作用;留著收,舊 bridge 帶了才不會 exit 2
     parser.add_argument("--clarify-form", action="store_true")
+    # 外殼畫得出 agent 出題的卡(電腦版、web_bridge 看 context.form_ask);沒帶就接文字版(spec clarify-form-v2 C7 版本搭配)
+    parser.add_argument("--form-ask", action="store_true")
     # 外殼畫得出搬策略動作卡、而且自己會搬(電腦版 0.1.47 起帶);沒帶的外殼 agent 照 references 自己搬
     parser.add_argument("--handoff-card", action="store_true")
     # 外殼畫得出答案鈕(電腦版非手機回合帶、web_bridge 看 context.answer_buttons);Telegram 永遠不帶
@@ -7179,6 +7832,8 @@ def main():
     parser.add_argument("--main-market", default=None)
     # 電腦版首開(spec first-run-one-answer-2026-12-16 §7):official:<id>／web:<市場>／scratch:<市場>。不設 choices:怪值當沒帶
     parser.add_argument("--first-run", default=None)
+    # 首開第二段(同 spec §8):按了改法鈕那一輪,official:<id>:<1|2>／web:<1|2>。同樣不設 choices
+    parser.add_argument("--first-change", default=None)
     args = parser.parse_args()
     if args.message_stdin:
         raw = sys.stdin.buffer.read(MESSAGE_STDIN_MAX + 1)
@@ -7228,9 +7883,9 @@ def main():
         ui_lang=args.ui_lang, engine=args.engine, codex_bin=args.codex_bin,
         effort=args.effort, mcp_config=args.mcp_config, viewing_env=args.viewing_env,
         mcp_servers=args.mcp_servers, suggest_mode=args.suggest_mode,
-        clarify_form=args.clarify_form, handoff_card=args.handoff_card,
+        form_ask_card=args.form_ask, handoff_card=args.handoff_card,
         main_market=args.main_market, iter_tier=args.iter_tier, answer_buttons=args.answer_buttons,
-        first_run=args.first_run,
+        first_run=args.first_run, first_change=args.first_change,
     ))
     if args.scheduled:
         _write_sched_outcome()

@@ -66,7 +66,7 @@ for p in TRACKED + [os.path.join(ROOT, "AGENTS.md")] + sorted(glob.glob(os.path.
 
 from lib.costs import default_fee
 DEFAULTS = {"examples/tsmc_ma/strategy.py": default_fee("2330"),
-            "examples/tw2317_broker_zscore/strategy.py": default_fee("2317"),
+            "examples/tw2317_inst_zscore/strategy.py": default_fee("2317"),
             "examples/tw100_foreign_zscore/strategy.py": default_fee(universe=["2330", "2317"]),
             "examples/twstock_momentum/strategy.py": default_fee(universe=["2330", "2317"]),
             "strategies/TEMPLATE_C.py": default_fee(universe=["2330", "0050"]),

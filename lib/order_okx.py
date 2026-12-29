@@ -77,16 +77,25 @@ class OKXError(Exception):
         self.code = code
         self.msg = msg
         kind = kind or reject_token.from_code(code, _REJECT_CODES, reject_token.credential_codes("okx"))
-        super().__init__(reject_token.tag(kind, f"OKX error {code}: {msg or '(empty msg)'} | {path}"))
+        text = f"OKX error {code}: {msg or '(empty msg)'} | {path}"
+        if kind == _STOCK_AGREEMENT:
+            text = f"OKX TradFi 永續聲明還沒接受。到 OKX 用這個帳戶試下單，接受聲明。之後約 1 小時內自動再下（{text}）"
+        super().__init__(reject_token.tag(kind, text))
 
 
 # lib/reject_token kinds: 51008 insufficient margin (measured live 2026-08, references/manager.md
 # "Order-qty UNITS pitfall"), 51020 below the minimum (references/okx-skill.md). Rejected keys:
-# account_okx._CREDENTIAL. A reduce-only rejection code could not be verified from OKX's docs —
-# not classified (the message shows as is). 51001 "Instrument ID … doesn't exist": measured live
+# account_okx._CREDENTIAL. 51169 "Order failed because you don't have any positions in this direction
+# for this contract to reduce or close." and 51170 "Failed to place order. A reduce-only order can't be
+# the same trading direction as your existing positions.": read on 2026-12-24 at
+# https://www.okx.com/docs-v5/en/ › Error Code. 51001 "Instrument ID … doesn't exist": measured live
 # on /market/ticker (XAUT-USDT-SWAP, 2026-11-12/21) — the price read comes before any rules read.
+# 54092 (OKX API docs, not seen live): TradFi perpetuals — stocks, and gold too — need a statement accepted by
+# placing one on the website or app, each account and sub-account on its own.
+_STOCK_AGREEMENT = getattr(reject_token, "STOCK_AGREEMENT", "stock_agreement")
 _REJECT_CODES = {"51008": reject_token.INSUFFICIENT_MARGIN, "51020": reject_token.BELOW_MIN_SIZE,
-                 "51001": reject_token.SYMBOL_UNAVAILABLE}
+                 "51001": reject_token.SYMBOL_UNAVAILABLE, "54092": _STOCK_AGREEMENT,
+                 "51169": reject_token.REDUCE_ONLY_REJECTED, "51170": reject_token.REDUCE_ONLY_REJECTED}
 
 
 # Same pair as lib/account_okx.py — the token is what the desktop and web match on.
@@ -127,8 +136,8 @@ class OrderNotConfirmed(_OutcomeUnknown):
     to the POST, or no terminal state read before the confirm timeout. It may
     have filled — query it, never resubmit. A swap market order carries venue /
     venue_symbol (canonical) / order_id or client_order_id so lib/portfolio can
-    park it, and so does a swap limit order taken without an ordId; a swap limit whose
-    answer was lost and an algo order carry no venue (HALT). Spot:
+    park it, and so does a swap limit order (`limit`: it may rest); an algo order carries
+    no venue (HALT). Spot:
     lib/venue_wiring._spot_unknown adds it."""
 
 
@@ -247,8 +256,8 @@ def _request(method, path, env, body=None, params=None, retries=3):
             p = body if isinstance(body, dict) else {}
             cid = p.get("clOrdId") or p.get("algoClOrdId")
             guard.audit("order_unknown", error=str(e), client_order_id=cid, **fields)
-            # only a swap market order is looked up again (resolve_unknown_order); spot,
-            # limit and algo orders raise without a venue = not parkable
+            # a swap market order is looked up again (resolve_unknown_order), a swap limit one once
+            # place_limit_order gave it its venue; spot and algo orders raise without one = not parkable
             swap_market = (path == "/api/v5/trade/order" and p.get("tdMode") != "cash"
                            and p.get("ordType") == "market")
             inst = str(p.get("instId") or "")
@@ -481,6 +490,14 @@ def get_position_mode(env):
 
 # ── orders (swap) ───────────────────────────────────────────────────────────
 
+def _acc_fill(o):
+    # how much an ended order filled not given, or a filled one with 0, is no answer: read as nothing filled it is sent again
+    said, state = o.get("accFillSz"), o.get("state")
+    if state in TERMINAL_STATES and (said in (None, "") or state == "filled" and not float(said)):
+        raise OKXError("N/A", f"order {state} without how much it filled ({said!r})", "trade/order")
+    return float(said or 0)
+
+
 def get_order(env, symbol, ord_id, client_order_id=None):
     """Swap order by ordId (or clOrdId when ord_id is None), normalized.
     orig_qty / executed_qty are BASE units
@@ -499,7 +516,7 @@ def get_order(env, symbol, ord_id, client_order_id=None):
     if "state" not in o:
         raise OKXError("N/A", f"order query missing state: {list(o)}", "trade/order")
     ct_val = _instrument(env, inst, "SWAP")["ct_val"]
-    filled_ct = float(o.get("accFillSz") or 0)
+    filled_ct = _acc_fill(o)
     return {
         "order_id": str(o.get("ordId", "")),
         "status": o.get("state"),
@@ -615,8 +632,9 @@ def place_market_order(env, symbol, direction, qty, client_order_id=None,
 
 def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, parked_at=None,
                           now=None):
-    """A parked swap market order's outcome (lib/unconfirmed): (executed_qty, avg_price) in
-    BASE units once it is terminal — qty 0 = it ended without a fill — None while unknown.
+    """A parked swap market or limit order's outcome (lib/unconfirmed): (executed_qty, avg_price) in
+    BASE units once it is terminal — qty 0 = it ended without a fill — None while unknown or still
+    resting (the caller cancels a limit, then reads again).
     Read-only: Get order details by ordId, or clOrdId when only ours is known (rc… ids are
     unique, so "only the latest one will be returned" cannot pick another order). An order
     OKX cannot find stays unknown. Measured on demo 2026-10-30: a clOrdId that never arrived
@@ -696,20 +714,26 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None,
         body["posSide"] = direction
     elif reduce_only:
         body["reduceOnly"] = "true"
-    if client_order_id:
-        body["clOrdId"] = client_order_id
-    rows = _request("POST", "/api/v5/trade/order", env, body)
-    ord_id = (rows[0] if rows else {}).get("ordId")
-    if not ord_id:
-        raise OrderNotConfirmed(
-            f"limit order {client_order_id} accepted without an ordId ({rows}) — it may rest or have "
-            f"filled; do not resubmit", venue="okx", venue_symbol=symbol, client_order_id=client_order_id)
+    # always one: an order with no id cannot be looked up when its answer is lost. bl…, as
+    # place_market_order — an rc… one would be cancelled by the startup sweep (guard.OWN_CID_RE)
+    client_order_id = client_order_id or f"bl{int(time.time() * 1000):x}"
+    body["clOrdId"] = client_order_id
+    try:
+        rows = _request("POST", "/api/v5/trade/order", env, body)
+        ord_id = (rows[0] if rows else {}).get("ordId")
+        if not ord_id:
+            raise OrderNotConfirmed(f"limit order {client_order_id} accepted without an ordId ({rows}) — it "
+                                    f"may rest or have filled; do not resubmit", client_order_id=client_order_id)
+    except OrderNotConfirmed as e:
+        # the canonical symbol: the parked order is queried and cancelled with it
+        e.venue, e.venue_symbol, e.limit = "okx", symbol, True
+        raise
     if post_only:
         rejected = _post_only_probe(env, symbol, ord_id, get_order)
         if rejected is not None:
             return rejected
     return {"order_id": str(ord_id), "status": "open",
-            "client_order_id": client_order_id or "", "raw": rows[0]}
+            "client_order_id": client_order_id, "raw": rows[0]}
 
 
 def get_mark_price(env, symbol):
@@ -981,7 +1005,7 @@ def get_spot_order(env, symbol, ord_id=None, client_order_id=None):
     o = rows[0] if rows else {}
     if "state" not in o:
         raise OKXError("N/A", f"spot order query missing state: {list(o)}", "trade/order")
-    executed = float(o.get("accFillSz") or 0)
+    executed = _acc_fill(o)
     avg = float(o.get("avgPx") or 0)
     return {
         "order_id": str(o.get("ordId", "")),

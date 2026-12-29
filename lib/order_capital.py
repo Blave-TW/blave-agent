@@ -61,6 +61,7 @@ COM runs single-threaded apartment: keep every call on the thread that made
 the first one (the hand-wired TW reconciler is single-threaded — fine).
 """
 
+import functools
 import json
 import logging
 import math
@@ -69,7 +70,7 @@ import re
 import threading
 import time
 
-from lib import capital_vault, guard
+from lib import capital_vault, guard, president_vault
 try:
     from lib.winreplace import atomic_replace
 except ImportError:  # half-updated workspace (lib/winreplace.py not landed): plain replace
@@ -80,6 +81,10 @@ except ImportError:  # half-updated workspace (lib/winreplace.py without load_js
     def load_json(path, **open_kw):
         with open(path, **open_kw) as f:
             return json.load(f)
+
+# half-updated workspace (an older lib/president_vault.py): the component's text as it comes
+_mask_id = getattr(president_vault, "mask_id", str)
+_plain_errors = getattr(president_vault, "plain_errors", lambda fn: fn)
 
 guard.mark_money_process()  # Stop in the chat never kills this process (lib/guard)
 
@@ -119,7 +124,8 @@ _lock = threading.Lock()
 
 
 class CapitalError(Exception):
-    """Raised when SKCOM rejects an order/call, with the broker's message."""
+    """Raised when SKCOM rejects an order/call, with the broker's message. `refused`: an order, for what it says and not a lost link."""
+    refused = False
 
 
 def _init_com():
@@ -242,7 +248,7 @@ class _Events:
 
 class _Session:
     __slots__ = ("center", "reply", "order", "events", "login_id",
-                 "futures_account", "stock_account", "_conns")
+                 "futures_account", "stock_account", "_conns", "mark")
 
 
 def _pump_until(cond, timeout):
@@ -253,24 +259,83 @@ def _pump_until(cond, timeout):
     return cond()
 
 
+_ordering = set()   # threads inside a place_* call, from its login to its last fill row
+
+
+def _one_order(place):
+    @functools.wraps(place)
+    def run(*args, **kwargs):
+        me = threading.get_ident()
+        _ordering.add(me)
+        try:
+            return place(*args, **kwargs)
+        finally:
+            _ordering.discard(me)
+    return run
+
+
+def _password_changed(env):
+    """The credentials stored now are not the ones the live login was made with. False when that
+    cannot be told, and while another thread's order is out on that login (its fill rows only
+    reach the object that sent it): the next order looks again."""
+    mark, made_with = capital_vault.stored_mark(env), getattr(_session, "mark", None)
+    return mark is not None and made_with is not None and mark != made_with \
+        and not (_ordering - {threading.get_ident()})
+
+
+# `due`: the login was dropped because the stored password changed, and none has got through since.
+# `code`: what this attempt's Login answered (0 while it has not), or the block that kept it from being
+# sent; None when none was sent for another reason. `mark`: the credentials the last attempt was made with.
+_change = {"due": False, "code": None, "mark": None}
+
+
+def _change_failed():
+    """The login after a changed password was sent and did not get through: the next attempt waits, or
+    every order is a full Login and five of them end this process's logins (9997). Never in the process
+    of a close the user pressed: its next leg tries at once."""
+    return _change["due"] and _change["code"] is not None and os.environ.get(OWN_BACKOFF_ENV) != "1"
+
+
+def _another_password(env):
+    """The credentials stored now are not the ones the last attempt was made with (False: cannot be told)."""
+    mark = capital_vault.stored_mark(env) if _change["mark"] is not None else None
+    return mark is not None and mark != _change["mark"]
+
+
 def _get_session(env):
-    """Process-wide singleton: one login + report connection, reused. Fails
+    """Process-wide singleton: one login + report connection, reused until the
+    trading password stored on this machine is another one — whether 群益 still
+    takes orders on the old login or not. Fails
     loudly at connect time so the 602 identity trap is hit before any order.
-    After a lost login (SESSION_LOST_CODES) a failed re-login backs off."""
+    After a lost login (SESSION_LOST_CODES) or a changed password a failed re-login backs off, until
+    yet another password is stored. A refused password does not: its block already keeps every login
+    from being sent, and once that is gone nothing should be left to wait for."""
     global _session
     with _lock:
         if _session is not None:
-            return _session
+            if not _password_changed(env):
+                return _session
+            logging.info("capital: the trading password was changed — logging in again")
+            _session = None
+            _change["due"] = True
         _load_relogin()
+        if _relogin["n"] and _another_password(env):
+            logging.info("capital: another trading password was saved — logging in without the wait")
+            _relogin.update(n=0, until=0.0)
+            _save_relogin()
+            _change["due"] = True   # should this one fail too, the wait starts over
         wait = _relogin["until"] - time.time()
         if wait > 0:
-            raise CapitalError(f"群益 login not retried yet: the connection was lost, next try in {int(wait) + 1}s")
+            raise CapitalError(f"群益 login not retried yet: the last one failed, next try in {int(wait) + 1}s")
+        _change["code"] = None
         try:
             s = _new_session(env)
-        except Exception:
-            if _relogin["n"] or _restart["needed"]:
+        except Exception as e:
+            if (_relogin["n"] or _restart["needed"] or _change_failed()) and not getattr(e, "login_busy", False) \
+                    and _change["code"] not in capital_vault.BLOCK_CODES:
                 _arm_relogin_backoff()
             raise
+        _change["due"] = False
         _relogin.update(n=0, until=0.0)
         _save_relogin()
         _session = s
@@ -280,8 +345,8 @@ def _get_session(env):
 # Desktop app, after a lost login: while the network is down every round with an order would run a
 # full Login (CreateObject + up to 12 s of OnAccount pumping) — wait 30 s, doubling to 2 min,
 # between attempts; a good login clears it. The cap is short because a stop waits it out once the
-# network is back. Armed only by a lost-login code, so a first login and the wake reset retry at
-# once as before.
+# network is back. Armed only by a lost-login code, or by a failed login after the stored password
+# changed (_change_failed, cloud too), so a first login and the wake reset retry at once as before.
 # No shortcut for reduce / close orders: every attempt is a full Login, and the manual's code 9997
 # SK_ERROR_LOGIN_FAIL_LIMIT (登入失敗已達五次，請重啟API) would leave this process unable to send
 # anything, stops included, until it restarts — more attempts during an outage only bring that
@@ -377,24 +442,30 @@ def restart_needed():
 
 def _new_session(env):
     _init_com()
-    login_id, password = capital_vault.resolve(env)
-    if not login_id or not password:
-        raise ValueError("capital_api_key / capital_password missing from .env")
-    if (blocked := capital_vault.login_blocked(login_id, password)):
-        raise CapitalError(f"login not attempted: 群益 answered code={blocked} to these "
-                           "credentials — re-enter the trading password first")
+    with capital_vault.login_turn():
+        # read inside the turn: after a wait the credentials and their block may have changed
+        began = time.time()
+        login_id, password = capital_vault.resolve(env)
+        if not login_id or not password:
+            raise ValueError("capital_api_key / capital_password missing from .env")
+        _change["mark"] = capital_vault.login_mark(login_id, password)
+        if (blocked := capital_vault.login_blocked(login_id, password)):
+            _change["code"] = blocked
+            raise CapitalError(f"login not attempted: 群益 answered code={blocked} to these "
+                               "credentials — re-enter the trading password first")
 
-    center = comtypes.client.CreateObject(sk.SKCenterLib, interface=sk.ISKCenterLib)
-    reply = comtypes.client.CreateObject(sk.SKReplyLib, interface=sk.ISKReplyLib)
-    order = comtypes.client.CreateObject(sk.SKOrderLib, interface=sk.ISKOrderLib)
-    events = _Events()
-    events.login_thread = threading.get_ident()  # COM events only reach the thread that pumps
-    conns = [comtypes.client.GetEvents(reply, events),
-             comtypes.client.GetEvents(order, events)]
+        center = comtypes.client.CreateObject(sk.SKCenterLib, interface=sk.ISKCenterLib)
+        reply = comtypes.client.CreateObject(sk.SKReplyLib, interface=sk.ISKReplyLib)
+        order = comtypes.client.CreateObject(sk.SKOrderLib, interface=sk.ISKOrderLib)
+        events = _Events()
+        events.login_thread = threading.get_ident()  # COM events only reach the thread that pumps
+        conns = [comtypes.client.GetEvents(reply, events),
+                 comtypes.client.GetEvents(order, events)]
 
-    capital_vault.set_log_path(center)
-    code = center.SKCenterLib_Login(login_id, password)
-    capital_vault.record_login(login_id, password, code, auto=True)
+        capital_vault.set_log_path(center)
+        _change["code"] = 0
+        _change["code"] = code = center.SKCenterLib_Login(login_id, password)
+        capital_vault.record_login(login_id, password, code, auto=True)
     if code == LOGIN_LIMIT_CODE and _desktop():
         _restart["needed"] = True
     if code not in (0, 2003):
@@ -444,10 +515,13 @@ def _new_session(env):
     s = _Session()
     s.center, s.reply, s.order, s.events = center, reply, order, events
     s.login_id = login_id
+    s.mark = capital_vault.login_mark(login_id, password)
     s.futures_account = events.futures_accounts[0] if events.futures_accounts else None
     s.stock_account = events.stock_accounts[0] if events.stock_accounts else None
     s._conns = conns
-    logging.info(f"capital login OK: TF={s.futures_account} TS={s.stock_account}")
+    tf, ts = (a and f"…{str(a)[-4:]}" for a in (s.futures_account, s.stock_account))
+    logging.info(f"capital login OK: TF={tf} TS={ts}")
+    capital_vault.login_up(began, "orders")
     return s
 
 
@@ -480,7 +554,8 @@ def _new_close_code(intent):
 # Left out on purpose: 1020 SK_ERROR_LOGIN_INVALID (the table gives no meaning), the 3xxx
 # SK_SUBJECT_CONNECTION_* (connection-event subjects, not order return codes), 5xxx (proxy orders,
 # unused here). Desktop app only, same reason as the reconciler's wake reset: the in-process
-# re-login has not been run on a cloud machine, which keeps its old behaviour.
+# re-login has not been run on a cloud machine, which keeps its old behaviour (a changed password,
+# _password_changed, is logged in with again on both).
 SESSION_LOST_CODES = frozenset({1000, 1041, 1108, 1109})
 
 
@@ -493,7 +568,7 @@ def _send(sess, send_fn, fields):
     guard.audit("order_attempt", **fields)
     msg, ncode = send_fn()
     if ncode != 0:
-        err = sess.center.SKCenterLib_GetReturnCodeMessage(ncode)
+        err = _mask_id(sess.center.SKCenterLib_GetReturnCodeMessage(ncode))
         guard.audit("order_error", code=ncode, error=err, **fields)
         # these codes refuse the order on this side (no sequence number), so nothing is in flight:
         # the next order logs in again instead of sending through the dead login every round
@@ -503,10 +578,13 @@ def _send(sess, send_fn, fields):
                 _arm_relogin_backoff()
             logging.info(f"capital session dropped after code={ncode}: logging in again in "
                          f"{int(_relogin['until'] - time.time()) + 1}s")
-        raise CapitalError(f"order rejected code={ncode}: {err} (msg={msg!r})")
+        e = CapitalError(f"order rejected code={ncode}: {err} (msg={_mask_id(repr(msg))})")
+        e.refused = ncode not in SESSION_LOST_CODES
+        raise e
     seq_no = str(msg).strip()
     guard.audit("order_sent", seq_no=seq_no, **fields)
     _request_snapshot_refresh()
+    capital_vault.login_up(time.time(), "sent")
     return seq_no
 
 
@@ -578,9 +656,7 @@ def _late_rows(sess, r, want, fields):
     """Keep pumping for `want` lots of fill rows on r's seq_no (IOC is final at
     matching; its rows can trickle in apart and late), up to LATE_REPORT_S, then
     re-aggregate. A COM failure in THIS wait returns what was confirmed so far
-    with `error` instead of raising. (A COM failure earlier, inside _await_fill,
-    still raises as it always did — rows already received there are not
-    returned; that path is unchanged by this fix.)"""
+    with `error` instead of raising. (One earlier, inside _await_fill, comes here all the same.)"""
     rows = lambda: sess.events.fills.get(r["seq_no"], [])  # noqa: E731
     deadline = time.time() + LATE_REPORT_S
     try:
@@ -588,7 +664,7 @@ def _late_rows(sess, r, want, fields):
             pythoncom.PumpWaitingMessages()
             time.sleep(0.05)
     except Exception as e:
-        r = dict(r, error=f"{type(e).__name__}: {e}")
+        r = dict(r, error=_mask_id(f"{type(e).__name__}: {e}"))
     got = rows()
     qty = sum(x["qty"] for x in got)
     if qty > r["fill_qty"]:
@@ -617,6 +693,8 @@ def _check_halt(fields):
 
 # ── futures ──────────────────────────────────────────────────────────────────
 
+@_plain_errors
+@_one_order
 def place_futures_market_order(env, symbol, action, lots, intent, confirm_timeout=15):
     """One futures market order: IOC + price 'M', sNewClose=2 (auto new/close)
     — the exact combination live-verified 2026-08-14 (TM0000 round trip).
@@ -632,7 +710,9 @@ def place_futures_market_order(env, symbol, action, lots, intent, confirm_timeou
     (e.g. TM2608) in 'symbol' — reconcile against that, not the alias.
     An order that looks short or unconfirmed after confirm_timeout waits up to
     LATE_REPORT_S more for late fill rows (_late_rows); still 'sent' after that
-    means accepted but unconfirmed — the reconciler records it for the user."""
+    means accepted but unconfirmed — the reconciler records it for the user.
+    An entry the component fails on once the send has begun comes back too, with `error`: 'sent'
+    or what was reported with its sequence number, 'unknown' without one. A close raises."""
     if action not in ("buy", "sell"):
         raise ValueError(f"action must be 'buy' or 'sell', got {action!r}")
     if intent not in ("entry", "reduce"):
@@ -673,10 +753,24 @@ def place_futures_market_order(env, symbol, action, lots, intent, confirm_timeou
     # flag, so the worker's early tick (flag + settle) lands on a read the guard
     # accepts and that read already carries the late fill.
     capital_vault.mark_order_sent()
+    seq_no, out = None, []
+
     try:
-        seq_no = _send(sess, lambda: sess.order.SendFutureOrderCLR(sess.login_id, False, p), fields)
-        r = _finish(sess, seq_no, symbol, confirm_timeout, fields)
-        if r["status"] != "filled" or r["fill_qty"] < lots:
+        try:
+            seq_no = _send(sess, lambda: (out.append(True), sess.order.SendFutureOrderCLR(sess.login_id, False, p))[1], fields)
+            r = _finish(sess, seq_no, symbol, confirm_timeout, fields)
+        except CapitalError:
+            raise
+        except Exception as e:
+            if not out:
+                raise
+            # the component failed with the order out, or perhaps out: raised, it would read as not sent and go again
+            err = _mask_id(f"{type(e).__name__}: {e}")
+            guard.audit("order_unknown_status", seq_no=seq_no, error=err, **fields)
+            logging.error(f"capital {action} {symbol} {lots}: {err} after the send (seq {seq_no}) — not resent")
+            r = {"seq_no": seq_no, "status": "sent" if seq_no and intent == "entry" else "unknown", "symbol": symbol, "fill_qty": 0.0,
+                 "avg_fill_price": 0.0, "fill_ids": [], "market": None, "error": err}
+        if seq_no and (r["status"] != "filled" or r["fill_qty"] < lots):
             r = _late_rows(sess, r, lots, fields)
         return r
     finally:
@@ -686,6 +780,8 @@ def place_futures_market_order(env, symbol, action, lots, intent, confirm_timeou
 
 # ── securities ───────────────────────────────────────────────────────────────
 
+@_plain_errors
+@_one_order
 def place_stock_order(env, symbol, action, lots, price=None, confirm_timeout=15):
     """One whole-lot (整股, sPeriod=0) stock order, live-verified 2026-08-14.
 
@@ -737,6 +833,8 @@ def place_stock_order(env, symbol, action, lots, price=None, confirm_timeout=15)
     return _finish(sess, seq_no, str(symbol), confirm_timeout, fields)
 
 
+@_plain_errors
+@_one_order
 def place_odd_lot_order(env, symbol, action, shares, price, confirm_timeout=15):
     """One intraday odd-lot (盤中零股, sPeriod=4) LIMIT order, live-verified
     2026-08-14. shares: 1–999. Odd lots are limit-only, so price is required.

@@ -1,6 +1,6 @@
 # 台股資料 — Taiwan Stock Data
 
-> 台股資料（三大法人、融資融券、股權分級、財報、月營收、分點買賣超）由 [FinMind](https://finmindtrade.com) 提供；
+> 台股資料（三大法人、融資融券、股權分級、財報、月營收）由 [FinMind](https://finmindtrade.com) 提供；
 > **Daily bars (`fetch_twstock_price` / `fetch_twstock_price_adj` and their `*_batch` twins) are the Taiwan Stock Exchange's and Taipei Exchange's own numbers and need no Blave key** — on every machine first from Blave's daily copy of the exchanges' files (Blave CDN), on the desktop else straight from the exchanges (next section; anything citing them carries the source line);
 > 股票清單/基本資料（industry_code、listing_date）來自 TWSE/TPEx 官方公司資料，非 FinMind。
 
@@ -405,7 +405,7 @@ Notes:
 
 ## Market-wide data (大盤)
 
-**In a strategy, attach 三大法人 / 融資融券 / 本益比 / 分點 / PCR with `lib.data.join_tw_flow` (one call, by publication time) — `references/strategy-code.md` › *Taiwan daily flows*; many stocks at once (Type C) → `align_feed` in the same section. 融資融券 has two kinds there: `margin` = the whole market, `stock_margin` = one stock (previous section).**
+**In a strategy, attach 三大法人 / 融資融券 / 本益比 / PCR with `lib.data.join_tw_flow` (one call, by publication time) — `references/strategy-code.md` › *Taiwan daily flows*; many stocks at once (Type C) → `align_feed` in the same section. 融資融券 has two kinds there: `margin` = the whole market, `stock_margin` = one stock (previous section).**
 
 Whole-market series — no `stock_id` dimension. Use these for index level, market breadth /
 turnover, and market-wide institutional or margin flows; the per-stock functions
@@ -450,16 +450,22 @@ Notes:
   futures fair-basis logic.
 - **Key-free twins, desktop only:** `fetch_twmarket_{index,turnover,institutional,margin}_public(start, end)`
   and `fetch_twfutures_institutional_public('TX'|'MTX'|'TMF', start, end)` return the same columns
-  and units straight from TWSE (`MI_5MINS_HIST`, `FMTQIK`, `BFI82U`, `MI_MARGN`) and TAIFEX
-  (`futContractsDateDown`), never through a Blave server. They run only on the user's own
+  and units straight from TWSE (`MI_5MINS_HIST`, `FMTQIK`, `BFI82U`, `MI_MARGN`) and TAIFEX's open
+  data, never through a Blave server. **The TAIFEX one has no history:** its open data is the latest
+  trading day alone (out the next morning), so the frame is only the unbroken run of days this
+  computer has collected. A run that does not reach back to `start` raises `TwHistoryShort`
+  (「資料不足」: the backtest stops, a live tick computes nothing and the position stays). Give the user
+  the options (Blave data, or a strategy without this series); never move `start` later just to get past
+  it — the indicators go empty and the position goes flat. `TwCalendarUnavailable` is a list that did not
+  load: run again later. They run only on the user's own
   computer (`BLAVE_AGENT_LOCAL=1`; elsewhere they raise `TwPublicUnavailable`), one request every
-  3 seconds to twse.com.tw (1 s to TAIFEX); 三大法人 and 融資 cost one request per trading day on a
+  3 seconds to twse.com.tw; 三大法人 and 融資 cost one request per trading day on a
   cold cache. The key-free 三大法人 starts 2004-05-03 (ask from May 2004, not April). The TAIEX report
   templates use them when this turn has no Blave data access; prefer the Blave functions
   otherwise. Anything citing them carries the attribution line `資料來源:臺灣證券交易所網站`
-  / `資料來源:臺灣期貨交易所` (`df.attrs['source']` = `TWSE` / `TAIFEX`) —
-  neither line claims an open-data licence: 三大法人 (BFI82U) is not in the TWSE set, and the TAIFEX
-  set is the latest day only.
+  / `資料來源:臺灣期貨交易所(政府資料開放授權) https://data.gov.tw/license` (`df.attrs['source']` =
+  `TWSE` / `TAIFEX`; keep the licence link) — the TWSE line claims no
+  open-data licence: 三大法人 (BFI82U) is not in the TWSE set.
 
 ---
 
@@ -496,16 +502,30 @@ from lib.data import (
 | `ForeignInvestmentRemainingShares` | 外資剩餘可投資股數 |
 | `NumberOfSharesIssued` | 已發行股數 |
 
-分點資料（非 batch，按 trader 維度）：
-- `fetch_twstock_trader_flows(trader_id, start, end, headers)` → MultiIndex (date, stock_id)，`net` 欄（買 - 賣股數）；trader_id 例如 `'9217'`（凱基-松山）
-- `fetch_twstock_broker_search(name, headers)` (`GET /studio/market/twstock/broker/search`) → list of `{'broker_id', 'broker_name'}` — the way from a branch name the user typed to its `trader_id` / `broker_id`. `name` is any part of the name, case-insensitive, and every branch containing it comes back (`'松山'` includes `凱基-松山` `'9217'`); `[]` = no match. Several hits → show them and ask which one, never pick one yourself. Never guess a branch code from memory.
+## Broker-branch flows (分點): discontinued from 2027-01-02
 
-Per-stock branch flows (one stock, every branch; shares, net = buy − sell; daily, naive date index):
-- `fetch_twstock_branch_daily_net(stock_id, start, end, headers)` → DataFrame, rows = dates, columns = `broker_id`; a branch that did not trade that day is 0.
-- `fetch_twstock_all_broker_net(stock_id, start, end, headers)` → Series `net`: the day's net summed over every branch.
-- `fetch_twstock_broker_net(stock_id, broker_id, start, end, headers)` → DataFrame `net` for one branch (`broker_id` e.g. `'9217'`); only the days that branch traded the stock.
-- All three share one per-day cache and need Blave data access; a cold fetch goes in 90-day requests under a 270-per-5-minutes limit. A day is published around 21:30 Taipei — an empty answer for the last 3 days is not cached and is asked again.
-- In a strategy attach them by publication time — `join_tw_flow(df, 'broker_total' | 'broker_branch', …)` or `align_feed` (`references/strategy-code.md` › *Taiwan daily flows*) — never a plain `join` on the date.
+Works as before through 2027-01-01; from 2027-01-02 00:00 Taipei time it is not offered. From that moment
+`fetch_twstock_broker_net`, `fetch_twstock_all_broker_net`, `fetch_twstock_branch_daily_net`,
+`fetch_twstock_trader_flows`, `fetch_twstock_broker_search`, `join_tw_flow`'s `broker_total` /
+`broker_branch` and `align_feed` / `feed_available_at` on any of them raise `FeedDiscontinued`.
+
+- Before that day too, never write a new strategy on it, and tell a user whose strategy uses it that it
+  stops on 2027-01-02.
+- From that day, never scrape it from a website or read the old `cache/twstock_broker_*` files instead:
+  those files stop where the feed stopped.
+- From that day, an existing Type A / C strategy that asks for it is refused in every run, also when it
+  catches the error. Live, the last target stays. While it is refused, stops the strategy computes from
+  bars are not computed either; stop orders already resting on the exchange still work. Tell the user all of this
+  without being asked: which strategy it is, that no signal manages its position any more, that the
+  strategy's own stops are not running. Then ask whether to stop it or rebuild it on another feed.
+- A Type B strategy schedules itself and places its own orders, so nothing refuses it: one that catches
+  the error keeps ordering without the data. Read each Type B that uses these functions, tell the user,
+  and stop it or rewrite it with their agreement.
+- Never remove the call and let the rest trade on: that is a different strategy and needs its own
+  backtest first.
+- Closest feeds that remain: 三大法人 (`fetch_twstock_institutional`), 八大行庫 (`fetch_twstock_gov_bank`,
+  short spans), 融資融券 (`fetch_twstock_margin`), 外資持股 (`fetch_twstock_foreign_shareholding_batch`).
+  None of them says which branch traded.
 
 ---
 

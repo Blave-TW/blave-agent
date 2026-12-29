@@ -28,7 +28,7 @@ import tempfile
 import types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ENTRIES = ("lib/president_worker.py", "lib/capital_worker.py", "lib/sinopac_worker.py",
+ENTRIES = ("lib/president_worker.py", "lib/capital_worker.py", "lib/sinopac_worker.py", "lib/fubon_worker.py",
            "manager/reconciler.py", "manager/flatten.py",
            # the desktop daemon holds the 統一 / 群益 passwords itself: every lib import made in its process
            "runtime/local_daemon.py", "runtime/account_reader.py", "runtime/president_test_order.py",
@@ -193,7 +193,8 @@ t("① every INLINE_ENTRIES string is found and imports workspace lib code (its 
 t("① the static graph reaches the files the 2026-10-07 freeze named",
   {"lib/president_vault.py", "lib/winreplace.py", "lib/capital_vault.py", "manager/reconciler.py"} <= graph)
 t("① …and the ones the 2026-11-19 audit found missing", {"lib/president_quote.py", "lib/capital_quote.py",
-                                                          "lib/sinopac_worker.py", "lib/sinopac_vault.py"} <= graph)
+                                                          "lib/sinopac_worker.py", "lib/sinopac_vault.py", "lib/fubon_worker.py",
+                                                          "lib/fubon_vault.py"} <= graph)
 t("② every computed import in that code is a known family (order_ / account_ / _vault)", not unknown, unknown)
 t("② all three families are reached", seen_families == set(FAMILIES), sorted(seen_families))
 

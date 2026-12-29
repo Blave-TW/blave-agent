@@ -22,6 +22,9 @@ HALT semantics — a full freeze (Wei 2026-10-17, 0.1.27):
   (grant_halt_closes), and a close-all leg the reconciler finishes for flatten
   (paper TW stocks after hours) runs inside halt_close_pass. Reduces only — plus
   the one armed netted restore, which gives the user back what the bot netted.
+- A close may take the bot's own stop off first, or make it smaller
+  (lib/order_coinw): once it is known what was closed, that very stop goes on
+  again for what is left (kept_stop).
 - The file's EXISTENCE is authoritative. Its JSON content ({ts, reason,
   source}) is attribution only — a malformed or hand-touched HALT file still
   halts (fail-closed).
@@ -206,8 +209,8 @@ _RESTART_PASS = frozenset({"cancel", "cancel_all", "leverage", "reset"})
 # the machine stays stopped. command_listener._cmd_close_all writes this pass
 # right before launching manager/flatten.py; flatten claims it (claim_close_all_pass),
 # which lets THAT process's reduce orders through — nothing else, no entry, no
-# SL/TP. The one other process: lib/sinopac_worker.py sends flatten's 永豐 futures
-# closes, and honours the pass for a reduce whose request says flatten held it
+# SL/TP. The other processes: lib/sinopac_worker.py and lib/fubon_worker.py send flatten's 永豐 / 富邦
+# closes, and honour the pass for a reduce whose request says flatten held it
 # (close_all_relay). Strategies and the reconciler never hold it.
 CLOSE_ALL_PASS_PATH = "state/close_all_pass.json"
 CLOSE_ALL_PASS_TTL_S = 120
@@ -315,13 +318,13 @@ def relay_close_all_pass(account_ids):
 
 
 def close_all_granted():
-    """This process claimed the user's close-all pass (manager/flatten.py). lib/order_sinopac puts it
+    """This process claimed the user's close-all pass (manager/flatten.py). lib/order_sinopac / order_fubon put it
     in the request, so the futures worker that sends the close honours it (close_all_relay)."""
     return _close_all_granted
 
 
 class close_all_relay:
-    """lib/sinopac_worker.py only (tests/check_halt_freeze.py pins the call): one reduce whose
+    """lib/sinopac_worker.py and lib/fubon_worker.py only (tests/check_halt_freeze.py pins the call): one reduce whose
     requester held the close-all pass passes the restart stop on this thread inside the block.
     Same trust argument as claim_close_all_pass; nothing but a reduce, and only inside the block."""
 
@@ -397,8 +400,8 @@ def check_restart_stop(intent, fields=None):
 # ── HALT close pass: the user's explicit close while trading is paused ───────
 # Process-wide for a process that exists only to close (manager/flatten.py,
 # manager/close_symbol.py — tests/check_halt_freeze.py enumerates the callers);
-# thread-local in lib/sinopac_worker.py for one reduce whose requester held it
-# (the request carries it, lib/order_sinopac._submit_futures). Same
+# thread-local in lib/sinopac_worker.py / lib/fubon_worker.py for one reduce whose requester
+# held it (the request carries it, the order lib's _submit_futures). Same
 # trust argument as claim_close_all_pass: code running as this user could just
 # as well delete state/HALT, so the pass adds no power — it keeps the freeze
 # from being bypassed by accident, not by intent.
@@ -415,7 +418,7 @@ def grant_halt_closes(source):
 
 
 class halt_close_pass:
-    """lib/sinopac_worker.py only: one relayed reduce whose requester held the
+    """lib/sinopac_worker.py and lib/fubon_worker.py only: one relayed reduce whose requester held the
     pass — reduces pass HALT on this thread inside the block."""
 
     def __init__(self, symbol, source):
@@ -437,8 +440,40 @@ def halt_closes_allowed():
 _FREEZE_BLOCKS = frozenset(("entry", "reduce", "protective"))
 
 
+# ── kept stop: the one protective order that passes HALT ───────────────────
+# A stop of the bot's own that stood when a close began and that the close took off or made smaller; the close took none, or a part, for certain: what is
+# left would have no stop, or one for less, and nothing places it later while trading is paused (Wei 2026-12-28). This thread only, and only the request it names:
+# the same prices, for no more than the stop covered (or was to). The restart stop and an account hold still refuse it.
+_kept = threading.local()
+
+
+class kept_stop:
+    def __init__(self, symbol, qty, was, request, source):
+        # for more than it covered: refused like any other
+        self.request = {**request, "symbol": symbol, "was": was, "source": source} if 0 < qty <= was else None
+
+    def __enter__(self):
+        _kept.request = self.request
+        return self
+
+    def __exit__(self, *exc):
+        _kept.request = None
+        return False
+
+
+def _is_kept_stop(intent, fields):
+    want = dict(getattr(_kept, "request", None) or {})
+    if intent != "protective" or not want:
+        return False
+    why = {k: want.pop(k) for k in ("was", "source")}
+    if {k: fields.get(k) for k in want} != want:
+        return False
+    audit("order_allowed_kept_stop", **{**fields, **why, "intent": intent})
+    return True
+
+
 def _check_halt_freeze(intent, fields):
-    if intent not in _FREEZE_BLOCKS or not halted():
+    if intent not in _FREEZE_BLOCKS or not halted() or _is_kept_stop(intent, fields):
         return
     if halt_closes_allowed() and intent in ("reduce", "entry"):
         # entry goes on to the lib's entry_blocked(): only an armed netted restore passes
@@ -546,6 +581,7 @@ def check_account(venue, env, intent, fields=None):
     if owner and owner != _process_account():
         _check_owner_halt(owner, venue, intent, fields)
     check_account_hold(venue, intent, fields, account=owner)
+    _order_owner.id = owner
 
 
 def _check_owner_halt(owner, venue, intent, fields):
@@ -630,7 +666,7 @@ def check_hand_wired_account(venue, intent, fields=None):
     passes): a process started for another account is refused, the broker account's HALT freezes the
     order as state/HALT does (the user's close passes), and its hold holds it."""
     fields = fields or {}
-    owner = hand_wired_owner(venue)
+    owner = _order_owner.id = hand_wired_owner(venue)
     if owner is None:
         check_account_hold(venue, intent, fields)
         return
@@ -918,15 +954,18 @@ _turn_gone = False
 
 
 def _turn_process_gone():
-    """True when BLAVE_TURN_PID ("<pid>:<start stamp>", the agent_turn process — runtime/agent_turn.main) no
-    longer exists, or that pid now belongs to another process (its start stamp differs: pid reuse). Such a
-    process is one a turn left behind (nohup / tmux started from inside it), not part of a live turn — it takes
-    no turn lock. Anything that cannot be read counts as still there (in the turn, as before): no / unparsable
-    BLAVE_TURN_PID (an older runtime), a pid we may not query, a stamp we cannot read."""
+    """The turn of BLAVE_TURN_PID is over: this process is one a turn left behind (nohup / tmux started from
+    inside it), not part of a live turn — it takes no turn lock."""
     global _turn_gone
-    if _turn_gone:
-        return True
-    raw = os.environ.get("BLAVE_TURN_PID") or ""
+    _turn_gone = _turn_gone or _process_gone(os.environ.get("BLAVE_TURN_PID") or "")
+    return _turn_gone   # gone stays gone; alive is checked again next time
+
+
+def _process_gone(raw):
+    """True when `raw` ("<pid>:<start stamp>", an agent_turn process — runtime/agent_turn.main) no longer exists,
+    or that pid now belongs to another process (its start stamp differs: pid reuse). Anything that cannot be read
+    counts as still there (in the turn, as before): no / unparsable value (an older runtime), a pid we may not
+    query, a stamp we cannot read."""
     pid_s, _, stamp = raw.partition(":")
     if not pid_s.isdigit() or int(pid_s) <= 0:
         return False
@@ -957,8 +996,20 @@ def _turn_process_gone():
     if not gone and stamp:
         now = _proc_started(pid)
         gone = now is not None and now != stamp   # unreadable stamp → still there
-    _turn_gone = gone   # gone stays gone; alive is checked again next time
     return gone
+
+
+def form_answer_refusal():
+    """Why stop_strategy, close_symbol and halt_release change nothing in this turn, or None. The message is the
+    answer to a form the agent wrote (runtime/agent_turn.form_answer_env sets BLAVE_FORM_ANSWER to the turn's
+    process): the question and its options are the agent's words, so an answer is not the user asking to stop a
+    strategy, close a position or lift a pause. A process left over from such a turn is outside it."""
+    raw = os.environ.get("BLAVE_FORM_ANSWER") or ""
+    if not raw or _process_gone(raw):
+        return None
+    return ("the user's message answers a form you wrote; that is not a request to stop a strategy, close a position "
+            "or lift a pause. Nothing was changed. Ask the user to say it in their own words in the message box, "
+            "and stop here")
 
 
 def _turn_money_lock(wait_s):
@@ -1082,6 +1133,44 @@ def on_order_attempt(fn):
     _on_order_attempt = fn
 
 
+# Symbols that had an entry no book counts: by a strategy that trades by itself (Type B), the AI or a script sending one
+# through an order lib. One line each, in the account's own file: lib.portfolio.follow_account cannot tell whose lots of
+# those went. The processes that book what they send say so (books_own_fills).
+_books_fills = False
+_order_owner = threading.local()   # the account the order about to go belongs to (check_account)
+
+
+def books_own_fills():
+    global _books_fills
+    _books_fills = True
+
+
+def _note_side_order(fields):
+    symbol = next((fields[k] for k in ("symbol", "instId", "contract") if fields.get(k)), None)
+    if not symbol or fields.get("intent") != "entry":
+        return
+    owner, day, last = getattr(_order_owner, "id", None), time.strftime("%Y-%m-%d", time.gmtime()), ""
+    path = p("state/side_orders.jsonl", owner)
+    line = json.dumps({"symbol": str(symbol), "day": day}) + "\n"   # one a day
+    try:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for last in f:
+                    if last == line:
+                        return
+        except FileNotFoundError:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(line if last[-1:] in ("", "\n") else "\n" + line)   # after half a line it would be lost with it
+    except OSError as e:
+        # that file takes nothing (another user's, no room): the symbol is noted by the name of an empty one
+        from urllib.parse import quote
+        logging.warning(f"guard: {path} not written ({e}) — noted beside it")
+        beside = p("state/side_orders.d", owner)
+        os.makedirs(beside, exist_ok=True)
+        open(os.path.join(beside, f"{day} {quote(str(symbol), safe='')}"), "w").close()
+
+
 def audit(event, **fields):
     """Append one JSON line to state/audit.jsonl. NEVER raises (see module
     docstring), but for on_order_attempt's own stop; returns True if the line was written."""
@@ -1092,6 +1181,11 @@ def audit(event, **fields):
             raise
         except Exception as e:
             logging.error(f"guard: the mark of an order being sent was not written: {e}")
+    if event == "order_attempt" and not _books_fills:
+        try:
+            _note_side_order(fields)
+        except Exception as e:
+            logging.error(f"guard: an order beside the book was not noted: {e}")
     try:
         os.makedirs(os.path.dirname(AUDIT_PATH), exist_ok=True)
         record = {"ts": _now(), "event": event, **fields}

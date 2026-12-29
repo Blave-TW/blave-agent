@@ -90,6 +90,8 @@ except ImportError:  # half-updated workspace (lib/winreplace.py without load_js
         with open(path, **open_kw) as f:
             return json.load(f)
 
+run_plain = getattr(president_vault, "run_plain", lambda fn: fn())   # not in an older vault (half-updated workspace)
+
 WORKSPACE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = os.path.join(WORKSPACE, "state")
 OUT_PATH = os.path.join(STATE, "president_account.json")
@@ -746,12 +748,12 @@ def uninstall():
 
 if __name__ == "__main__":
     if "--once" in sys.argv[1:]:
-        sys.exit(run_once())
+        sys.exit(run_plain(run_once))
     if "--install" in sys.argv[1:]:
         sys.exit(install())
     if "--uninstall" in sys.argv[1:]:
         sys.exit(uninstall())
     try:
-        main()
+        run_plain(main)
     except KeyboardInterrupt:  # `nssm stop` sends Ctrl-C; main's finally already logged out
         sys.exit(0)

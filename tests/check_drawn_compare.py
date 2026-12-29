@@ -106,8 +106,8 @@ check(found["like"] in ("same", "similar") and name and use["SIDE"] == "high", "
 check(D.noted(name)["said"] == "long break" and D.noted_lately("BTCUSDT") == name and D.noted_lately("ETHUSDT") is None, "it is written down, found again by its symbol")
 
 refused, out, wrote = backtest("as_drawn", DRAWING=name, **use)
-check(refused is None and wrote and found["another"] and found["another"][0] in said.split("FIRST sentence", 1)[1] and found["another"][0] in out.split("FIRST sentence", 1)[1],
-      "built with those constants: a result; the rule drew that line then and goes by another now, which opens the reply, from `tell` on", refused or out[-300:])
+check(refused is None and wrote and found["another"] and found["another"][0] in said.split("AFTER THE RESULT", 1)[1] and found["another"][0] in out.split("AFTER THE RESULT", 1)[1],
+      "built with those constants: a result; the rule drew that line then and goes by another now, which the reply says after the result, from `tell` on", refused or out[-300:])
 check(re.match(r"規則現在用的是另一條線：從 [\d/]+ (和 [\d/]+ )?的高點畫的。規則只看", found["another"][0]) and heads[-1][0].endswith("規則現在用另一條線"), "…which one it is, and in the chart's heading", (found["another"], heads[-1:]))
 check("後來換成新的了" not in out and "FOR THE REPLY" in out and "After Iterating" not in out, "…said once, not again at the end; the first version's reply has its own numbers", out[-900:])
 refused, out, wrote = backtest("as_drawn", DRAWING=name, **use)
@@ -152,7 +152,7 @@ refused, _, wrote = backtest("picked")
 check(refused is None and wrote and (WS / "strategies" / "picked" / "source.json").exists(), "a library strategy downloaded by the app, before its source.json is there: runs, and is still claimed", refused)
 heads.clear()
 refused, out, wrote = backtest("too_late", bars=BARS.iloc[a1 + 5:], DRAWING=name, **use)
-check(refused is None and wrote and "NOT COMPARED" in out and "FIRST sentence" in out and "這段回測期間沒有包含你畫的整段" in out and heads and "沒跟你畫的線比對" in (heads[0][0] or ""),
+check(refused is None and wrote and "NOT COMPARED" in out and "AFTER THE RESULT" in out and "這段回測期間沒有包含你畫的整段" in out and heads and "沒跟你畫的線比對" in (heads[0][0] or ""),
       "a period that starts after the drawing: runs, and the reply and the heading say the two were not compared", (refused, heads, out[-300:]))
 refused, _, wrote = backtest("too_late_other", bars=BARS.iloc[a1 + 5:], DRAWING=name, **{**use, "SWING_K": use["SWING_K"] + 3})
 check(refused and "START" not in refused and not wrote, "…the closest settings are asked for all the same, never another period", refused)
@@ -203,7 +203,7 @@ check(not away or (refused is None and wrote and "出場那條線" in out), "…
 
 # later versions may move away: they say so
 refused, out, wrote = backtest("as_drawn", DRAWING=name, **far_k)
-check(refused is None and wrote and "FIRST sentence" in out and "規則畫" in out, "a later version with another line: a result, and the sentence that says so", refused or out[-300:])
+check(refused is None and wrote and "AFTER THE RESULT" in out and "規則畫" in out, "a later version with another line: a result, and the sentence that says so", refused or out[-300:])
 refused, out, wrote = backtest("as_drawn", DRAWING=name, ENTRY="retest", **use)
 check(refused is None and wrote and "NOT LIKE" in out and "你說的是突破進場，這一版測的是回踩進場。" in out, "…waiting for a retest where the user said break: runs, and says so", refused or out[-300:])
 refused, out, wrote = backtest("as_drawn", src=short, DRAWING=name, **use)
@@ -234,7 +234,7 @@ refused, _, wrote = backtest("two_lines", DRAWING=[name, name2], **own_change)
 check(refused is None and wrote, "…then an exit line is added: the change they made stays", refused)
 # the sentence that the two were not compared comes before anything else it has to say
 refused, out, wrote = backtest("two_lines", bars=BARS.iloc[a1 + 5:], src=short, DRAWING=[name, name2], **use)
-told = out.split("word for word, the result after it:\n")[-1].strip()
+told = out.split("AFTER THE RESULT in the reply, word for word:\n")[-1].strip()
 check(refused is None and told.startswith("這段回測期間沒有包含你畫的整段") and "這一版也會做空" in told, "…not compared and going the wrong way: not compared comes first", refused or told[:200] + " … " + out[:400])
 refused, _, wrote = backtest("late_other_line", bars=BARS.iloc[a1 + 5:], src=moved, DRAWING=name, **use)
 check(refused and "LINE column" in refused and not wrote, "a period after the drawing: the rule still has to be the one of its constants", refused)
@@ -245,7 +245,7 @@ check(refused is None and wrote, "a library install is its author's drawing: nev
 os.environ["BLAVE_QUIET"] = "1"
 refused, out, wrote = backtest("quiet", DRAWING=name, **far_k)
 del os.environ["BLAVE_QUIET"]
-check(refused is None and wrote and "FIRST sentence" not in out, "a quiet re-run refuses nothing and says nothing", refused)
+check(refused is None and wrote and "AFTER THE RESULT" not in out, "a quiet re-run refuses nothing and says nothing", refused)
 
 # the same bars adjusted for dividends: the drawing moves with them
 adj = BARS.copy()
@@ -264,7 +264,7 @@ for mult in (0.12, 0.2, 0.3, 0.45, 0.6):
     if got[0]["like"] == "far" and not got[0]["use"].get("OFFSET"):
         break
 found, far_name, said = got
-check(found["like"] == "far" and "FIRST sentence" in said, "a line no rule comes near is said to be far", (found["like"], found["why"], said))
+check(found["like"] == "far" and "AFTER THE RESULT" in said, "a line no rule comes near is said to be far", (found["like"], found["why"], said))
 far_line = D.noted(far_name)["say"]
 pending = tell([(D._positions(BARS.index, D.noted(far_name)["points"])[n][0], D.noted(far_name)["points"][n]["price"]) for n in (0, 1)], said="")
 check("ASK: no strategy file" in pending[2] and pending[1] is None and D.noted(far_name)["ask"], "…the user is asked before it is tested", pending)
@@ -295,7 +295,7 @@ far_at = [(D._positions(BARS.index, [p])[0][0], p["price"]) for p in D.noted(far
 tell(far_at, said="", asked="words way")         # asked twice about other things: not about this
 refused, out, wrote = backtest("far", note="最接近的畫法", DRAWING=far_name, ENTRY="break" if found["use"]["SIDE"] == "high" else "bounce", **found["use"])
 line = far_line[0]
-check(refused is None and wrote and "FIRST sentence" in out and line in out and re.search(r"端|水平線|畫不出", line), "…tested all the same, and the backtest prints the sentence to open with", (refused, line))
+check(refused is None and wrote and "AFTER THE RESULT" in out and line in out and re.search(r"端|水平線|畫不出", line), "…tested all the same, and the backtest prints the sentence to open with", (refused, line))
 check(heads and "跟你畫的" in (heads[0][0] or ""), "…and the chart's heading says it too", heads)
 _, _, said = tell(far_at, said="", asked="words way unlike")
 heads.clear()
@@ -384,7 +384,7 @@ for want, zh in (("never", "照規則找不到你畫的這個三角形，所以�
     df, name, use, said = got
     refused, out, wrote = backtest("unseen_" + want, bars=df, DRAWING=name, **use)
     check(refused is None and wrote and "opens on the latest" in out and out.count(zh) == 1 and zh not in said, f"{want}: the reply is given the sentence, once", refused or out[-1500:])
-    check(("FIRST sentence" in out) == (want == "never"), f"{want}: …where it belongs", out[-1500:])
+    check(("AFTER THE RESULT" in out) == (want == "never"), f"{want}: …where it belongs", out[-1500:])
 rec = D.noted(name)
 D._unseen, was = (lambda *a: 1 / 0), D._unseen
 refused, out, wrote = backtest("unseen_broken", bars=df, DRAWING=name, **use)

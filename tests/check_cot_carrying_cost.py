@@ -9,8 +9,8 @@ _retry_get is stubbed with rows copied from live API-key responses (2026-10-07).
   - FEED_TIMING: the COT row counts from the Friday of its week 16:30 New York — Monday report
     dates, Wed–Fri holiday weeks (→ next business day) and the 2018-19 / 2025 shutdown catch-ups
     pinned; carrying cost
-    from D 17:50 Taipei — join_tw_flow on 60m TXF bars hands D's row first to the bar closing
-    at/after 17:50 and never to D's day session
+    and PCR from D+1 07:50 Taipei (Friday's row on Saturday) — join_tw_flow on 60m TXF bars hands D's row
+    first to a bar closing at/after that, never to one of D's day or night session before it
 
 Run: cd blave-agent && MPLBACKEND=Agg .venv/bin/python tests/check_cot_carrying_cost.py
 """
@@ -155,21 +155,23 @@ cot_feed = pd.DataFrame({"v": [1.0, 2.0]}, index=pd.DatetimeIndex(["2025-11-04",
 al = D.align_feed(bars, cot_feed, "cme_cot", "1d", bar_tz="UTC")
 check(al.loc["2025-12-11", "v"] == 1.0 and al.loc["2025-12-12", "v"] == 2.0,
       "align_feed on daily UTC bars: the 2025-11-10 report reaches the 12-12 bar (closes 12-13 00:00 UTC), not before")
-avail = D.feed_available_at(cc[["cost"]], "twfutures_carrying_cost")[0]
-check(avail == pd.Timestamp("2026-10-02 17:50", tz="Asia/Taipei"), f"carrying cost D → D 17:50 Taipei ({avail})")
+for source in ("twfutures_carrying_cost", "twfutures_pcr"):
+    avail = D.feed_available_at(cc[["cost"]], source)[0]   # 2026-10-02 is a Friday
+    check(avail == pd.Timestamp("2026-10-03 07:50", tz="Asia/Taipei"), f"{source}: Friday's row → Saturday 07:50 Taipei ({avail})")
 
 print("join_tw_flow carrying_cost on 60m TXF bars (naive UTC)")
-# 2026-10-05 Taipei: day-session bars 08:45–13:45 = 00:45–05:45 UTC; 17:00 Taipei = 09:00 UTC
+# 2026-10-05 Taipei: day-session bars 08:45–13:45 = 00:45–05:45 UTC; night from 15:00 = 07:00 UTC
 idx = pd.DatetimeIndex(["2026-10-05 01:00", "2026-10-05 05:00", "2026-10-05 08:00",
-                        "2026-10-05 09:00", "2026-10-05 10:00"])
+                        "2026-10-05 10:00", "2026-10-05 20:00", "2026-10-06 01:00"])
 bars = pd.DataFrame({"Close": [1.0] * len(idx)}, index=idx)
 out = D.join_tw_flow(bars, "carrying_cost", "60m", "2026-10-01", None, H, id="foreign")
 day = pd.Timestamp("2026-10-02")
 check((out.loc["2026-10-05 01:00", "cc_cost"] == cc.loc[day, "cost"]), "10-05 day session sees 10-02's row")
-check(out.loc["2026-10-05 08:00", "cc_net_open_interest"] == cc.loc[day, "net_open_interest"],
-      "the bar closing 17:00 Taipei still sees 10-02")
-check(out.loc["2026-10-05 09:00", "cc_net_open_interest"] == cc.loc[pd.Timestamp("2026-10-05"), "net_open_interest"],
-      "the bar closing 18:00 Taipei (first after 17:50) sees 10-05")
+check(all(out.loc[t, "cc_net_open_interest"] == cc.loc[day, "net_open_interest"]
+          for t in ("2026-10-05 10:00", "2026-10-05 20:00")),
+      "10-05's night session (bars closing 19:00 and 05:00 Taipei) still sees 10-02")
+check(out.loc["2026-10-06 01:00", "cc_net_open_interest"] == cc.loc[pd.Timestamp("2026-10-05"), "net_open_interest"],
+      "10-06's day session sees 10-05")
 
 print("FAILED" if fails else "ALL PASS")
 sys.exit(1 if fails else 0)

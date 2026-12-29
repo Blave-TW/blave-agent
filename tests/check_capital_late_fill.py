@@ -7,6 +7,7 @@ and the reconciler's _capital_place_order for the user-facing record.
 
 Run: cd blave-agent && python3 tests/check_capital_late_fill.py
 """
+import logging
 import os
 import sys
 import tempfile
@@ -55,7 +56,7 @@ class Pump:
     def PumpWaitingMessages():
         if pump["raise_at"] is not None and clk.t >= pump["raise_at"]:
             pump["raise_at"] = None
-            raise OSError("COM pump failed (fake)")
+            raise OSError(pump.get("says") or "COM pump failed (fake)")
         for d in list(deliveries):
             if d[0] <= clk.t:
                 Fills.fills.setdefault(d[1], []).append(d[2])
@@ -115,6 +116,84 @@ check(r["fill_qty"] == 5 and "OSError" in r.get("error", ""),
 audit = open("state/audit.jsonl").read() if os.path.exists("state/audit.jsonl") else ""
 check('"late": true' in audit, "a late fill is audited as order_filled (late)")
 
+# the component fails once an order has gone out: what is known comes back, never an exception (it would go again next round, Wei 12-26)
+real_send = Sess.order.SendFutureOrderCLR
+
+
+def out(intent="entry", rows=(), raise_after=None, send=real_send):
+    deliveries.clear(); Fills.fills.clear(); clk.t = 0.0; pump["raise_at"] = None
+    plan.update(rows=rows, raise_after=raise_after)
+    Sess.order.SendFutureOrderCLR = staticmethod(send)
+    try:
+        r = oc.place_futures_market_order({}, "TM0000", "buy", 8, intent=intent)
+        return r["status"], r["fill_qty"], bool(r["seq_no"]), "OSError" in r.get("error", "")
+    except Exception as e:
+        return type(e).__name__
+    finally:
+        Sess.order.SendFutureOrderCLR = staticmethod(real_send)
+
+
+def broken(*a):
+    raise OSError("RPC failed (fake)")
+
+
+check(out(raise_after=0.2) == ("sent", 0.0, True, True), f"entry sent, the component fails in the first wait: 'sent' with its seq ({out(raise_after=0.2)})")
+got = out(rows=[(20, 8)], raise_after=0.2)
+check(got == ("filled", 8, True, True), f"…and its report still comes at 20 s: filled 8 ({got})")
+got = out(rows=[(0.1, 5)], raise_after=0.2)
+check(got == ("filled", 5, True, True), f"…5 of 8 were reported before it: filled 5 ({got})")
+got = out(send=broken)
+check(got == ("unknown", 0.0, False, True), f"entry, the send itself fails with no answer: 'unknown', no seq ({got})")
+got = [out("reduce", raise_after=0.2), out("reduce", send=broken), out("reduce", rows=[(0.1, 5)], raise_after=0.2)]
+check(got == [("unknown", 0.0, True, True), ("unknown", 0.0, False, True), ("filled", 5, True, True)], f"a close: 'unknown' too, or what was reported before it (Wei 12-26) ({got})")
+Sess.center = types.SimpleNamespace(SKCenterLib_GetReturnCodeMessage=lambda code: "refused")
+got = [out(i, send=lambda *a: ("", 1001)) for i in ("entry", "reduce")]
+check(got == ["CapitalError"] * 2, f"refused by 群益 (ncode not 0): raises, an entry too ({got})")
+oc._get_session = broken
+got = out()
+check(got == "OSError", f"the login fails, nothing went out: raises ({got})")
+oc._get_session = lambda env: Sess
+
+# the component's own text goes on without the login id, wherever it stopped
+SAYS = "RPC failed (fake) A123456789"
+
+
+def text(intent, session=None, **kw):
+    """What the caller gets, with what was audited and logged on the way."""
+    said = []
+    h = logging.Handler()
+    h.emit = lambda rec: said.append(rec.getMessage())
+    logging.getLogger().addHandler(h)
+    at = os.path.getsize("state/audit.jsonl")
+    deliveries.clear(); Fills.fills.clear(); clk.t = 0.0; pump["raise_at"] = None
+    plan.update(rows=[], raise_after=kw.get("raise_after"))
+    Sess.order.SendFutureOrderCLR = staticmethod(kw.get("send", real_send))
+    oc._get_session = session or (lambda env: Sess)
+    try:
+        r = str(oc.place_futures_market_order({}, "TM0000", "buy", 8, intent=intent))
+    except Exception as e:
+        r = f"{type(e).__name__}: {e}"
+    finally:
+        Sess.order.SendFutureOrderCLR = staticmethod(real_send)
+        oc._get_session = lambda env: Sess
+        logging.getLogger().removeHandler(h)
+    return r, open("state/audit.jsonl").read()[at:] + "".join(said)
+
+
+def says(*a):
+    raise OSError(SAYS)
+
+
+pump["says"] = SAYS
+Sess.center = types.SimpleNamespace(SKCenterLib_GetReturnCodeMessage=lambda code: "refused A123456789")
+for label, kw in (("the send of a close raises", dict(intent="reduce", send=says)), ("the wait of a close raises", dict(intent="reduce", raise_after=0.2)),
+                  ("the send of an entry raises", dict(intent="entry", send=says)), ("the late wait raises", dict(intent="entry", raise_after=20)),
+                  ("the order is refused", dict(intent="entry", send=lambda *a: ("no A123456789", 1001))),
+                  ("the login raises", dict(intent="reduce", session=says))):
+    r, noted = text(**kw)
+    check(("RPC failed" in r or "refused" in r) and "A123456789" not in r + noted, f"{label}: the text is plain ({r} | {noted[-200:]})")
+pump["says"] = None
+
 
 # 停止 pressed during the SKCOM login, after the first gates passed: nothing goes out without the user's pass
 from lib import guard as _guard  # noqa: E402
@@ -167,8 +246,10 @@ check(not hasattr(reconciler, "_capital_mark_order_sent") and callable(oc.capita
       "the send mark lives in lib.capital_vault, the reconciler has no copy to stub")
 place = oc.place_futures_market_order
 os.makedirs("manager", exist_ok=True)
-for res, want in (({"status": "sent", "fill_qty": 0.0, "seq_no": "0000000000009", "symbol": "TM0000"}, "還沒回報成交"),
-                  ({"status": "filled", "fill_qty": 5.0, "seq_no": "1", "symbol": "TM2610"}, "5／8"),
+for res, want in (({"status": "sent", "fill_qty": 0.0, "seq_no": "0000000000009", "symbol": "TM0000"}, "收了 TMF 8 口（序號 0000000000009），還沒回報成交"),
+                  ({"status": "filled", "fill_qty": 5.0, "seq_no": "1", "symbol": "TM2610"}, "只回報成交 5／8 口"),
+                  ({"status": "filled", "fill_qty": 5.0, "seq_no": "1", "symbol": "TM2610", "error": "com_error: x"}, "只回報成交 5／8 口"),
+                  ({"status": "unknown", "fill_qty": 0.0, "seq_no": None, "symbol": "TM0000", "error": "com_error: x"}, "群益沒有回覆這 8 口 TMF。"),
                   ({"status": "filled", "fill_qty": 8.0, "seq_no": "1", "symbol": "TM2610"}, None)):
     rec.clear()
     # each case on its own: a short send parks and holds the next entry (_capital_claim_pending)
@@ -176,18 +257,45 @@ for res, want in (({"status": "sent", "fill_qty": 0.0, "seq_no": "0000000000009"
     if os.path.exists(reconciler.CAPITAL_PENDING_PATH):
         os.remove(reconciler.CAPITAL_PENDING_PATH)
     oc.place_futures_market_order = lambda env, sym, action, lots, intent, _r=res: _r
+    logged, warned = [], reconciler.logging.warning
+    reconciler.logging.warning = lambda m, *a: logged.append(str(m))
     try:
         leg = reconciler._capital_place_order("TMF", 8, {"type": "futures_contracts"})
     finally:
-        oc.place_futures_market_order = place
+        oc.place_futures_market_order, reconciler.logging.warning = place, warned
+    check(("com_error: x" in " ".join(logged)) == ("error" in res), f"what the component said goes to the log ({logged})")
     if want is None:
         check(not rec and leg["executed_qty"] == 8.0, "fully filled: nothing recorded")
     else:
         parked_row = reconciler._pending_sent(reconciler.CAPITAL_PENDING_PATH)["TMF"]
-        check(len(rec) == 1 and rec[0][:2] == ("TMF", "capital") and want in rec[0][2] and "不用自己補單" in rec[0][2]
-              and rec[0][3] == {"kind": "order_unconfirmed", "park_id": reconciler._park_id("capital:TMF", parked_row)}
+        sent_at = rec[0][3].pop("sent_at", None) if rec else None   # before the order went out: a close-all pressed in between is after it
+        check(len(rec) == 1 and rec[0][:2] == ("TMF", "capital") and want in rec[0][2] and "查到結果前不要自己買賣這個標的" in rec[0][2] and "com_error" not in rec[0][2]
+              and isinstance(sent_at, float) and sent_at < parked_row["legs"][-1]["at"]
+              and rec[0][3] == {"kind": "order_unconfirmed", "entry_waits": True, **({"part_filled": True} if res["fill_qty"] else {}),
+                                    "park_id": reconciler._park_id("capital:TMF", parked_row)}
               and "下單失敗" not in rec[0][2],
-              f"{res['status']} {res['fill_qty']:g}/8 → one order_unconfirmed row (titled 結果不明, not 下單失敗) carrying the park id: what Blave does, no hand re-entry ({rec})")
+              f"{res['status']} {res['fill_qty']:g}/8 → one order_unconfirmed row (titled 結果不明, not 下單失敗) carrying the park id: what Blave does, what not to do meanwhile, no component text ({rec})")
+
+# a close not answered, or reported in part: the next one waits about 2 minutes, and the row says so (Wei 12-26)
+for res, head in (({"status": "filled", "fill_qty": 5.0, "seq_no": "1", "symbol": "TM2610"}, "群益只回報成交 5／8 口平倉"),
+                  ({"status": "unknown", "fill_qty": 0.0, "seq_no": "1", "symbol": "TM0000", "error": "com_error: x"}, "群益沒有回覆這 8 口 TMF 平倉"),
+                  ({"status": "sent", "fill_qty": 0.0, "seq_no": "1", "symbol": "TM0000"}, None)):
+    rec.clear(), reconciler._capital_sent_at.clear()
+    if os.path.exists(reconciler.CAPITAL_PENDING_PATH):
+        os.remove(reconciler.CAPITAL_PENDING_PATH)
+    oc.place_futures_market_order = lambda env, sym, action, lots, intent, _r=res: _r
+    reconciler._capital_place_order("TMF", -8, {"type": "futures_contracts"}, reduce_only=True)
+    again = reconciler._capital_place_order("TMF", -8, {"type": "futures_contracts"}, reduce_only=True)
+    oc.place_futures_market_order = place
+    row = reconciler._pending_sent(reconciler.CAPITAL_PENDING_PATH)["TMF"]
+    until, extra = reconciler._row_queued(row, row["legs"][-1]["at"]) - row["legs"][-1]["at"], dict(rec[0][3])
+    extra.pop("sent_at")
+    say = f"{head}。TMF 新倉和下一筆平倉先停，盤中約 2 分鐘。有成交會自動記帳，沒成交會照訊號再送。查到結果前不要自己買賣這個標的。" if head else None
+    check(len(rec) == 1 and again is False and until == (140 if head else 960) and (rec[0][2] == say if head else "最多等 16 分鐘" in rec[0][2])
+          and extra == {"kind": "order_unconfirmed", "reduce_only": True, "close_waits": True, "park_id": reconciler._park_id("capital:TMF", row),
+                        **({"close_waits_short": True} if head else {}), **({"part_filled": True} if res["fill_qty"] else {})},
+          f"a close of 8, {res['status']} {res['fill_qty']:g}: one row, the next close waits {until:g} s ({rec}, {again})")
+os.remove(reconciler.CAPITAL_PENDING_PATH)
 
 # the park file unreadable when the send comes back short: nothing will claim it, so the row must
 # not promise "booked by itself, no hand re-entry" (v045 final2 P3-a)
@@ -207,7 +315,7 @@ finally:
         if _n.endswith(".unparked"):
             os.remove(os.path.join("state", _n))
 sent_rows = [r for r in rec if "0000000000010" in r[2]]
-check(len(sent_rows) == 1 and "不用自己補單" not in sent_rows[0][2] and "核對這筆" in sent_rows[0][2] and sent_rows[0][3].get("close_waits") is True and "TMF 新倉先停，下一筆平倉可能晚點送" in sent_rows[0][2]
+check(len(sent_rows) == 1 and "不用自己補單" not in sent_rows[0][2] and sent_rows[0][2].endswith("TMF 新倉先停。查到結果前（盤中最多 16 分鐘）不要自己買賣這個標的。急著平，先看委託。") and sent_rows[0][3].get("close_waits") is True
       and "平倉照常" not in sent_rows[0][2],
       f"park file unreadable: the row tells the user to check this order, never 'no hand re-entry' ({rec})")
 

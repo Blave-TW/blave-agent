@@ -1,0 +1,1774 @@
+"""富邦期貨 (Fubon) futures worker — the machine's one fubon_neo login. Desktop only.
+
+Measured on 富邦's public test environment (SDK 2.5.0, 2026-12-23); a real account has not been run. While
+lib/venue_traits' _FUBON_READ is off this worker does not log in at all; with it on and _FUBON_MODES empty it logs in and
+reads, and takes no order.
+
+One process holds the login (the desktop daemon's child): it reads margin + positions into
+state/fubon_account.json (lib/account_fubon only reads that file) and sends the orders lib/order_fubon hands it as
+request files in state/fubon_orders/. No other file imports fubon_neo (tests/check_fubon_futures.py scans).
+
+What the SDK does, and what that costs here:
+- it keeps a log of its own in the cwd. A plain FILE named `log` at the workspace root holds that place and keeps it
+  from writing one (measured, macOS; Windows not yet): never remove it. The cwd stays the workspace: lib/guard's HALT,
+  restart stop and audit are relative paths. A folder there already: no login (SDK_LOG), never deleted here.
+- it prints too: fds 1 and 2 go through quiet_sdk before fubon_neo is imported.
+- no call takes a timeout: every one runs on the caller thread and is given up after CALL_TIMEOUT_S; the process then
+  answers the request it holds and ends (SESSION_LOST_EXIT), the supervisor starts the next. A native call that keeps
+  the interpreter lock stops the main thread too: the heartbeat goes stale and the daemon ends the process.
+- a logged-out session does not raise: is_success False, 「帳號類別錯誤」. Never read as "no positions".
+- order and fill reports are the whole account's, on every login: only the order's own are counted, matched by its
+  seq_no / order_no, by the user_def of this one send until those are known (a report can come before place_order
+  returns).
+- is_success True and status 10 are not fills; status 10 can also be the last word on a partly filled market IOC.
+
+Reads: in session, positions every POS_S and margin every MARGIN_S; one positions read just before each session and
+one after it. A fill on the account brings the next one forward, at least EARLY_GAP_S after the last and never inside
+a send's settle window. No daily budget (富邦 publishes none); the calls are counted into the snapshot. The contract
+list is read with every positions read: one from the morning would send a settlement evening's entry to the settled
+month. After a login the snapshot stays `waiting: login` until two reads LOGIN_CONFIRM_S apart agree.
+
+A failed login is retried only when it is known to pass by itself (TRANSIENT_RE, a dropped connection); anything else
+stops the worker until the user confirms a login (--once): how many wrong tries lock an account is not published.
+One exception: credentials that have logged in before get UNKNOWN_TRIES more goes at a message nobody has seen, and
+one met while the market is shut is not counted, only tried again before the next session (the early-morning
+maintenance has not been seen yet).
+
+Credentials: lib/fubon_vault.resolve, the first line on stdin. STOP_ON_EOF=1 makes the closing of stdin the stop
+request, taken between requests, never mid-order.
+
+Run: python lib/fubon_worker.py          (daemon)
+     python lib/fubon_worker.py --once   (one login + read → state/fubon_probe.json)
+"""
+import os
+import sys
+
+# Before any other import, in the process itself (not when a test imports this file): the workspace folders come
+# off sys.path and only lib/ is reachable from the workspace, through lib/secret_imports.py. Same block in the
+# other broker workers, manager/reconciler.py and manager/flatten.py.
+if __name__ == "__main__" and not __package__:
+    _WS = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    _OWN = {os.path.normcase(os.path.realpath(d)) for d in (_WS, os.path.join(_WS, "lib"), os.path.join(_WS, "manager"))}
+    sys.path[:] = [p for p in sys.path if os.path.normcase(os.path.realpath(p or os.curdir)) not in _OWN]
+    import runpy
+    _imports = runpy.run_path(os.path.join(_WS, "lib", "secret_imports.py"))
+    _imports["install"](_WS, _imports["SCRIPT_SIBLINGS"])
+
+import collections
+import contextlib
+import hashlib
+import json
+import math
+import queue
+import re
+import secrets
+import signal
+import stat
+import string
+import threading
+import time
+
+WORKSPACE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if not any(type(f).__name__ == "WorkspaceLibFinder" for f in sys.meta_path) and WORKSPACE not in sys.path:  # imported by a test; a run has the finder
+    sys.path.append(WORKSPACE)
+
+from lib import events, fubon_vault, guard, president_contracts as contracts, president_vault, tw_clock, venue_traits  # noqa: E402
+from lib.winreplace import atomic_replace, load_json, read_retry  # noqa: E402
+
+STATE = os.path.join(WORKSPACE, "state")
+OUT_PATH = os.path.join(STATE, "fubon_account.json")
+PROBE_PATH = os.path.join(STATE, "fubon_probe.json")
+STOP_PATH = fubon_vault.LOGIN_STOPPED_PATH  # the reconciler skips 富邦 while it exists
+TAGS_PATH = os.path.join(STATE, "fubon_order_tags.json")
+# the same derivations as lib/order_fubon.py (producer side)
+ORDERS_DIR = os.path.join(STATE, "fubon_orders")
+REFRESH_FLAG = os.path.join(STATE, "fubon_refresh")
+HEARTBEAT_PATH = os.path.join(STATE, "heartbeat", "fubon_worker")
+RETRY_PATH = os.path.join(STATE, "fubon_login_retry.json")
+# {key_fp}: these credentials have logged in once (UNKNOWN_TRIES)
+LOGIN_OK_PATH = os.path.join(STATE, "fubon_login_ok.json")
+# {salt}: this machine's own random half of account_fp, kept across an unbind so the same account reads the same again
+SALT_PATH = os.path.join(STATE, "fubon_account_salt.json")
+# an announced outage that ended in a good read: the reconciler sends its exchange_recovered
+RECOVERED_PATH = os.path.join(STATE, "fubon_recovered.json")
+# = lib/venue_traits fubon bound_marker: written by every start past the gate, never removed
+ENABLED_PATH = os.path.join(STATE, "fubon_futures_enabled.json")
+# = runtime/fubon_service.WANTED: written by the connect flow's last step, removed on rebind / unbind
+WANTED_PATH = os.path.join(STATE, "fubon_worker_wanted.json")
+SDK_LOG_PATH = os.path.join(WORKSPACE, "log")
+
+SDK_VERSION = "2.5.0"  # any other is refused before a login: the `log` file is measured on this one alone
+CALL_TIMEOUT_S = 20.0  # < lib/order_fubon.WORKER_STALE_S: a call this long never reads as a dead worker
+POLL_S = 60          # the snapshot's restamp, and the `log` file's re-check
+POS_S = 60
+MARGIN_S = 300
+EARLY_GAP_S = 15     # a fill's early read this long after the last one started: a burst of fills in 富邦's app is one read
+FAIL_RETRY_S = 15
+PRE_LOGIN_LEAD_S = 300
+LOGIN_CONFIRM_S = 30
+# waits after the 1st..5th unanswered login in a row, then LOGIN_RETRY_LONG_S for good (= 永豐's)
+LOGIN_RETRY_S = (60, 120, 240, 480, 600)
+LOGIN_RETRY_LONG_S = 1800
+UNKNOWN_TRIES = 2
+UNREACHABLE_AFTER_S = 1500
+UNREACHABLE_P1_AT_S = 30 * 60   # = api agent_events.UNREACHABLE_P1_MIN
+UNREACHABLE_REPEAT_S = 7200
+LOGIN_STABLE_S = 1800
+READ_RELOGIN_S = 1800   # reads failing this long after a good login: the session counts as gone
+REQUEST_CHECK_S = 0.5
+QUERY_EVERY_S = 1.0     # the order query while a send is settled (富邦's limit: 5 account queries a second)
+PARTIAL_QUIET_S = 3.0   # an in-session market IOC partly filled and unchanged this long is over
+SEND_MARGIN_S = 5.0
+LOGOUT_WAIT_S = 15.0
+ORDER_FILES_MAX_AGE_S = 86400
+CARRY_MAX_S = 4 * 86400
+LOGIN_STOPPED_EXIT = 3
+UNVERIFIED_EXIT = 4
+STATE_EXIT = 5
+NOT_BOUND_EXIT = 6
+SESSION_LOST_EXIT = 7
+STOP_ON_EOF = "BLAVE_FUBON_STOP_ON_EOF"
+SESSION_LOST_ERR = "富邦連線中斷"
+_STOP = threading.Event()  # set by _watch_stdin; read only between requests
+VERIFIED = venue_traits.readable(venue_traits.FUBON)                        # it logs in and reads
+TRADES = "futures" in venue_traits.verified_modes(venue_traits.FUBON)       # it takes order requests
+ROOTS = contracts.ROOTS
+# 富邦's account symbol → the TAIFEX root. Whole symbols only: a weekly mini is FIMTX4 with the same expiry month.
+# FITM is from one public account's print-out (2024); the test environment lists no TMF (real-account run R3)
+SYMBOLS = {"FITX": "TXF", "FIMTX": "MXF", "FITM": "TMF"}
+
+# ── nothing personal leaves this process ─────────────────────────────────────
+# The national id's shapes: president_vault.ID_PATTERN (a half-updated workspace's older one has only sanitize)
+_mask_id = getattr(president_vault, "mask_id", lambda text: president_vault.sanitize(text, None))
+_URL_RE = re.compile(r"\b(?:https?|wss?)://[^\s'\"<>]+", re.IGNORECASE)
+_FIELD_RE = re.compile(
+    r"""((?:\\?['"])?\b(?:idno|personal_id|person_id|account|account_id|branch_no|name|brdt|token?|value|api_key|"""
+    r"""ca_password|ca_path|cert_path|cert_pass|password)\b(?:\\?['"])?\s*[:=]\s*)"""
+    r"""(?:\\?(['"]).*?\\?\2|[^'",\s)}\]]+)""", re.IGNORECASE)
+_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9+=_.-])(?=[A-Za-z0-9+_.-]*\d)(?=[A-Za-z0-9+_.-]*[A-Za-z])"
+                       r"[A-Za-z0-9+_.-]{24,}={0,2}(?![A-Za-z0-9+=_-])")
+_SECRETS = set()   # this login's own values: the futures account is 7 digits, which no shape above catches
+
+
+# from a login's start until it names its accounts, any 7 digits may be one that is not remembered yet
+_ACCOUNT_RE = re.compile(r"(?<!\d)\d{7}(?!\d)")
+_LOGIN_OPEN = threading.Event()
+
+
+def remember_secrets(*values, any_length=()):
+    """`any_length`: what the user chose (the certificate password, its path), masked however short it is."""
+    _SECRETS.update(str(v) for v in any_length if str(v or "").strip())
+    for v in values:
+        v = str(v or "").strip()
+        if len(v) >= 6 or (len(v) >= 2 and not v.isascii()):   # a Chinese name is 2-4 characters
+            _SECRETS.add(v)
+
+
+def redact(text):
+    """The national id, the futures account, the name and the credentials out of anything the worker writes."""
+    # the remembered values first: a path with the national id in it is no longer that path once the id is masked.
+    # One pass, longest first. A short one only as a word of its own: "1" must not eat the digits of an error code
+    known = [re.escape(v) if len(v) >= 6 or not v.isascii() else rf"(?<![A-Za-z0-9]){re.escape(v)}(?![A-Za-z0-9])"
+             for v in sorted(tuple(_SECRETS), key=len, reverse=True)]
+    text = re.sub("|".join(known), "<redacted>", str(text)) if known else str(text)
+    if _LOGIN_OPEN.is_set():
+        text = _ACCOUNT_RE.sub("<redacted>", text)
+    text = _URL_RE.sub("<url>", _mask_id(text))
+    return _TOKEN_RE.sub("<redacted>", _FIELD_RE.sub(lambda m: f"{m.group(1)}<redacted>", text))
+
+
+class quiet_sdk:
+    """fds 1 and 2 through a pipe each, every line masked by redact() before it reaches the original fd (what
+    native code writes included). A process without usable fds 1/2 is left as is: nothing can print there."""
+    on = False   # _sdk() refuses to import the SDK while it is not
+
+    def __enter__(self):
+        self._saved, self._threads = [], []
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        except (OSError, ValueError, AttributeError):
+            pass
+        try:
+            for fd in (1, 2):
+                saved = os.dup(fd)
+                r, wfd = os.pipe()
+                os.dup2(wfd, fd)
+                os.close(wfd)
+                self._saved.append((fd, saved))
+                t = threading.Thread(target=self._pump, args=(r, saved), daemon=True)
+                t.start()
+                self._threads.append(t)
+        except OSError:
+            self._restore()
+        quiet_sdk.on = True
+        return self
+
+    @staticmethod
+    def _pump(r, out):
+        # never stops reading before EOF: a pump that quits would block every later write once the pipe fills
+        buf = b""
+        while True:
+            try:
+                chunk = os.read(r, 65536)
+            except OSError:
+                break
+            if not chunk:
+                break
+            buf += chunk
+            lines = buf.split(b"\n")
+            buf = lines.pop()
+            if len(buf) > 65536:
+                lines.append(buf)
+                buf = b""
+            for ln in lines:
+                try:
+                    os.write(out, redact(ln.decode("utf-8", "replace")).encode("utf-8") + b"\n")
+                except OSError:
+                    pass
+        if buf:
+            try:
+                os.write(out, redact(buf.decode("utf-8", "replace")).encode("utf-8"))
+            except OSError:
+                pass
+        try:
+            os.close(r)
+        except OSError:
+            pass
+
+    def _restore(self):
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        except (OSError, ValueError, AttributeError):
+            pass
+        for fd, saved in self._saved:
+            os.dup2(saved, fd)  # the pipe's last write end closes: its pump reads EOF
+        for t in self._threads:
+            t.join(2)
+        for (_, saved), t in zip(self._saved, self._threads):
+            if not t.is_alive():  # a live pump keeps writing to it; a reused fd number would get that
+                os.close(saved)
+        self._saved, self._threads = [], []
+
+    def __exit__(self, *exc):
+        quiet_sdk.on = False
+        self._restore()
+        return False
+
+
+def _utf8_console():
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
+def _exit_on_signals():
+    """SIGTERM and SIGBREAK unwind like Ctrl-C, so the finally blocks log out."""
+    def stop(signum, _frame):
+        raise SystemExit(0)
+    for name in ("SIGTERM", "SIGBREAK"):
+        sig = getattr(signal, name, None)
+        if sig is not None:
+            try:
+                signal.signal(sig, stop)
+            except (ValueError, OSError):
+                pass
+
+
+def _log(msg):
+    """Never raises: a line that cannot be written (a full disk) changes nothing — what is said of an order already
+    sent, the worker serving on, the code it exits with."""
+    try:
+        print(f"[fubon_worker] {redact(msg)}", flush=True)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _sanitize(e):
+    return redact(f"{type(e).__name__}: {e}")[:200]
+
+
+def _atomic_write(path, payload):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False)
+    atomic_replace(tmp, path)
+
+
+def _read_text(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def _read_env(path):
+    env = {}
+    try:
+        text = read_retry(_read_text, path)
+    except FileNotFoundError:
+        return env
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            env[k.strip()] = v.strip().strip("'\"")
+    return env
+
+
+def creds():
+    return fubon_vault.resolve(_read_env(os.path.join(WORKSPACE, ".env")))
+
+
+def _bound_key():
+    """.env's fubon_api_key stand-in now: changes on an unbind (gone) or a rebind (another key)."""
+    try:
+        return _read_env(os.path.join(WORKSPACE, ".env")).get("fubon_api_key", "")
+    except OSError:
+        return None  # unreadable this time (Windows mid-replace): not taken as an unbind
+
+
+def _name(v):
+    """'Buy' from BSAction.Buy or a plain string."""
+    return str(v if v is not None else "").rsplit(".", 1)[-1]
+
+
+# ── the SDK's own log ────────────────────────────────────────────────────────
+
+class LoginError(RuntimeError):
+    """`reason`: the venue_login_blocked class."""
+
+    def __init__(self, msg, reason="UNKNOWN"):
+        super().__init__(msg)
+        self.reason = reason
+
+
+def hold_sdk_log():
+    """True while the workspace root's `log` is a plain file, made here when there is none. False: something else is
+    there (a folder of the SDK's own logs, a link), left as it is — or it could not be made."""
+    try:
+        return stat.S_ISREG(os.lstat(SDK_LOG_PATH).st_mode)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False
+    try:
+        os.close(os.open(SDK_LOG_PATH, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o600))
+        return True
+    except OSError:
+        return False
+
+
+# ── one session ──────────────────────────────────────────────────────────────
+
+class SdkStuck(RuntimeError):
+    """An SDK call did not come back within CALL_TIMEOUT_S: the process ends once its request is answered."""
+
+
+class SessionGone(RuntimeError):
+    """The login is no longer there (an event, or 「帳號類別錯誤」 from a query)."""
+
+
+class ReadFailed(RuntimeError):
+    """富邦 answered a query with is_success False."""
+
+
+GONE_TEXT = "帳號類別錯誤"
+NOT_SIGNED_TEXT = "無簽署"   # 富邦's signing guide for the securities side; the futures wording is not measured
+# known to pass by themselves (富邦's docs); nothing else is retried
+TRANSIENT_RE = re.compile(r"連線限制|流量控管")
+KEY_REVOKED_EVENT, DROPPED_EVENTS = "304", ("300", "301")
+
+_FIELDS = ("seq_no", "order_no", "symbol", "expiry_date", "buy_sell", "lot", "after_lot", "filled_lot", "filled_money",
+           "status", "user_def", "error_message", "filled_no", "filled_price", "is_pre_order")
+
+
+def _number(v):
+    """A lot or money column, or None when 富邦 left it blank: not known, never 0."""
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return None
+    return n if math.isfinite(n) else None
+
+
+def _row(o):
+    return {k: getattr(o, k, None) for k in _FIELDS}
+
+
+class Session:
+    """One login: the SDK object, its futures account, and what the callbacks brought. The callbacks run on the SDK's
+    own thread and only note; everything is acted on by the main loop."""
+
+    def __init__(self):
+        self.sdk = self.acct = self.quotes = None
+        self.gone = None            # why this session is over: 'KEY_REVOKED' / 'dropped' / 'stuck'
+        self.fill_at = 0.0          # the last fill on the account, anyone's
+        self.reports = collections.deque(maxlen=4000)
+        self.wake = threading.Event()
+        self._jobs = queue.SimpleQueue()
+        self._stuck = False
+        threading.Thread(target=self._run, daemon=True, name="fubon-sdk").start()
+
+    def _run(self):
+        while True:
+            fn, args, kw, box, done = self._jobs.get()
+            try:
+                box["ok"] = fn(*args, **kw)
+            except BaseException as e:  # noqa: BLE001 — handed to the caller
+                box["err"] = e
+            done.set()
+
+    def call(self, what, fn, *args, **kw):
+        if self._stuck:
+            raise SdkStuck(f"{what}: the SDK is not answering")
+        _beat()
+        box, done = {}, threading.Event()
+        self._jobs.put((fn, args, kw, box, done))
+        if not done.wait(CALL_TIMEOUT_S):
+            self._stuck, self.gone = True, self.gone or "stuck"
+            raise SdkStuck(f"{what}: no answer in {CALL_TIMEOUT_S:.0f} s")
+        if "err" in box:
+            raise box["err"]
+        return box["ok"]
+
+    def ask(self, what, fn, *args):
+        """A query's data; SessionGone / ReadFailed when 富邦 says it did not work."""
+        r = self.call(what, fn, *args)
+        if getattr(r, "is_success", False) is not True:
+            msg = str(getattr(r, "message", "") or "")
+            if GONE_TEXT in msg:
+                self.gone = self.gone or "dropped"
+                raise SessionGone(f"{what}: {msg}")
+            raise ReadFailed(f"{what}: {msg or 'refused with no message'}")
+        return r.data
+
+    def on_event(self, code, _msg=None):
+        code = str(code)
+        if code == KEY_REVOKED_EVENT:
+            self.gone = "KEY_REVOKED"
+        elif code in DROPPED_EVENTS:
+            self.gone = self.gone or "dropped"
+        self.wake.set()
+
+    def on_report(self, kind):
+        def note(_code, content=None):
+            if content is None:
+                return
+            if kind == "fill":
+                self.fill_at = time.time()
+            self.reports.append((kind, _row(content)))
+            self.wake.set()
+        return note
+
+
+_MODULES = None
+
+
+def _sdk():
+    """(fubon_neo.sdk, fubon_neo.constant), imported nowhere else in the repo — and only behind quiet_sdk and the
+    `log` file."""
+    global _MODULES
+    if _MODULES is not None:
+        return _MODULES
+    if not quiet_sdk.on:
+        raise RuntimeError("fubon_neo is imported only once its output is masked")
+    if not hold_sdk_log():
+        raise LoginError("a folder named `log` in the workspace holds the SDK's own logs — nothing logged in", "SDK_LOG")
+    version = _sdk_version()
+    if version != SDK_VERSION:
+        raise LoginError(f"fubon-neo {version or '(not installed)'} installed — the 富邦 worker runs on "
+                         f"{SDK_VERSION} only; nothing logged in", "VERSION")
+    try:
+        import fubon_neo.constant as constant
+        import fubon_neo.sdk as sdk
+    except ImportError as e:
+        raise LoginError(f"fubon-neo does not load: {_sanitize(e)}", "VERSION") from None
+    _MODULES = (sdk, constant)
+    return _MODULES
+
+
+def _sdk_version():
+    from importlib import metadata
+    try:
+        return metadata.version("fubon-neo")
+    except metadata.PackageNotFoundError:
+        return None
+
+
+def futures_account(accounts):
+    """The login's one futures account; none or several are the user's to sort out, never guessed."""
+    fut = [a for a in accounts or [] if str(getattr(a, "account_type", "")) == "futopt"]
+    if not fut:
+        raise LoginError("login returned no futures account", "NO_FUTURES")
+    if len(fut) > 1:
+        raise LoginError(f"login returned {len(fut)} futures accounts — which one is not guessed", "MULTI_ACCOUNT")
+    return fut[0]
+
+
+def open_session(make_sdk, do_login):
+    """Session with `make_sdk()` logged in by `do_login(sdk)`; logged out again on every failure path."""
+    s = Session()
+    try:
+        s.sdk = s.call("connect", make_sdk)
+        s.sdk.set_on_event(s.on_event)
+        s.sdk.set_on_futopt_order(s.on_report("order"))
+        s.sdk.set_on_order_futopt_changed(s.on_report("order"))
+        s.sdk.set_on_futopt_filled(s.on_report("fill"))
+        _LOGIN_OPEN.set()
+        r = s.call("login", do_login, s.sdk)
+        if getattr(r, "is_success", False) is not True:
+            msg = str(getattr(r, "message", "") or "")
+            if NOT_SIGNED_TEXT in msg:   # also while 富邦 still reviews the signature
+                raise LoginError("the API agreement is not signed, or not active yet", "NOT_SIGNED")
+            raise LoginError(msg or "login refused with no message")
+        for a in r.data or []:
+            remember_secrets(getattr(a, "account", None), getattr(a, "name", None))
+        _LOGIN_OPEN.clear()
+        s.acct = futures_account(r.data)
+        try:   # the contract list and the bars: without them no entry, the closes and the account go on
+            s.call("quote login", s.sdk.init_realtime)
+            s.quotes = s.sdk.marketdata.rest_client.futopt
+        except SdkStuck:
+            raise
+        except Exception as e:  # noqa: BLE001
+            _log(f"quote login failed: {_sanitize(e)} — no contract list, so no entries")
+        return s
+    except BaseException:
+        close_session(s, 5.0)
+        raise
+
+
+def close_session(s, wait_s=LOGOUT_WAIT_S):
+    """Logged out within wait_s; a session already gone must not hold the exit (the process ends with os._exit)."""
+    if s is None or s.sdk is None or s._stuck:
+        return
+
+    def out():
+        try:
+            s.sdk.logout()
+        except Exception:  # noqa: BLE001
+            pass
+    t = threading.Thread(target=out, daemon=True, name="fubon-logout")
+    t.start()
+    t.join(wait_s)
+
+
+def login(c):
+    path = c["fubon_ca_path"]
+    names = {path, os.path.basename(path)}
+    remember_secrets(c["fubon_api_key"], c["fubon_person_id"],   # a Windows path also as JSON and repr() write it
+                     any_length=(c["fubon_ca_password"], *names, *(n.replace("\\", "\\\\") for n in names)))
+    sdk, _constant = _sdk()
+    return open_session(
+        lambda: sdk.FubonSDK(30, 2),
+        lambda api: api.apikey_login(c["fubon_person_id"], c["fubon_api_key"], c["fubon_ca_path"], c["fubon_ca_password"]))
+
+
+def retryable(e):
+    """This failed login is known to pass by itself: no answer (a timeout, the network), or 富邦's own words for it."""
+    if isinstance(e, SdkStuck) or isinstance(e, (TimeoutError, ConnectionError)):
+        return True
+    if isinstance(e, LoginError):
+        return e.reason == "UNKNOWN" and bool(TRANSIENT_RE.search(str(e)))
+    # a file the login could not read is not the connection
+    return isinstance(e, OSError) and not isinstance(e, (FileNotFoundError, PermissionError, IsADirectoryError,
+                                                         NotADirectoryError))
+
+
+def _login_reason(e):
+    if isinstance(e, LoginError):
+        return e.reason
+    return "TIMEOUT" if retryable(e) else "UNKNOWN"
+
+
+# ── reads ────────────────────────────────────────────────────────────────────
+
+class LotsDiffer(ReadFailed):
+    """A month's two lot columns differ: the round is skipped, never read as lots gone."""
+
+
+class BothSides(RuntimeError):
+    """The account is long and short in one contract month."""
+
+
+_COUNT = {"date": None}  # {date, positions, margin, orders}: today's (Taipei) query calls, carried over by the snapshot
+
+
+def _taipei_day(now=None):
+    return time.strftime("%Y-%m-%d", time.gmtime((time.time() if now is None else now) + 8 * 3600))
+
+
+def _count(kind):
+    day = _taipei_day()
+    if _COUNT.get("date") != day:
+        _COUNT.clear()
+        _COUNT["date"] = day
+    _COUNT[kind] = _COUNT.get(kind, 0) + 1
+
+
+def read_margin(s):
+    _count("margin")
+    rows = s.ask("margin", s.sdk.futopt_accounting.query_margin_equity, s.acct) or []
+    row = next((r for r in rows if _name(getattr(r, "currency", None)) == "TWD"), None)
+    if row is None:   # NTD is 富邦's total in Taiwan-dollar terms, foreign cash included: not a stand-in
+        raise ReadFailed("margin: no TWD row")
+    return {"equity": float(row.today_equity),
+            "available": _number(getattr(row, "available_margin", None)),
+            "initial_margin": _number(getattr(row, "initial_margin", None)),
+            "maintenance_margin": _number(getattr(row, "maintenance_margin", None)),
+            "margin_read_at": time.time()}
+
+
+def listed_contracts(s):
+    """{root: [month codes]} from 富邦's own list, None when it cannot be read (no entries then). A code whose
+    settlement month is not president_contracts' reading of it: the calendar is wrong somewhere — unreadable."""
+    if s.quotes is None:
+        return None
+    try:
+        r = s.call("contract list", lambda: s.quotes.intraday.tickers(type="FUTURE", exchange="TAIFEX", session="REGULAR",
+                                                                      contractType="I"))
+        out = {root: [] for root in ROOTS}
+        for x in r["data"]:
+            code = str(x.get("symbol") or "").upper()
+            if not contracts.PROD_RE.match(code):
+                continue
+            y, m = (int(v) for v in str(x["settlementDate"])[:7].split("-"))
+            if contracts.prod_id(code[:3], y, m) != code:
+                raise RuntimeError(f"{code} settles {y}-{m:02d}")
+            out[code[:3]].append(code)
+        return {root: sorted(codes) for root, codes in out.items()}
+    except SdkStuck:
+        raise
+    except Exception as e:  # noqa: BLE001
+        _log(f"contract list not read: {_sanitize(e)} — no entries until it is")
+        return None
+
+
+def position_rows(raw):
+    """One row per contract month out of 富邦's one per fill. Raises BothSides, LotsDiffer (what it means on
+    a real account is not measured: R4), and ReadFailed for a row that cannot be read."""
+    sides, cost = {}, {}
+    for p in raw:
+        root = SYMBOLS.get(str(getattr(p, "symbol", "") or "").strip().upper())
+        if root is None or getattr(p, "call_put", None) is not None:
+            continue
+        ym = str(getattr(p, "expiry_date", "") or "")
+        if not re.fullmatch(r"\d{6}", ym):
+            raise ReadFailed(f"positions: a {root} row has no contract month")
+        y, m = int(ym[:4]), int(ym[4:])
+        pid = contracts.prod_id(root, y, m)
+        side = {"Buy": 1, "Sell": -1}.get(_name(p.buy_sell))
+        if side is None:
+            raise ReadFailed(f"positions: a {pid} row has no side")
+        lots, orig = _number(p.tradable_lot), _number(p.orig_lots)
+        if lots is None or orig is None:
+            raise ReadFailed(f"positions: a {pid} row has no lot count")
+        lots, orig = int(lots), int(orig)
+        if lots != orig and not contracts.settled_by_time(contracts.ym(y, m)):
+            raise LotsDiffer(f"positions: {pid} reads {orig} lots held and {lots} tradable")
+        by = sides.setdefault(pid, {1: 0, -1: 0})
+        by[side] += lots
+        price, so_far = _number(getattr(p, "price", None)), cost.get(pid, 0.0)
+        cost[pid] = None if price is None or so_far is None else so_far + price * lots   # one unknown price: no average
+    out = []
+    for pid, by in sorted(sides.items()):
+        if by[1] and by[-1]:
+            if contracts.settled_by_time(contracts.ym(*contracts.month_of(pid))):
+                continue
+            raise BothSides(f"富邦帳戶在 {pid} 同時有多單 {by[1]} 口和空單 {by[-1]} 口，Blave 分不出哪邊是自己的，先不下單。"
+                            f"到富邦 app 平掉其中一邊。")
+        net = by[1] - by[-1]
+        if net:
+            out.append({"root": pid[:3], "productid": pid, "net": net,
+                        "avg_cost": None if cost[pid] is None else cost[pid] / abs(net)})
+    return out
+
+
+_SALT_RE = re.compile(r"[0-9a-f]{32}")
+_SALT = {}   # read once per process: the read before a close never waits on this file
+
+
+def _account_salt():
+    """Made once per machine. A file that is there but cannot be opened raises (the read is tried again): a new one
+    would make the same account look like another."""
+    if _SALT:
+        return _SALT["salt"]
+    try:
+        salt = load_json(SALT_PATH, encoding="utf-8")["salt"]
+        if not _SALT_RE.fullmatch(salt):
+            raise ValueError
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        salt = secrets.token_hex(16)
+        _atomic_write(SALT_PATH, {"salt": salt})
+    _SALT["salt"] = salt
+    return salt
+
+
+_LAST = {}  # the newest positions read that went through, any path (the pre-send read included)
+
+
+def _settled_only(rows):
+    return bool(rows) and all(contracts.settled_by_time(contracts.ym(*contracts.month_of(r["productid"]))) for r in rows)
+
+
+def read_positions(s, started=None):
+    """The positions part of a snapshot. query_started_at: when the read began (`started`, else now)."""
+    out = {"query_started_at": time.time() if started is None else started}
+    _count("positions")
+    raw = [p for p in s.ask("positions", s.sdk.futopt_accounting.query_single_position, s.acct) or []
+           if any(_number(getattr(p, k, None)) != 0 for k in ("orig_lots", "tradable_lot"))]   # a blank is no 0
+    if not raw and _LAST.get("held") and not _settled_only(_LAST.get("positions")):
+        # success with an empty list is also what 富邦 answers when it has nothing to say: the margin read now, not the
+        # one of up to MARGIN_S ago, tells a flat account from that
+        margin = read_margin(s)
+        if margin["initial_margin"] is None:
+            raise ReadFailed("positions: none listed, and the margin in use is not given")
+        if margin["initial_margin"]:
+            raise ReadFailed(f"positions: none listed, yet {margin['initial_margin']:.0f} of margin is in use")
+        out.update(margin)
+    out["positions"] = position_rows(raw)
+    out["held"] = bool(raw)
+    out["listed"] = listed_contracts(s)
+    account = str(getattr(s.acct, "account", "") or "")
+    # salted: the last four digits are shown beside it, and the rest is few enough to try
+    out["account_fp"] = hashlib.sha256(f"fubon-account-v1\0{_account_salt()}\0{account}".encode()).hexdigest()[:16]
+    out["account_masked"] = "****" + account[-4:] if len(account) > 4 else ("****" if account else "")
+    _LAST.clear()
+    _LAST.update(out)
+    return out
+
+
+def read_account(s):
+    started = time.time()
+    return {**read_margin(s), **read_positions(s, started)}
+
+
+# .env's fubon_api_key stand-in this process logged in with: lib/account_fubon refuses a snapshot of another key
+_KEY_FP = None
+
+
+def _write_snapshot(snap):
+    snap["read_at"] = time.time()
+    if _KEY_FP:
+        snap["key_fp"] = _KEY_FP
+    _atomic_write(OUT_PATH, snap)
+
+
+def _drop_snapshot():
+    try:
+        os.remove(OUT_PATH)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        _log(f"old snapshot not removed ({type(e).__name__})")
+
+
+# ── orders ───────────────────────────────────────────────────────────────────
+
+class UserRefusal(ValueError):
+    """A refusal worded for the user's order-failure card: answered without the exception name."""
+
+
+class _NotSettled(Exception):
+    pass
+
+
+_CODE_RE = re.compile(r"\[(\d{7})\]")
+SYMBOL_ERR = "Symbol Name error"   # the SDK's own check, before anything is sent
+# 富邦 said no, nothing is in the market (the words of each: references/fubon-broker.md › Error codes)
+REJECTED = frozenset(("8481301", "8481308", "8481001", "8481771", "8481772", "8481324", "8481402", "8481715"))
+NOT_TRADABLE = frozenset(("8481402", SYMBOL_ERR))
+NO_FILL_TEXT = "穩定價格機制"   # the exchange's price-stabilising rule took the order off: an ordinary no-fill
+MAX_LOTS = 10   # 富邦's cap on one market order, day session; lib/order_fubon.max_lots holds the night's lower one
+_UNTRADABLE = set()   # month codes 富邦 refused to know in this session: no entry into them until the next login
+# this process's last send, before its marker was written: its settle read is owed whatever the marker file says
+_SENT = {"at": 0.0}
+
+
+def reject_code(msg):
+    msg = str(msg or "")
+    if SYMBOL_ERR in msg:
+        return SYMBOL_ERR
+    m = _CODE_RE.search(msg)
+    return m.group(1) if m else None
+
+
+class Sent:
+    """One order: how its own reports are told from everyone else's on the account, and what they add up to."""
+
+    def __init__(self, user_def, lots):
+        self.uncounted = False   # one of its fills came without a lot count: what the reports add up to is a floor
+        self.user_def, self.lots, self.seq_no, self.order_no, self.raw = user_def, lots, None, None, None
+
+    def know(self, row):
+        self.seq_no = self.seq_no or str(row.get("seq_no") or "") or None
+        self.order_no = self.order_no or str(row.get("order_no") or "") or None
+
+    def mine(self, row):
+        for own, theirs in ((self.seq_no, row.get("seq_no")), (self.order_no, row.get("order_no"))):
+            if own and theirs:
+                return own == str(theirs)
+        return str(row.get("user_def") or "") == self.user_def
+
+    def reported(self, reports):
+        """(lots filled, their average, the last status) by this order's own reports. Average 0.0 = not known."""
+        fills, status = {}, None
+        for kind, row in list(reports):
+            if not self.mine(row):
+                continue
+            self.know(row)
+            if kind == "fill":
+                lots = _number(row.get("filled_lot"))
+                if lots is None:
+                    self.uncounted = True
+                    continue
+                fills[str(row.get("filled_no") or len(fills))] = (int(lots), _number(row.get("filled_price")))
+            elif row.get("status") is not None:
+                status = int(row["status"])
+        lots = sum(n for n, _ in fills.values())
+        priced = lots and all(p for n, p in fills.values() if n)
+        return lots, (sum(n * p for n, p in fills.values() if n) / lots if priced else 0.0), status
+
+    def filled(self, reports, row):
+        """(lots filled, their average, the last status reported, whether the lots are known) by the reports and
+        `row`, its line in the order list. The reports are a floor, one may be missing: known = the list gives a count
+        that is not behind them."""
+        qty, avg, told = self.reported(reports)
+        listed, money = (_number(row["filled_lot"]), _number(row["filled_money"])) if row is not None else (None, None)
+        counted = listed is not None and (listed > qty if self.uncounted else listed >= qty)
+        if listed and (listed > qty or listed == qty and not avg):
+            qty, avg = int(listed), (money or 0.0) / listed
+        return qty, avg, told, counted
+
+
+def _tags_today():
+    today = _taipei_day()
+    try:
+        book = load_json(TAGS_PATH, encoding="utf-8")
+    except (OSError, ValueError):
+        book = {}
+    return today, (book.get("tags", []) if book.get("date") == today else [])
+
+
+def pick_contract(rows, root, intent, action, lots, listed, now=None, book_months=None):
+    """The month code to send, or ValueError — checked on a position read taken right before the send.
+
+    book_months: the 'YYYY-MM' months the caller's book holds for `root` (empty = none), or None (no book: the
+    calendar decides, president_contracts.bot_rows). A month outside them is the user's own: never closed, never
+    added to, never opened into. An entry is also held against the month's net on the whole account: 富邦 takes a
+    New against a smaller opposite position and closes that first."""
+    book = None if book_months is None else {root: set(book_months)}
+    keep, _residue, manual = contracts.bot_rows([r for r in rows if r["root"] == root], listed, now, book, broker="富邦")
+    held = [r for r in keep if r["net"]]
+    if len(held) > 1:
+        raise ValueError(f"{root} is held in several months {sorted(r['productid'] for r in held)} — no order until "
+                         f"one settles")
+    if intent == "reduce":
+        if not held:
+            raise ValueError(f"no open {root} position of the bot's — nothing to close")
+        net = held[0]["net"]
+        if action != ("sell" if net > 0 else "buy"):
+            raise ValueError(f"{held[0]['productid']} is {net:+d} — a {action} would add to it")
+        if lots > abs(net):
+            raise ValueError(f"closing {lots} of {held[0]['productid']} but only {abs(net)} held")
+        return held[0]["productid"]
+    code = held[0]["productid"] if held else contracts.computed_near(root, now)
+    if code not in (listed or {}).get(root, []):
+        raise ValueError(f"contract {code} is not in 富邦's list (or the list was not read) — not trading on a guess")
+    if code in _UNTRADABLE:
+        raise UserRefusal(f"富邦說 {code} 現在不能交易，這筆新倉沒有送出。")
+    net = sum(r["net"] for r in rows if r["productid"] == code)
+    if net * (1 if action == "buy" else -1) < 0:
+        raise UserRefusal(f"富邦帳戶在 {code} 有反向的{'多' if net > 0 else '空'}單 {abs(net)} 口，新倉會先平掉它，所以沒有送出。"
+                          f"到富邦 app 平掉那筆，下一輪會照訊號開倉。")
+    if code in {r["productid"] for r in manual}:
+        raise UserRefusal(f"你在富邦 app 自己持有 {code}，Blave 不會開進同一個月份。平掉那筆後，下一輪會照訊號開倉。")
+    return code
+
+
+def _wait_settled(req):
+    """Hold the pre-send position read until it starts ORDER_SETTLE_S after this machine's last send. Waits when
+    that leaves SEND_MARGIN_S before the request expires, else _NotSettled: nothing sent."""
+    try:
+        ready = fubon_vault.settled_at()
+    except fubon_vault.MarkerUnreadable as e:
+        raise _NotSettled(str(e)) from None
+    if ready <= time.time():
+        return
+    if ready > float(req["expires_at"]) - SEND_MARGIN_S:
+        raise _NotSettled(f"the last 富邦 send was under {fubon_vault.ORDER_SETTLE_S}s ago — its position read is not "
+                          f"settled yet; nothing sent")
+    while True:
+        left = ready - time.time()
+        if left <= 0:
+            return
+        _beat()
+        time.sleep(min(REQUEST_CHECK_S, left))
+
+
+def _check_request(fields):
+    """Before any gate reads the request: the gates let a 'cancel' or a missing intent through, and pick_contract
+    reads anything but 'reduce' as an entry — only the exact values lib/order_fubon writes pass."""
+    if fields["intent"] not in ("entry", "reduce"):
+        raise ValueError(f"intent {fields['intent']!r} is not entry or reduce — not sent")
+    if fields["action"] not in ("buy", "sell"):
+        raise ValueError(f"action {fields['action']!r} is not buy or sell — not sent")
+    if fields["symbol"] not in ROOTS:
+        raise ValueError(f"symbol {fields['symbol']!r} is not one of {'/'.join(ROOTS)} — not sent")
+    qty = fields["qty"]
+    if isinstance(qty, bool) or not isinstance(qty, int) or qty < 1:
+        raise ValueError(f"qty {qty!r} is not a whole number of lots >= 1 — not sent")
+    if qty > MAX_LOTS:
+        raise ValueError(f"qty {qty} is over the {MAX_LOTS} lots one market order may hold — not sent")
+
+
+def _check_entry_hold(fields):
+    """lib/tw_clock's entry gate, at send time (the reconciler holds these first and tells the user)."""
+    hold = tw_clock.entry_hold()
+    if hold is None:
+        return
+    guard.audit("order_denied_session", why=hold["why"], **fields)
+    if hold["why"] == "clock":
+        raise ValueError(f"entry held: this machine's clock is {hold['skew']:+.0f} s off the api's")
+    raise ValueError("entry held: outside the TAIFEX regular session")
+
+
+def _check_gates(req, fields):
+    """HALT, the restart stop, the account's own hold and the session, as they stand now."""
+    # the requester (flatten / close_symbol) holds the user's pass in its own process; the request carries it
+    # for this one reduce, and only around the gate check
+    with contextlib.ExitStack() as passes:
+        if fields["intent"] == "reduce" and req.get("halt_close_pass") is True:
+            passes.enter_context(guard.halt_close_pass(fields["symbol"], "fubon_worker"))
+        if fields["intent"] == "reduce" and req.get("close_all_pass") is True:
+            passes.enter_context(guard.close_all_relay(fields["symbol"], "fubon_worker"))
+        guard.check_restart_stop(fields["intent"], fields)
+        guard.check_hand_wired_account(venue_traits.FUBON, fields["intent"], fields)
+    if fields["intent"] == "entry":
+        _check_entry_hold(fields)
+
+
+def _order(code, fields, user_def):
+    sdk, k = _sdk()
+    kind = k.FutOptMarketType.Future if tw_clock.session_kind() == "day" else k.FutOptMarketType.FutureNight
+    return sdk.FutOptOrder(
+        buy_sell=k.BSAction.Buy if fields["action"] == "buy" else k.BSAction.Sell, symbol=code, price=None,
+        lot=int(fields["qty"]), market_type=kind, price_type=k.FutOptPriceType.Market, time_in_force=k.TimeInForce.IOC,
+        # never Auto: 富邦 would decide open or close by itself
+        order_type=k.FutOptOrderType.New if fields["intent"] == "entry" else k.FutOptOrderType.Close, user_def=user_def)
+
+
+def execute(s, req, timeout=None):
+    """One request → response dict. A refusal is 'rejected'; a request that came inside the settle window of the
+    previous send is 'deferred' (nothing sent either way)."""
+    fields = {k: req.get(k) for k in ("venue", "market", "symbol", "action", "qty", "unit", "intent")}
+    try:
+        if not TRADES:
+            raise UserRefusal("富邦期貨現在只能看帳戶，這筆單沒有送出")
+        _check_request(fields)
+        if time.time() > float(req.get("expires_at") or 0):
+            raise ValueError("request expired before the worker took it")
+        _wait_settled(req)
+        _check_gates(req, fields)
+        tag = req.get("client_tag")
+        today, tags = _tags_today()
+        if tag and tag in tags:
+            raise ValueError(f"client_tag {tag!r} was already sent today")
+        months = req.get("book_months")
+        if months is not None and not (isinstance(months, list) and all(isinstance(m, str) for m in months)):
+            raise ValueError("the request's book_months is not a list of months")
+        read_at = time.time()
+        snap = read_positions(s)
+        read_s = round(time.time() - read_at, 2)
+        code = pick_contract(snap["positions"], fields["symbol"], fields["intent"], fields["action"],
+                             int(fields["qty"]), snap["listed"], book_months=months)
+        user_def = "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(6))
+        order = _order(code, fields, user_def)
+        if s.gone:
+            raise SessionGone("the 富邦 session ended before the send")
+        if time.time() > float(req["expires_at"]):   # the requester stops waiting soon after: never a send it has given up on
+            raise ValueError("request expired while the account was being read")
+        _check_gates(req, fields)   # again: the user may have stopped trading while the account was being read
+    except _NotSettled as e:
+        err = _sanitize(e)
+        guard.audit("order_deferred", error=err, **fields)
+        return {"status": "deferred", "error": err, "symbol": fields["symbol"]}
+    except Exception as e:  # noqa: BLE001 — before the marker: nothing was sent
+        err = redact(e)[:200] if isinstance(e, (UserRefusal, BothSides)) else _sanitize(e)
+        guard.audit("order_error", error=err, **fields)
+        return {"status": "rejected", "error": err, "symbol": fields["symbol"]}
+
+    try:
+        fubon_vault.mark_order_sent()
+    except OSError as e:
+        err = f"last-order marker not written ({type(e).__name__}) — not sent"
+        guard.audit("order_error", error=err, contract=code, **fields)
+        return {"status": "rejected", "error": err, "symbol": code}
+    _SENT["at"] = fubon_vault._last_order_mem or time.time()
+    guard.audit("order_sent", contract=code, **fields)
+    if tag:
+        try:
+            _atomic_write(TAGS_PATH, {"date": today, "tags": tags + [tag]})
+        except OSError as e:
+            _log(f"client_tag book not written: {type(e).__name__}")
+    sent = Sent(user_def, int(fields["qty"]))
+    deadline = time.time() + (timeout or max(5.0, float(req["expires_at"]) - time.time()))
+    s.reports.clear()
+    sent_at = time.time()
+    try:
+        end, qty, avg, err = _send(s, sent, order, deadline)
+    except Exception as e:  # noqa: BLE001 — past the send: whatever could not be read, it is not a refusal
+        end, qty, avg, err = "unknown", 0, 0.0, _sanitize(e)
+    took = {"read_s": read_s, "report_s": round(time.time() - sent_at, 2)}   # what a request's time limit has to hold
+    guard.audit("order_timing", contract=code, broker_status=end, **took, **fields)
+    base = {"symbol": code, "seqno": sent.seq_no or "", "ordno": sent.order_no or "", "broker_status": end, **took}
+    if end == "Reserved":
+        guard.audit("order_error", error="taken as a pre-order for the next session, canceled", contract=code, **fields)
+        return dict(base, status="rejected", from_broker=True, code="8481001", error="富邦把這筆單收成預約單，已撤掉")
+    if end == "Failed" and not qty:
+        code_ = reject_code(err)
+        if code_ in NOT_TRADABLE:
+            _UNTRADABLE.add(code)
+        err = redact(err or "refused with no message")[:200]
+        guard.audit("order_error", error=err, contract=code, code=code_, **fields)
+        return dict(base, status="rejected", error=err, code=code_, from_broker=True)
+    if end == "unknown" and not qty:
+        err = redact(err or "no final answer")[:200]
+        guard.audit("order_unknown_status", error=err, contract=code, **fields)
+        return dict(base, status="unknown", error=err)
+    if qty:
+        guard.audit("order_filled", contract=code, fill_qty=qty, avg_fill_price=avg, **fields)
+    return dict(base, status="filled" if qty else "sent", fill_qty=float(qty), avg_fill_price=avg if avg or not qty else None)
+
+
+def _send(s, sent, order, deadline):
+    """The one place an order goes out: (how it ended, lots filled, average, 富邦's words). How: 'Filled' /
+    'Cancelled' / 'Failed' (the three final words the reconciler and flatten know), 'Reserved' (a pre-order, taken
+    back), 'unknown', or 富邦's own status number while the order may still be out."""
+    try:
+        r = s.call("place_order", s.sdk.futopt.place_order, s.acct, order)
+    except Exception as e:  # noqa: BLE001 — a timeout or a dropped line here may have reached the exchange
+        if SYMBOL_ERR in str(e):
+            return "Failed", 0, 0.0, SYMBOL_ERR
+        return _look(s, sent, _sanitize(e), None, deadline)
+    msg = str(getattr(r, "message", "") or "")
+    data = getattr(r, "data", None)
+    if getattr(r, "is_success", False) is not True:
+        return _look(s, sent, msg, reject_code(msg), deadline)
+    if data is not None:
+        sent.raw = data
+        sent.know(_row(data))
+    return _follow(s, sent, deadline)
+
+
+def _look(s, sent, msg, code, deadline):
+    """富邦 did not say yes: whatever the words, the order list decides. The order there → followed like any other;
+    not there → refused only on a code that is known to mean it, else unknown."""
+    for _ in range(3):
+        try:
+            row = _own_row(s, sent)
+            break
+        except (SdkStuck, SessionGone):
+            row = None
+            code = None
+            break
+        except Exception as e:  # noqa: BLE001 — a query that failed is not an order that is not there
+            _log(f"order list not read: {_sanitize(e)}")
+            row = None
+            time.sleep(REQUEST_CHECK_S)
+    else:
+        code = code if code == SYMBOL_ERR else None
+    qty, avg, _status = sent.reported(s.reports)
+    if row is not None or qty or sent.uncounted:
+        end = _follow(s, sent, deadline, refused=code == SYMBOL_ERR or code in REJECTED)
+        return end if reject_code(end[3]) or not msg else (*end[:3], msg)
+    if code == SYMBOL_ERR or code in REJECTED:
+        return "Failed", 0, 0.0, msg
+    return "unknown", 0, 0.0, msg
+
+
+def _own_row(s, sent):
+    """This order in 富邦's order list, or None. A row of status 4 with no order number is what a non-blocking send
+    leaves behind all day; a refusal (90) has no number either and is read."""
+    _count("orders")
+    for o in s.ask("orders", s.sdk.futopt.get_order_results, s.acct) or []:
+        row = _row(o)
+        if row["status"] is not None and int(row["status"]) == 4 and not row["order_no"]:
+            continue
+        if sent.mine(row):
+            sent.know(row)
+            sent.raw = o
+            return row
+    return None
+
+
+def _in_session():
+    return tw_clock.in_session(tw_clock.corrected())
+
+
+def _follow(s, sent, deadline, refused=False):
+    """Reports and the order list together until the order has ended or the deadline: _send's answer. A status not
+    named here (19 / 29 / 39, a change or cancel that failed: Blave sends neither) is waited on, and unknown at the end;
+    so is an ended order not filled in full whose lot count the list has not given since. `refused`: place_order answered with a code that means nothing is
+    in the market, which needs no count."""
+    asked, row, still, err = 0.0, None, (0, time.time()), ""
+    status = None if sent.raw is None else getattr(sent.raw, "status", None)
+    while True:
+        _beat()
+        fresh = False
+        if time.time() - asked >= QUERY_EVERY_S and not s.gone:
+            asked = time.time()
+            try:
+                now = _own_row(s, sent)
+                row, fresh = now or row, now is not None and now["status"] is not None
+            except Exception as e:  # noqa: BLE001
+                _log(f"order list not read: {_sanitize(e)}")
+        qty, avg, told, counted = sent.filled(s.reports, row)
+        if s.gone and not fresh:   # the list as it was before the line dropped: not the final count
+            counted = False
+        if row is not None:
+            err = str(row["error_message"] or "") or err
+        status = int(row["status"]) if fresh and row["status"] is not None else told if told is not None else status
+        status = None if status is None else int(status)
+        if qty >= sent.lots:
+            return "Filled", qty, avg, err
+        if status in (30, 40) and counted and fresh:   # the list's lot count is in, not a report's alone
+            return "Cancelled", qty, avg, err
+        if status == 90 and (counted and fresh or refused and not qty and not sent.uncounted and (fresh or s.gone)):
+            return ("Cancelled" if qty or NO_FILL_TEXT in err else "Failed"), qty, avg, err
+        if status == 0 or getattr(sent.raw, "is_pre_order", False) is True:
+            return _take_back(s, sent)
+        if status == 9 and fresh:
+            return "unknown", qty, avg, err
+        if status == 10 and qty and counted and _in_session():
+            if qty != still[0]:
+                still = (qty, time.time())
+            elif time.time() - still[1] >= PARTIAL_QUIET_S:
+                return "Cancelled", qty, avg, err
+        if s.gone or time.time() >= deadline:
+            return (str(status) if status in (4, 8, 10) and not s.gone else "unknown"), qty, avg, err
+        s.wake.clear()
+        s.wake.wait(max(0.05, min(QUERY_EVERY_S, deadline - time.time())))
+
+
+def _take_back(s, sent):
+    """A pre-order is canceled at once: Blave leaves nothing queued to an open."""
+    done = False
+    try:
+        if sent.raw is None:
+            _own_row(s, sent)
+        r = s.call("cancel", s.sdk.futopt.cancel_order, s.acct, sent.raw)
+        done = getattr(r, "is_success", False) is True
+        row = _own_row(s, sent)
+    except Exception as e:  # noqa: BLE001
+        _log(f"pre-order not canceled: {_sanitize(e)}")
+        row = None
+        done = False
+    qty, avg, _told, counted = sent.filled(s.reports, row)
+    if qty:
+        return ("Filled" if qty >= sent.lots else "Cancelled" if done and counted else "unknown"), qty, avg, ""
+    if not counted and (row is not None or sent.uncounted):
+        return "unknown", 0, 0.0, "a pre-order whose lot count is blank"
+    if done or (row is not None and int(row["status"] or 0) in (30, 90)):
+        return "Reserved", 0, 0.0, ""
+    return "unknown", 0, 0.0, "a pre-order that could not be canceled"
+
+
+def serve_requests(s):
+    """Take every pending request (oldest first). Returns how many were served. Open for reading alone: none."""
+    if not TRADES:
+        return 0
+    try:
+        names = sorted((n for n in os.listdir(ORDERS_DIR) if n.endswith(".req.json")),
+                       key=lambda n: _mtime(os.path.join(ORDERS_DIR, n)))
+    except OSError:
+        return 0
+    served = 0
+    for n in names:
+        base = os.path.join(ORDERS_DIR, n[:-len(".req.json")])
+        try:
+            os.rename(base + ".req.json", base + ".taken")  # the requester can no longer cancel it
+        except OSError:
+            continue
+        try:
+            if s.gone:
+                raise UserRefusal("富邦連線中斷，這筆單沒有送出")
+            resp = execute(s, load_json(base + ".taken", encoding="utf-8"))
+        except Exception as e:  # noqa: BLE001
+            resp = {"status": "rejected", "error": redact(e)[:200] if isinstance(e, UserRefusal) else _sanitize(e)}
+        try:
+            _atomic_write(base + ".resp.json", resp)
+        except OSError as e:
+            # the order may be out: the requester's OrderNotConfirmed parks it, the worker stays up
+            _log(f"answer not written ({type(e).__name__}) — the requester reads it as unconfirmed")
+        served += 1
+    return served
+
+
+def _mtime(path):
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return 0.0
+
+
+def _sweep_orders():
+    """What a requester that died before reading its answer left in ORDERS_DIR: gone after a day."""
+    try:
+        names = os.listdir(ORDERS_DIR)
+    except OSError:
+        return
+    cutoff = time.time() - ORDER_FILES_MAX_AGE_S
+    for n in names:
+        path = os.path.join(ORDERS_DIR, n)
+        try:
+            if os.path.getmtime(path) < cutoff:
+                os.remove(path)
+        except OSError:
+            pass
+
+
+def _beat():
+    try:
+        os.makedirs(os.path.dirname(HEARTBEAT_PATH), exist_ok=True)
+        with open(HEARTBEAT_PATH, "w"):
+            pass
+    except OSError:
+        pass
+
+
+# ── login: the ladder and the stop ───────────────────────────────────────────
+
+def _last_positions():
+    try:
+        rows = load_json(OUT_PATH, encoding="utf-8").get("positions")
+        return rows if isinstance(rows, list) else []
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
+def _login_stopped(err, reason="UNKNOWN"):
+    """A login that ends here: STOP record, then the user's P1 — once, since a daemon start with the record present
+    exits before this. Only 富邦 stops: no HALT is tripped."""
+    held = [f"{str(r.get('productid'))[:12]} {int(r.get('net') or 0):+d}" for r in _last_positions()][:10] or None
+    _atomic_write(STOP_PATH, {"at": time.time(), "error": err, "reason": reason})
+    _clear_retry()
+    events.emit("venue_login_blocked", venue="fubon", reason=reason, positions=held)
+    try:
+        _write_snapshot({"ok": False, "error": err, "login_stopped": True, "reason": reason})
+    except OSError as e:
+        _log(f"stopped snapshot not written ({type(e).__name__})")
+    _log(f"login stopped until the user confirms one (--once): {reason} {err}")
+    sys.exit(LOGIN_STOPPED_EXIT)
+
+
+_NO_STREAK = {"failures": 0, "retry_at": 0.0, "error": None, "since": None, "announced_at": None, "unknown": 0}
+
+
+def _retry_state():
+    """The running streak of logins that got no session (since: its first; announced_at: its last
+    exchange_unreachable; unknown: the UNKNOWN_TRIES used)."""
+    try:
+        s = load_json(RETRY_PATH, encoding="utf-8")
+        st = {"failures": int(s.get("failures") or 0), "retry_at": float(s.get("retry_at") or 0), "error": s.get("error"),
+              "since": float(s["since"]) if s.get("since") else None,
+              "announced_at": float(s["announced_at"]) if s.get("announced_at") else None,
+              "unknown": int(s.get("unknown") or 0)}
+    except FileNotFoundError:
+        return dict(_NO_STREAK)
+    except (OSError, ValueError, AttributeError, TypeError):
+        # unreadable: spaced as the longest wait, never an immediate login; the tries at an unknown message are used
+        now = time.time()
+        return dict(_NO_STREAK, failures=1, retry_at=now + LOGIN_RETRY_LONG_S, since=now, unknown=UNKNOWN_TRIES)
+    if st["retry_at"] < time.time() - 2 * LOGIN_RETRY_LONG_S:
+        return dict(_NO_STREAK, unknown=st["unknown"])  # left by a worker stopped mid-wait long ago: a new streak
+    return st
+
+
+def _save_retry(st):
+    try:
+        _atomic_write(RETRY_PATH, st)
+    except OSError as e:
+        _log(f"login retry state not written ({type(e).__name__})")
+
+
+def _clear_retry():
+    try:
+        os.remove(RETRY_PATH)
+    except OSError:
+        pass
+
+
+def _halted():
+    return guard.hand_wired_halted(venue_traits.FUBON)
+
+
+def retry_wait_s(failures):
+    return LOGIN_RETRY_S[failures - 1] if failures <= len(LOGIN_RETRY_S) else LOGIN_RETRY_LONG_S
+
+
+def next_announce_at(since, announced_at):
+    """When exchange_unreachable is next due for a streak: 25 minutes in, at its 30-minute P1 mark, then every
+    UNREACHABLE_REPEAT_S (= lib/sinopac_worker). None: no streak."""
+    if since is None:
+        return None
+    if announced_at is None:
+        return since + UNREACHABLE_AFTER_S
+    if announced_at - since < UNREACHABLE_P1_AT_S:
+        return since + UNREACHABLE_P1_AT_S
+    return announced_at + UNREACHABLE_REPEAT_S
+
+
+def _announce_if_due(st, now, code):
+    """exchange_unreachable for this streak when due (never while HALT is set). True when it went out."""
+    at = next_announce_at(st["since"], st["announced_at"])
+    if at is None or now < at or _halted():
+        return False
+    events.emit("exchange_unreachable", venue="fubon", minutes=int((now - st["since"]) // 60), code=code, kind="transient")
+    st["announced_at"] = now
+    return True
+
+
+def _wait_retry(st, positions):
+    """Logged out until st['retry_at'], the snapshot restamped every POLL_S as `waiting`: the reconciler skips the
+    round instead of counting a failed read. No heartbeat meanwhile: lib/order_fubon refuses an order before
+    writing its request."""
+    while time.time() < st["retry_at"] and not _STOP.is_set():
+        if _announce_if_due(st, time.time(), "login"):
+            _save_retry(st)
+        at = time.strftime("%H:%M", time.gmtime(st["retry_at"] + 8 * 3600))
+        text = (f"富邦連線中斷，{at} 重新登入" if st["error"] == SESSION_LOST_ERR
+                else f"富邦登入失敗 {st['failures']} 次（{st['error']}），{at} 再試" if st["error"]
+                else f"富邦上一次登入沒有結果（程序中斷），{at} 再試")
+        try:
+            _write_snapshot({"ok": False, "waiting": "login_retry", "retry_at": st["retry_at"], "positions": positions,
+                             "error": text})
+        except OSError as e:
+            _log(f"waiting snapshot not written ({type(e).__name__})")
+        due = next_announce_at(st["since"], st["announced_at"])
+        wake = min(st["retry_at"], due) if due is not None and due > time.time() else st["retry_at"]
+        _STOP.wait(max(0.0, min(POLL_S, wake - time.time())))
+
+
+def _logged_in_before(bound_key):
+    try:
+        return bool(bound_key) and load_json(LOGIN_OK_PATH, encoding="utf-8").get("key_fp") == bound_key
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _note_login_ok(bound_key):
+    try:
+        _atomic_write(LOGIN_OK_PATH, {"key_fp": bound_key, "at": time.time()})
+    except OSError as e:
+        _log(f"login record not written ({type(e).__name__})")
+
+
+def next_try(st, e, before, now):
+    """After a login that failed with `e`: when to try again and the streak then, or None = stop and tell the user."""
+    if retryable(e):
+        return dict(st, retry_at=now + retry_wait_s(st["failures"]))
+    if _login_reason(e) != "UNKNOWN" or not before:
+        return None
+    if tw_clock.close_hold(now) is not None:   # shut: may be 富邦's own maintenance. Not counted, nobody told
+        real = tw_clock.corrected(now)
+        at = tw_clock.next_pre_open(real) - PRE_LOGIN_LEAD_S + (now - real)
+        return dict(st, retry_at=max(at, now + retry_wait_s(st["failures"])), since=None, announced_at=None)
+    if st["unknown"] >= UNKNOWN_TRIES:
+        return None
+    return dict(st, unknown=st["unknown"] + 1, retry_at=now + retry_wait_s(st["failures"]))
+
+
+def _login_with_retry(c, bound_key, outage):
+    """login(c), tried again on the ladder as long as next_try says so; any other failure stops (_login_stopped).
+    The attempt is written down as already failed before it is made: a process that dies inside it, or crashes soon
+    after, restarts on the ladder. `outage` takes the ended streak's clock: a session whose reads still fail goes
+    on counting from it."""
+    st = _retry_state()
+    positions = _last_positions()
+    try:
+        _write_snapshot({"ok": False, "waiting": "login", "positions": positions, "error": "富邦登入中"})
+    except OSError as e:
+        _log(f"logging-in snapshot not written ({type(e).__name__})")
+    while True:
+        _wait_retry(st, positions)
+        if _STOP.is_set():
+            sys.exit(0)
+        if _bound_key() not in (None, bound_key):
+            _log("富邦 unbound or rebound while waiting to log in — not logging in")
+            _drop_snapshot()
+            sys.exit(NOT_BOUND_EXIT)
+        now = time.time()
+        st = dict(st, failures=st["failures"] + 1, since=st["since"] or now)
+        st["retry_at"] = now + retry_wait_s(st["failures"])
+        try:
+            _atomic_write(RETRY_PATH, st)
+        except OSError as e:
+            _log(f"login record not written ({type(e).__name__}) — not logging in")
+            sys.exit(STATE_EXIT)
+        try:
+            s = login(c)
+        except Exception as e:  # noqa: BLE001
+            err = _sanitize(e)
+            again = next_try(st, e, _logged_in_before(bound_key), time.time())
+            if again is None:
+                _login_stopped(err, _login_reason(e))
+            st = dict(again, error=err)
+            _save_retry(st)
+            _log(f"login failed ({err}) — again in {st['retry_at'] - time.time():.0f}s")
+            if isinstance(e, SdkStuck):   # its thread is still inside the SDK: the next try is a new process's
+                sys.exit(SESSION_LOST_EXIT)
+            continue
+        _note_login_ok(bound_key)
+        # failures and retry_at stay: a crash soon after this login restarts on the ladder (_serve clears them)
+        _save_retry(dict(st, error=None, since=None, announced_at=None, unknown=0))
+        if st["error"]:
+            outage.update(since=st["since"], announced_at=st["announced_at"])
+        return s
+
+
+def _mark_enabled():
+    """True once the marker is on disk. False = it could not be written: no login."""
+    if os.path.exists(ENABLED_PATH):
+        return True
+    try:
+        _atomic_write(ENABLED_PATH, {"at": time.time()})
+        return True
+    except OSError as e:
+        _log(f"futures-enabled marker not written ({type(e).__name__}) — not logging in")
+        return False
+
+
+def _probe(**fields):
+    _atomic_write(PROBE_PATH, dict(fields, read_at=time.time()))
+
+
+def run_once():
+    """The user's confirmed login: one login + read → probe file; clears STOP on success."""
+    if not VERIFIED:
+        _probe(ok=False, error="unverified")
+        _log("富邦 futures is not live-verified yet — no login")
+        return UNVERIFIED_EXIT
+    try:
+        c = creds()
+    except fubon_vault.NotBound as e:  # nothing was logged in with: no marker, no STOP touched
+        _probe(ok=False, error="not bound")
+        _log(f"probe not run: {e}")
+        return NOT_BOUND_EXIT
+    except Exception as e:  # noqa: BLE001
+        c = e
+    if not _mark_enabled():
+        return STATE_EXIT
+    with quiet_sdk():
+        return _run_once(c)
+
+
+def _run_once(c):
+    s = None
+    try:
+        if isinstance(c, Exception):
+            raise c
+        s = login(c)
+        _note_login_ok(_fp(c))
+        snap = read_account(s)
+        _probe(**snap, ok=True, error=None)
+        was_stopped = os.path.exists(STOP_PATH)
+        try:
+            os.remove(STOP_PATH)
+        except OSError:
+            pass
+        if was_stopped:
+            events.emit("venue_login_recovered", venue="fubon")
+        _clear_retry()
+        _log(f"probe ok, {len(snap['positions'])} contract months held")
+        return 0
+    except Exception as e:  # noqa: BLE001
+        _probe(ok=False, error=_sanitize(e), reason=_login_reason(e) if s is None else "READ")
+        _log(f"probe failed: {_sanitize(e)}")
+        return 2
+    finally:
+        close_session(s)
+
+
+def _fp(c):
+    return fubon_vault.bound_env(c["fubon_api_key"], c["fubon_person_id"])["fubon_api_key"]
+
+
+def main():
+    os.chdir(WORKSPACE)  # lib/guard's HALT / audit paths are workspace-relative, and the `log` file is held here
+    # started from inside an agent turn, its first order would take that turn's order lock and hold it for the
+    # worker's life (lib/guard._turn_money_lock)
+    os.environ.pop("BLAVE_TURN_INTERRUPT_FILE", None)
+    os.environ.pop("BLAVE_TURN_PID", None)
+    guard.mark_money_process()
+    if not VERIFIED:
+        _log("富邦 futures is not live-verified yet — no login")
+        return UNVERIFIED_EXIT
+    try:
+        c = creds()   # first: the credentials line comes off stdin before the stop-on-EOF watch drains the pipe
+    except fubon_vault.NotBound as e:
+        _log(f"not started: {e}")
+        return NOT_BOUND_EXIT
+    except Exception as e:  # noqa: BLE001
+        c = e
+    if not os.path.exists(WANTED_PATH):
+        _log("not started: the 富邦 connect flow has not finished on this machine")
+        return NOT_BOUND_EXIT
+    if not _mark_enabled():
+        return STATE_EXIT
+    if os.path.exists(STOP_PATH):
+        _log("a previous login failed — not logging in until the user confirms one (--once)")
+        return LOGIN_STOPPED_EXIT
+    _watch_stdin()
+    with quiet_sdk():
+        if isinstance(c, Exception):
+            _login_stopped(_sanitize(c), _login_reason(c))
+        return _serve(c)
+
+
+def _watch_stdin():
+    """STOP_ON_EOF: the parent closing our stdin (or dying) asks for a stop."""
+    if os.environ.get(STOP_ON_EOF) != "1":
+        return
+
+    def watch():
+        try:
+            while os.read(0, 4096):
+                pass
+        except OSError:
+            pass
+        _STOP.set()
+    threading.Thread(target=watch, daemon=True, name="stdin-eof").start()
+
+
+# ── loop ─────────────────────────────────────────────────────────────────────
+
+def due(now, pos_q, margin_q):
+    """{'positions', 'margin'}: the scheduled reads due now. Shut: one just before each session (a dead login is found
+    before the open) and one after it."""
+    real = tw_clock.corrected(now)
+    if tw_clock.in_session(real):
+        return {k for k, at, every in (("positions", pos_q, POS_S), ("margin", margin_q, MARGIN_S)) if now - at >= every}
+    if now - pos_q < POS_S:
+        return set()
+    opening = tw_clock.close_hold(now) is None and tw_clock.close_hold(pos_q) is not None
+    return {"positions", "margin"} if opening or tw_clock.in_session(tw_clock.corrected(pos_q)) else set()
+
+
+def _settle_at():
+    return max(time.time(), _SENT["at"] + fubon_vault.ORDER_SETTLE_S)
+
+
+_PUB = {"snap": None, "at": 0.0}
+
+
+def _publish(snap):
+    """Write `snap` with how fresh it is: `maintenance` 'closed' outside the session, `poll_s` inside it
+    (lib/account_fubon's stuck-worker check), and today's query count."""
+    now = time.time()
+    shut = not _in_session()
+    out = dict(snap, queries=dict(_COUNT), maintenance="closed" if shut else None, poll_s=None if shut else POS_S,
+               sdk_log=hold_sdk_log())
+    _PUB.update(snap=dict(snap), at=now)
+    try:
+        _write_snapshot(out)
+    except OSError as e:
+        _log(f"snapshot not written ({type(e).__name__})")
+
+
+def _carried(bound_key, now):
+    """The last good snapshot, this key's: what a first empty read after a restart is checked against."""
+    try:
+        snap = load_json(OUT_PATH, encoding="utf-8")
+    except (OSError, ValueError):
+        return
+    if not isinstance(snap, dict) or snap.get("key_fp") != bound_key:
+        return
+    if isinstance(snap.get("queries"), dict) and snap["queries"].get("date") == _taipei_day(now):
+        _COUNT.update(snap["queries"])
+    if snap.get("positions") and now - float(snap.get("read_at") or 0) <= CARRY_MAX_S:
+        _LAST.update(positions=snap["positions"], held=True)
+
+
+def _serve(c):
+    global _KEY_FP
+    _sweep_orders()
+    _KEY_FP = bound_key = _fp(c)
+    _carried(bound_key, time.time())
+    outage = {"since": None, "announced_at": None}
+    s, on_request = None, False
+    try:
+        s = _login_with_retry(c, bound_key, outage)
+        return _run(s, bound_key, outage)
+    except (SystemExit, KeyboardInterrupt) as e:
+        on_request = isinstance(e, KeyboardInterrupt) or not e.code
+        raise
+    finally:
+        close_session(s)
+        if on_request or _STOP.is_set():
+            # a session that ended on request: the next start is no crash, and still waits the first spacing. No login
+            # got in: the streak stays as it was, its count and the later of the two times
+            st = _NO_STREAK if s is not None else _retry_state()
+            _save_retry(dict(st, retry_at=max(st["retry_at"], time.time() + LOGIN_RETRY_S[0])))
+
+
+def _session_over(s, outage):
+    """The session ended by itself: the user's part (the key was revoked) stops, anything else is a new login on the
+    ladder, by the process the supervisor starts next. The outage clock goes with it."""
+    if s.gone != "stuck":
+        time.sleep(REQUEST_CHECK_S)   # 304 comes with a disconnect: its report may be a moment behind
+    if s.gone == "KEY_REVOKED":
+        _login_stopped("富邦通知這把 API Key 已經失效", "KEY_REVOKED")
+    now = time.time()
+    st = _retry_state()
+    st.update(error=SESSION_LOST_ERR, since=min(outage["since"] or now, st["since"] or now),
+              announced_at=max(outage["announced_at"] or 0, st["announced_at"] or 0) or None,
+              retry_at=max(st["retry_at"], now))
+    _save_retry(st)
+    try:
+        _write_snapshot({"ok": False, "waiting": "login", "positions": _last_positions(), "error": "富邦連線中斷，重新登入中"})
+    except OSError as e:
+        _log(f"waiting snapshot not written ({type(e).__name__})")
+    _log(f"the session is gone ({s.gone}) — the restart logs in again")
+    return SESSION_LOST_EXIT
+
+
+def _run(s, bound_key, outage):
+    """Logged in: scheduled reads, the requests, until the session or the process is asked to end."""
+    login_at, cur = time.time(), None   # cur: the last published read
+    confirm = None    # (positions, read time) the next read must match; "done" once published
+    next_read_at, fail_since, log_at, seen_fill = 0.0, None, 0.0, 0.0
+    early_at = None
+    while True:
+        if _STOP.is_set():
+            return 0
+        if s.gone:
+            return _session_over(s, outage)
+        if _bound_key() not in (None, bound_key):
+            _log("富邦 unbound or rebound — logging out")
+            _drop_snapshot()
+            return NOT_BOUND_EXIT
+        now = time.time()
+        if login_at is not None and now - login_at >= LOGIN_STABLE_S:
+            _clear_retry()
+            login_at = None
+        _beat()
+        if now - log_at >= POLL_S:
+            log_at = now
+            if not hold_sdk_log():   # not a reason to leave a position unwatched: the next login refuses (SDK_LOG)
+                _log("the workspace's `log` is not a plain file any more — the SDK may be writing there")
+        pos_q = float((cur or {}).get("query_started_at") or 0)
+        if s.fill_at > seen_fill:
+            seen_fill = s.fill_at
+            early_at = min(early_at or float("inf"), max(_settle_at(), pos_q + EARLY_GAP_S))
+        if confirm != "done" or fail_since is not None:
+            want = {"positions", "margin"} if now >= next_read_at else set()
+        else:
+            want = due(now, pos_q, float(cur.get("margin_read_at") or 0))
+            if early_at is not None:
+                want.discard("positions")   # none before it: it would start inside a send's settle window
+                if now >= early_at:
+                    want.add("positions")
+        if want:
+            try:
+                part = (read_account(s) if len(want) == 2 else read_positions(s) if "positions" in want
+                        else read_margin(s))
+            except (SdkStuck, SessionGone) as e:
+                outage["since"] = outage["since"] or now
+                _log(_sanitize(e))
+                continue
+            except Exception as e:  # noqa: BLE001
+                now = time.time()
+                fail_since = fail_since or now
+                outage["since"] = outage["since"] or now
+                next_read_at = now + FAIL_RETRY_S
+                _log(f"read failed: {_sanitize(e)}")
+                if now - fail_since >= READ_RELOGIN_S and not isinstance(e, BothSides):
+                    s.gone = "dropped"
+                    continue
+                if isinstance(e, LotsDiffer) or TRANSIENT_RE.search(str(e)) or retryable(e):   # clears by itself: the reconciler skips the round
+                    _announce_if_due(outage, now, "session")
+                    _publish({"ok": False, "waiting": "session", "positions": (cur or {}).get("positions") or _last_positions(),
+                              "error": f"富邦暫時讀不到帳戶，自動重試中（{_sanitize(e)}）"})
+                else:
+                    _publish({"ok": False, "positions": (cur or {}).get("positions") or _last_positions(),
+                              "error": redact(e)[:200] if isinstance(e, BothSides) else _sanitize(e),
+                              **({"reason": "BOTH_SIDES"} if isinstance(e, BothSides) else {})})
+            else:
+                fail_since = None
+                _note_recovered(outage, time.time())
+                fresh = dict(cur or {}, **part, ok=True, error=None, currency="TWD")
+                if "positions" in part:
+                    early_at = _settle_at() if fresh["query_started_at"] < _SENT["at"] + fubon_vault.ORDER_SETTLE_S else None
+                if confirm != "done":
+                    rows = sorted((r["productid"], r["net"]) for r in fresh["positions"])
+                    if confirm is not None and confirm[0] == rows and time.time() - confirm[1] >= LOGIN_CONFIRM_S:
+                        confirm = "done"
+                    else:
+                        if confirm is None or confirm[0] != rows:
+                            confirm = (rows, fresh["query_started_at"])
+                        next_read_at = time.time() + LOGIN_CONFIRM_S
+                        _publish({"ok": False, "waiting": "login", "positions": fresh["positions"], "error": "富邦登入後確認部位中"})
+                if confirm == "done":
+                    cur = fresh
+                    _publish(cur)
+        before = _SENT["at"]
+        served = serve_requests(s)
+        if served and confirm == "done" and cur and _LAST.get("query_started_at", 0) > float(cur.get("query_started_at") or 0):
+            cur = dict(cur, **_LAST)   # a pre-send read is a positions read like any other
+            _publish(cur)
+        if _SENT["at"] > before:
+            early_at = _settle_at()   # one read once it has settled, in place of an earlier send's or a fill's
+            seen_fill = s.fill_at
+        if os.path.exists(REFRESH_FLAG):
+            try:
+                os.remove(REFRESH_FLAG)
+            except OSError:
+                pass
+            pos_q = float((cur or {}).get("query_started_at") or 0)
+            early_at = min(early_at or float("inf"), max(_settle_at(), pos_q + EARLY_GAP_S))
+        if time.time() - _PUB["at"] >= POLL_S and _PUB["snap"] is not None:
+            _publish(_PUB["snap"])   # read_at only: lib/account_fubon's liveness check
+        if not want and not s.gone:
+            time.sleep(REQUEST_CHECK_S)
+
+
+def _note_recovered(outage, now):
+    """The first good read after an outage this worker announced: the reconciler sends its 'trading resumed' once its
+    account guard passes. Nothing announced, nothing written."""
+    since, announced = outage["since"], outage["announced_at"]
+    outage.update(since=None, announced_at=None)
+    if since is None or announced is None:
+        return
+    try:
+        _atomic_write(RECOVERED_PATH, {"venue": "fubon", "minutes": int((now - since) // 60), "at": now})
+    except OSError as e:
+        _log(f"recovered note not written ({type(e).__name__}) — no 'trading resumed' for this outage")
+
+
+def _hard_exit(code):
+    """Past every finally (logged out): a lingering native thread must not keep the process alive."""
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except (OSError, ValueError):
+        pass
+    os._exit(code if isinstance(code, int) else 1)
+
+
+if __name__ == "__main__":
+    _utf8_console()
+    _exit_on_signals()
+    rc = 1
+    try:
+        rc = run_once() if "--once" in sys.argv[1:] else main()
+    except KeyboardInterrupt:
+        rc = 0
+    except SystemExit as e:
+        rc = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+    except Exception as e:  # noqa: BLE001 — no traceback: its text would pass no mask any more
+        _log(f"worker crashed: {_sanitize(e)}")
+    _hard_exit(rc)

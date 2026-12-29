@@ -680,6 +680,61 @@ threading.Thread(target=flag_after_ok, daemon=True).start()
 rc, snaps = serve_for(0.5, api)
 check(len(api.calls("positions")) == 2, "past QUERY_HARD: a refresh request with no send reads nothing",
       [x[0] for x in api.log])
+# …one a close waits for (manager/reconciler._look_again, through the order lib) is read, on a close's allowance: to QUERY_STOP
+from lib import order_sinopac  # noqa: E402
+order_sinopac.REFRESH_FLAG = w.REFRESH_FLAG
+# the worker looks at any moment: the request is all there when the file shows up
+put, seen = order_sinopac.atomic_replace, []
+def look(src, dst):  # noqa: E302
+    seen.append([open(src).read(), dst, os.path.exists(dst)])
+    put(src, dst)
+order_sinopac.atomic_replace = look  # noqa: E305
+order_sinopac._request_snapshot_refresh(close=True)
+check(seen == [["close", w.REFRESH_FLAG, False]] and open(w.REFRESH_FLAG).read() == "close" and not [f for f in os.listdir(os.path.dirname(w.REFRESH_FLAG)) if f.endswith(".tmp")],
+      "the request for a close's read is never seen empty", seen)
+order_sinopac.atomic_replace = put
+os.remove(w.REFRESH_FLAG)
+
+
+def ask_for(close, at):
+    wait_ok(time.time())
+    set_count(at)
+    order_sinopac._request_snapshot_refresh(close=close)
+
+
+for at, reads in ((w.QUERY_SOFT + 50, 1), (w.QUERY_HARD, 1), (w.QUERY_CEIL, 1), (w.QUERY_STOP, 0)):
+    reset_day()
+    set_count(w.QUERY_SOFT)
+    w.POS_SOFT_S, was = 30.0, w.POS_SOFT_S
+    api = Api(positions=[(near(), 1)])
+    threading.Thread(target=ask_for, args=(True, at), daemon=True).start()
+    rc, snaps = serve_for(0.9, api)
+    w.POS_SOFT_S = was
+    check(len(api.calls("positions")) == 2 + reads and w.queries_today()["total"] == at + reads and not os.path.exists(w.REFRESH_FLAG),
+          f"a refresh a close waits for, {at} calls made today: {reads} read", ([x[0] for x in api.log], w.queries_today()["total"]))
+# used up, then Taipei midnight in the night session: the count starts over and the positions are read at once, nobody asking
+reset_day()
+_day, over = w._taipei_day, [float("inf")]
+w._taipei_day = lambda now: "2026-12-26" if now >= over[0] else "2026-12-25"
+used_up = []
+
+
+def day_over():
+    wait_ok(time.time())
+    set_count(w.QUERY_STOP)
+    used_up.append(time.time())
+    time.sleep(0.8)   # past the cadence
+    over[0] = time.time()
+
+
+api = Api(positions=[(near(), 1)])
+threading.Thread(target=day_over, daemon=True).start()
+rc, snaps = serve_for(1.6, api)
+reads = [x[1] for x in api.calls("positions") if used_up and x[1] > used_up[0]]
+check(reads and 0 <= reads[0] - over[0] < 0.3 and w.queries_today()["date"] == "2026-12-26" and 1 <= w.queries_today()["total"] <= 6
+      and snaps[-1]["queries"]["date"] == "2026-12-26" and snaps[-1]["query_started_at"] >= over[0],
+      "1,000 used up: nothing read until midnight, then at once", ([round(t - over[0], 2) for t in reads], w.queries_today()))
+w._taipei_day = _day
 reset_day()
 set_count(w.QUERY_CEIL)
 logged, real_log = [], w._log

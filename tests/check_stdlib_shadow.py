@@ -62,7 +62,7 @@ open(_o.path.join(%r, __name__ + "@" + (_o.path.basename(_o.path.dirname(_o.path
 raise ImportError(__name__)
 '''
 BLOCK_RE = re.compile(r'if __name__ == "__main__" and not __package__:\n(?:    .*\n)+')
-SCRIPTS = ("lib/president_worker.py", "lib/capital_worker.py", "lib/sinopac_worker.py",
+SCRIPTS = ("lib/president_worker.py", "lib/capital_worker.py", "lib/sinopac_worker.py", "lib/fubon_worker.py",
            "manager/reconciler.py", "manager/flatten.py")
 
 
@@ -155,6 +155,7 @@ def run_until(ws, argv, want, keep_stdin=False, seconds=60):
 RUNS = [
     ("president_worker", lambda ws: run_once(ws, ["lib/president_worker.py", "--once"]), "[president_worker]"),
     ("sinopac_worker", lambda ws: run_once(ws, ["lib/sinopac_worker.py", "--once"]), "[sinopac_worker]"),
+    ("fubon_worker", lambda ws: run_once(ws, ["lib/fubon_worker.py", "--once"]), "[fubon_worker]"),
     ("reconciler (cloud)", lambda ws: run_until(ws, ["manager/reconciler.py"], "Reconciler started"),
      "Reconciler started"),
     ("flatten", lambda ws: run_once(ws, ["manager/flatten.py"]), "flatten done"),

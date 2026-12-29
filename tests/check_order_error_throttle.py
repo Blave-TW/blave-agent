@@ -11,7 +11,7 @@ so the platform's P1 (api agent_overview._error_events, one per new (ts, symbol,
 row) is sent once too.
 
 The send: an entry leg rejected for the same reason waits 5 min, 15 min, 1 h, then 6 h each time
-before it goes again (next_retry_at on its row); a reduce leg goes every round; a reason without
+(stock_agreement: never over 1 h) before it goes again (next_retry_at on its row); a reduce leg goes every round; a reason without
 an [order_reject:<kind>] token gets three sends a round apart first. Saving the order settings,
 啟動下單, a new reason and a fill on that leg end the wait and start the steps over. Other symbols
 trade on in the same round. Kept in state/execution/reject_backoff.json: a restart goes on where
@@ -224,6 +224,21 @@ check(entry_calls() == 1 and not told(n), f"a different reason counts from one: 
 check(row().get("next_retry_at") == int(T[0] + 300), f"…and waits 5 minutes, step one ({row()})")
 MODE.pop(SYM)
 
+# ── the venue's agreement, signed where nothing here sees it: never over an hour ─
+MODE[SYM] = "[order_reject:stock_agreement] sign the venue's agreement first"
+round_(300)
+waits = []
+for _ in range(5):
+    waits.append(row().get("next_retry_at") - int(T[0]))
+    round_(waits[-1] - 1)
+    held = entry_calls()
+    round_(1)
+    waits[-1] = (waits[-1], held, entry_calls())
+check(waits == [(300, 0, 1), (900, 0, 1), (3600, 0, 1), (3600, 0, 1), (3600, 0, 1)],
+      f"stock_agreement: 5 min, 15 min, then every hour, sent each time it is due ({waits})")
+MODE.pop(SYM)
+config(2_000_000)   # ends that wait
+
 # ── saving the order settings: sent next round, steps from one ──────────────
 round_(300)   # the cash reason again: a new reason, step one
 round_(300)   # step two: 15 minutes
@@ -307,7 +322,7 @@ REDUCE_ERR.pop(SYM)
 
 # ── a reduce leg counts every failure, whatever the reason ──────────────────
 config(1_000, other=1_000)   # 2317 holds more than 1,000 TWD too: its reduce leg
-A, B = "[order_reject:reduce_only_rejected] reduce-only refused", "venue busy, request id deadbeef"
+A, B = "[order_reject:insufficient_margin] margin short", "venue busy, request id deadbeef"
 tells = []
 for reason in (A, B, A, B, A, B):
     REDUCE_ERR[SYM2] = reason
@@ -316,6 +331,20 @@ for reason in (A, B, A, B, A, B):
     tells.append(len([x for x in told(m) if "2317" in x]))
 check(tells == [0, 0, 1, 1, 0, 0],
       f"two reasons taking turns on a close: told on the 3rd failure, once more for the other reason, then quiet ({tells})")
+
+# what does not clear by itself (lib/portfolio._told_at) keeps a close from going out: told the first time (reduce-only: the second in a row), once per reason
+REDUCE_ERR.pop(SYM2)
+round_(1)   # it goes through: counted from 0 again
+config(500, other=500)
+KEY, ONLY = "[order_reject:key_permission] the key may not trade", "[order_reject:reduce_only_rejected] reduce-only refused"
+tells = []
+for reason in (KEY, KEY, B, ONLY, KEY, ONLY, ONLY, KEY.replace("may not", "cannot")):
+    REDUCE_ERR[SYM2] = reason
+    m = len(sent)
+    round_(301)
+    tells.append(len([x for x in told(m) if "2317" in x]))
+check(tells == [1, 0, 1, 0, 0, 0, 1, 0] and calls.count((SYM2, True)) == 1,
+      f"a close the key or reduce-only keeps from going out: told the first time, reduce-only the second in a row, another reason by the usual rule, once each ({tells})")
 
 # ── a value that cannot be in a readable file: dropped, the round goes on ───
 config(2_000_000, other=1_000)   # 2330 wants an entry again, 2317 still a failing reduce
@@ -456,6 +485,16 @@ check(syms == [f"P{i}USDT" for i in range(1, 6)] + ["R0USDT"],
 portfolio.mark_park_released("Q3", False)
 check([e["symbol"] for e in errors()] == syms and next(e for e in errors() if e.get("park_id") == "Q3").get("released"),
       f"…a park release rewrite keeps every row of both budgets ({[e['symbol'] for e in errors()]})")
+# what only its row says: 8 of a kind in one round all stay until the platform has read them, a rejection beside them
+for kind, say in (("position_left_open", "still there"), ("close_book_unclear", "close-all: not closed"), ("manual_close_required", "close it yourself")):
+    Path("manager/order_errors.json").write_text("[]")
+    got = [portfolio._record_order_error(f"M{i}USDT", "okx", RuntimeError(say), extra={"kind": kind}) for i in range(8)]
+    portfolio._record_order_error("R0USDT", "okx", RuntimeError(ERR7), extra={"_reject_leg": "entry"}, repeat=True)
+    check([e["symbol"] for e in errors()] == [f"M{i}USDT" for i in range(8)] + ["R0USDT"] and all(got), f"8 × {kind} in one round: all there ({errors()})")
+Path("manager/order_errors.json").write_text("[]")
+got = [portfolio._record_order_error(f"M{i}USDT", "okx", RuntimeError("still there"), extra={"kind": "position_left_open"}) for i in range(70)]
+check(len(errors()) == portfolio.ORDER_ERROR_MOST == 60 and [bool(g) for g in got] == [True] * 60 + [False] * 10,
+      f"70 of them: 60, and the caller is told which were not written ({len(errors())})")
 old = [{"ts": "2026-01-01T00:00:00", "symbol": f"OLD{i}", "exchange": "okx", "error": ERR7, "count": 3, "since": "x"}
        for i in range(5)]
 Path("manager/order_errors.json").write_text(json.dumps(old))

@@ -13,7 +13,7 @@ futures code under a non-TF market; the three copies of the futures pattern
 
 Run: cd blave-agent && python3 tests/check_capital_option_rows.py
 """
-import ast, os, sys, tempfile, types
+import ast, contextlib, io, json, os, sys, tempfile, types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -117,7 +117,7 @@ class _FakeOrder:
         return 0
 
 
-capital_worker._log = lambda msg: None
+real_log, capital_worker._log = capital_worker._log, lambda msg: None
 EXTRA = []
 rows = capital_worker.query_open_interest(_FakeOrder(), "id", "acct")
 check([r["symbol"] for r in rows] == ["TM2608"], f"worker keeps TF rows only: {rows}")
@@ -139,6 +139,22 @@ for code, want in (("B", "buy"), ("0", "buy"), ("S", "sell"), ("1", "sell"),
     except RuntimeError:
         got = None
     check(got == want, f"worker 買賣別 {code!r} -> {got} (want {want})")
+
+# a row whose columns moved puts the login id where a number goes: what is written and logged of it is plain
+EXTRA = ["TF,acct,MTX2610,B,A123456789,0,1.0,50,,,A123456789"]
+try:
+    said = str(capital_worker.query_open_interest(_FakeOrder(), "id", "acct"))
+except ValueError as e:
+    said = f"{type(e).__name__}: {e}"
+capital_worker.OUT_PATH, capital_worker.PROBE_PATH = os.path.abspath("snap.json"), os.path.abspath("probe.json")
+capital_worker._write_snapshot({"ok": False, "error": said, "code": 7})
+capital_worker._write_probe({"ok": False, "stage": "tick", "error": said})
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    real_log(f"tick failed: {said}")
+for name, got in (("snapshot", open("snap.json").read()), ("probe", open("probe.json").read()), ("log", out.getvalue())):
+    check("could not convert string" in got and "A123456789" not in got, f"worker {name} of a row it cannot read: {got.strip()[:120]}")
+check(json.load(open("snap.json"))["code"] == 7, "the snapshot's code is as it was")
 
 print("PASS" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

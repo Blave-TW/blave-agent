@@ -79,10 +79,11 @@ _ACCOUNT_DIR_RE = re.compile(r"^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$")
 _AUDIT_BLOCK = 1 << 20
 _HALT_EVENT = (b'"event": "halt_', b'"event":"halt_')
 _DENIED_EVENT = (b'"event": "order_denied_', b'"event":"order_denied_')
-# Blave's own order daemons in state/deployments.json (lib/sinopac_worker, lib/president_worker,
+# Blave's own order daemons in state/deployments.json (lib/sinopac_worker, lib/president_worker, lib/fubon_worker,
 # runtime/capital_connect, runtime/command_listener) and the Type A/C schedule entries, which order only through
 # the reconciler — every one trades by amount, and every amount is 0 here
-BLAVE_DEPLOYMENTS = frozenset(("reconciler", "capital_worker", "sinopac_worker", "president_worker"))
+BLAVE_DEPLOYMENTS = frozenset(("reconciler", "capital_worker", "sinopac_worker", "president_worker",
+                               "fubon_worker"))
 TYPE_AC_DEPLOY = "wait_for_bar"   # runtime command_listener._AC_DEPLOY_TYPE
 HEARTBEAT_STALE_S = 300       # runtime portfolio_reporter / reconciler_presence: a beat older is no reconciler
 UPDATE_HOLD_STALE_S = 900     # = runtime reconciler_presence.UPDATE_HOLD_STALE_S
@@ -330,6 +331,9 @@ def _blave_can_trade(refusals):
 def _refusals():
     """(refusals, the HALT as read, the restart record as read, account pauses kept)."""
     refusals = []
+    answering = guard.form_answer_refusal()
+    if answering:
+        refusals.append(answering)
     if os.environ.get("BLAVE_ACCOUNT"):
         refusals.append("run it from the workspace, not from an account's process (BLAVE_ACCOUNT is set)")
     halt_on, restart_on = os.path.exists(guard.HALT_PATH), guard.restart_stopped()

@@ -21,9 +21,6 @@ cache/
 ├── twstock_adjev_twse/        ← whole-market price-continuity events per month (除權息, 減資, 變更面額, ETF 分割; twse / tpex); twstock_public_market.json = which exchange lists each id (1-day). The older 除權息-only twstock_exright_* is no longer read
 ├── twstock_cdn/               ← Blave CDN copies: manifest.json, stock/<id>.parquet, year/<YYYY>.parquet, recent.parquet, events.parquet (+ .meta.json with the ETag); a stock file is re-downloaded only when the manifest lists a later last day
 ├── fear_greed_alternative.me/ ← Crypto Fear & Greed index, monthly files
-├── twstock_broker_stock_2330/ ← per-day files (broker data only)
-│   ├── 2024-01-02.parquet
-│   └── ...
 └── twstock_fin_2330.parquet   ← fundamental data (single file, 30-day TTL)
 ```
 
@@ -64,7 +61,6 @@ _normalise_index(df)                 # convert tz-aware → tz-naive UTC
 
 | Type | Cache style | Location |
 |---|---|---|
-| Broker/trader per-day flows | One file per trading day | `cache/twstock_broker_stock_{id}/{date}.parquet` |
 | Fundamental data (financials, balance sheet, cash flow, revenue, ratios) | Single file, 30-day mtime TTL | `cache/twstock_fin_{id}.parquet` (ratios: `twstock_ratios_{id}.parquet`, whole history — `start` / `end` cut on read); a `types=` subset in `twstock_fin_types-{hash}_{id}.parquet` |
 | 注意股／處置股 (`fetch_twstock_alerts`) | Whole market: one file per kind × calendar year, kept for good once written after Feb 1 of the next year, else 1 h; per stock: whole history, 1 h | `cache/twstock_alerts_y_{kind}_{year}.parquet`, `cache/twstock_alerts_{id}.parquet` |
 

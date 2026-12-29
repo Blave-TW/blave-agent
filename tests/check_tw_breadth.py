@@ -78,6 +78,8 @@ b = D.fetch_tw_breadth_public()
 check((b["up"], b["down"], b["flat"]) == (4, 2, 1), f"up/down/flat = 4/2/1 — got {b['up']}/{b['down']}/{b['flat']}")
 check(b["total"] == 7 and b["untraded"] == 2, f"total 7, untraded 2 — got {b['total']}, {b['untraded']}")
 check(b["date"] == "2026-09-24" and b["source"] == D._TWSE_OPENDATA_SOURCE_ZH, "date and attribution carried")
+check(all(x.endswith(" https://data.gov.tw/license") for x in (D._TWSE_OPENDATA_SOURCE_ZH, D._TWSE_OPENDATA_SOURCE_EN))
+      and D.PUBLIC_SOURCE_EN[D._TWSE_OPENDATA_SOURCE_ZH] == D._TWSE_OPENDATA_SOURCE_EN, "the open-data line ends with the licence link, zh and en")
 
 s = D.fetch_tw_sector_breadth({})
 check(list(s.index) == ["01", "24", "91"], f"sectors, best average first — got {list(s.index)}")

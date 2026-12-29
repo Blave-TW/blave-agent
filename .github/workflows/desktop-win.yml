@@ -98,6 +98,8 @@ jobs:
         env:
           BLAVE_TEST_PYTHON: ${{ steps.py.outputs.python-path }}
           BLAVE_TEST_WINDOW: "1"
+          # 真的系統剪貼簿那段:runner 沒有人在用,照跑;本機與 release.js 預設不跑(check_shell_browser_clipboard_paste.js)
+          BLAVE_TEST_CLIPBOARD: "1"
           ELECTRON_ENABLE_STACK_DUMPING: "1"
           SHARD: ${{ matrix.shard }}
           SHARDS: "4"

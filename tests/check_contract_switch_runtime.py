@@ -51,7 +51,7 @@ HB = os.path.join(WS, "state", "heartbeat", "reconciler")
 HALT = os.path.join(WS, "state", "HALT")
 GATE = os.path.join(WS, "state", "signal_gate.json")
 # = manager/reconciler PENDING_SENT_PATH / CAPITAL_PENDING_PATH / SINOPAC_PENDING_PATH
-PARKS = {v: os.path.join(WS, "state", f"{v}_pending_sent.json") for v in ("president", "capital", "sinopac")}
+PARKS = {v: os.path.join(WS, "state", f"{v}_pending_sent.json") for v in ("president", "capital", "sinopac", "fubon")}
 
 
 def check(cond, msg):
@@ -231,10 +231,10 @@ os.remove(GATE)
 
 import manager.reconciler as _rec  # noqa: E402
 check({os.path.basename(p) for p in PARKS.values()} == set(cl._PARK_FILES)
-      == {os.path.basename(p) for p in (_rec.PENDING_SENT_PATH, _rec.CAPITAL_PENDING_PATH, _rec.SINOPAC_PENDING_PATH)},
-      f"X the park files read are the reconciler's three ({cl._PARK_FILES})")
+      == {os.path.basename(p) for p in (_rec.PENDING_SENT_PATH, _rec.CAPITAL_PENDING_PATH, _rec.SINOPAC_PENDING_PATH, _rec.FUBON_PENDING_PATH)},
+      f"X the park files read are the reconciler's four ({cl._PARK_FILES})")
 SWITCH = ({"txf_a": 20, "txf_b": 1}, {"txf_a": "TMF"})
-# 統一 keys its rows by product id, 群益 / 永豐 by root (manager/reconciler *_park)
+# 統一 keys its rows by product id, 群益 / 永豐 / 富邦 by root (manager/reconciler *_park)
 for venue, PARK in PARKS.items():
     old_key, new_key = ("TXFK6", "TMFK6") if venue == "president" else ("TXF", "TMF")
     json.dump({old_key: {"root": "TXF", "lots": 1}}, open(PARK, "w"))

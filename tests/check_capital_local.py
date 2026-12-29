@@ -157,6 +157,41 @@ check("3 status 沒有身分證 / 密碼", ID not in json.dumps(capl.read_status
 check("3 secrets:別組帳密 → REBOUND", code_of(lambda: capl.local_dispatch({"op": "secrets", "sealed": seal_py({"id": ID, "pw": "other"})}, None)) == "REBOUND")
 check("3 secrets:同一組 → 收", capl.local_dispatch({"op": "secrets", "sealed": seal_py({"id": ID, "pw": PW})}, None) == {"secrets": "ok"})
 
+# 3b. while 群益 is bound only the password may change: another login is refused with everything as it was
+other = {"op": "bind", "sealed": seal_py({"id": "B223456789", "pw": PW})}
+passed = lambda job, cleanup=None: (cleanup(), "taken")[1]  # noqa: E731  (the step is not run, only let through)
+with um.patch.object(cc, "lib_supports_vault", lambda: True):
+    was = (open(envp).read(), dict(capl.secrets()), json.dumps(capl.read_status()))
+    check("3b 綁著的時候換另一個身分證 → ID_CHANGED,.env、秘密、狀態都沒動",
+          code_of(lambda: capl.local_dispatch(other, passed)) == "ID_CHANGED"
+          and was == (open(envp).read(), dict(capl.secrets()), json.dumps(capl.read_status())))
+    check("3b 同一個身分證、新密碼 → 收", capl.local_dispatch({"op": "bind", "sealed": seal_py({"id": ID, "pw": "n"})}, passed) == "taken")
+    # what the daemon was never handed (or cannot read) tells no ID number: only the very pair .env holds is taken
+    kept_secrets, capl._LOCAL["secrets"] = capl._LOCAL["secrets"], None
+    was = open(envp).read()
+    for who, login in (("別的身分證", "B223456789"), ("同一個身分證、新密碼", ID)):
+        check(f"3b 讀不到存著的帳密,{who} → ID_UNREADABLE,.env 沒動", code_of(lambda login=login: capl.local_dispatch(
+            {"op": "bind", "sealed": seal_py({"id": login, "pw": "n"})}, passed)) == "ID_UNREADABLE" and open(envp).read() == was)
+    check("3b 讀不到存著的帳密,跟 .env 綁的是同一組 → 收", capl.local_dispatch({"op": "bind", "sealed": seal_py({"id": ID, "pw": PW})}, passed) == "taken")
+    capl._LOCAL["secrets"] = {"id": "B223456789", "pw": "older"}
+    check("3b daemon 手上的不是 .env 綁的那組 → 一樣 ID_UNREADABLE", code_of(lambda: capl.local_dispatch(other, passed)) == "ID_UNREADABLE")
+    capl._LOCAL["secrets"] = None
+    capl.local_dispatch({"op": "secrets", "sealed": seal_py({"id": ID, "pw": PW})}, None)
+    check("3b app 把存著的那組交來之後:同一個身分證的新密碼照收、別的身分證 ID_CHANGED",
+          capl.local_dispatch({"op": "bind", "sealed": seal_py({"id": ID, "pw": "n"})}, passed) == "taken"
+          and code_of(lambda: capl.local_dispatch(other, passed)) == "ID_CHANGED")
+    capl._LOCAL["secrets"] = None
+
+    def locked(*_a, **_k):
+        raise PermissionError("held")
+
+    with um.patch.object(cc.atomic_file, "read_bytes", locked):
+        check("3b .env 讀不到不當成沒連接:不收", code_of(lambda: capl.local_dispatch(other, passed)) is not None)
+    capl._LOCAL["secrets"] = kept_secrets
+    os.replace(envp, envp + ".kept")
+    check("3b .env 已經沒有群益 → 別的身分證照收", capl.local_dispatch(other, passed) == "taken")
+    os.replace(envp + ".kept", envp)
+
 # 4. the lib
 sys.path.insert(0, os.path.join(WS, "lib"))
 import capital_vault as cv  # noqa: E402
@@ -314,6 +349,39 @@ capl.probe_once()
 check("6 300 → pw_wrong,這組帳密被擋", capl.read_status()["probe"]["state"] == "pw_wrong" and cc.pw_blocked() == 300)
 check("6 被擋時再按確認 → PW_RECHECK_NEEDED(不登入)", code_of(lambda: capl.local_dispatch({"op": "probe"}, None)) == "PW_RECHECK_NEEDED"
       and code_of(lambda: capl.local_dispatch({"op": "start"}, None)) == "PW_RECHECK_NEEDED")
+capl._update("worker", status="failed", error="LOGIN_FAILED:unknown")
+code_of(lambda: capl.local_dispatch({"op": "probe"}, None))
+named = capl.read_status()["worker"]
+capl._update("worker", status="failed", error="SNAPSHOT_TIMEOUT")
+code_of(lambda: capl.local_dispatch({"op": "probe"}, None))
+check("6 停的原因記成不明、其實是群益拒絕:再按確認時把原因寫進狀態檔;別的失敗不改", named["status"] == "failed" and named["error"] == "LOGIN_FAILED:pw_wrong"
+      and capl.read_status()["worker"]["error"] == "SNAPSHOT_TIMEOUT")
+block_file, asked = os.path.join(WS, "state", "capital_login_block.json"), []
+with open(block_file, encoding="utf-8") as f:
+    block_kept = f.read()
+kept_run = capl._local_run
+capl._local_run = lambda *a, **k: asked.append(a) or kept_run(*a, **k)
+for label, text in (("壞掉", "{"), ("是空的", "")):
+    capl._update("worker", status="failed", error="LOGIN_FAILED:unknown")
+    with open(block_file, "w", encoding="utf-8") as f:
+        f.write(text)
+    taken = {}
+    said = capl.local_dispatch({"op": "probe"}, lambda job, cleanup: taken.update(job=job, cleanup=cleanup) or "deferred")
+    taken["job"]()
+    taken["cleanup"]()
+    capl._name_stop()
+    check(f"6 停止紀錄{label}時按確認:停的原因仍是不明,不寫成密碼不對;沒有登入、紀錄沒動", said == "deferred" and not asked
+          and capl.read_status()["worker"]["error"] == "LOGIN_FAILED:unknown" and capl.read_status()["probe"]["state"] != "pw_wrong"
+          and open(block_file, encoding="utf-8").read() == text)
+os.remove(block_file)
+capl._name_stop()
+check("6 停止紀錄剛好不見了:停的原因仍是不明", capl.read_status()["worker"]["error"] == "LOGIN_FAILED:unknown")
+with open(block_file, "w", encoding="utf-8") as f:
+    f.write(block_kept)
+capl._local_run = kept_run
+capl._update("worker", status="running", error="LOGIN_FAILED:unknown")
+capl._name_stop()
+check("6 只補已經停住的那一段,正在跑的不寫", capl.read_status()["worker"]["error"] == "LOGIN_FAILED:unknown")
 check("6 300 不給「我已解鎖」那一次", code_of(lambda: capl.local_dispatch({"op": "probe", "after_unlock": True}, lambda job, cleanup: (job, cleanup))) == "PW_RECHECK_NEEDED")
 capl._release_step() if capl._busy.locked() else None
 capl._bind({"id": ID, "pw": "new-pw"}, None)
@@ -322,6 +390,9 @@ capl._local_run = fake_probe({"ok": False, "stage": "login", "code": 307}, 2)
 capl.probe_once()
 taken = {}
 d = capl.local_dispatch({"op": "probe", "after_unlock": True}, lambda job, cleanup: taken.update(job=job, cleanup=cleanup) or "deferred")
+capl._update("worker", status="failed", error="LOGIN_FAILED:unknown")
+capl._name_stop()
+check("6 停的原因記成不明、其實是被鎖 → pw_locked", capl.read_status()["worker"]["error"] == "LOGIN_FAILED:pw_locked")
 blk = json.load(open(os.path.join(WS, "state", "capital_login_block.json")))
 check("6 307 → 「我已解鎖」放行一次(allow_once)、busy 記成 capital_local:probe", d == "deferred" and blk.get("allow_once") is True
       and capl.read_status()["busy"] == "capital_local:probe")
@@ -336,6 +407,41 @@ for code, state in ((321, "verify_needed"), (600, "cert_old"), (602, "cert_unusa
 capl._local_run = fake_probe(None, 3)
 capl._local_run = lambda argv, timeout, what: (_ for _ in ()).throw(RuntimeError("probe timed out"))
 check("6 逾時 → timeout", capl.probe_once()["state"] == "timeout")
+
+# 6b. the login-stop record is broken, or does not read: 群益 did not answer, and nothing logs in
+BLK, real_json, runs = cc._paths()["block"], cc.atomic_file.load_json, []
+
+
+def unread(path, *a, **k):
+    if path == BLK:
+        raise PermissionError("locked")
+    return real_json(path, *a, **k)
+
+
+capl._local_run = lambda *a: runs.append(1)
+for state in ("no_credentials", "unknown"):
+    open(BLK, "w").write("{" if state == "no_credentials" else json.dumps({"fp": "older", "code": 300}))
+    cc.atomic_file.load_json = real_json if state == "no_credentials" else unread
+    was = open(BLK, "rb").read()
+    for args in ({"op": "probe"}, {"op": "probe", "after_unlock": True}):
+        got = capl.local_dispatch(args, lambda job, cleanup: (job(), cleanup())[0])
+        p = capl.read_status()["probe"]
+        check(f"6b {state}: {args} answers it, without a login or a block written", got["state"] == p["state"] == state
+              and p["code"] is None and p["status"] == "failed" and not runs and open(BLK, "rb").read() == was, (got, runs))
+    capl._update("worker", status="ok", resume="login")
+    capl._resume()
+    check(f"6b {state}: a key change taken up says the same", capl.read_status()["worker"]["error"] == "LOGIN_FAILED:" + state and not runs
+          and open(BLK, "rb").read() == was, capl.read_status()["worker"])
+    w = capl._LOCAL["worker"]
+    kept, w.wanted, w.proc = (w.wanted, w.proc, w.tick), True, um.Mock(poll=lambda: capl.LOGIN_STOPPED_EXIT)
+    w.tick = lambda: None
+    capl.local_tick()
+    check(f"6b {state}: so does a worker that stopped at it", capl.read_status()["worker"]["error"] == "LOGIN_FAILED:" + state)
+    w.wanted, w.proc = kept[:2]
+    del w.tick
+cc.atomic_file.load_json = real_json
+os.remove(BLK)
+capl._bind({"id": ID, "pw": "pw-after"}, None)
 
 # 7. worker
 class FakeProc:
@@ -368,7 +474,7 @@ capl.local_tick()
 check("7 其他的結束 → 等一下再起", spawned == [1])
 wsrc = open(os.path.join(ROOT, "lib", "capital_worker.py"), encoding="utf-8").read()
 check("7 capital_worker:exit 3 只在本機(BLAVE_AGENT_LOCAL=1)、雲端照舊 backoff", 'if os.environ.get("BLAVE_AGENT_LOCAL") == "1" and e.code in capital_vault.BLOCK_CODES:' in wsrc
-      and "sys.exit(LOGIN_STOPPED_EXIT)" in wsrc and wsrc.count("_fail_and_exit({\"ok\": False, \"error\": str(e), \"code\": e.code})") == 1
+      and "sys.exit(LOGIN_STOPPED_EXIT)" in wsrc and wsrc.count("_fail_and_exit({\"ok\": False, \"error\": str(e), \"code\": e.answer})") == 1
       and capl.LOGIN_STOPPED_EXIT == 3 and "LOGIN_STOPPED_EXIT = 3" in wsrc)
 
 # 8. unbind

@@ -167,7 +167,12 @@ UTC floor asks for it from 08:00 D, and the api holds it back until D 13:46 (see
 _tw_fut_daily_quiet). Without this every trading day alerted at 08:15. Only the word is dropped:
 the state, the polling and so the tick a bar is computed on stay what they were with the alert
 (the one at 08:15 still sets stall_alert_at and throttles until the data moves). A bar still
-missing at 16:00 alerts at 16:15, not 24 hours after the silent one.
+missing at 16:00 alerts at 16:15, not 24 hours after the silent one. The desktop's key-free bars
+(lib.data._TAIFEX_OPEN_DATA_LAG) arrive the next morning: due D+1 07:50, alerting at 08:05. The UTC
+floor asks for the next day's bar from 08:00, so for them it does not decide: the bar expected is the
+newest trading day's that is due, and one not computed on yet runs on the poll that first sees it — a
+computer opened at 08:30, a bar landing at 08:20 (_tw_free_daily_ready). last_processed_bar is then
+that bar's own label.
 
 TWSE/TPEx stock daily strategies (only fetch_twstock_price* prices, _tw_stock_daily) do use the calendar:
 their bars exist on trading days only, so the expected bar is the latest weekday not on the
@@ -720,6 +725,25 @@ _fetched_since = None   # naive UTC: when this tick's _check_freshness began fet
 _dead = None            # _check_freshness: (members not waited for, those of them long dead); None = not judged
 
 
+def _alert_failed_run(name, exit_code, output, transient):
+    """alert() for a failed run. short_held marks a TwHistoryShort failure (it repeats every run until the
+    user acts) while `name` still holds a real position: the desktop pops one notice for it, once until a
+    run succeeds again. Remembered (_short_told) only when the event landed: one that did not is told next run."""
+    told = _short_told(name)
+    held = "TwHistoryShort" in output[-500:] and not told.exists() and bool(_exposed_keys(name))
+    landed = _alert_failure().alert(name, exit_code, output, transient=transient, **({"short_held": True} if held else {}))
+    if held and landed:
+        try:
+            told.parent.mkdir(parents=True, exist_ok=True)
+            told.touch()
+        except OSError as e:
+            print(f"[wait_for_bar] {name}: {told} not written ({e}) — the notice may repeat")
+
+
+def _short_told(name):
+    return Path(f"{STATE_DIR}/{name}.short_told")
+
+
 def _run_strategy_protected(name):
     """Cross-platform equivalent of manager/run_strategy.sh's crash-safety
     contract — launches strategy.py with the SAME interpreter running this
@@ -791,11 +815,15 @@ def _run_strategy_protected(name):
                 f.write(output)
         except OSError:
             pass
-        _alert_failure().alert(name, returncode, output)
+        _alert_failed_run(name, returncode, output, "TwCalendarUnavailable" in output[-500:])
         return False
 
     os.makedirs("state/heartbeat", exist_ok=True)
     Path(f"state/heartbeat/{name}").touch()
+    try:
+        _short_told(name).unlink()
+    except OSError:
+        pass
     return True
 
 
@@ -808,7 +836,6 @@ def _label(name):
 
 
 def _alert_stale(name, expected, minutes_waited, straggler_symbol, computed=False):
-    # 事件落檔與 Telegram 並行(dual-write)——見 lib/events。冷卻交給平台。
     landed = None
     try:
         from lib.events import emit
@@ -816,8 +843,7 @@ def _alert_stale(name, expected, minutes_waited, straggler_symbol, computed=Fals
                       minutes=minutes_waited, computed=bool(computed))
     except Exception:
         pass
-    # 落檔了平台就會送(P2);computed=true 平台壓成 P3 不送,只剩這一則
-    if landed and not computed:
+    if landed:   # 平台送(P2);computed=true 訊號已算出,是 P3:平台不送、頁面也不畫(designer notification-balance §6)
         return
     who = f"卡住的是 {straggler_symbol}。若已下市或長期停牌，請從 UNIVERSE 移除。" \
         if straggler_symbol is not None else ""
@@ -1183,6 +1209,7 @@ def _tick(name):
     # A TAIFEX daily one before its bar is served only drops the alert, polling must not change.
     tw_kind = holiday_fn = None
     lots_night = False
+    free_due = None
     daily = td == timedelta(days=1)
     if not (tw_stock or us_stock) and td <= timedelta(days=1):
         tw_kind = _tw_futures_kind(name)
@@ -1242,6 +1269,11 @@ def _tick(name):
             observed_ts, ready, straggler_symbol, latest = _check_freshness(mod, expected)
             if ready and tw_kind == "index" and not daily and _tw_data_behind(expected, td, now, holiday_fn):
                 ready = False   # a bar across the session break with its data stopped hours short: a prime
+            free_due = _tw_free_daily_due(now, holiday_fn) if tw_kind and daily else None
+            if free_due is not None:   # key-free daily bars: not the UTC floor's bar (module docstring)
+                expected = free_due
+                ready = _tw_free_daily_ready(state, observed_ts, latest, expected)
+                expected_iso = _fingerprint(latest)[1]
             if _dead is not None:   # a frame without data says nothing about who is dead
                 _note_dead(name, state, *_dead, latest=latest)
         except Exception as e:
@@ -1253,10 +1285,10 @@ def _tick(name):
                 # not main()'s "wrapper itself is broken" alert — and back off
                 # like any other failed attempt instead of retrying every minute.
                 output = f"fetch_data() raised while checking freshness: {e}\n" + traceback.format_exc()
-                transient = _is_us_unavailable(e)
-                if transient:   # last: alert() keeps the tail of the output
-                    output += "\n美股日線這輪抓不到,沒有算訊號,部位維持原樣不動,稍後自動重試。"
-                _alert_failure().alert(name, "fetch_error", output, transient=transient)
+                held = _source_did_not_answer(e)
+                if held:   # last: alert() keeps the tail of the output
+                    output += "\n" + held
+                _alert_failed_run(name, "fetch_error", output, held is not None)
                 state["last_attempt_failed_at"] = time.time()
                 _end_feed_wait(state)
                 if gap_scope:
@@ -1366,10 +1398,11 @@ def _tick(name):
                     said = state.get("feed_wait_alert_at")
                     due = due and (said is None or time.time() - said >= STALL_REALERT_SECONDS)
                 daily_mute = daily and tw_kind and not isinstance(straggler_symbol, _FeedWait)
+                bar_due = _tw_fut_daily_due()
                 # The silent one below said nothing, so its 24-hour repeat must not hold back the real one
                 late_after_mute = bool(daily_mute and stall_alert_at is not None and observed_iso) and \
-                    _tw_fut_daily_quiet(observed_iso, datetime.fromtimestamp(stall_alert_at, timezone.utc).replace(tzinfo=None), holiday_fn) and \
-                    not _tw_fut_daily_quiet(observed_iso, now - timedelta(minutes=STALE_TIMEOUT_MINUTES), holiday_fn)
+                    _tw_fut_daily_quiet(observed_iso, datetime.fromtimestamp(stall_alert_at, timezone.utc).replace(tzinfo=None), holiday_fn, bar_due) and \
+                    not _tw_fut_daily_quiet(observed_iso, now - timedelta(minutes=STALE_TIMEOUT_MINUTES), holiday_fn, bar_due)
                 if due or late_after_mute:
                     computed = bool(state.get("computed_bar") and observed_iso
                                     and state["computed_bar"] > observed_iso)
@@ -1379,8 +1412,9 @@ def _tick(name):
                         holiday_fn, lots_night)
                     if session is not None:
                         minutes = max(STALE_TIMEOUT_MINUTES, session)
-                    if not (daily_mute and _tw_fut_daily_quiet(observed_iso, now, holiday_fn)):   # not late yet: no word, same polling
-                        _alert_stale(name, expected, minutes, straggler_symbol, computed=computed)
+                    if not (daily_mute and _tw_fut_daily_quiet(observed_iso, now, holiday_fn, bar_due)):   # not late yet: no word, same polling
+                        _alert_stale(name, expected + _TPE if free_due else expected, minutes, straggler_symbol,
+                                     computed=computed)   # a free bar by its trading date, not 16:00Z the day before
                     state["stall_alert_at"] = time.time()
                     if feed_wait:
                         state["feed_wait_alert_at"] = state["stall_alert_at"]
@@ -1708,10 +1742,54 @@ def _tw_fut_quiet(kind, expected, td, seen_iso, holiday_fn, lots_night=False):
 # trading date (the label + 826 minutes), then up to 5 minutes of api cache. A strategy that joins it
 # with TAIFEX's after-close data shows the bar later still (a PCR strategy computed at 14:52 on 11-03,
 # TAIFEX publishes ~15:00): a bar missing past 16:00 is late, before that it is not known to be.
+# The desktop's key-free bars come the next morning instead: _tw_fut_daily_due.
 _TW_FUT_DAILY_DUE = timedelta(hours=16)
 
 
-def _tw_fut_daily_quiet(seen_iso, now, holiday_fn):
+def _tw_fut_daily_due():
+    """When a trading day's bar is due, from that day's Taipei midnight: lib.data._tw_daily_lag for the
+    key-free series this tick's fetch used, 16:00 for Blave's (and from an older lib)."""
+    try:
+        from lib.data import _tw_daily_lag
+        return _tw_daily_lag() or _TW_FUT_DAILY_DUE
+    except ImportError:
+        return _TW_FUT_DAILY_DUE
+
+
+def _tw_fut_day_due(now, holiday_fn, due):
+    """The newest trading day (Taipei date) whose bar is due at `now` (naive UTC), or None."""
+    day = (now + _TPE - due).date()
+    for _ in range(22):   # as _tw_fut_last_bar_before: the longest closure runs 9–12 calendar days
+        if day.weekday() <= 4 and not holiday_fn(day):
+            return day
+        day -= timedelta(days=1)
+    return None
+
+
+def _tw_free_daily_due(now, holiday_fn):
+    """The label (naive UTC) of the newest key-free daily bar due, when this tick's fetch used that series;
+    None for Blave's bars and from an older lib."""
+    try:
+        from lib.data import _tw_daily_lag
+        lag = _tw_daily_lag()
+    except ImportError:
+        return None
+    day = _tw_fut_day_due(now, holiday_fn, lag) if lag else None
+    return None if day is None else datetime(day.year, day.month, day.day) - _TPE
+
+
+def _tw_free_daily_ready(state, observed_ts, latest, expected):
+    """Every member holds the newest bar there is, no older than `expected` (the bar due), and no run has
+    computed on it yet. Anything short of that is priming's, or already done."""
+    fp, newest_iso = _fingerprint(latest)
+    if fp is None or observed_ts < max(expected, max(latest.values())):
+        return False
+    if state.get("computed_fp") is not None:
+        return fp != state["computed_fp"] and newest_iso >= (state.get("computed_bar") or "")
+    return newest_iso > (state.get("last_processed_bar") or "")
+
+
+def _tw_fut_daily_quiet(seen_iso, now, holiday_fn, due=_TW_FUT_DAILY_DUE):
     """A TAIFEX daily strategy (naive UTC `now`): `seen_iso` already holds the newest trading day
     whose bar is due. Weekends and closed days on the holiday table have no bar. Not quiet, so
     waited on and alerted as before: no data yet, a label that is not Taipei midnight (a series
@@ -1724,12 +1802,8 @@ def _tw_fut_daily_quiet(seen_iso, now, holiday_fn):
         return False
     if (seen.hour, seen.minute, seen.second) != (0, 0, 0) or seen.weekday() > 4 or holiday_fn(seen.date()):
         return False
-    day = (now + _TPE - _TW_FUT_DAILY_DUE).date()
-    for _ in range(22):   # as _tw_fut_last_bar_before: the longest closure runs 9–12 calendar days
-        if day.weekday() <= 4 and not holiday_fn(day):
-            return seen.date() >= day
-        day -= timedelta(days=1)
-    return False
+    day = _tw_fut_day_due(now, holiday_fn, due)
+    return day is not None and seen.date() >= day
 
 
 # TWSE/TPEx regular session, Taipei minutes of the day, [open, close) in minute-START labels:
@@ -1919,14 +1993,30 @@ def _us_last_session(day):
     return day
 
 
-def _is_us_unavailable(exc):
-    """Yahoo / yfinance did not answer this round — retrying can succeed. UsStockNotHere (a
-    routing refusal) subclasses it but repeats every run until the setup changes."""
+def _source_did_not_answer(exc):
+    """The sentence to close the alert with when the data source did not answer this round —
+    retrying can succeed — else None. UsStockNotHere (a routing refusal) subclasses
+    UsStockUnavailable but repeats every run until the setup changes. One import per source: an
+    older lib/data.py without the BingX name must not take the US one down with it."""
     try:
         from lib.data import UsStockNotHere, UsStockUnavailable
+        if isinstance(exc, UsStockUnavailable) and not isinstance(exc, UsStockNotHere):
+            return "美股日線這輪抓不到，沒有算訊號。部位維持原樣，稍後自動再試。"
     except ImportError:
-        return False
-    return isinstance(exc, UsStockUnavailable) and not isinstance(exc, UsStockNotHere)
+        pass
+    try:
+        from lib.data import BingXBusy
+        if isinstance(exc, BingXBusy):
+            return "BingX 這輪沒回 K 線，沒有算訊號。部位維持原樣，稍後自動再試。"
+    except ImportError:
+        pass
+    try:
+        from lib.data import TwCalendarUnavailable
+        if isinstance(exc, TwCalendarUnavailable):
+            return str(exc)
+    except ImportError:
+        pass
+    return None
 
 
 def _clear_wait(name, state):

@@ -35,7 +35,13 @@ Putting a Type A or C strategy live is the user's own hands (AGENTS.md › Deplo
 3. **Never, even when asked:** write the deployment fields of `portfolio_config.json` — `amounts`, `exchanges` (venue binding and routing; the one repair is deleting a broken entry after `BAD_ROUTE`, only with exactly one exchange connected, `references/manager.md` › Exchange Routing) or anything that makes a strategy start ordering — add a crontab / Scheduled Task line for a Type A or C strategy, or place orders to align an account with a strategy. Fields you may write after the user confirms: `execution_default` (only when the page cannot), `messages`, the `weights` `manager.py --apply` writes, and a legacy config's `account_value` (`references/manager.md`, `references/lib.md`). Once picked into the 下單設定 the runtime runs a Type A/C strategy on every bar from its own scheduler (no crontab line; an old `wait_for_bar.py` line it finds is migrated away).
 4. **Only signals, no money yet** (「還沒配金額、只想收訊號」): there is no separate path — never hand-write a schedule for it. Say what exists: picked into the 下單設定 with no amount, the strategy still runs on every bar and its signals show in the workspace (and reach Telegram as below); no order goes out until the user sets an amount and starts trading.
 
-**What a live Type A strategy sends on its own (today's behaviour, not a promise):** each entry and each exit sends one Telegram message `Signal: BUY|SELL|SHORT|COVER @ <price>` (a long↔short flip sends two); a resize of the same position sends none. Telegram only — nothing in the workspace event list or email; an unpaired machine only writes it to the strategy's log. Type C sends none. Asked 「有訊號會通知我嗎」: say this, with pairing Telegram as the condition.
+**What a live Type A strategy sends on its own (today's behaviour, not a promise):**
+- **With an amount set: nothing.** No message for a signal, an entry, an exit, a fill, or the start and end of a chase or TWAP. The user looks at the trade page or the mobile app. There is no setting that brings these messages back; before this change Telegram did get them, so a user who asks where they went is right: say it was changed on purpose, to send less.
+- **With no amount (only signals):** each entry and each exit sends one Telegram message `Signal: BUY|SELL|SHORT|COVER @ <price>` (a long↔short flip sends two); a resize of the same position sends none. Telegram only — nothing in the workspace event list or email; an unpaired machine only writes it to the strategy's log.
+- Type C sends none, with or without an amount.
+- Orders that go wrong still reach the user, from the platform: a refused order, an order of unknown outcome, a stuck execution, a pause.
+
+Asked 「有訊號會通知我嗎」 or 「成交會通知我嗎」: say the line that fits their strategy, with pairing Telegram as the condition for the `Signal:` message.
 
 Never assume the user wants to go live just because they described a strategy or said "let's try it."
 

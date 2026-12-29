@@ -59,11 +59,11 @@ sys.modules["claude_agent_sdk"] = sdk
 import agent_turn as at  # noqa: E402
 
 
-def run_local_turn(**kw):
+def run_local_turn(message="hello", **kw):
     """One run_turn through a LocalSink; returns the @@BLAVE@@ chunks it printed."""
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-        asyncio.run(at.run_turn("s1", "hello", "sonnet", at.LocalSink("s1"), **kw))
+        asyncio.run(at.run_turn("s1", message, "sonnet", at.LocalSink("s1"), **kw))
     chunks = [json.loads(line[len("@@BLAVE@@"):]) for line in out.getvalue().splitlines()
               if line.startswith("@@BLAVE@@")]
     # 策略清單的即時推送(工具結果之後,兩條引擎共用)不是這裡要釘的東西
@@ -118,6 +118,14 @@ assert all(ids) and ids[0] != ids[1], ids
 base_options["env"] = {k: v for k, v in base_options["env"].items() if k != "BLAVE_TURN_ID"}
 with_effort["env"] = {k: v for k, v in with_effort["env"].items() if k != "BLAVE_TURN_ID"}
 assert with_effort.pop("effort") == "low" and with_effort == base_options
+# 表單送來的答案那一輪,工具子行程多一個標記(lib/guard.form_answer_refusal 讀);講別的那一輪沒有
+assert "BLAVE_FORM_ANSWER" not in base_options["env"]
+at.ss.set_form_ask("s1", {"q": ["Symbol"], "fresh": True})
+run_local_turn("Symbol: QQQ")
+assert sdk_calls[-1][1].env["BLAVE_FORM_ANSWER"].split(":")[0] == str(os.getpid())
+at.ss.set_form_ask("s1", {"q": ["Symbol"], "fresh": True})
+run_local_turn("close my BTC")
+assert "BLAVE_FORM_ANSWER" not in sdk_calls[-1][1].env
 sdk_calls[:] = sdk_calls[:1]
 
 # ── 2. 事件翻譯:真實錄到的 JSONL → chunk 序列 ─────────────────────────────
@@ -670,6 +678,10 @@ open(MCP_CFG, "w").close()
 run_local_turn(engine="codex", codex_bin=new_codex)
 argv, env = spawned()
 assert not any("mcp_servers" in a for a in argv) and "BLAVE_MCP_TOKEN" not in env, "沒 --mcp-config 不掛"
+assert "BLAVE_FORM_ANSWER" not in env
+at.ss.set_form_ask("s1", {"q": ["Symbol"], "fresh": True})
+run_local_turn("Symbol: QQQ", engine="codex", codex_bin=new_codex)
+assert spawned()[1]["BLAVE_FORM_ANSWER"].split(":")[0] == str(os.getpid()), "表單送來的答案那一輪:Codex 那條也帶"
 
 # Windows:TMPDIR 不進 codex——電腦版給的是 8.3 短檔名,unelevated 沙盒比對可寫根時一邊展開一邊沒展開,每個指令都拒跑
 _tmpdir_was = os.environ.get("TMPDIR")

@@ -78,23 +78,25 @@ check("normal、沒送、怪值都不帶", all(flags(m) == [] for m in ("normal"
 src = open(os.path.join(ROOT, "runtime", "web_bridge.py"), encoding="utf-8").read()
 check("_worker 把 entry 的 suggest_mode 交給 run_agent_turn", 'suggest_mode=entry.get("suggest_mode")' in src)
 
-# 澄清表單的能力旗標(spec agent-clarify-form §1.3):context.clarify_form 只認 True 本身,其他值當沒送
-check("context.clarify_form: true → entry True", ingest("m3", {"clarify_form": True}).get("clarify_form") is True)
-check("缺／false／怪值 → entry False",
-      all(ingest(f"m4{i}", ctx).get("clarify_form") is False
-          for i, ctx in enumerate(({}, {"clarify_form": False}, {"clarify_form": "true"}, {"clarify_form": 1}))))
+# agent 出題卡的能力旗標(spec clarify-form-v2 C7 版本搭配):context.form_ask 只認 True 本身,其他值當沒送;
+# 舊頁面只帶 clarify_form → 不畫卡(runtime 接文字版)
+check("context.form_ask: true → entry True", ingest("m3", {"form_ask": True}).get("form_ask") is True)
+check("缺／false／怪值／只帶舊的 clarify_form → entry False",
+      all(ingest(f"m4{i}", ctx).get("form_ask") is False
+          for i, ctx in enumerate(({}, {"form_ask": False}, {"form_ask": "true"}, {"form_ask": 1}, {"clarify_form": True}))))
 cf = {}
 try:
     for val in (True, False, None, "true", 1):
         wb.subprocess.Popen = lambda cmd, *a, _v=val, **kw: (cf.__setitem__(repr(_v), cmd), FakeProc())[1]
-        wb.run_agent_turn("s1", "hi", clarify_form=val)
+        wb.run_agent_turn("s1", "hi", form_ask=val)
 finally:
     wb.subprocess.Popen = real
-check("True → argv 帶 --clarify-form(在 -- 之前)",
-      "--clarify-form" in cf["True"] and cf["True"].index("--clarify-form") < cf["True"].index("--"), cf["True"])
-check("False／None／怪值不帶 --clarify-form",
-      all("--clarify-form" not in cf[k] for k in ("False", "None", "'true'", "1")), cf)
-check("_worker 把 entry 的 clarify_form 交給 run_agent_turn", 'clarify_form=entry.get("clarify_form")' in src)
+check("True → argv 帶 --form-ask(在 -- 之前)",
+      "--form-ask" in cf["True"] and cf["True"].index("--form-ask") < cf["True"].index("--"), cf["True"])
+check("False／None／怪值不帶 --form-ask;任何值都不再帶 --clarify-form",
+      all("--form-ask" not in cf[k] for k in ("False", "None", "'true'", "1"))
+      and all("--clarify-form" not in v for v in cf.values()), cf)
+check("_worker 把 entry 的 form_ask 交給 run_agent_turn", 'form_ask=entry.get("form_ask")' in src)
 
 # 答案鈕的能力旗標(spec chat-answer-buttons §10.5):context.answer_buttons 同樣只認 True 本身
 check("context.answer_buttons: true → entry True", ingest("m5", {"answer_buttons": True}).get("answer_buttons") is True)

@@ -147,6 +147,7 @@ class World:
         cl._stray_reconciler_pids = lambda: list(self.strays)
         cl._reconciler_supervised = lambda: self.sup["running"]
         cl._sync_strategy_crons = lambda names: None
+        cl._cloud_key_check = lambda vid, env: None  # the exchange is never asked here (tests/check_cloud_key_check.py does)
         self.strays = []
         # the exchange's lot size where a scenario sets one (paper's own rules are
         # permissive: step 1e-8, no minimum)
@@ -294,6 +295,7 @@ class World:
         pf._unconfigured_logged = False
         pf._wait_state_loaded = False
         self.vw._SPOT_LEGACY_SAID.clear()
+        self.vw._tie.update(of=(), on=None, known=False)
         self.guard._halt_flag = False
         self._load_reconciler()
         try:
@@ -1113,6 +1115,16 @@ def tc10(w):
     w.boot()
     w.eq(w.cmd("close_all"), "close_all=started", "close_all before the first round wrote a baseline")
     w.wait_flatten()
+    w.eq((w.paper_pos(), w.order_errors()), ({B: 0.02}, []),
+         "Blave never ordered here: the position is the user's, nothing closed and nothing said")
+    with open("manager/orders.jsonl", "a") as f:
+        f.write(json.dumps({"ts": "2026-09-01T00:00:00", "action": "BUY", "symbol": B, "exchange": "paper"}) + "\n")
+    ack, deadline = w.cmd("close_all"), time.time() + 30
+    while ack == "close_all=already_running" and time.time() < deadline:   # the first one's process is still leaving
+        time.sleep(0.2)
+        ack = w.cmd("close_all")
+    w.eq(ack, "close_all=started", "again, on a machine that did order")
+    w.wait_flatten(2)
     w.eq(w.paper_pos(), {B: 0.02}, "nothing closed: the bot's share can't be told from the user's")
     w.check(any("no ledger baseline" in e.get("error", "") for e in w.order_errors()),
             "order_errors says why")
@@ -1714,26 +1726,28 @@ def mp05(w):
 @scenario("MP-06")
 def mp06(w):
     _long(w)
+    w.pf._FOLLOW_S = w.pf._FOLLOW_EMPTY_S = 0
     w.manual(B, -0.02)  # the user closes the bot's position by hand
     w.sig("a1", 0)
+    for n in ("one", "two"):
+        w.round()
+        w.eq(w.book(), {B: (0.02, 1000.0)}, f"{n} empty read(s) of the account: not believed")
     w.round()
-    w.eq(w.book(), {B: (0.02, 1000.0)}, "one short read is not believed")
-    w.round()
-    w.eq(w.book(), {}, "the second read confirms: book written off")
+    w.eq(w.book(), {}, "the third read confirms: book written off")
     w.eq(w.paper_fills()[1:], [], "no order was placed for it")
-    w.check(any(a.get("reason") == "account holds none of it" for a in w.audit("ledger_writeoff")),
+    w.check(any(a.get("reason") == w.pf._FOLLOW_REASON for a in w.audit("ledger_writeoff")),
             "audit ledger_writeoff")
 
 
 @scenario("MP-07")
 def mp07(w):
-    w.pf._ACCOUNT_SHORT_MIN_S = 5
+    w.pf._FOLLOW_S = w.pf._FOLLOW_EMPTY_S = 5
     _long(w)
     w.manual(B, -0.02)
     w.sig("a1", 0)
-    w.round()
-    w.round()
-    w.eq(w.book(), {B: (0.02, 1000.0)}, "two reads back to back (<5 s): still not believed")
+    for _ in range(3):
+        w.round()
+    w.eq(w.book(), {B: (0.02, 1000.0)}, "three reads back to back (<5 s): still not believed")
     time.sleep(5.2)
     w.round()
     w.eq(w.book(), {}, "a read ≥5 s later confirms")
@@ -1744,9 +1758,15 @@ def mp08(w):
     _long(w)
     w.manual(B, -0.02)  # account now empty; the bot's book still says 0.02
     w.restart_process()  # a fresh daemon: the account guard is due
+    w.rec.EMPTY_SPAN_S = 0   # its three reads come at once here, not over a minute
+    for n in (1, 2):
+        out = w.round()
+        w.check(out.startswith("skipped") and "account guard" in out and not w.halt_info(),
+                f"empty read {n} at a guard point: the round is skipped, no HALT yet ({out})")
     out = w.round()
-    w.check(out.startswith("skipped") and "account guard" in out, f"empty read at a guard point: {out}")
+    w.check(out.startswith("skipped") and "account guard" in out, f"empty read 3 at a guard point: {out}")
     h = w.halt_info() or {}
+    w.check("positions read back empty while" in (h.get("reason") or ""), f"its reason: {h.get('reason')!r}")
     w.eq(h.get("source"), "reconciler", "HALT by the account guard")
     w.eq((w.report()["account_guard"] or {}).get("pending"), True, "report: account_guard.pending")
     w.start()
@@ -2623,10 +2643,11 @@ def ed23(w):
     w.eq(w.ap.get_positions(w.env()), [], "paper account wiped")
     w.eq(w.settle(), [], "the book still says long: nothing re-bought")
     w.eq(w.book(), {B: (0.02, 1000.0)}, "the book is not told")
+    w.pf._FOLLOW_S = w.pf._FOLLOW_EMPTY_S = 0
     w.sig("a1", 0)
-    w.round()
-    w.round()
-    w.eq(w.book(), {}, "the next exit writes it off on the second read (account holds none of it)")
+    for _ in range(3):
+        w.round()
+    w.eq(w.book(), {}, "an account that reads empty three times: written off")
     w.sig("a1", 1)
     w.eq(w.settle(), [(B, "buy", 0.02, False)], "from there it trades normally")
 

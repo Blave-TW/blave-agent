@@ -616,7 +616,7 @@ def tw_futures_inst(b, contract="TX"):
     try:
         fut = _series_frame(b, name,
                             lambda: _data.fetch_twfutures_institutional(contract, b.start, date, b.headers),
-                            lambda: _data.fetch_twfutures_institutional_public(contract, b.start, date),
+                            lambda: _data.fetch_twfutures_institutional_public(contract, b.start, date, partial=True),
                             _data._TWFUT_INST_COLUMNS)
     except Exception as e:
         b.notes.append(f"期貨三大法人抓取失敗({type(e).__name__})")
@@ -631,17 +631,19 @@ def tw_futures_inst(b, contract="TX"):
     elif fut is None or not len(fut):
         return Brick()
     f_last, f_prev = T._last_two(fut["foreign_net_oi"])
-    d_f = (f_last - f_prev) if f_prev is not None else 0.0
-    b.ctx[name] = (f"{T._signed(f_last)} 口({T._signed(d_f)} 口)" if close else
-                   f"{T._signed(f_last)} 口({T._signed(d_f)} 口,{fut.index[-1].strftime('%m-%d')})")
+    # no previous trading day (the key-free series starts with its first collected one): no change to state
+    delta = T._signed(f_last - f_prev) + " 口" if f_prev is not None else ""
+    b.ctx[name] = f"{T._signed(f_last)} 口" + "".join(
+        f"({x})" for x in [",".join(filter(None, [delta, "" if close else fut.index[-1].strftime("%m-%d")]))] if x)
     if n20 is not None:
         b.ctx[name.replace("淨多單", " 20 日均")] = f"{T._signed(n20)} 口"
     # 淨部位是方向不是損益:長期淨空會永遠紅,上色沒有資訊,一律 neutral。
-    delta = T._signed(d_f) + " 口"
     k = T.kpi(name, T._signed(f_last), "neutral", unit="口",
-              delta=delta if close else T._dated(delta, fut.index[-1], b.asof))
+              delta=(delta or None) if close else T._dated(delta, fut.index[-1], b.asof))
     foot = [("futinst", "期貨三大法人為 TAIFEX 日盤收盤後統計的未平倉淨口數(多 − 空)。" if close else
              "期貨三大法人為 TAIFEX 盤後統計,晨報引用的是前一交易日收盤後的未平倉淨口數(多 − 空)。")]
+    if f_prev is None:
+        return Brick([], [k], foot)
     title = f"{name.replace('淨多單', '淨部位')} {T._signed(f_last)} 口" + (f",20 日均 {T._signed(n20)} 口" if n20 is not None else "")
     lc = T.line_chart(title, [("外資淨多單", "primary", fut["foreign_net_oi"])], y_unit="口",
                       caption=T._cap("TAIFEX 盤後未平倉淨口數(多 − 空)",

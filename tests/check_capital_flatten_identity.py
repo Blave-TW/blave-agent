@@ -63,7 +63,9 @@ flatten.venue_traits.hand_keyed = lambda: False   # its own test is check_hl_han
 # the park of an unconfirmed 群益 close (reconciler._capital_park, its own test:
 # check_capital_flatten_park.py) is recorded here, not written: this file tests the press-again hold
 PARKS = []
+_real_rec = flatten._reconciler()
 flatten._reconciler = lambda: types.SimpleNamespace(
+    _unanswered=_real_rec._unanswered,
     _capital_nets=lambda root=None: {"TM2610": 2.0},
     _capital_park=lambda root, res, requested, base, intent=None: PARKS.append((root, res, requested, base, intent)) or "p")
 
@@ -122,11 +124,16 @@ def _get_positions(vid):
     return fn
 
 
+from lib.capital_vault import LoginBusy as _LoginBusy  # noqa: E402
+
+
 def _capital_close(env, sym, side, size, client_order_id=None):
     closes.append(("capital", sym))
     how = CLOSE.get(sym)
     if how == "raise":
         raise RuntimeError("SKCOM said no")
+    if how == "busy":
+        raise _LoginBusy("群益 login not attempted: another login on this machine is still waiting for its answer")
     if how == "sent":
         return {"status": "sent", "executed_qty": 0.0, "avg_price": 0.0}
     if how == "partial":
@@ -192,6 +199,30 @@ def park(at, intent="reduce"):
 def queued_rows():
     return [e for e in errors if e[3] and e[3].get("kind") == "manual_close_required" and e[3].get("reason") == "queued"]
 
+
+run_flatten(True, close={"TM2610": "busy"})
+row = [e for e in errors if e[1] == "capital"]
+check(len(row) == 1 and row[0][0] == "TMF" and row[0][2] == "close-all: 群益這筆平倉沒有成交，部位還在。到群益 app 平掉。"
+      and ("binance", "BTCUSDT") in closes, f"another 群益 login had the turn: the row says what to do, not the lib's own words ({errors})")
+_real_lang, _lp0._machine_lang = _lp0._machine_lang, lambda: "en"
+run_flatten(True, close={"TM2610": "busy"})
+_lp0._machine_lang = _real_lang
+ERR_EN = list(errors)
+_x = dict(row[0][3] or {})
+_at = _x.pop("still_open_at", 0)
+check(_x == {"kind": "close_unconfirmed", "symbols": "TMF", "reason": "no_report", "still_open": True} and abs(_at - _t0.time() * 1000) < 60000,
+      f"…and is told as 平倉沒有成交, the position still open: not as an order the exchange refused ({row})")
+_busy = type("Busy", (Exception,), {"login_busy": True})()
+errors.clear()
+for _k in ("*", "?"):
+    flatten._record_not_closed(_k, "capital", _busy, "close-all: x")
+flatten._record_not_closed("TMF", "capital", Exception("x"), "close-all: x")
+check([bool(e[3]) for e in errors] == [False] * 3, f"…the row of the whole broker, one with no symbol, and any other error carry nothing ({errors})")
+check([e[2] for e in ERR_EN if e[1] == "capital"] == ["close-all: The close on Capital didn’t fill, so the position is still open. "
+                                                      "Close it in Capital’s app."], f"…in the machine's language ({errors})")
+last = json.load(open(flatten.LAST_PATH))
+check("TMF" in [u.get("key") for u in last.get("unclosed", [])] and "TMF" not in last.get("unconfirmed", []),
+      f"…unclosed, not unconfirmed: nothing was sent ({last})")
 
 park(_t0.time() - 120)
 def told(until, hold):
@@ -358,7 +389,7 @@ run_flatten(True, BOOK, close={"TM2610": "sent"})
 check("TMF" not in zeroed and any("群益還沒回報平倉有沒有成交" in e[2] and e[3].get("reason") == "no_report" for e in errors),
       f"self_ledger: 群益 close 'sent' with 0 filled → not booked flat ({sorted(zeroed)})")
 run_flatten(True, BOOK, close={"TM2610": "partial"})
-check("TMF" not in zeroed and any("未確認成交" in e[2] for e in errors),
+check("TMF" not in zeroed and any("群益平倉已成交一部分，其餘還沒回報。" in e[2] and e[3].get("part_filled") is True and "still_open" not in e[3] for e in errors),
       "self_ledger: 群益 close partially filled → not booked flat")
 run_flatten(True, BOOK)  # control for the four above
 check("TMF" in zeroed and not errors, "self_ledger: 群益 close filled in full → TMF zeroed")

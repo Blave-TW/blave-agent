@@ -31,6 +31,7 @@ failed, something is left, or conditional orders could not be listed ·
 that side, nothing sent (same codes as manager/stop_strategy.py).
 """
 import argparse
+import contextlib
 import importlib
 import json
 import logging
@@ -40,6 +41,7 @@ import platform
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -102,7 +104,7 @@ _BELOW_MIN_RE = re.compile(r"\[order_reject:below_min_size\]")   # lib/reject_to
 _CONDITIONAL_IN_REGULAR = {"order_bingx"}
 # libs whose cancel_all_orders clears regular AND conditional orders
 _CANCEL_ALL_COVERS_CONDITIONAL = {"order_bingx", "order_binance", "order_gateio", "order_bybit", "order_stockcoin", "order_bitget",
-                                  "order_bitunix"}
+                                  "order_bitunix", "order_coinw"}
 # code and config only — data dumps (.csv) and logs mention every symbol ever traded
 _SCAN_EXT = (".py", ".json", ".yaml", ".yml", ".toml", ".txt", ".env", ".ini", ".cfg", ".conf")
 _MAX_SCAN_BYTES = 2_000_000
@@ -391,9 +393,10 @@ def load_venue(venue):
             importlib.import_module(f"lib.order_{venue_of(venue)}"))
 
 
-def wait_inflight(sym):
+def wait_inflight(ctx):
     from flatten import _wait_for_inflight
-    return _wait_for_inflight(symbol=sym)
+    # 30 s, and what this venue's chase reads its cancelled order for beyond lib/execute's 10 (_FILL_READ_MAX_S)
+    return _wait_for_inflight(timeout_s=20.0 + max(10.0, getattr(ctx.order, "FILL_READ_S", 10.0)), symbol=ctx.sym)
 
 
 class Ctx:
@@ -583,12 +586,24 @@ def _own_book(ctx):
     return pf.ledger_positions(key)
 
 
-def _own_qty(ctx, sym):
-    """The book's quantity of `sym` (what a partial close may take off it at most); 0 unreadable."""
-    try:
-        return float((_own_book(ctx).get(sym) or {}).get("qty") or 0)
-    except Exception:
-        return 0.0
+def _own_row(ctx, sym):
+    """The book's row of `sym`; None = it cannot be read, asked again over a few seconds."""
+    for wait in (0.5, 1.5, None):
+        try:
+            return _own_book(ctx).get(sym) or {}
+        except Exception as e:
+            logging.warning(f"close_symbol {sym}: Blave's book cannot be read ({type(e).__name__}: {e})")
+            if wait:
+                time.sleep(wait)
+    return None
+
+
+def _own_only():
+    """Only the bot's own book is traded (lib.portfolio.own_positions_only); an older lib without it: the bare flag."""
+    import lib.portfolio as pf
+    cfg = pf.load_portfolio_config()
+    own = getattr(pf, "own_positions_only", None)
+    return own(cfg) if own else bool(cfg.get("self_ledger"))
 
 
 def _book_share(ctx, sym, side, size):
@@ -657,7 +672,7 @@ def run_close(ctx, dry_run=False):
     from lib.portfolio import _append_reconciler_log, _record_order_error, zero_ledger_symbols
 
     sym, side, env, order = ctx.sym, ctx.side, ctx.env, ctx.order
-    wait_inflight(sym)
+    wait_inflight(ctx)
     rows, regular, algo = read_before_change(ctx, "before")
     check_other_side(ctx, rows)
     before = [p for p in rows if p.get("side") == side]
@@ -782,7 +797,7 @@ def run_close(ctx, dry_run=False):
                 # track; a named sub-account key must not zero the main account's row
                 notional = round(size * price, 2) if price else None
                 leg = {"signed_diff": (-notional if side == "long" else notional) if notional else None,
-                       "reduce_only": True, "exchange": ctx.venue}
+                       "reduce_only": True, "exchange": ctx.venue, "by_user": True}
                 fill_px = _number(r.get("avg_price"))   # a price that is not a number is no price
                 if fill_px is not None:
                     leg["fill_price"] = r["avg_price"]
@@ -793,11 +808,18 @@ def run_close(ctx, dry_run=False):
                     leg.update(pf._venue_leg_fields({**r, "exchange": ctx.venue}))
                 got = r.get("executed_qty")
                 partial = got is not None and float(got) + max(1e-12, size * 1e-9) < size
-                if partial:
+                was = _own_row(ctx, sym)
+                # the book holds the other side of what just closed: that was the user's own, no part of the bot's
+                theirs = was is not None and was.get("side") not in (None, side) and _own_only()
+                if was is None:
+                    leg.update(signed_qty=0.0, signed_diff=None)   # whose it was is not known: the book stands
+                elif theirs:
+                    leg.update(signed_qty=0.0, user_closed=float(size if got is None else got))
+                elif partial:
                     # a canceled-with-fill close (OKX _confirm returns those): what did
                     # not fill is still open, and the bot's share of it stays in the
                     # book — reduced by what filled, at most the book's own quantity
-                    cut = min(float(got), _own_qty(ctx, sym))
+                    cut = min(float(got), float(was.get("qty") or 0))
                     leg["signed_qty"] = -cut if side == "long" else cut
                     if price:
                         leg["signed_diff"] = round(leg["signed_qty"] * float(fill_px or price), 2)
@@ -811,9 +833,21 @@ def run_close(ctx, dry_run=False):
                     _record_order_error(sym, ctx.venue, f"close_symbol: {sym} 未平完(成交 "
                                                         f"{float(got):g} / {size:g})")
                     ok = False
+                elif was is None:
+                    print(f"WARNING: {sym} closed, but Blave's book cannot be read, so nothing was taken off it — "
+                          f"the next rounds compare it with the account")
+                    _record_order_error(sym, ctx.venue, "close_symbol: closed, but Blave's book cannot be read — nothing was "
+                                                        "taken off it; the next rounds compare it with the account")
+                    ok = False
+                elif theirs:
+                    print(f"Blave's own {was.get('side')} {sym} stays on its book: the next rounds compare it with the account")
                 else:
                     try:
-                        zero_ledger_symbols({sym})
+                        import lib.portfolio as _pf
+                        tells = getattr(_pf, "tells_netted_left", None)   # not in an older lib
+                        rest = {**was, "qty": float(was.get("qty") or 0) - float(size if got is None else got)}
+                        with tells({sym}, book={sym: rest}) if tells and was.get("side") == side else contextlib.nullcontext():
+                            zero_ledger_symbols({sym})
                     except Exception as e:   # the seed locked or broken: the close itself is logged
                         print(f"WARNING: {sym} closed, but Blave's book was not zeroed ({type(e).__name__}: {e})")
                         _record_order_error(sym, ctx.venue, f"close_symbol: the book was not zeroed: {e}")
@@ -840,16 +874,33 @@ def run_close(ctx, dry_run=False):
     return OK if ok else FAILED
 
 
+def refuse_form_answer(guard):
+    """stop_strategy.stop and close_symbol start here: raises Refused in a turn that answers a form."""
+    check = getattr(guard, "form_answer_refusal", None)   # half-updated workspace: an older lib/guard.py has no check
+    why = check() if check else None
+    if why:
+        raise Refused(why)
+
+
 def close_symbol(venue, symbol, side, key_name=None, secret_name=None, passphrase_name=None,
                  demo_name=None, dry_run=False):
     """Run from the workspace root. Returns an exit code; raises Refused."""
     from lib import guard
+    refuse_form_answer(guard)
     try:   # before anything is read: another agent turn's close on this machine finishes first (lib/guard)
         guard.hold_turn_money()
     except guard.TurnMoneyBusy as e:
         raise Refused(str(e))
     ctx = prepare(venue, symbol, side, key_name, secret_name, passphrase_name, demo_name)
-    return run_close(ctx, dry_run)
+    try:
+        return run_close(ctx, dry_run)
+    finally:
+        if not dry_run:   # what this close took off a position still open: told now when paused (no round follows)
+            try:
+                from lib import venue_wiring
+                getattr(venue_wiring, "tell_missing_stops", lambda **_: None)(close_done=True)
+            except Exception as e:
+                logging.warning(f"close_symbol: gone stops not checked ({type(e).__name__}: {e})")
 
 
 def add_key_args(ap):
@@ -872,6 +923,9 @@ def main(argv=None):
         print("REFUSED: --account is read when the script starts (python3 manager/close_symbol.py --account …)")
         return REFUSED
     os.chdir(ROOT)
+    from lib import guard
+    if hasattr(guard, "books_own_fills"):   # an older lib/guard has no such record
+        guard.books_own_fills()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:
         return close_symbol(a.venue, a.symbol, a.side, a.key_name, a.secret_name,

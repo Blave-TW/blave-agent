@@ -142,7 +142,13 @@ NSSM_SERVICE = "blaveclaw-reconciler"
 # reboot otherwise. Read-only worker, so no busy gate; a restart is one 群益 login.
 CAPITAL_SERVICE = "blave-agent-capital"
 CAPITAL_WORKER_FILES = ("lib/capital_worker.py", "lib/capital_vault.py", "lib/capital_quote.py",
-                        "lib/twf_feed.py", "lib/president_contracts.py", "lib/winreplace.py")
+                        "lib/twf_feed.py", "lib/president_contracts.py", "lib/president_vault.py", "lib/winreplace.py", "lib/events.py",
+                        "lib/secret_imports.py")
+# The cloud 統一 worker, the same: read-only, orders open a login of their own. Started in 統一's maintenance or after
+# hours it keeps the last snapshot and logs in only at the next window (lib/president_worker.main).
+PRESIDENT_SERVICE = "blave-agent-president"  # = lib/president_worker.SERVICE
+PRESIDENT_WORKER_FILES = ("lib/president_worker.py", "lib/president_vault.py", "lib/president_quote.py", "lib/president_contracts.py",
+                          "lib/twf_feed.py", "lib/winreplace.py", "lib/events.py", "lib/secret_imports.py")
 # The 永豐 futures worker is its own service too (Linux blave-agent-sinopac.service, started only by
 # its timer; Windows NSSM blave-agent-sinopac) and runs the code it started with until a reboot
 # (29026 11-26: the update landed, the worker stayed on the old one). It places orders, so its
@@ -152,7 +158,7 @@ CAPITAL_WORKER_FILES = ("lib/capital_worker.py", "lib/capital_vault.py", "lib/ca
 SINOPAC_UNIT = "blave-agent-sinopac.service"
 SINOPAC_SERVICE = "blave-agent-sinopac"  # = lib/sinopac_worker.SERVICE
 SINOPAC_WORKER_FILES = ("lib/__init__.py", "lib/accounts.py", "lib/sinopac_worker.py", "lib/sinopac_vault.py", "lib/guard.py", "lib/events.py",
-                        "lib/president_contracts.py", "lib/sinopac_quote.py", "lib/tw_clock.py", "lib/twf_feed.py",
+                        "lib/president_contracts.py", "lib/president_vault.py", "lib/sinopac_quote.py", "lib/tw_clock.py", "lib/twf_feed.py",
                         "lib/venue_traits.py", "lib/winreplace.py", "lib/secret_imports.py")
 SINOPAC_ORDERS = "state/sinopac_orders"  # = lib/order_sinopac.ORDERS_DIR
 SINOPAC_PENDING = "state/sinopac_restart_pending.json"
@@ -355,17 +361,17 @@ def restart_reconciler():
     return False
 
 
-def restart_capital_worker():
-    """None when no running 群益 worker service is here, else whether it is running again."""
+def restart_read_worker(service):
+    """None when no running `service` (群益's or 統一's worker) is here, else whether it is running again."""
     if not IS_WINDOWS:
         return None
     try:
-        r = subprocess.run(["nssm", "status", CAPITAL_SERVICE], capture_output=True, timeout=30)
+        r = subprocess.run(["nssm", "status", service], capture_output=True, timeout=30)
         if r.returncode != 0 or nssm_text(r.stdout) != "SERVICE_RUNNING":
             return None
-        subprocess.run(["nssm", "restart", CAPITAL_SERVICE], capture_output=True, timeout=120)
+        subprocess.run(["nssm", "restart", service], capture_output=True, timeout=120)
         for _ in range(10):
-            r = subprocess.run(["nssm", "status", CAPITAL_SERVICE], capture_output=True, timeout=30)
+            r = subprocess.run(["nssm", "status", service], capture_output=True, timeout=30)
             if nssm_text(r.stdout) == "SERVICE_RUNNING":
                 return True
             time.sleep(1)
@@ -1067,8 +1073,9 @@ def _run(a, clone, workspace, result):
     result["restart"] = restarted
     written = set(replaced) | set(added)
     refused_paths = {x["path"] for x in refused}
-    if written & set(CAPITAL_WORKER_FILES) and not refused_paths & set(CAPITAL_WORKER_FILES):
-        result["capital_worker"] = restart_capital_worker()
+    for key, service, files in (("capital_worker", CAPITAL_SERVICE, set(CAPITAL_WORKER_FILES)), ("president_worker", PRESIDENT_SERVICE, set(PRESIDENT_WORKER_FILES))):
+        if written & files and not refused_paths & files:
+            result[key] = restart_read_worker(service)
     sinopac = restart_sinopac(workspace, written, refused_paths, sinopac_pending,
                               a.wait_busy if wait_until is None else max(0, wait_until - time.time()), result, v_new)
     if restarted in ("failed", "busy", "refused"):

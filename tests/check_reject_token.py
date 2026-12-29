@@ -64,6 +64,7 @@ cases = {
     "Binance -1000 (unclassified)": (bn.BinanceError(-1000, "Unknown error", "/fapi/v1/order"), None),
     "OKX 51008": (okx.OKXError("51008", "Order failed. Insufficient margin.", "/api/v5/trade/order"), "insufficient_margin"),
     "OKX 51020": (okx.OKXError("51020", "Your order should meet or exceed the minimum order amount.", "/api/v5/trade/order"), "below_min_size"),
+    "OKX 51169 (nothing to reduce)": (okx.OKXError("51169", "Order failed because you don't have any positions in this direction for this contract to reduce or close.", "/api/v5/trade/order"), "reduce_only_rejected"),
     "OKX 50100 (key)": (okx.OKXError("50100", "API frozen", "/api/v5/trade/order"), "key_permission"),
     "OKX account mode keeps its own token": (okx.AccountModeError("51010", "mode", "/api/v5/trade/order"), None),
     "Gate.io BALANCE_NOT_ENOUGH": (gt.GateioError("BALANCE_NOT_ENOUGH", "Not enough balance", "/spot/orders"), "insufficient_margin"),
@@ -78,6 +79,8 @@ cases = {
     "Binance -1121 (invalid symbol)": (bn.BinanceError(-1121, "Invalid symbol.", "/fapi/v1/premiumIndex"), "symbol_unavailable"),
     "Gate.io CONTRACT_NOT_FOUND": (gt.GateioError("CONTRACT_NOT_FOUND", "", "/futures/usdt/tickers"), "symbol_unavailable"),
     "BingX 109425 (symbol not exist)": (bx.BingXError(109425, "X-USDT not exist", "/openApi/swap/v2/quote/premiumIndex"), "symbol_unavailable"),
+    "BingX 101485 (a close under the minimum)": (bx.BingXError(101485, "", "/openApi/swap/v2/trade/order"), "below_min_size"),
+    "BingX 101400 (a minimum is one of its reasons)": (bx.BingXError(101400, "", "/openApi/swap/v2/trade/order"), None),
 }
 for name, (e, want) in cases.items():
     check(kind(e) == want and (want is not None or not str(e).startswith("[order_reject:")), f"{name} → {want} ({str(e)[:70]})")

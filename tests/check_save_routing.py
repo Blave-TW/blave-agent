@@ -130,9 +130,12 @@ try:
     rule = open(os.path.join(ROOT, "references", "manager.md"), encoding="utf-8").read()
     check("only when `manager/credentials.ui.json` › `ids` lists exactly one exchange" in rule,
           "5 …and the rule says exactly one exchange")
-    cases = {l.split(":**")[0].strip(" -*"): l for l in rule.split("- `BAD_ROUTE` (", 1)[1].split("\n- ", 1)[0].split("\n")[1:]}
-    asks = [k for k, l in cases.items() if "must first disconnect" in l]
+    cases = {c.split(":**")[0]: c for c in rule.split("- `BAD_ROUTE` (", 1)[1].split("\n- ", 1)[0].split("\n  - **")[1:]}
+    asks = [k for k, c in cases.items() if "「設定」›「解除連接」" in c]
     check(len(cases) == 4 and asks == ["Two or more ids without `__a<N>`"], f"5 …only with two exchanges connected is the user asked to disconnect one ({asks})")
+    steps = cases.get("Two or more ids without `__a<N>`", "").split("\n    1. ", 1)[-1]
+    order = [steps.find(x) for x in ("**全部平倉.**", "\n    2. **「設定」›「解除連接」**", "\n    3. **Save the amounts once in 策略組合, then 啟動下單**")]
+    check(-1 not in order and order == sorted(order), f"5 …closed first, then disconnected, then saved ({order})")
     unread = cases.get("No id, no such file, or it cannot be read", "")
     check("change nothing" in unread and "never ask them to disconnect" in unread and "connect the exchange they trade on once more" in unread,
           "5 …nothing listed, or no readable list: connect again, never disconnect")

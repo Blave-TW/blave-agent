@@ -24,9 +24,11 @@ COOLDOWN_HOURS = 24
 MAX_OUTPUT_CHARS = 1500
 
 
-def alert(strategy_name, exit_code, output, transient=False):
+def alert(strategy_name, exit_code, output, transient=False, short_held=False):
     # transient = the caller knows this failure is a source that did not answer this round
     # (wait_for_bar: UsStockUnavailable) — the "will repeat until fixed" line would be false.
+    # short_held: wait_for_bar._alert_failed_run — the desktop shell pops one system notice for this row.
+    # Returns True when the event landed.
     # 事件落檔在冷卻檢查「之前」——冷卻(24h)是給 Telegram 那一半用的,平台會自己
     # 依級別去重(P2 同因 6 小時)。機器先壓過一輪,平台就永遠看不到那些事實。
     # exit_code 從 argv 進來是字串,平台的欄位白名單要數值,轉不動就不送那一格。
@@ -38,13 +40,14 @@ def alert(strategy_name, exit_code, output, transient=False):
         except (TypeError, ValueError):
             _code = None
         landed = emit("strategy_failed", strategy=strategy_name, exit_code=_code,
-                      error=str(output)[-500:], transient=bool(transient))
+                      error=str(output)[-500:], transient=bool(transient),
+                      **({"short_held": True} if short_held else {}))
     except Exception:
         pass
     # 落檔了就由平台送(P2,同一個 bot、同一批 chat);這裡再送是同一件事兩則(canon notifications §5 第 2 步)。
     # 落不了檔(舊 runtime 沒有事件通道)才自己送
     if landed:
-        return
+        return True
 
     state_path = f"strategies/{strategy_name}/failure_alert_state.json"
     now = time.time()
@@ -54,7 +57,7 @@ def alert(strategy_name, exit_code, output, transient=False):
         except Exception:
             last = 0
         if now - last < COOLDOWN_HOURS * 3600:
-            return
+            return False
 
     tail = str(output)[-MAX_OUTPUT_CHARS:]
     outlook = ("The data source did not answer this time; the position is left as it is and "
@@ -78,6 +81,7 @@ def alert(strategy_name, exit_code, output, transient=False):
         logging.warning(f"[alert_failure] notification dropped ({e})")
 
     json.dump({"last_alert_ts": now}, open(state_path, "w"))
+    return False
 
 
 def main():

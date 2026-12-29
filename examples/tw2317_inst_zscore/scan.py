@@ -1,5 +1,5 @@
 """
-Parameter scan for tw2317_broker_zscore — FOUR constants (ENTRY_Z, EXIT_Z, WINDOW,
+Parameter scan for tw2317_inst_zscore — FOUR constants (ENTRY_Z, EXIT_Z, WINDOW,
 ZSCORE_WIN), so this is the canonical "three or more parameters" scan: pairwise
 coordinate descent, at most two rounds, ONE scan.json.
 
@@ -13,8 +13,8 @@ coordinate descent, at most two rounds, ONE scan.json.
 Every round plots its own heatmap (PNG → workspace chat / Telegram). Only round 1
 is written to scan.json — see the comment at write_scan below for why.
 
-Needs the Blave API key in .env (fetch_data hits the twstock price + branch
-endpoints); run from the strategy folder: `.venv/bin/python scan.py`.
+Needs the Blave API key in .env (fetch_data reads the twstock institutional
+endpoint); run from the strategy folder: `.venv/bin/python scan.py`.
 """
 import sys, time, warnings
 warnings.filterwarnings('ignore', category=FutureWarning)

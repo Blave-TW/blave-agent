@@ -25,7 +25,10 @@ certificate in it).
            capital_password vault:<fingerprint>) through the ordinary credentials
            write, gated (local_bind_gate) to exactly what this step checked; the
            real values stay in this process's memory and reach a child only as
-           one stdin line (lib/capital_vault STDIN_FLAG).
+           one stdin line (lib/capital_vault STDIN_FLAG). {resume: true} inside the
+           seal: on a machine that had finished connecting, the same id's login and
+           the worker's start follow here by themselves (_resume_job); the result
+           says `resume: true`.
   secrets  {sealed}: a restarted daemon is empty-handed — the app hands the same
            bundle back; refused unless .env is bound to exactly it.
   probe    `lib/capital_worker.py --once` as this user; {after_unlock: true} = the
@@ -135,7 +138,8 @@ _SECTIONS = ("setup", "probe", "worker")
 _busy = threading.Lock()
 _status_lock = threading.Lock()
 _LOCAL = {"key": None, "secrets": None, "pending": None, "worker": None, "on_secrets": None,
-          "on_ready": None}
+          "on_ready": None, "resume": False}   # resume: the step that just ran hands its lock to _resume_job
+RESUME_STEP = "capital_local:resume"  # = shell/renderer/capital_local.js CAPL_BUSY_STEP
 
 
 def _paths():
@@ -176,13 +180,16 @@ def read_status():
     return st if isinstance(st, dict) else None
 
 
-def _update(section=None, create=True, reset=False, **fields):
+def _update(section=None, create=True, reset=False, when=None, **fields):
+    """`when`: asked with the section as it is now, under the same lock; False = nothing is written."""
     with _status_lock:
         st = read_status()
         if st is None:
             if not create:
                 return None
             st = _blank()
+        if when is not None and not when(st[section] if isinstance(st.get(section), dict) else {}):
+            return None
         now = int(time.time())
         if section:
             cur = {} if reset or not isinstance(st.get(section), dict) else st[section]
@@ -262,6 +269,21 @@ def _env_values():
     return out
 
 
+def _same_login(b):
+    """While 群益 is connected here only its own ID number is taken (= capital_connect.refuse_other_login on a
+    cloud machine). ID_UNREADABLE = nothing here tells whose login it is — the app hands over the one it keeps
+    and asks again, and what it cannot read starts with an unbind. .env unreadable raises: not "not connected"."""
+    vals = cc._env_vals()
+    if not cc.login_in(vals) or vals.get(_PW_KEY) == _bound_env(b)[_PW_KEY]:
+        return
+    held = _LOCAL["secrets"]
+    known = vals.get(_ID_KEY) or vals.get("capital_id") or (held["id"] if held and _env_bound_to(held) else "")
+    if not known:
+        _refuse("ID_UNREADABLE", "the stored 群益 login cannot be read — unbind it before connecting again")
+    if known.upper() != b["id"]:
+        _refuse("ID_CHANGED", "unbind 群益 before connecting another login")
+
+
 def _env_bound_to(b):
     env = _env_values()
     return env.get(_PW_KEY) == _bound_env(b)[_PW_KEY]
@@ -280,6 +302,15 @@ def secret_line():
 
 def child_flags():
     return dict(_CHILD_FLAGS) if _LOCAL["secrets"] else {}
+
+
+def login_pending():
+    """The credentials handed over are not confirmed yet: a step is running, or a key change's login is still to
+    come. local_daemon holds the reconciler's rounds and its respawn meanwhile: one wrong password, one login."""
+    if _LOCAL["secrets"] is None:
+        return False
+    step = ((read_status() or {}).get("worker") or {}).get("resume")
+    return step != "start" if step else _busy.locked()   # start: the login passed, only the worker is still coming up
 
 
 def _set_secrets(b):
@@ -475,8 +506,7 @@ def local_tick():
     p = w.proc
     if p is not None and p.poll() == LOGIN_STOPPED_EXIT and w.wanted:
         w.wanted = False
-        code = cc.pw_blocked()
-        _update("worker", status="failed", error=f"LOGIN_FAILED:{cc.CODE_STATES.get(code, 'unknown')}", wanted=False)
+        _update("worker", status="failed", error=f"LOGIN_FAILED:{cc.block_state() or 'unknown'}", wanted=False)
     w.tick()
     _kick_on_first_snapshot(w)
     _retry_purge(time.time())
@@ -929,7 +959,7 @@ def _check_com():
 
 # ── bind / probe / start ─────────────────────────────────────────────────────
 
-def _bind(b, push, account=None):
+def _bind(b, push, account=None, resume=False):
     """`account`: "new" from 〔新增帳戶〕 (群益 added beside the accounts here: nothing evicted, no machine HALT),
     or 群益's own id; None = the bind as before (spec desktop-multi-account §4.3)."""
     _LOCAL["pending"] = b
@@ -937,14 +967,114 @@ def _bind(b, push, account=None):
         out = _cl().broker_bind(_cl().venue_traits.CAPITAL, _bound_env(b), account)
     finally:
         _LOCAL["pending"] = None
+    ok_at = _finished_at(b) if resume else None
     # new credentials: the old login result and worker are someone else's answer
     _LOCAL["worker"].stop("credentials replaced")
     _set_secrets(b)
-    for sec in ("probe", "worker"):
-        _update(sec, reset=True, status="idle")
+    _update("probe", reset=True, status="idle")
+    _update("worker", reset=True, status="idle", **({"ok_at": ok_at, "resume": "login"} if ok_at else {}))
+    res = {"bind": "ok"}
     if account is not None and isinstance(out, dict) and out.get("account"):
-        return {"bind": "ok", "account": out["account"]}   # the id the bind gave it ("new": the added 群益's)
-    return {"bind": "ok"}
+        res["account"] = out["account"]   # the id the bind gave it ("new": the added 群益's)
+    if ok_at:
+        res["resume"] = _LOCAL["resume"] = True   # the app sends no login of its own; _release_step starts it
+    return res
+
+
+# ── a key change on a machine that had finished connecting ───────────────────
+# = runtime/president_connect.py, the same section: the login and the worker's start run here, worker.ok_at is
+# kept (a login that fails is 「下單程式已停止」 with its way back, never 「開通中」), worker.resume says how far
+# it got for the next hand-over, no HALT is touched and no reconciler started.
+
+def _finished_at(b):
+    """worker.ok_at when this change goes on by itself: the same national id as the one held, connected
+    before and not switched off since. None = the app's box walks the steps."""
+    w, held = (read_status() or {}).get("worker") or {}, _LOCAL["secrets"]
+    off = w.get("status") == "ok" and not w.get("wanted")
+    return w.get("ok_at") if held and held["id"] == b["id"] and not off else None
+
+
+def _start_resume():
+    """_busy is held and goes to the thread as it is (no moment for another step's login). False = not started."""
+    try:
+        _update(busy=RESUME_STEP)
+    except (OSError, ValueError) as e:
+        print(f"[capital_local] resume step not named ({type(e).__name__})", file=sys.stderr)
+    try:
+        threading.Thread(target=_resume_job, daemon=True, name="capital-resume").start()
+        return True
+    except RuntimeError:
+        _resume_failed("LOGIN_FAILED:unknown")
+        return False
+
+
+def _resume_job():
+    try:
+        _resume()
+    except Exception as e:
+        print(f"[capital_local] resume after the key change stopped ({type(e).__name__})", file=sys.stderr)
+        _resume_failed(cc._code(e, "WORKER_FAILED"))
+    finally:
+        _end_and_release()
+
+
+def _resume():
+    """One login (three wrong passwords lock the account): any failure waits for the user's press."""
+    w = (read_status() or {}).get("worker") or {}
+    if w.get("resume") == "login":
+        blocked = cc.block_state()
+        if blocked:   # the pair 群益 already refused, entered again: not sent a second time
+            return _resume_failed("LOGIN_FAILED:" + blocked)
+        _update("worker", resume="asked")
+        try:
+            state = probe_once().get("state")
+        except Exception as e:   # the component is missing or changed: its own step says so
+            print(f"[capital_local] login not tried ({type(e).__name__})", file=sys.stderr)
+            state = "vehicle_failed"
+        if _LOCAL["secrets"] is None:   # unbound meanwhile
+            return
+        if state != "ok":
+            return _resume_failed("LOGIN_FAILED:" + str(state or "unknown"))
+        _update("worker", resume="start")
+    _start(None)
+    _update("worker", resume=None)
+
+
+def _resume_failed(code):
+    if _LOCAL["secrets"] is None:
+        return
+    try:
+        _update("worker", status="failed", error=code, wanted=False, resume=None)
+    except (OSError, ValueError) as e:
+        print(f"[capital_local] resume failure not written ({type(e).__name__})", file=sys.stderr)
+    _ready()
+
+
+def _name_stop():
+    """A stop written as `unknown` (the answer to that login was lost) gets the reason 群益's block
+    holds: the app's page waits for it here, and no login is coming that would write it. A record
+    that is broken, unreadable or gone meanwhile gives no reason: it stays `unknown`."""
+    state = cc.block_state()
+    if state not in cc.PW_BLOCK_STATES:
+        return
+    try:
+        _update("worker", create=False, error="LOGIN_FAILED:" + state,
+                when=lambda w: w.get("status") == "failed" and w.get("error") == "LOGIN_FAILED:unknown")
+    except (OSError, ValueError) as e:
+        print(f"[capital_local] login stop not named ({type(e).__name__})", file=sys.stderr)
+
+
+def _take_up_resume():
+    """The hand-over after a restart: a key change the last daemon left half way. True = taken care of here."""
+    step = ((read_status() or {}).get("worker") or {}).get("resume")
+    if not step:
+        return False
+    _sweep_interrupted()
+    if step == "asked":   # its answer is lost and the next one might be the third: the user's press
+        _resume_failed("LOGIN_FAILED:unknown")
+    elif _busy.acquire(blocking=False) and not _start_resume():
+        _end_and_release()
+    return True
 
 
 def probe_once(push=None):
@@ -952,6 +1082,18 @@ def probe_once(push=None):
     _update("probe", status="running")
     if push:
         push()
+    st = cc.unread_block_probe() or _probe_login()
+    if st["state"] in cc.PW_BLOCK_STATES:
+        cc.block_login(st["code"])
+    elif st["state"] == "ok":
+        cc.clear_block()
+    else:
+        cc._close_unlock_window()
+    _update("probe", status="ok" if st["state"] == "ok" else "failed", **st)
+    return st
+
+
+def _probe_login():
     try:
         os.remove(_paths()["probe"])
     except OSError:
@@ -965,15 +1107,7 @@ def probe_once(push=None):
             obj = None
     except RuntimeError as e:
         rc, obj = (3, None) if "timed out" in str(e) else (1, {"ok": False, "stage": "setup"})
-    st = cc.probe_state(obj, rc)
-    if st["state"] in cc.PW_BLOCK_STATES:
-        cc.block_login(st["code"])
-    elif st["state"] == "ok":
-        cc.clear_block()
-    else:
-        cc._close_unlock_window()
-    _update("probe", status="ok" if st["state"] == "ok" else "failed", **st)
-    return st
+    return cc.probe_state(obj, rc)
 
 
 def _ready():
@@ -1035,6 +1169,13 @@ def _start(push):
 
 
 def _release_step():
+    """Deferred cleanup (after the ack). A key change's bind hands the lock on instead."""
+    hand_on, _LOCAL["resume"] = _LOCAL["resume"], False
+    if not (hand_on and _start_resume()):
+        _end_and_release()
+
+
+def _end_and_release():
     try:
         _update(busy=None)
     finally:
@@ -1089,9 +1230,14 @@ def local_dispatch(args, deferred_cls, push=None):
         return {"worker": "stopped"}
     if op == "secrets":
         b = _bundle(open_sealed(args.get("sealed")))
+        if _busy.locked() and (read_status() or {}).get("busy") in ("capital_local:bind", RESUME_STEP):
+            _refuse("BUSY", "a key change is running")   # which pair .env ends up with is not settled yet
         if not _env_bound_to(b):
             _refuse("REBOUND", "this computer's .env is bound to other 群益 credentials")
-        _set_secrets(b)
+        if _LOCAL["secrets"] != b:   # the app also asks which pair is bound: the same one respawns nothing
+            _set_secrets(b)
+        if _take_up_resume():
+            return {"secrets": "ok"}
         w = (read_status() or {}).get("worker") or {}
         if w.get("wanted") and w.get("status") == "ok":
             try:
@@ -1100,16 +1246,21 @@ def local_dispatch(args, deferred_cls, push=None):
                 _update("worker", status="failed", error=cc._code(e, "WORKER_FAILED"))
         return {"secrets": "ok"}
     _sweep_interrupted()
+    if op != "bind" and ((read_status() or {}).get("worker") or {}).get("resume") and not _busy.locked():
+        _resume_failed("LOGIN_FAILED:unknown")   # left half way and not taken up: the user is driving now
     if op == "bind":
-        b = _bundle(open_sealed(args.get("sealed")))
+        d = open_sealed(args.get("sealed"))
+        b = _bundle(d)
+        _same_login(b)
         if not cc.lib_supports_vault():
             _refuse("LIB_OUTDATED", "update the workspace before binding 群益")
-        job = lambda push: _bind(b, push, args.get("account"))  # noqa: E731
+        job = lambda push: _bind(b, push, args.get("account"), d.get("resume") is True)  # noqa: E731
     elif op == "setup":
         job = lambda push: run_setup(push)  # noqa: E731
     elif op == "probe":
         _need_secrets()
-        if not args.get("after_unlock") and cc.pw_blocked():
+        if not args.get("after_unlock") and cc.block_state() in cc.PW_BLOCK_STATES:
+            _name_stop()
             _refuse("PW_RECHECK_NEEDED", "群益 refused this trading password — re-enter it before trying again")
         job = lambda push: probe_once(push)  # noqa: E731
     else:  # start

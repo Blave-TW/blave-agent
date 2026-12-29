@@ -206,6 +206,7 @@ class FakeApi:
 
 
 apis = []
+_real_session = op._session
 
 
 def use(script, issend=True):
@@ -336,6 +337,37 @@ for kind, ends in (("UNKNOWN", op.SessionClosed), ("TIMEOUT", op.SessionClosed),
     got = raises(ends, lambda: op.close_position_partial({}, "TMF", "long", 1, user_close=True))
     check(got is not None and _logins[-1] is True,
           f"user_close, the login refused off hours ({kind}) → {ends.__name__}", got)
+import logging  # noqa: E402
+# the logout fails once the order is out: what it came to stands (raised, it would read as not sent and go again)
+class _BadLogout(FakeApi):
+    def logout(self):
+        raise RuntimeError("logout failed A123456789")
+
+
+_fake_session, op._session = op._session, _real_session
+_said = []
+_log = logging.Handler()
+_log.emit = lambda rec: _said.append(rec.getMessage())
+logging.getLogger().addHandler(_log)
+FILLED1 = [ACK, ("match", {"orderno": "O1", "matchseq": "M1", "matchqty": 1, "matchprice": 23000.0}),
+           ("reply", {"statuscode": "0004", "orderstatus": "完全成交", "orderno": "O1", "matchqty": 1})]
+REFUSED = [("reply", {"statuscode": "9999", "orderstatus": "保證金不足", "orderno": ""})]
+for hours, call in (("in the window", lambda: op.place_futures_market_order({}, "TMF", "buy", 1, "entry", confirm_timeout=2)),
+                    ("the user's close off hours", lambda: op.close_position_partial({}, "TMF", "long", 1, user_close=True))):
+    for script, ends in ((FILLED1, "the fill comes back"), (REFUSED, "統一's own words are raised")):
+        bad = _BadLogout(script)
+        president_vault.login = lambda *a, **k: bad
+        snapshot([{"root": "TMF", "productid": "TMFJ6", "net": 2, "net_current": 2}] if "close" in hours else [])
+        fresh()
+        try:
+            got = call()
+        except Exception as ex:
+            got = f"{type(ex).__name__}: {ex}"
+        check(len(bad.sent) == 1 and (isinstance(got, dict) and (got.get("fill_qty") or got.get("executed_qty")) == 1 if script is FILLED1
+                                      else "statuscode=9999" in str(got)), f"{hours}, the logout fails after the send: {ends}", got)
+logging.getLogger().removeHandler(_log)
+check(sum("logout" in t for t in _said) == 4 and not any("A123456789" in t for t in _said), "…each failed logout is logged, with no national id", _said)
+op._session = _fake_session
 president_vault.login, president_vault.resolve = _real_login, _real_resolve
 op._close_window_open = _real_cwo
 if _snap_before is not None:
@@ -379,6 +411,125 @@ audit_txt = open("state/audit.jsonl", encoding="utf-8").read()
 check(e is not None and "A123456789" not in str(e) and "PSCNET" not in str(e)
       and "A123456789" not in audit_txt and "PSCNET" not in audit_txt,
       "an order signing error never carries the national id or certificate — exception or audit", str(e))
+
+# the send itself raises: the order may be out all the same, so it comes back as not known (raised, it would go again)
+def send_raises(script=()):
+    api = use(list(script))
+
+    def order(o):
+        api.sent.append(o)
+        raise RuntimeError("connection reset " + SIGN_LEAK)
+    api.dtrade.order = order
+    return api
+
+
+def told(call):
+    try:
+        return call()
+    except Exception as ex:
+        return f"{type(ex).__name__}: {ex}"
+
+
+api = send_raises()
+r = told(lambda: op.place_futures_market_order({}, "TMF", "buy", 2, "entry", client_tag="tg2", confirm_timeout=0.3))
+audit_txt = open("state/audit.jsonl", encoding="utf-8").read()
+check(len(api.sent) == 1 and isinstance(r, dict) and r["status"] == "unknown" and r["fill_qty"] == 0 and r["symbol"] == NOW_LIST[0]
+      and not r["seq"] and not r["statuscode"], "the send of an entry raises: 'unknown' on its contract, not an exception", r)
+check(audit_txt.count('"order_unknown_status"') and "connection reset" in audit_txt.splitlines()[-1]
+      and "A123456789" not in audit_txt + str(r) and "PSCNET" not in audit_txt + str(r), "…audited, with no national id", audit_txt.splitlines()[-1])
+fresh()
+r = told(lambda: op.place_futures_market_order({}, "TMF", "buy", 2, "entry", client_tag="tg2"))
+check("DuplicateOrder" in str(r) and len(api.sent) == 1, "…and its tag counts as sent", r)
+
+
+# whatever the SDK raises keeps its type and words, less the id
+import contextlib, io, traceback  # noqa: E402,E401
+
+
+def plain(r):
+    return "123456789" not in r and "PSCNET" not in r
+
+
+HELD2 = [{"root": "TMF", "productid": "TMFJ6", "net": 2, "net_current": 2}]
+snapshot(HELD2)
+api = send_raises()
+r = told(lambda: op.close_position_partial({}, "TMF", "long", 1))
+check(isinstance(r, dict) and r["status"] == "unknown" and not r["executed_qty"] and plain(str(r)) and len(api.sent) == 1, "the send of a close raises: 'unknown' as an entry's, no text of the SDK's", r)
+for what, name in (("the account list", "get_accounts"), ("the contract list", "get_domestic_contracts")):
+    fresh()
+    snapshot([])
+    api = use([ACK])
+
+    def down(*a, **k):
+        raise ConnectionError("link lost " + SIGN_LEAK)
+    setattr(api, name, down)
+    r = told(lambda: op.place_futures_market_order({}, "TMF", "buy", 1, "entry"))
+    check(r.startswith("ConnectionError: link lost") and plain(r) and not api.sent, f"{what} raises: the text is plain", r)
+
+
+class Own(Exception):
+    def __str__(self):
+        return "its own words A123456789"
+
+
+def let_out(e, cause=None):
+    @president_vault.plain_errors
+    def f():
+        raise e from cause
+    try:
+        f()
+    except Exception as ex:
+        return ex, "".join(traceback.format_exception(type(ex), ex, ex.__traceback__))
+
+
+for e0, same in ((ValueError("bad a123456789"), True), (OSError(2, "no such file", "C:/x/A123456789.pfx"), True), (KeyError("A123456789"), True),
+                 (RuntimeError("outer", ValueError("A123456789")), True), (Own(), False)):
+    name = type(e0).__name__
+    e0.code = 7
+    ex, tb = let_out(e0, RuntimeError("behind it: A123456789"))
+    check((ex is e0 and ex.code == 7 if same else name in str(ex)) and plain(str(ex)) and plain(tb.replace('"its own words A123456789"', "")),
+          f"{name}: {'the same object' if same else 'its type named'}, the text and the traceback plain", tb)
+e0 = guard.Halted("state/HALT is set ({'reason': 'x'})")
+e0.__cause__ = ValueError("why")
+ex, tb = let_out(e0, e0.__cause__)
+check(ex is e0 and str(ex) == "state/HALT is set ({'reason': 'x'})" and "why" in tb, "no id in it: nothing is touched", tb)
+
+
+def layers(*said, link="from"):
+    """An error of said[0] with said[1:] behind it, each raised over the next one."""
+    e = ValueError(said[-1])
+    for text in reversed(said[:-1]):
+        try:
+            try:
+                raise e
+            except ValueError as b:
+                if link == "from":
+                    raise ValueError(text) from b
+                raise ValueError(text)
+        except ValueError as up:
+            e = up
+    return e
+
+
+for link in ("from", "during"):
+    for said, left in ((("clean", "bad A123456789"), 1), (("clean", "under it", "bad A123456789"), 2), (("clean", "bad A123456789", "under it"), 1),
+                       (("clean", "under it"), 2)):
+        e0 = layers(*said, link=link)
+        try:
+            president_vault.plain_errors(lambda: (_ for _ in ()).throw(e0))()
+        except ValueError as e:
+            ex = e
+        tb = "".join(traceback.format_exception(type(ex), ex, ex.__traceback__))
+        check(ex is e0 and str(ex) == "clean" and "A123456789" not in tb and tb.count("Traceback (most recent") == left,
+              f"{' / '.join(said).replace('A123456789', '<an id>')} ({link}): cut at the first layer with an id, the clean ones above it stay", tb)
+err = io.StringIO()
+with contextlib.redirect_stderr(err):
+    e = raises(SystemExit, lambda: president_vault.run_plain(lambda: (_ for _ in ()).throw(RuntimeError("logout A123456789"))))
+check(e is not None and e.code == 1 and "RuntimeError: logout" in err.getvalue() and "Traceback" in err.getvalue() and plain(err.getvalue()),
+      "a worker that ends on an error: exit 1, its traceback plain", err.getvalue())
+check(all("run_plain(main)" in open(os.path.join(ROOT, "lib", f), encoding="utf-8").read() for f in ("president_worker.py", "capital_worker.py")),
+      "both workers end that way")
+fresh()
 
 # reduce → the row's own productid, even after the near month rolled past it
 snapshot([{"root": "TMF", "productid": "TMFJ6", "net": 2, "net_current": 2}])
@@ -626,6 +777,7 @@ sys.path.remove(os.path.join(ROOT, "manager"))  # or `from manager import …` b
 if getattr(sys.modules.get("manager"), "__file__", "").endswith(os.path.join("manager", "manager.py")):
     del sys.modules["manager"]
 check(_fl._empty_read_untrusted(account_president, [], {"TXF": {"side": "long", "size": 1}}) is True
+      and _fl._empty_read_untrusted(account_president, [], {"TXF"}) is True   # a row that names no account
       and _fl._empty_read_untrusted(account_president, [], {}) is False
       and _fl._empty_read_untrusted(account_president, [{"symbol": "TXF"}], {"TXF": {"side": "long", "size": 1}}) is False
       and _fl._empty_read_untrusted(types.SimpleNamespace(), [], {"TXF": {"side": "long", "size": 1}}) is False,
@@ -635,7 +787,7 @@ check(_fl._empty_read_untrusted(account_president, [], {"TXF": {"side": "long", 
       "flatten: a normal empty read (no 查無資料) is unchanged")
 _fsrc = open(os.path.join(ROOT, "manager", "flatten.py"), encoding="utf-8").read()
 _blk = _fsrc[_fsrc.index("months_by_key = _book_months(vid, ledger)"):_fsrc.index("except _SnapshotLag as e:")]
-check("if _empty_read_untrusted(acct, positions, ledger):\n                raise RuntimeError(" in _blk,
+check("if _empty_read_untrusted(acct, positions, ledger or unplaced):\n                raise RuntimeError(" in _blk,
       "flatten raises inside the read's try → its get_positions-failed path (error row, nothing closed, book kept)")
 # assets page (spec president-assets): update_date/time → epoch seconds in the snapshot, through
 # get_equity, through the runtime account reader into the entry; absent keys stay absent
@@ -1046,6 +1198,15 @@ try:
           runs)
     check(_main_run(["7000001"]) == ("tick", 1, [], False, None),
           "the first account read that succeeds clears the backoff file")
+    # a start inside 統一's maintenance (an update restarts the cloud service): no login until the window
+    _stub = president_worker.maintenance
+    try:
+        for hm in ((5, 40), (6, 30)):
+            president_worker.maintenance = lambda now=None, _t=T(2026, 10, 20, *hm): _real_maint(_t)
+            got = _main_run(["7000001"])
+            check(got[:3] == ("tick", 0, []) and _wsnaps and _wsnaps[-1].get("maintenance"), f"started at {hm[0]:02}:{hm[1]:02}: no login, the snapshot says why", (got, _wsnaps[-1:]))
+    finally:
+        president_worker.maintenance = _stub
     check(_main_run(["7000001"], read_fails=True)[2] == [30], "…so the next outage starts again at 30s")
 
     _old = _t.time() - president_worker.NO_ACCOUNT_WINDOW_S - 5
@@ -1182,6 +1343,34 @@ for pid in ("A123456789", "B287654321", "A800000014", "F912345678", "AB12345678"
     got = president_vault.sanitize(f"sign error {pid} tail")
     check(pid not in got and president_vault.classify(f":!! {pid}") == "CERT_MISMATCH",
           f"id shape {pid[:2]}… stripped and classified", got)
+_miss = [(i, t) for i in ("A123456789", "F123456789", "a123456789", "A800000014", "AC01234567", "TWA1234567891", "twa1234567891", "TWA123456789", "TWAC012345671")
+         for t in ("%s", "登入失敗%s，請重試", "PSC_%s_20271231.pfx", "/PYAPI/%s/", "'id': '%s'", "x\\n%s\\n", "b'\\xa4%s\\xa5'", "\\u865f%s\\u767b", "u?a=1%%3A%s&b", "no line end %spython")
+         if president_vault.mask_id(t % i) != t % "<id>"]
+check(not _miss, "an id is masked behind an escape (\\n, \\xa4, \\u865f), a %3A, Chinese and an underscore, a certificate's TW…1 whole", _miss[:3])
+_lost = [k for k in ("TMFH6", "TX18000A6", "2612260012345", "XA123456789", "A1234567890", "x-R2BB6M69a123456789", "0xa123456789abcdefa123456789abcdefa1234567",
+                     "f81d4fae-7dec-11d0-a765-00a0c91e6bf6") if president_vault.mask_id(f"委託 {k} 已送出") != f"委託 {k} 已送出"]
+check(not _lost, "…and an order number, a contract or a hash with those letters in it is left as it is", _lost)
+from lib import capital_vault  # noqa: E402
+_glued = ("LoginID%s failed", "%s0001", "x%s2026", "%s")
+_env_was, president_vault.read_env = president_vault.read_env, lambda *a: {"president_account": "A129999999", "president_password": "p", "president_ca_path": "c.pfx", "president_test_url": "https://x.testpfctrade.com"}
+_before = [president_vault.mask_id(t % i) for i in ("A129999999", "b229999999") for t in _glued[:3]]
+president_vault.resolve(), capital_vault.resolve({"capital_api_key": "B229999999", "capital_password": "p"})
+president_vault.read_env = _env_was
+check(all("29999999" in t for t in _before) and [president_vault.mask_id(t % i) for i in ("A129999999", "b229999999") for t in _glued] == [t % "<id>" for t in _glued] * 2,
+      "the id 統一 or 群益 logs in with is masked with letters or digits against it, in any case", _before)
+check(president_vault.mask_id("委託 2612260012345 已送出") == "委託 2612260012345 已送出" and president_vault.remember_id("1") is None and president_vault.mask_id("1") == "1",
+      "…an order number and a short login name are not eaten")
+president_vault._own_ids.clear()
+_file = os.path.join(ROOT, "lib", "capital_worker.py")
+_src = open(_file, encoding="utf-8").read()
+_bare = subprocess.run([sys.executable, "-c", "import os, sys; __file__ = sys.argv[1]; __package__ = None\n" + _src[_src.index('if __name__ == "__main__" and not'):_src.index("import json\n")] +
+                        "import capital_vault, president_vault\ncapital_vault.resolve({'capital_api_key': 'B229999999', 'capital_password': 'p'})\nprint(president_vault.mask_id('LoginIDB229999999 failed'))", _file],
+                       capture_output=True, text=True, cwd=ROOT)
+check(_bare.stdout.strip() == "LoginID<id> failed", "…also in the 群益 worker, which runs as a script and imports lib/ by bare names", (_bare.stdout, _bare.stderr[-300:]))
+_js = open(os.path.join(ROOT, "shell", "mobileview.js"), encoding="utf-8").read().split("const PERSON_ID_RE = /", 1)[1].split("/g;", 1)[0]
+_tail = ("(?![A-Za-z0-9])", "(?![0-9])")
+check(_js.endswith(_tail[0]) and president_vault.ID_PATTERN.endswith(_tail[1]) and president_vault.ID_PATTERN[:-len(_tail[1])] == _js[:-len(_tail[0])],
+      "the pattern is the desktop's (shell/mobileview.js) but for what may follow", (president_vault.ID_PATTERN, _js))
 creds3 = dict(creds2, password="P3")
 
 # ── 7. reconciler block: split close / entry, never open behind an unconfirmed close ──
@@ -1245,6 +1434,13 @@ try:
         finally:
             reconciler._claim_parked = False
 
+    def waited(s=reconciler.QUEUED_HOLD_S + 1):
+        """The parked orders went out `s` ago, 16 minutes if not said: an entry whose outcome is not known waits that long (Wei 12-26)."""
+        rows = pending()
+        for l in [l for row in rows.values() for l in row["legs"]]:
+            l["at"] -= s
+        json.dump(rows, open(reconciler.PENDING_SENT_PATH, "w"))
+
     def last_order():
         return json.loads(open("manager/orders.jsonl", encoding="utf-8").read().strip().splitlines()[-1])
 
@@ -1255,19 +1451,57 @@ try:
           "…and is parked: the unfilled lots with the account net the book now expects", p)
     FILL.clear()
     sent_legs.clear()
-    n_err = len(errors())
+    rows = errors()
     r = reconciler.place_order("TMF", 1, exchange="president")
-    check(r is False and sent_legs == [] and len(errors()) == n_err,
+    check(r is False and sent_legs == [] and errors() == rows,
           "an entry for that root waits while lots are parked — nothing sent, no order_error")
     snapshot([{"root": "TMF", "productid": "TMFJ6", "net": 2, "net_current": 2}])  # the close did not fill
     reconciler.get_positions()
     check("TMFJ6" in pending(), "a read without claim (seed_ledger's) leaves parked orders alone")
+    gp()
+    check("TMFJ6" in pending(), "…so does a caught-up one within 2 minutes: 統一 never answered it, it may still fill (Wei 12-26)", pending())
+    waited(reconciler.CLOSE_HOLD_S + 21)
     gp()
     check(pending() == {} and audits("unfilled_order_cleared")[-1]["contract"] == "TMFJ6",
           "a reconcile round's caught-up snapshot at the expected net: the IOC was not taken, cleared")
     sent_legs.clear()
     reconciler.place_order("TMF", 1, exchange="president")
     check(sent_legs == [("TMF", "buy", 1, "entry")], "…and the entry goes out again")
+    # an entry whose send raised, through the lib itself: parked 16 minutes, not sent again before that
+    snapshot([])
+    gp()
+    api = send_raises()
+    op.place_futures_market_order = real_place
+    r = told(lambda: reconciler.place_order("TMF", 2, exchange="president"))
+    rows = pending()
+    fresh()
+    gp()
+    again = told(lambda: reconciler.place_order("TMF", 2, exchange="president"))
+    said = [e for e in json.load(open("manager/order_errors.json", encoding="utf-8")) if e.get("kind") == "order_unconfirmed"]
+    closes, said = [e for e in said if e.get("reduce_only")], [e for e in said if not e.get("reduce_only")]
+    check(len(closes) == 1 and closes[0]["close_waits_short"] is True and closes[0]["error"].startswith("統一沒有回覆這 2 口 TMF 平倉。"),
+          "the close 統一 never answered was said once (Wei 12-26)", closes)
+    check(len(said) == 1 and said[0]["entry_waits"] is True and said[0]["park_id"] == reconciler._park_id(*next(iter(rows.items())))
+          and said[0]["error"].startswith("統一沒有回覆這 2 口 TMF。"), "…and said once, with its park id", said)
+    check(isinstance(r, dict) and r["executed_qty"] == 0 and [(x["lots"], x["net_expected"]) for x in rows.values()] == [(2, 0)]
+          and pending() and again is False and len(api.sent) == 1, "the send of an entry raises: parked, and not sent again next round", (r, rows, again, len(api.sent)))
+    waited()
+    gp()
+    check(pending() == {}, "…16 minutes on and the account unmoved: cleared", pending())
+    snapshot([{"root": "TMF", "productid": "TMFJ6", "net": 2, "net_current": 2}])
+    n = len(api.sent)
+    r = told(lambda: reconciler.place_order("TMF", -2, exchange="president", reduce_only=True))
+    fresh()
+    gp()
+    again = told(lambda: reconciler.place_order("TMF", -2, exchange="president", reduce_only=True))
+    row = pending().get("TMFJ6") or {}
+    at = ((row.get("legs") or [{}])[-1]).get("at") or 0
+    check(isinstance(r, dict) and r["executed_qty"] == 0 and row.get("lots") == -2 and again is False and len(api.sent) == n + 1
+          and reconciler._row_queued(row, at) == at + 140, "the send of a close raises: parked, the next one waits about 2 minutes (Wei 12-26)", (r, row, again))
+    reconciler._next_round()
+    os.remove(reconciler.PENDING_SENT_PATH)
+    op.place_futures_market_order = fake_place
+    fresh()
     # Z (v045 final audit P1-A): in session a close gets only 0000 and then nothing (it died), so the
     # 0000 hold keeps its row; a second close fills. That fill moves the row's expected net — before,
     # the next claim read the account at expected + lots and booked the dead close too (book −1 over 0)
@@ -1337,14 +1571,20 @@ try:
           "entry 2 filled 1: the missing lot is parked, expected net = before (2) + filled (1)", p)
     snapshot([{"root": "TMF", "productid": "TMFJ6", "net": 3, "net_current": 3}])
     gp()
-    check(pending() == {}, "…account at expected (3): the missing lot did not fill, cleared")
+    check("TMFJ6" in pending(), "…account at expected (3): what 統一 did not say may still fill, kept", pending())
+    waited()
+    gp()
+    check(pending() == {}, "…16 minutes on: the missing lot did not fill, cleared")
     r = reconciler.place_order("TMF", -2, exchange="president", reduce_only=True)
     p = pending()["TMFJ6"]
     check(r["executed_qty"] == 1 and p["lots"] == -1 and p["net_expected"] == 2,
           "close 2 filled 1: the missing lot is parked, expected net = before (3) − filled (1)", p)
     snapshot([{"root": "TMF", "productid": "TMFJ6", "net": 2, "net_current": 2}])
     gp()
-    check(pending() == {}, "…cleared at the expected net")
+    check("TMFJ6" in pending(), "…at the expected net within 2 minutes: the lot 統一 did not report may still fill, kept", pending())
+    waited(reconciler.CLOSE_HOLD_S + 21)
+    gp()
+    check(pending() == {}, "…2 minutes on: cleared at the expected net")
     FILL.clear()
     # a guess row (lots with no recorded month) stays a guess after a late fill
     _rebase_ledger_symbol("TMF", "president", None, qty=1.0)
@@ -1375,6 +1615,7 @@ try:
     check(e is not None and not api.sent, "…and with nothing held the lib refuses the close before the broker (no reverse entry)", e)
     op.place_futures_market_order = fake_place
     snapshot([{"root": "TMF", "productid": "TMFJ6", "net": 1, "net_current": 1}])
+    waited()
     gp()
     check(pending() == {}, "cleanup: cleared at the expected net (the account after the close)")
     # M1: net_before only from a snapshot that has caught up with the last send — else nothing is sent
@@ -1391,18 +1632,18 @@ try:
     reconciler._next_round()   # the daemon's next round: the deferral is gone
     # a pending file that does not parse: unknown whether lots are parked → entries wait, closes go, one P1 row
     open(reconciler.PENDING_SENT_PATH, "w").write("{not json")
-    n_err = len(errors())
+    rows = errors()
     sent_legs.clear()
     r1 = reconciler.place_order("TMF", 1, exchange="president")
     r2 = reconciler.place_order("TMF", 1, exchange="president")
-    check(r1 is False and r2 is False and sent_legs == [] and len(errors()) == n_err + 1
-          and errors()[-1].get("kind") == "tw_entry_hold" and "移除" not in errors()[-1]["error"]
+    new = [e for e in errors() if e not in rows]
+    check(r1 is False and r2 is False and sent_legs == [] and [e.get("kind") for e in new] == ["tw_entry_hold"] and "移除" not in errors()[-1]["error"]
           and reconciler.PENDING_SENT_PATH not in errors()[-1]["error"],
           "corrupt pending file: entries wait, one order_errors row per process", errors()[-1:])
     reconciler.place_order("TMF", -1, exchange="president", reduce_only=True)
     check(sent_legs == [("TMF", "sell", 1, "reduce")], "…closes still go")
     gp()
-    check(open(reconciler.PENDING_SENT_PATH, encoding="utf-8").read() == "{not json" and len(errors()) == n_err + 1,
+    check(open(reconciler.PENDING_SENT_PATH, encoding="utf-8").read() == "{not json" and [e for e in errors() if e not in rows] == new,
           "…a reconcile round's read neither raises nor writes over the file")
     os.remove(reconciler.PENDING_SENT_PATH)
     sent_legs.clear()
@@ -1426,24 +1667,24 @@ try:
         snapshot([{"root": "TMF", "productid": "TMFJ6", "net": 3, "net_current": 3}])
         reconciler.place_order("TMF", 1, exchange="president")   # parked +1, expected 3
         FILL.clear()
-        n_err, halts = len(errors()), len(audits("halt_tripped"))
+        rows, halts = errors(), len(audits("halt_tripped"))
         for i in range(1, 4):
             snapshot([{"root": "TMF", "productid": "TMFJ6", "net": 7, "net_current": 7}],
                      query_started_at=__import__("time").time() + president_vault.ORDER_SETTLE_S + i)
             gp()
             if i < 3:
-                check(not guard.halted() and len(errors()) == n_err and len(pending()["TMFJ6"]["reads"]) == i,
+                check(not guard.halted() and errors() == rows and len(pending()["TMFJ6"]["reads"]) == i,
                       f"unexplained read {i}/3: still waiting, no HALT, no order_error")
         gp()  # the same snapshot again does not count as another read
-        return n_err, halts
+        return rows, halts
 
     def full_freeze_reason(text):   # HALT stops closes and stops too (lib/guard): the words must say so
         return ("自動下單已全部暫停，平倉與停損也不會送" in text and "平倉照常" not in text and "closes still run" not in text
                 and "「啟動下單」" in text and "解除暫停" not in text and "已停止下單" not in text and "恢復下單" not in text)
 
-    n_err, halts = park_then_escalate()
+    rows, halts = park_then_escalate()
     e = guard.halt_info() or {}
-    check(guard.halted() and len(errors()) == n_err and "TMFJ6" in e.get("reason", "")
+    check(guard.halted() and errors() == rows and "TMFJ6" in e.get("reason", "")
           and "差額 Blave 不會處理" in e.get("reason", "") and "Blave 的紀錄沒算進這筆，核對前別再平倉，可能平錯口數。" in e.get("reason", "") and "平掉" not in e.get("reason", "") and full_freeze_reason(e.get("reason", "")) and len(audits("halt_tripped")) == halts + 1
           and audits("halt_tripped")[-1]["source"] == "reconciler" and pending()["TMFJ6"].get("halted") is True,
           "the third distinct snapshot that fits neither: HALT by the reconciler (its reason the P1: a full freeze, "
@@ -1452,13 +1693,15 @@ try:
     reconciler.place_order("TMF", 1, exchange="president")
     check(sent_legs == [], "…and HALT holds the entry")
     snapshot([{"root": "TMF", "productid": "TMFJ6", "net": 3, "net_current": 3}])   # the user flattened the lot in the app
+    waited()
     gp()
     check(pending() == {} and audits("unfilled_order_cleared")[-1]["contract"] == "TMFJ6",
           "while halted, the account back at the expected net clears the row (the user flattened it in the app)")
     guard.clear_halt("test")
-    n_err, halts = park_then_escalate()
-    check(guard.halted() and pending()["TMFJ6"].get("halted") is True and len(errors()) == n_err, "escalated again (setup)")
+    rows, halts = park_then_escalate()
+    check(guard.halted() and pending()["TMFJ6"].get("halted") is True and errors() == rows, "escalated again (setup)")
     guard.clear_halt("test")
+    waited()
     gp()
     check(pending() == {} and audits("parked_order_dropped")[-1]["contract"] == "TMFJ6"
           and ledger_positions("president")["TMF"]["qty"] == 3.0,
@@ -1483,7 +1726,8 @@ try:
     check(sent_legs == [("TMF", "sell", 1, "entry")] and not reconciler._closes_deferred,
           "…next round the deferral is gone and the entry goes")
     # R2: a close that comes back unfilled on a halted row restarts the baseline from this snapshot
-    n_err, halts = park_then_escalate()                     # parked +1 vs expected 3, account 7 → halted
+    rows, halts = park_then_escalate()                     # parked +1 vs expected 3, account 7 → halted
+    waited()   # still waited for, the entry stays beside the close (_flatten_tw_parked_book.py)
     FILL["reduce"] = "sent"
     snapshot([{"root": "TMF", "productid": "TMFJ6", "net": 7, "net_current": 7}])
     reconciler.place_order("TMF", -1, exchange="president", reduce_only=True)
@@ -1717,7 +1961,9 @@ try:
     acct[0] = n - 1
     snapshot([{"root": "TMF", "productid": "TMFJ6", "net": n - 1, "net_current": n - 1}] if n - 1 else [])
     gp()
-    guard.clear_halt("test")
+    now_, guard._now = guard._now, lambda: datetime.fromtimestamp(_t.time() - 600).astimezone().isoformat()
+    guard.clear_halt("test")   # 10 minutes ago: a close right after a start waits (check_tw_start_after_hand_close.py)
+    guard._now = now_
     for f in ("manager/ledger_seed.json", "manager/orders.jsonl"):
         if os.path.exists(f):
             os.remove(f)
@@ -1747,12 +1993,12 @@ try:
             raise op.EntryDeferred("settlement window: snapshot not caught up")
         return fake_place(env, sym, action, lots, intent)
     op.place_futures_market_order = entry_deferred
-    n_err = len(json.load(open("manager/order_errors.json", encoding="utf-8"))
-                if os.path.exists("manager/order_errors.json") else [])
+    before = (json.load(open("manager/order_errors.json", encoding="utf-8"))
+              if os.path.exists("manager/order_errors.json") else [])
     r = reconciler.place_order("TMF", -1, exchange="president")
     errs = (json.load(open("manager/order_errors.json", encoding="utf-8"))
             if os.path.exists("manager/order_errors.json") else [])
-    check(r is False and len(errs) == n_err,
+    check(r is False and errs == before,
           "an entry behind a snapshot that has not caught up: skipped this round, no order_error", r)
 
     def unk(env, sym, action, lots, intent, **kw):
@@ -1765,14 +2011,17 @@ try:
     r = reconciler.place_order("TMF", 1, exchange="president")
     errs = (json.load(open("manager/order_errors.json", encoding="utf-8"))
             if os.path.exists("manager/order_errors.json") else [])
-    check(r["status"] == "unknown" and not any(e.get("kind") == "order_status_unknown" for e in errs)
-          and len(errs) == n_err,
-          "an unknown status stays 'unknown' in the result but never reaches order_errors "
-          "(every row there is a P1 order_error on the platform)", r)
+    row = errs[-1] if errs else {}
+    check(r["status"] == "unknown" and [e for e in errs if e not in before] == [row] and row.get("kind") == "order_unconfirmed" and row.get("entry_waits") is True
+          and row.get("park_id") == reconciler._park_id("TMFJ6", pending()["TMFJ6"]),
+          "an unknown status stays 'unknown' in the result; the entry is said as one whose outcome is not known, never as refused", (r, row))
     check(pending()["TMFJ6"]["lots"] == 1 and pending()["TMFJ6"]["legs"][-1]["status"] == "unknown",
           "…its unfilled lot is parked like a 'sent' one")
+    gp()
+    check("TMFJ6" in pending(), "…and not cleared by a flat snapshot inside 16 minutes")
+    waited()
     gp()  # the flat snapshot: not filled → cleared
-    check(pending() == {}, "…and cleared by the next reconcile round's snapshot the same way")
+    check(pending() == {}, "…past them it is, the same way")
     op.place_futures_market_order = fake_place
     json.dump({"TMFJ6": __import__("time").time()}, open(op.LAST_ORDER_PATH, "w"))
     snapshot([{"root": "TMF", "productid": "TMFJ6", "net": 2, "net_current": 2}],
@@ -1788,17 +2037,18 @@ pc._now = lambda now: _real_now(now or T(2026, 10, 21, 14, 0))  # 30 min after J
 open(op.LAST_ORDER_PATH, "w").write("{}")
 for listed in ({"TMF": ["TMFK6", "TMFL6"], "TXF": [], "MXF": []},):
     snapshot([{"root": "TMF", "productid": "TMFJ6", "net": 1}], listed=listed)
-    n_err = len(json.load(open("manager/order_errors.json", encoding="utf-8"))
-                if os.path.exists("manager/order_errors.json") else [])
+    before = (json.load(open("manager/order_errors.json", encoding="utf-8"))
+              if os.path.exists("manager/order_errors.json") else [])
     check(reconciler.get_positions() == {}, "residue J6 (list read, without J6) reads as no position")
     NOW_LIST[:] = ["TMFK6"]
     api = use([ACK])
     reconciler.place_order("TMF", 1, exchange="president")
     errs = (json.load(open("manager/order_errors.json", encoding="utf-8"))
             if os.path.exists("manager/order_errors.json") else [])
-    check([o.productid for o in api.sent] == ["TMFK6"] and len(errs) == n_err,
-          "the entry goes to K6, nothing is sent to J6, no order_errors row",
-          ([vars(o) for o in api.sent], errs[n_err:]))
+    new = [e for e in errs if e not in before]
+    check([o.productid for o in api.sent] == ["TMFK6"] and [(e.get("entry_waits"), e["park_id"].split("@")[0]) for e in new] == [(True, "TMFK6")],
+          "the entry goes to K6, nothing is sent to J6; the one row is that 統一 took it and has not reported",
+          ([vars(o) for o in api.sent], errs[-1:]))
     open(op.LAST_ORDER_PATH, "w").write("{}")
 snapshot([{"root": "TMF", "productid": "TMFJ6", "net": 1}], listed={"TMF": ["TMFJ6", "TMFK6"]})
 check(reconciler.get_positions() == {"TMF": {"side": "long", "size": 1.0, "exchange": "president",
@@ -1869,10 +2119,22 @@ UNREACHED = {
     "get_bbo": "auto-wire", "get_position_mode": "auto-wire", "_position_mode": "auto-wire",
     "_position_rows": "auto-wire", "get_open_orders": "auto-wire / close_symbol (perp only)",
     "sweep_orphan_stops": "auto-wire (optional, hasattr — StockCoin's orphan STOP sweep)",
+    "own_stops_standing": "venue_wiring.own_stops_standing (optional, hasattr — 統一 has no stops of ours: no stop_ids, so False)",
     "resize_protective_orders": "auto-wire, venue_traits fixed_qty_stops only (venue_wiring.resize_protection)",
     "stop_alignment": "auto-wire, fixed_qty_stops only (venue_wiring.resize_protection, getattr)",
     "settle_rejected": "auto-wire, fixed_qty_stops only (venue_wiring._rejected_stops, behind rejected_stops)",
     "canonical_symbol": "auto-wire, fixed_qty_stops only (venue_wiring._rejected_stops, behind rejected_stops)",
+    # CoinW's own: behind venue_traits stops_follow_book, or hasattr (fired_qty)
+    **{n: "auto-wire, stops_follow_book only" for n in (
+        "stopped_out", "put_back_unclosed", "still_closing", "stop_unknown", "own_stop_legs", "cancel_book_stops", "owed_stops", "missing_state", "note_missing_told",
+        "unseen_stops", "unseen_state", "note_unseen_told", "note_gave_up_told", "alike_stops", "alike_state", "note_alike_told", "left_stops", "left_state", "note_left_told", "changed_stops", "changed_state", "note_changed_told", "gone_stops", "larger_stops", "larger_state", "note_larger_told", "stuck_stops", "stuck_state", "note_stuck_told",
+        "unread_stops", "unread_lists", "note_unread", "forget_unread", "note_unread_told", "over_part", "unread_over", "note_over_told",
+        "book_is_flat", "ending", "taken_by_hand", "closed_by_hand", "fires_unwritten", "unanswered", "went_over", "in_doubt", "doubt_from", "not_fired", "gone_ids", "took_theirs")},
+    "fired_qty": "auto-wire (optional, hasattr — venue_wiring.book_stop_qty)",
+    "entry_hold_until": "auto-wire, stops_follow_book only here (lib/execute.entry_hold_until)",
+    "entries_unread": "auto-wire, stops_follow_book only (venue_wiring._tell_entries_unread)",
+    "settle_hold_until": "auto-wire, stops_follow_book only here (lib/execute.settle_hold_until: settle_window)",
+    "last_settled": "auto-wire, settle_window only (venue_wiring.stops_first, behind _settling_order)",
     "resolve_unknown_order": "venue_wiring.query_parked_order (optional, hasattr — falls back to get_order)",
     # spot inventory: a futures account has none
     "get_spot_balances": "spot", "get_spot_price": "spot", "place_spot_market_order": "spot",
@@ -1892,6 +2154,12 @@ check(not missing, "every order.<name>( call site is implemented or named unreac
 check(not [n for n in UNREACHED if hasattr(op, n) and n not in ("get",)],
       "nothing listed as unreachable is half-implemented here",
       [n for n in UNREACHED if hasattr(op, n)])
+from lib import venue_traits, venue_wiring  # noqa: E402
+_keep = venue_wiring.read_env, venue_wiring.detect_venue
+venue_wiring.read_env, venue_wiring.detect_venue = dict, lambda env: "president"
+check(not venue_traits.has("president", "settle_window") and venue_wiring._settling_order() is None,
+      "settle_window is not 統一's: _settling_order gives no order lib, so last_settled / settle_hold_until are never asked of it")
+venue_wiring.read_env, venue_wiring.detect_venue = _keep
 from lib import order_capital  # noqa: E402
 import inspect  # noqa: E402
 cap = {n for n, f in inspect.getmembers(order_capital, inspect.isfunction)

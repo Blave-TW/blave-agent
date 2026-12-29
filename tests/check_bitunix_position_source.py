@@ -44,7 +44,7 @@ def scenario(name, mode):
     ws = live.make_workspace(env)
     out = []
     ch = live.Chain(ws, env, lambda tag, x: None)
-    ch.pf._ACCOUNT_SHORT_MIN_S = 0
+    ch.pf._ACCOUNT_SHORT_MIN_S = ch.pf._FOLLOW_S = ch.pf._FOLLOW_EMPTY_S = 0
     check = lambda cond, msg, detail=None: out.append((bool(cond), msg, None if cond else detail))  # noqa: E731
     posts = lambda: len([x for x in fake.read(st)["log"] if x["path"].endswith("place_order")])  # noqa: E731
     book = lambda: round(float((ch.pf.ledger_book("bitunix").get("BTCUSDT") or {}).get("qty") or 0), 8)  # noqa: E731

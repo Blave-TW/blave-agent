@@ -147,6 +147,8 @@ if mode == "seed":
     portfolio.seed_ledger(get_positions)
 elif mode == "round":
     portfolio._ACCOUNT_SHORT_MIN_S = args.get("short_gap", portfolio._ACCOUNT_SHORT_MIN_S)
+    portfolio._FOLLOW_S = args.get("short_gap", portfolio._FOLLOW_S)
+    portfolio._FOLLOW_EMPTY_S = args.get("short_gap", portfolio._FOLLOW_EMPTY_S)
     for _ in range(args.get("rounds", 4)):
         n = len(CALLS)
         portfolio.reconcile(get_positions, place_order, threshold=1)
@@ -433,7 +435,7 @@ for a in ACCTS:
 r = run(ws, "binance__a2", "exec", code=(
     "sys.path.insert(0, os.path.join(os.getcwd(), 'manager'))\nimport close_symbol as cs\n"
     "os.chdir(args['ws'])\nctx = types.SimpleNamespace(venue='binance')\n"
-    "print('SHARE ' + json.dumps([cs._book_share(ctx, 'BTCUSDT', 'long', 1.0)[1], cs._own_qty(ctx, 'BTCUSDT')]))\n"))
+    "print('SHARE ' + json.dumps([cs._book_share(ctx, 'BTCUSDT', 'long', 1.0)[1], cs._own_row(ctx, 'BTCUSDT')['qty']]))\n"))
 check(r.get("share") == [{"book_cap": 2.0}, 2.0],
       "P1-2 close_symbol --account binance__a2: the park cap and the partial-fill cut read A2's book (2), "
       "not the legacy one (3)", r.get("share"))

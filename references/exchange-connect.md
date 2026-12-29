@@ -9,7 +9,7 @@ just like a web handoff.
 This file is that procedure. The goal: `lib/account_{id}.py` + `lib/order_{id}.py`
 exist; the reconciler reaches them through `lib/venue_wiring.py` (rule 7).
 
-**Taiwan brokers (`sinopac`/`president`/`capital`) are NOT covered by this file, even
+**Taiwan brokers (`sinopac`/`president`/`capital`/`fubon`) are NOT covered by this file, even
 though their web handoff message matches the trigger above** — see AGENTS.md's Broker
 Onboarding section and go straight to that broker's own reference doc instead. This
 matters most for `capital`: its libs ship pre-built (not agent-written), so rule 2's
@@ -45,7 +45,10 @@ do not assume casing or invent names.
    and SL/TP layers; no spot), Bitunix
    (`lib/account_bitunix.py` + `lib/order_bitunix.py` — USDT-M perps, one-way and hedge
    accounts, cross and isolated margin; market, limit and SL/TP layers; no spot; chase / TWAP not yet run on
-   this venue), Hyperliquid (`lib/account_hyperliquid.py` + `lib/order_hyperliquid.py` — main-dex
+   this venue), CoinW
+   (`lib/account_coinw.py` + `lib/order_coinw.py` — USDT-M perps, cross and isolated margin, merged position
+   layout only; market, limit / chase / TWAP and SL/TP layers, exits always at market; no spot),
+   Hyperliquid (`lib/account_hyperliquid.py` + `lib/order_hyperliquid.py` — main-dex
    USDC perps, standard account mode only, one-way; market and limit; no exchange-side stop-loss / take-profit, no
    spot; connected with a wallet, never with a pasted key; see "Hyperliquid" below), Paper trading
    (`lib/account_paper.py` + `lib/order_paper.py` — simulated venue, no keys;
@@ -135,7 +138,7 @@ do not assume casing or invent names.
 
    **Limit layer (execution styles need it — see `references/lib.md` › Execution
    styles).** The chase-limit executor calls FIVE more fixed names; a venue missing
-   any of them silently degrades every chase order to market (loud Telegram fallback),
+   any of them silently degrades every chase order to market (told by `execution_fallback_market`),
    so ship the full set with any new integration:
    - `place_limit_order(env, symbol, direction, qty, price, client_order_id=None,
      reduce_only=False, time_in_force="GTC", post_only=False)` — MUST return a dict
@@ -150,7 +153,10 @@ do not assume casing or invent names.
      "already filled / not found" returns a status instead of raising, the caller
      always re-reads fills afterwards. Return `'canceled'` only when the response itself
      is the order's final state; a venue whose cancel is asynchronous (Bybit) returns
-     another status (`'cancel_accepted'`) so the chase confirms it through `get_order`.
+     another status (`'cancel_accepted'`) so the chase confirms it through `get_order`. An order that
+     is over while what it filled is not known yet: `'order_closed'`, and `get_order` raises until it is.
+     A lib that needs more than 10 s for that sets `FILL_READ_S` (seconds, under 40); after such a wait
+     the chase sends the rest at market instead of re-posting.
    - `get_order(env, symbol, order_id)` — MUST include `orig_qty` alongside
      `executed_qty` / `avg_price` / `status` (partial-fill accounting needs the
      original size, not just the filled part). An order it cannot find RAISES, never
@@ -247,17 +253,20 @@ do not assume casing or invent names.
    股票永續"). A strategy may also take its signal from the stock's own US
    daily bars (`fetch_usstock_price('NVDA')`) and trade `NVDAUSDT` — desktop
    or cloud, one ticker matching `SYMBOL`; saving it on a venue without that
-   perp is refused (`US_VENUE`). Rules: `references/lib.md` › *US stocks / ETFs*. `[order_reject:stock_agreement]` (Binance -4411, Bybit 110126)
+   perp is refused (`US_VENUE`). Rules: `references/lib.md` › *US stocks / ETFs*. `[order_reject:stock_agreement]` (Binance -4411, Bybit 110126, OKX 54092)
    means the account has not signed the venue's stock-perp agreement. Binance:
    neither its app nor its website has a place to sign — ask the user whether
    to sign it; only after they say yes call
    `order_binance.sign_stock_agreement(env, user_consented=True)` (never on
    your own, never as an automatic retry; without that argument it raises;
    strategy code never calls it — the install scan refuses any that does),
-   then let the next round re-send. Bybit: the user signs it
+   the order goes out again within about 1 hour (at once if the user saves the
+   order settings again). Bybit: the user signs it
    on the Bybit website or app with the MAIN account by opening that contract's
    trade page (sub-accounts cannot sign; the API route needs a transfer or
-   withdrawal permission Blave keys don't have).
+   withdrawal permission Blave keys don't have). OKX (its TradFi perpetuals: stocks,
+   gold): the user places one on the OKX website or app and accepts the statement,
+   once per account and sub-account.
    All five venues trade stock perps 24/7 (weekends included). BingX status 25
    forbids OPENING only: entries and adds on it wait (shown under
    `market_closed` in `manager/last_reconcile.json`), reduces and closes still

@@ -91,7 +91,10 @@ POST_ONLY_REJECT_CODES = {101215}
 SWAP_ORDER_GONE_CODES = {80016, 80017, 109421}
 SPOT_ORDER_GONE_CODES = {100404}
 
-_REJECT_CODES = {"109425": reject_token.SYMBOL_UNAVAILABLE}
+# 101202 "Order value is below the contract minimum", 101485 "The closing order size is below the
+# minimum", 110422 "The order size is below the minimum per-order requirement": the same reference.
+# 101400 has other reasons besides a minimum: place_market_order asks the contract's rules.
+_REJECT_CODES = {"109425": reject_token.SYMBOL_UNAVAILABLE, **{c: reject_token.BELOW_MIN_SIZE for c in ("101202", "101485", "110422")}}
 
 _rules_cache = {}  # symbol -> contract rules (per-process)
 _position_mode_cache = {}  # api_key -> "hedge" | "oneway"
@@ -471,6 +474,16 @@ def format_qty(env, symbol, qty, price=None):
     return format(q, "f")
 
 
+def _under_minimum(env, symbol, qty):
+    """Whether `qty` is under the contract's minimum quantity or value at the price now; False when that is not known."""
+    try:
+        rules = get_contract_rules(env, symbol)
+        return float(qty) < rules["min_qty"] or float(qty) * get_mark_price(env, symbol) < rules["min_notional"]
+    except Exception as e:
+        logging.warning(f"[order_bingx] {symbol}: whether {qty} is under the minimum is not known ({e})")
+        return False
+
+
 def format_price(env, symbol, price):
     """Floor price to the symbol's price precision. Returns a plain decimal string."""
     rules = get_contract_rules(env, symbol)
@@ -615,6 +628,10 @@ def place_market_order(env, symbol, direction, qty, client_order_id=None,
                 f"it may have filled; check the position, do not resubmit",
                 venue="bingx", client_order_id=params["clientOrderId"])
         return confirm_order(env, symbol, placed["orderId"], timeout=confirm_timeout)
+    except BingXError as e:
+        if reduce_only and str(e.code) == "101400" and _under_minimum(env, symbol, params["quantity"]):
+            raise BingXError(e.code, e.msg, "/openApi/swap/v2/trade/order", kind=reject_token.BELOW_MIN_SIZE) from e
+        raise
     except OrderNotConfirmed as e:
         # the strategy's own symbol, not BingX's BTC-USDT / NCSK… (the park is queried with it);
         # close_position / open_position hand over the venue's name
@@ -670,16 +687,28 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None,
         params["clientOrderId"] = client_order_id
     try:
         order = _unwrap_order(_request("POST", "/openApi/swap/v2/trade/order", env, params))
+        if not order.get("orderId"):
+            raise OrderNotConfirmed(f"limit order {client_order_id} accepted without an orderId ({order}) — it may "
+                                    f"rest or have filled; do not resubmit", venue="bingx", venue_symbol=symbol,
+                                    client_order_id=client_order_id)
+    except OrderNotConfirmed as e:
+        e.limit = True  # may rest: cancelled each round it reads unfinished (lib/portfolio.park_or_halt)
+        raise
     except BingXError as e:
         if post_only and _is_post_only_reject(e):
             return {"status": "post_only_rejected"}
         raise
-    if not order.get("orderId"):
-        raise OrderNotConfirmed(f"limit order {client_order_id} accepted without an orderId ({order}) — it may "
-                                f"rest or have filled; do not resubmit", venue="bingx", venue_symbol=symbol,
-                                client_order_id=client_order_id)
     order["order_id"] = order["orderId"]
     return order
+
+
+def _executed(o):
+    # how much an ended order filled not given, or a filled one with 0, is no answer: read as nothing filled it is sent again
+    said, state = o.get("executedQty"), o.get("status")
+    if state in TERMINAL_STATUSES - {"FAILED"} and (
+            said in (None, "") or state == "FILLED" and not float(said)):
+        raise BingXError("N/A", f"order {state} without how much it filled ({said!r})", "trade/order")
+    return float(said or 0)
 
 
 def get_order(env, symbol, order_id=None, client_order_id=None):
@@ -700,7 +729,7 @@ def get_order(env, symbol, order_id=None, client_order_id=None):
         "order_id": o["orderId"],
         "status": o["status"],
         "avg_price": float(o.get("avgPrice") or 0),
-        "executed_qty": float(o.get("executedQty") or 0),
+        "executed_qty": _executed(o),
         "orig_qty": float(o.get("origQty") or 0),
         "commission": abs(float(o.get("commission") or 0)),
         "client_order_id": o.get("clientOrderId") or o.get("clientOrderID") or "",
@@ -1159,7 +1188,7 @@ def get_spot_order(env, symbol, order_id):
                  {"symbol": _bingx_symbol(symbol), "orderId": str(order_id)}) or {}
     if "status" not in o:
         raise BingXError("N/A", f"spot order query missing status: {list(o)}", "trade/query")
-    executed = float(o.get("executedQty") or 0)
+    executed = _executed(o)
     quote = float(o.get("cummulativeQuoteQty") or 0)
     return {
         "order_id": str(o.get("orderId", "")),

@@ -29,7 +29,7 @@ import math
 import os
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
 from lib import guard, venue_traits
 
@@ -106,8 +106,9 @@ def _ui_bound_ids():
 
 def _manifest_filtered_alert(vid):
     """A vid with keys+libs got filtered by the manifest: log once per
-    process, and tell the user once per 24h (stamp written BEFORE sending so
-    a slow send can't spam; failed stamp still sends — same trade-off as
+    process, and tell the user: the platform does from the event, else this
+    machine once per 24h (stamp written BEFORE sending so a slow send can't
+    spam; failed stamp still sends — same trade-off as
     lib/portfolio._ui_override_alert)."""
     if vid not in _manifest_filtered_warned:
         _manifest_filtered_warned.add(vid)
@@ -115,10 +116,11 @@ def _manifest_filtered_alert(vid):
             f"[venue_wiring] {vid} has keys+libs but is not in the web bind "
             f"manifest ({_CRED_MANIFEST_PATH}) — not routed; bind it from the "
             f"投資組合 page")
-    # 事件在 24h stamp 之前落檔:那個 stamp 是給 Telegram 那一半的,平台自己去重。
+    # 落了檔就由平台送(P2,平台自己去重);24h stamp 只管落不了時這裡自己送的那則
     try:
         from lib.events import emit
-        emit("venue_unbound", venue=vid)
+        if emit("venue_unbound", venue=vid):
+            return
     except Exception:
         pass
     try:
@@ -168,10 +170,64 @@ def official_venues(env):
     return sorted(set(out))
 
 
+def blave_holds(venue):
+    """The symbols Blave's own book holds on `venue`, in the book's files: neither the exchange nor detect_venue is asked. A
+    symbol whose rows may be another account's counts, nobody can say it is not held. Raises when the files cannot be read."""
+    from lib.portfolio import _ledger_walk
+    book, notes = _ledger_walk(venue)
+    return sorted({s for s, r in book.items() if abs(r["cost"]) > 1e-9 or r["qty"]} | {s for s, n in notes.items() if n.get("unplaced")})
+
+
+# as many strategies on each of several exchanges: these exchanges, the one picked, and whether the book was read for it
+_tie = {"of": (), "on": None, "known": False}
+
+
+def _traded_last(venues):
+    """The one of `venues` Blave's last fill was on, where the whole account is traded; else None. Raises: not read, or
+    a line after that fill does not read (it may be the last one, and lib.portfolio._check_order_log does not tell it in this mode)."""
+    from lib import portfolio as pf
+    if pf.own_positions_only(load_portfolio_config()):
+        return None
+    last, unread = None, False
+    try:
+        with read_retry(open, pf._ORDERS_LOG_PATH, encoding="utf-8", errors="replace") as f:
+            for line in filter(str.strip, f):
+                try:
+                    venue = json.loads(line).get("exchange")
+                except (ValueError, AttributeError):
+                    unread = True
+                    continue
+                if venue in venues:
+                    last, unread = venue, False
+    except FileNotFoundError:   # no fill yet
+        pass
+    if unread:
+        raise ValueError(f"{pf._ORDERS_LOG_PATH}: a line after the last fill does not read")
+    return last
+
+
+def _break_tie(tied):
+    """The one of `tied` where Blave holds a position: its exits go nowhere else. Both or neither: the first by name, except
+    where the whole account is traded (`"self_ledger": false`): there the last one Blave traded on, the other holds what is the
+    user's and would be closed. Settled once while the same exchanges are tied, so the exit that empties the book moves nothing.
+    A file not read: the one this process was on, nothing settled, and venue_guessed holds every order until it reads."""
+    if _tie["known"] and _tie["of"] == tied:
+        return _tie["on"]
+    try:
+        held = [v for v in tied if blave_holds(v)]
+        on, known = held[0] if len(held) == 1 else _traded_last(tied) or tied[0], True
+    except Exception as e:
+        logging.error(f"[venue_wiring] as many strategies on each of {list(tied)}, and Blave's book does not say which one "
+                      f"holds its positions ({type(e).__name__}: {e})")
+        on, known = _tie["on"] if _tie["on"] in tied else tied[0], False
+    _tie.update(of=tied, on=on, known=known)
+    return on
+
+
 def detect_venue(env):
     """The venue this machine trades on, or None. One bound venue is the
     designed case (one portfolio, one account); with several, prefer the one
-    portfolio_config routes strategies to, loudly."""
+    portfolio_config routes strategies to, loudly; as many on each: _break_tie."""
     vids = official_venues(env)
     if not vids:
         return None
@@ -182,10 +238,17 @@ def detect_venue(env):
         v = venue_of(account)
         return v if v in vids else None
     if len(vids) == 1:
+        _tie.update(of=(), on=vids[0], known=False)   # one of the tied was disconnected while this process ran
         return vids[0]
     routed = [v for v in (load_portfolio_config().get("exchanges") or {}).values()
               if v in vids]
-    pick = max(set(routed), key=routed.count) if routed else vids[0]
+    most = max(map(routed.count, routed), default=0)
+    tied = tuple(v for v in vids if most and routed.count(v) == most)
+    if len(tied) > 1:
+        pick = _break_tie(tied)
+    else:
+        pick = tied[0] if tied else vids[0]
+        _tie.update(of=(), on=pick, known=False)
     logging.warning(f"[venue_wiring] multiple official venues bound {vids} — using {pick}")
     return pick
 
@@ -209,8 +272,10 @@ def unknown_routes(exchanges):
 def venue_guessed(config):
     """The unknown_routes that leave the exchange this machine trades on a guess, else []. A strategy whose route names
     it settles it, except where the whole account is traded (`"self_ledger": false`): the wrong pick there closes
-    positions Blave never opened."""
+    positions Blave never opened. The strategies on the tied exchanges too while the book that settles the tie cannot be read."""
     exchanges = config.get("exchanges") or {}
+    if hand_wired_venue() is None and detect_venue(read_env()) is not None and tie_unread():
+        return sorted(str(n) for n, v in exchanges.items() if v in _tie["of"])
     unknown = unknown_routes(exchanges)
     if not unknown:
         return []
@@ -220,6 +285,11 @@ def venue_guessed(config):
     pick = hand_wired_venue() or detect_venue(read_env())
     named = {str(exchanges.get(n)).strip().lower() for n in config.get("amounts") or {}}
     return [] if pick in named else unknown
+
+
+def tie_unread():
+    """Whether venue_guessed holds every order for the book that settles the tie, not for a broken route."""
+    return bool(_tie["of"]) and not _tie["known"]
 
 
 def hand_wired_venue():
@@ -755,6 +825,74 @@ def _price_gate(env, vid, sym, band):
                                f"超過 {band:.0%}，可能不是同一個幣或單位不同（例如 1000 倍），已擋下進場"))
 
 
+def route_linked(route):
+    """Whether the exchange `route` names is still connected here, by the rule of a save of the amounts (runtime/save_routing
+    bound_ids: a complete pair in .env, and on the bind manifest when there is one). True = that save keeps the route
+    (save_routing.plan) and lifts nothing; None = .env cannot be read."""
+    try:
+        from lib import accounts
+        if accounts.env_unreadable():
+            return None
+        x, roles = route.strip().lower(), set()
+        for name in accounts.parse_env():   # the whole file: a save knows no account
+            m = accounts._PAIR_RE.match(name)
+            venue, role = venue_traits.cred_env(name) or (m.groups() if m else (None, None))
+            if venue and venue.lower() == x and x not in ("blave", "admin") and not x.startswith("data_"):
+                roles.add(role.upper())
+        ids = _ui_bound_ids()
+        return "API_KEY" in roles and bool(roles & {"SECRET_KEY", "PASSWORD", "PASSPHRASE"}) and (ids is None or x in ids)
+    except Exception as e:
+        logging.warning(f"[venue_wiring] whether {route!r} is still connected cannot be told ({type(e).__name__}: {e})")
+        return None
+
+
+def left_behind(route):
+    """blave_holds(route), for a notice that names it: None = cannot be told, a line of the order log that does not read and may
+    be a fill there included. [] for the simulated account."""
+    try:
+        from lib.portfolio import _counted_lines, _load_ledger_seed
+        return [] if route == "paper" else blave_holds(route) or (None if _counted_lines(route, _load_ledger_seed()) else [])
+    except Exception as e:
+        logging.warning(f"[venue_wiring] whether Blave still holds anything on {route!r} cannot be told ({type(e).__name__}: {e})")
+        return None
+
+
+def _names(symbols, and_more="、"):
+    """Up to three of `symbols`, a coin once; longer names that would not leave the row's 200 characters: one. → (text, how many in all)"""
+    names = list(dict.fromkeys(split_key(s)[0] for s in symbols))
+    return and_more.join(names[:3] if len("".join(names[:3])) <= 30 else names[:1]), len(names)
+
+
+def _shown(symbols):
+    text, n = _names(symbols)
+    return text + (f" 等 {n} 個標的" if n > text.count("、") + 1 else "")
+
+
+def _spaced(name):
+    """An exchange's name inside a Chinese sentence: a space on each side of a Latin one, none of a Chinese one."""
+    return f" {name} " if name[:1].isascii() else name
+
+
+def entry_held_words(symbols, label, vid, broken=False, linked=None, left=()):
+    """No new position on `symbols`, their exits as usual: the setting still names `label`, or is `broken` (no text).
+    `linked` = route_linked(label): one save lifts it only where `label` is gone. `left` = left_behind(label): nothing closes
+    those from here, so the exits are not as usual; None = not known, nothing said of them."""
+    old, now = (_spaced("模擬帳戶" if v == "paper" else _label(v)) for v in (label, vid))
+    now, what = now.rstrip(), _shown(symbols)
+    what += "，" if what.endswith("標的") else " 的"
+    if broken:   # a save is refused (BAD_ROUTE) until it is gone
+        return f"{what}交易所設定壞了，現在連接的是{now}。新倉先不送，平倉與停損照常。請 agent 處理。"
+    what += f"下單設定還指到{old.rstrip()}，現在"
+    if linked is False and left:
+        there = _shown(left)
+        return (f"{what}連接的是{now}。新倉先不送。Blave 在{old}開的 {there}{'' if there.endswith('標的') else ' '}如果還在，"
+                f"先到{old.rstrip()} app 只平掉 Blave 那一份。再到「策略組合」確認金額，存一次就恢復。")
+    if linked is False:
+        return f"{what}連接的是{now}。新倉先不送{'，平倉與停損照常' if left is not None else ''}。到「策略組合」確認金額，存一次就恢復。"
+    exits = f"，Blave 也不會平{old}的部位" if left else "，平倉與停損照常" if left is not None else ""
+    return f"{what}用的是{now}{'，兩家都連著' if linked else ''}。新倉先不送{exits}。先別解除連接，請 agent 帶你處理。"
+
+
 def route_gate(symbol, exchange, reduce_only=False, contributors=None, venue=None):
     """Refuse an ENTRY whose routing label names a venue that is not bound here. The label goes
     stale when a rebind could not clear the routes (a full disk, a locked file, a crash between
@@ -789,11 +927,46 @@ def route_gate(symbol, exchange, reduce_only=False, contributors=None, venue=Non
         logging.warning(f"[venue_wiring] {symbol}: routing label {label!r} is not a bound "
                         f"official venue — closing on {vid}")
         return
-    old = "模擬帳戶" if label == "paper" else _label(label)
-    wrong, fix = (("交易所設定壞了", "請 agent 處理。") if labels[label] else   # a save is refused (BAD_ROUTE) until it is gone
-                  (f"下單設定還指到 {old}", "到策略組合確認金額，存一次就恢復。"))
-    raise RuntimeError(f"{split_key(symbol)[0]} 的{wrong}，現在連接的是 {_label(vid)}。"
-                       f"先不進新倉，出場照常。{fix}")
+    linked, left = (None, []) if labels[label] else (route_linked(label), left_behind(label))
+    e = RuntimeError(entry_held_words([symbol], label, vid, labels[label], linked, left))
+    # on its order_errors row (lib.portfolio._book_rejection): Blave did not send it, the exchange refused nothing.
+    # route_old None = the setting is no text, broken
+    e.route_held, e.route_old, e.route_now, e.route_old_linked = "entry", None if labels[label] else label, vid, linked
+    e.route_old_held = None if labels[label] else left
+    raise e
+
+
+def route_elsewhere(route):
+    """The venue this machine trades on, when `route` cannot be sent to as it stands: `route` is another venue bound here too, or
+    a TW broker trades here and `route` is not it. No entry goes; whether an exit does, on the venue returned, is
+    lib.portfolio._routes_elsewhere's. None = it goes out, or route_gate judges it, or `route` is a venue the user wired
+    (no official lib)."""
+    x = route.strip().lower() if isinstance(route, str) else ""
+    if not x:
+        return None
+    env = read_env()
+    vid = detect_venue(env)
+    if venue_traits.has(venue_of(x), "hand_wired"):
+        here, bound = hand_wired_venue(), _ui_bound_ids()
+        return here if here and here != venue_of(x) and bound is not None and venue_of(x) not in {venue_of(b) for b in bound} else None
+    if vid is not None:
+        return vid if x != vid and x in official_venues(env) else None
+    return hand_wired_venue() if os.path.isfile(f"lib/order_{venue_of(x)}.py") else None
+
+
+_elsewhere_told = {}   # (symbol, route) → when auto_place_order last told it
+
+
+def elsewhere_words(route, now, linked=None, symbols=()):
+    if linked and symbols:
+        names, n = _names(symbols, ", ")
+        more = n - names.count(", ") - 1
+        old, now = ("paper trading" if v == "paper" else _label(v) for v in (route, now))
+        return (f"Order settings for {names}{f' and {more} more' if more else ''} point to {old}, but {now} is in use "
+                f"and both are connected. Don’t disconnect yet, ask your agent to walk you through it.")
+    return (f"target routed to {route} but this wiring is on {now} — "
+            f"refusing to trade it on the wrong venue"
+            + (" (re-save 下單設定 to re-route)" if linked is False else ""))   # as in entry_held_words
 
 
 def instrument_gate(symbol, reduce_only=False, contributors=None):
@@ -887,6 +1060,8 @@ def paused_symbols(keys):
 # {key: (the size auto_get_positions answered, signed quantity)} of the last read: the quantity behind a value, without
 # another call (lib.portfolio._account_qty; it takes a row only when the value is still the round's)
 READ_QTY = {}
+# {"at": when that read began, "rows": {symbol: {"long": base, "short": base}}}, not netted (lib.portfolio._account_side); {} = not known
+READ_SIDES = {}
 
 
 def auto_get_positions():
@@ -908,6 +1083,8 @@ def auto_get_positions():
     # orders never create dual-side positions, but user-opened ones exist.
     net, contracts, base = {}, set(), {}
     READ_QTY.clear()
+    READ_SIDES.clear()
+    began, sides = time.time(), {}
     positions = acct.get_positions(env)
     if hasattr(order, "sweep_orphan_stops"):
         # a venue that keeps a leg's stops after the position is gone (StockCoin):
@@ -916,6 +1093,11 @@ def auto_get_positions():
             order.sweep_orphan_stops(env, positions)
         except Exception as e:
             logging.warning(f"[venue_wiring] {vid}: orphan stop sweep failed ({e})")
+    if venue_traits.has(venue_of(vid), "stops_follow_book"):
+        try:
+            _drop_flat_book_stops(vid, env, order)
+        except Exception as e:
+            logging.warning(f"[venue_wiring] {vid}: stops of a flat book not checked ({e})")
     rows = (positions.items() if isinstance(positions, dict)
             else ((p["symbol"], p) for p in positions))
     for sym, p in rows:
@@ -932,6 +1114,10 @@ def auto_get_positions():
         net[str(sym)] = net.get(str(sym), 0) + signed
         if isinstance(positions, list):
             base[str(sym)] = base.get(str(sym), 0.0) + (float(p.get("size") or 0) * _sign_of(p.get("side")))
+            held = sides.setdefault(str(sym).replace("-", "").upper(), {})
+            held[p.get("side")] = held.get(p.get("side"), 0.0) + float(p.get("size") or 0)
+    if isinstance(positions, list):
+        READ_SIDES.update(at=began, rows=sides)
     out = {}
     for sym, v in net.items():
         out[sym] = {"side": "long" if v > 0 else ("short" if v < 0 else None),
@@ -1033,6 +1219,20 @@ def _held_base(env, vid, sym, direction):
         return None
 
 
+def _held_for_close(env, vid, sym, direction, need):
+    """_held_base, read again while it shows less than `need`, the bot's part a close is about to be sized by, where the
+    venue's list may be behind (lib/account_*.until_not_short)."""
+    held = _held_base(env, vid, sym, direction)
+    if held is None or held >= need * (1 - 1e-9):
+        return held
+    try:
+        again = getattr(importlib.import_module(f"lib.account_{venue_of(vid)}"), "until_not_short", None)
+    except ImportError:
+        again = None
+    return held if again is None else again(held, lambda n: n is not None and n < need * (1 - 1e-9),
+                                            lambda: _held_base(env, vid, sym, direction))
+
+
 
 _NET_MODES = ("oneway", "net_mode", "single")
 
@@ -1055,14 +1255,213 @@ def _net_position_mode(order, vid, env, sym):
     return None
 
 
+_entry_at = {}   # {symbol: when this process last sent an entry of it}
+OTHER_UNREAD = set()   # symbols whose last entry was not sent because _netted_room did not know (lib/execute)
+
+
 def _netted_room(env, vid, order, sym, direction):
     """Base qty the account holds on the OTHER side of an entry about to go
-    out on a one-way account (0 on hedge / unknown / nothing there)."""
+    out on a one-way account (0 on hedge / nothing there / a venue whose libs
+    have no position mode to read). None = that did not read, or the mode did
+    not, or it reads nothing where the user's was seen (lib.portfolio.users_side):
+    the entry waits (what it offsets would be on no record, and given back to
+    nobody)."""
     other = "short" if direction == "long" else "long"
     opp = _held_base(env, vid, sym, other)
-    if not opp or _net_position_mode(order, vid, env, sym) is not True:
+    if opp == 0 and not _users_side(sym, other) > 0:
         return 0.0
-    return float(opp)
+    one_way = _net_position_mode(order, vid, env, sym)
+    if one_way is False:   # both sides stand beside each other: nothing is offset
+        return 0.0
+    if one_way is None and not (hasattr(order, "get_position_mode") or hasattr(order, "_position_mode")):
+        return 0.0
+    if opp and one_way:
+        return float(opp)
+    why = "did not read" if opp is None else "is there and the position mode did not read" if opp else "reads empty, and did not before"
+    logging.warning(f"[venue_wiring] {sym} {direction} entry waits a round: the account's {other} side {why}")
+    try:
+        from lib import guard, portfolio
+        guard.audit("entry_waits_other_side_unread", symbol=sym, exchange=vid, side=other, why=why)
+        portfolio._follow_again(vid, read=False)
+    except Exception as e:
+        logging.info(f"[venue_wiring] {sym}: no earlier round asked for ({e})")
+    return None
+
+
+def _users_side(sym, side):
+    """lib.portfolio.users_side by this round's read; 0 once an entry of ours went out after it (that one may have used it up)."""
+    try:
+        from lib.portfolio import users_side
+        qty, at = users_side(sym, side)
+        return qty if at > _entry_at.get(sym, 0.0) else 0.0
+    except Exception as e:
+        logging.info(f"[venue_wiring] {sym}: the round's own read is not known ({e})")
+        return 0.0
+
+
+def _worth(order, env, sym, qty, spot=False):
+    """(what `qty` of `sym` is worth at the price now, the least an order can be worth: the venue's minimum value or its
+    minimum quantity at that price, 0 = no such rule), USD; None = the rule or the price did not read."""
+    try:
+        rules, price = (order.get_spot_rules, order.get_spot_price) if spot else (order.get_contract_rules, order.get_mark_price)
+        rules, price = rules(env, sym), float(price(env, sym))
+        least = max(float(rules.get("min_notional") or rules.get("min_amt") or 0), float(rules.get("min_qty") or 0) * price * (1 - 1e-9))
+        worth = float(qty) * price
+        return (worth, least) if worth > 0 else None
+    except Exception as e:
+        logging.warning(f"[venue_wiring] {sym}: whether {qty} is under the venue's minimum is not known ({e})")
+        return None
+
+
+def under_minimum(order, env, sym, qty):
+    """The venue's minimum order value (USD) when `qty` of `sym` is worth less than it at the price now, else None —
+    no such rule, or the rule or the price did not read."""
+    worth, least = _worth(order, env, sym, qty) or (0.0, 0.0)
+    return least if worth < least else None
+
+
+def _refused_as_small(error):
+    """The exchange refused an order for being under its minimum (lib/reject_token.BELOW_MIN_SIZE)."""
+    from lib.portfolio import _reject_kind
+    return _reject_kind(error) == "below_min_size"
+
+
+_SMALL_TIMES = 2   # a venue's minimum can have gone up since its rules were read
+
+
+def _too_small(order, env, sym, qty, spot=False):
+    """A close of `qty` was not taken as too small: can that be so? Only when it is worth no more than _SMALL_TIMES the
+    venue's minimum at the price now, or than lib.portfolio.RECONCILE_THRESHOLD: a venue may have a minimum its rules do not give. The rule or the price not
+    read: no — what is written off on it nobody looks after."""
+    worth = _worth(order, env, sym, qty, spot)
+    if worth is None:
+        return False
+    from lib.portfolio import RECONCILE_THRESHOLD
+    return worth[0] <= max(_SMALL_TIMES * worth[1], RECONCILE_THRESHOLD)
+
+
+def _still_booked(sym, qty, refusal=None):
+    """The error for a close not taken as too small that stays on the book: the exchange's own, else (the order lib sent
+    none) this one. `still_booked`, on its order_errors row too: 'refused' = the exchange says too small, 'skipped' = the
+    order lib does or found nothing to close. lib/execute counts it as reconcile does a refusal."""
+    e = refusal or RuntimeError(f"{sym}: the close of {qty:g} was not sent (too small, or nothing there to close), which "
+                                f"the position and the price do not bear out — it stays on the book")
+    e.still_booked = "skipped" if refusal is None or isinstance(refusal, ValueError) else "refused"   # ValueError: the lib's own check
+    return e
+
+
+def note_still_booked(key, signed_diff, error):
+    """An execution that was to close the whole of `key` ended with nothing filled, by the exchange's word for too small on
+    one of its own orders (a limit, a slice): `error` is marked as _still_booked does, when the account shows a position and
+    the whole is not _too_small."""
+    if getattr(error, "still_booked", None):
+        return
+    try:
+        row = _book_row(key, signed_diff)
+        if not (row and row["full"] and row["owned"]):
+            return
+        env, (sym, market) = read_env(), split_key(key)
+        vid, spot = detect_venue(env), market == "spot"
+        order = importlib.import_module(f"lib.order_{venue_of(vid)}")
+        held = (order.get_spot_balances(env).get(_spot_base(sym)) if spot
+                else _held_base(env, vid, sym, "long" if signed_diff < 0 else "short"))
+        if held and not _too_small(order, env, sym, row["owned"], spot):
+            _still_booked(sym, row["owned"], error)
+    except Exception as e:   # not marked: the row is an ordinary refusal's
+        logging.warning(f"[venue_wiring] {key}: whether the refused close is still held is not known ({type(e).__name__}: {e})")
+
+
+def _write_off_netted(key, direction, least):
+    """lib.portfolio.write_off_netted; a lib.portfolio without it keeps the row, as before."""
+    try:
+        import lib.portfolio as _pf
+        if hasattr(_pf, "write_off_netted"):
+            _pf.write_off_netted(key, direction, least)
+    except Exception as e:   # nothing was sent: not an order that failed
+        logging.error(f"[venue_wiring] {key}: the netted share is not off the book ({type(e).__name__}: {e})")
+
+
+def netted_worth_giving(key, direction):
+    """The strategy is out of `key`, and its whole row cost too little for reconcile to send a close (lib.portfolio.
+    compute_diff): True when what _netted_exit would give back of it reaches the venue's minimum value at the price now."""
+    env = read_env()
+    vid = detect_venue(env)
+    row = _book_row(key, float("-inf") if direction == "long" else float("inf"))   # all of it
+    if vid is None or row is None or row["legacy"] or row["owed"] <= 1e-9:
+        return False
+    order, sym = importlib.import_module(f"lib.order_{venue_of(vid)}"), split_key(key)[0]
+    if _held_base(env, vid, sym, direction) != 0:
+        return False
+    opp = _held_base(env, vid, sym, "short" if direction == "long" else "long")
+    qty = min(row["owned"], row["owed"], opp or 0.0)
+    if qty <= 0 or qty < _lot_base(order, env, sym) * (1 - 1e-9) or _net_position_mode(order, vid, env, sym) is not True:
+        return False
+    worth = _worth(order, env, sym, qty)
+    return bool(worth and worth[0] >= worth[1])
+
+
+def settle_netted_small(key, direction):
+    """The strategy is out of `key` and its whole row costs too little for reconcile to send a close (lib.portfolio.
+    compute_diff): the same share as _netted_exit's, off the same two reads. Under the venue's minimum value it comes off the
+    book (_write_off_netted), else the row stays; no order either way. A row none of which is given back (`owed` 0: the
+    entry went past the user's position, what shows on the other side since is theirs) comes off too, told as a bigger one is:
+    worth an order on every venue, under the minimum where the trait is; the price not read, it stays."""
+    from lib import guard
+    env = read_env()
+    vid = detect_venue(env)
+    if vid is None or guard.account_held(vid) or guard.restart_stopped():
+        return
+    small = venue_traits.has(venue_of(vid), "netted_writeoff")
+    row = _book_row(key, float("-inf") if direction == "long" else float("inf"))   # all of it
+    if row is None or row["legacy"]:
+        return
+    order, sym = importlib.import_module(f"lib.order_{venue_of(vid)}"), split_key(key)[0]
+    if row.get("netted") and row["owed"] <= 1e-9:
+        other = "short" if direction == "long" else "long"
+        if (_held_base(env, vid, sym, direction) == 0 and _held_base(env, vid, sym, other)
+                and _net_position_mode(order, vid, env, sym) is True and _account_short(key, True, other=True)):
+            worth = _worth(order, env, sym, row["owned"])
+            if worth and (small or worth[0] >= worth[1]):
+                from lib.portfolio import apply_ledger_writeoff
+                apply_ledger_writeoff(key, "account holds none of it")
+        return
+    if not small:
+        return
+    share = _netted_share(env, vid, order, sym, direction, 0.0, row, key=key)
+    if share and share["whole"]:
+        least = under_minimum(order, env, sym, share["want"])
+        if least:
+            _write_off_netted(key, direction, least)
+
+
+def _netted_share(env, vid, order, sym, direction, signed_diff, row, sold=0.0, key=None):
+    """What _netted_exit gives back: {want, other, whole (it is all the book has)}. None = not that case; False = not yet
+    (first read, or under a lot)."""
+    netted = float(row.get("owed", row.get("netted")) or 0.0)   # `owed`: not in an older lib.portfolio's row
+    if not row.get("owned") or netted <= 0:
+        return None
+    other = "short" if direction == "long" else "long"
+    same = _held_base(env, vid, sym, direction)
+    if same is None or same > 0:
+        return None
+    opp = _held_base(env, vid, sym, other)
+    if not opp or _net_position_mode(order, vid, env, sym) is not True:
+        return None
+    if not _account_short(key or sym, True, other=True):
+        logging.info(f"[venue_wiring] {sym}: the bot's {direction} reads as netted into the "
+                     f"account's {other} — confirmed on the next read before undoing it")
+        return False
+    owned = max(0.0, row["owned"] - sold)
+    want = owned if row["full"] else min(abs(signed_diff) / row["unit_cost"], owned)
+    want = min(want, netted, float(opp))
+    lot = _lot_base(order, env, sym)
+    if lot > 0:
+        want = float(f"{math.floor(want / lot + 1e-9) * lot:.12g}")
+    if want <= 0:
+        return False
+    # `sold`: slices of this very exit filled and are not booked yet — the next round's
+    return {"want": want, "other": other,
+            "whole": bool(row["full"] and not sold and owned - want <= max(lot, 1e-9 * owned) * (1 - 1e-9))}
 
 
 def _netted_exit(env, vid, order, sym, direction, signed_diff, row, sold=0.0, key=None,
@@ -1076,29 +1475,12 @@ def _netted_exit(env, vid, order, sym, direction, signed_diff, row, sold=0.0, ke
     a user who closed the bot's position by hand and opened their own opposite
     one looks the same on ONE read but has no recorded netted amount, and gets
     the reduce-only path (confirmed write-off) instead.
-    None = not this case; False = nothing to send yet (first read, or dust)."""
-    netted = float(row.get("netted") or 0.0)
-    if not row.get("owned") or netted <= 0:
-        return None
-    other = "short" if direction == "long" else "long"
-    same = _held_base(env, vid, sym, direction)
-    if same is None or same > 0:
-        return None
-    opp = _held_base(env, vid, sym, other)
-    if not opp or _net_position_mode(order, vid, env, sym) is not True:
-        return None
-    if not _account_short(key or sym, True):
-        logging.info(f"[venue_wiring] {sym}: the bot's {direction} reads as netted into the "
-                     f"account's {other} — confirmed on the next read before undoing it")
-        return False
-    owned = max(0.0, row["owned"] - sold)
-    want = owned if row["full"] else min(abs(signed_diff) / row["unit_cost"], owned)
-    want = min(want, netted, float(opp))
-    lot = _lot_base(order, env, sym)
-    if lot > 0:
-        want = float(f"{math.floor(want / lot + 1e-9) * lot:.12g}")
-    if want <= 0:
-        return False
+    None = not this case; False = nothing to send yet (first read, or dust). A whole row the venue takes no order for by its
+    minimum value comes off the book instead (_write_off_netted)."""
+    share = _netted_share(env, vid, order, sym, direction, signed_diff, row, sold, key)
+    if not share:
+        return share
+    want, other = share["want"], share["other"]
     logging.warning(f"[venue_wiring] {sym}: the bot's {direction} {want:g} was netted into the "
                     f"account's {other} — exiting with a plain {other} order so the user's "
                     f"position is restored")
@@ -1113,6 +1495,10 @@ def _netted_exit(env, vid, order, sym, direction, signed_diff, row, sold=0.0, ke
                 e.netted_exit = True
             raise
     if result is False:
+        if share["whole"]:
+            least = under_minimum(order, env, sym, want)
+            if least:
+                _write_off_netted(key or sym, direction, least)
         return False
     _account_short(key or sym, False)
     placed = dict(result)
@@ -1163,7 +1549,23 @@ def _book_row(symbol, signed_diff):
     if r["legacy"]:
         return {"owned": None, "unit_cost": None, "full": full, "legacy": True}
     return {"owned": abs(r["qty"]), "unit_cost": abs(r["cost"]) / abs(r["qty"]),
-            "full": full, "legacy": False, "netted": float(r.get("netted") or 0.0)}
+            "full": full, "legacy": False, "netted": float(r.get("netted") or 0.0),
+            "owed": float(r.get("owed", r.get("netted")) or 0.0), "since": r.get("since")}
+
+
+def _spot_mine(vid, symbol, held, owned, price):
+    """Of the `held` coins in the wallet, what may be sold as the bot's (lib.portfolio.bots_coins); `owned`: what its book has.
+    Raises OSError: what the user sold themselves cannot be read, and nothing is."""
+    import lib.portfolio as _pf
+    if not hasattr(_pf, "bots_coins"):   # an older lib kept by an update
+        return held
+    mine = _pf.bots_coins(vid, symbol, held, owned)
+    if mine < min(owned, held) and mine * price <= _pf.RECONCILE_THRESHOLD:   # all but too little to sell
+        mine = 0.0
+    less = round(owned - mine, 12)
+    if mine < min(owned, held) and less * price >= _pf.RECONCILE_THRESHOLD:
+        _pf.note_sold_less(vid, symbol, less, (held - mine) * price)
+    return mine
 
 
 _SPOT_LEGACY_SAID = set()
@@ -1191,17 +1593,123 @@ def _spot_legacy_refused(symbol, vid):
     return False
 
 
-def _account_short(symbol, short):
+def _account_short(symbol, short, other=False):
     """lib.portfolio.note_account_short: True only once a read showing the
     account short of the book is CONFIRMED by a second one. Anything less
     (incl. a lib.portfolio without it) is "not known" — the leg is then sized
     and sent as if the read had not happened, never written off."""
     try:
         from lib.portfolio import note_account_short
-        return note_account_short(symbol, short)
+        return note_account_short(symbol, short, **({"other": True} if other else {}))
     except Exception as e:
         logging.warning(f"[venue_wiring] {symbol}: short-read bookkeeping failed ({e})")
         return False
+
+
+def _zero_waits(symbol, held):
+    """lib.portfolio.zero_waits; False beside a lib.portfolio without it."""
+    try:
+        from lib.portfolio import zero_waits
+        return zero_waits(symbol, held)
+    except Exception as e:
+        logging.info(f"[venue_wiring] {symbol}: who takes it off the book is not known ({e})")
+        return False
+
+
+def _note_closed_out(symbol, left):
+    """lib.portfolio.note_closed_out; a lib.portfolio without it waits for its reads."""
+    try:
+        from lib.portfolio import note_closed_out
+        note_closed_out(symbol, left)
+    except Exception as e:
+        logging.info(f"[venue_wiring] {symbol}: that the close filled all of it is not noted ({e})")
+
+
+ZERO_READ = set()   # symbols whose last close found none of them on the account, and could not tell if that is so (lib/execute)
+
+
+def _reads_zero(symbol):
+    """lib.portfolio.side_reads_zero; False beside a lib.portfolio without it."""
+    try:
+        from lib.portfolio import side_reads_zero
+        return side_reads_zero(symbol)
+    except Exception as e:
+        logging.info(f"[venue_wiring] {symbol}: whether its side reads 0 is not known ({e})")
+        return False
+
+
+def _epoch(ts):
+    """A book row's `since` (naive UTC, '' = the file's start) as an epoch."""
+    try:
+        return datetime.fromisoformat(ts).replace(tzinfo=timezone.utc).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _waits(env, vid, sym, direction, left, unknown):
+    """Coin of Blave's nothing closes until the user has said what the `unknown` stops closed. left = its book on that side
+    less what its stops are known to have closed. With nobody else's there that is none, and all of theirs is said: the
+    book waits all the same."""
+    there = _held_base(env, vid, sym, direction)
+    sure = max(0.0, left - sum(s["qty"] for s in unknown))
+    waits = round((left if there is None else min(left, there)) - sure, 12)   # a float's own remainder is no coin
+    return waits if waits > 0 else left
+
+
+def _stopped_out(env, vid, order, sym, direction, since, owned, taking=None):
+    """(gone, sure): the part of the book on that side Blave's own stops have closed on the venue. stops_follow_book only:
+    elsewhere a stop closes the whole position, and the account read says so. sure False = some of it is a stop parked
+    because nobody knows yet whether it fired. One not parked yet raises (OrderOutcomeUnknown): the caller parks it, as a
+    close that may have filled. owned = the book's coin on that side: nothing to ask once all of it is known to be gone.
+    taking = what this close takes of it, None = all."""
+    if not venue_traits.has(venue_of(vid), "stops_follow_book"):
+        return 0.0, True
+    fired, unknown = order.stopped_out(env, sym, direction, _epoch(since), wait=True, closing=owned, taking=taking)
+    new = next((s for s in unknown if not s["asked"]), None)
+    if new and owned - fired > 1e-12:
+        raise order.stop_unknown(sym, new, min(new["qty"], _waits(env, vid, sym, direction, owned - fired, unknown)))
+    return float(f"{fired + sum(s['qty'] for s in unknown):.12g}"), not unknown or owned - fired < 1e-12   # all of it, whatever they say
+
+
+def close_all_share(vid, env, order, ledger):
+    """manager/flatten: the book rows ({key: ledger_positions row}) down to what is still on the account of them
+    (_stopped_out), in place; a row nothing is left of goes. Returns [(key, row as it was, the exception or None)] of the
+    rows that are not known: an OrderOutcomeUnknown is to be parked and the rest of its row closed; None = parked already,
+    the caller holds that part back itself. Such a row has `asked`: {since, at (now), ids (of the stops), fired (what they
+    are known to have closed of that, by now), left (not known to be gone), qty (of it, in question)}."""
+    odd = []
+    if not venue_traits.has(venue_of(vid), "stops_follow_book"):
+        return odd
+    from lib.portfolio import ledger_book
+    book = ledger_book(vid)
+    for key, row in list(ledger.items()):
+        qty = float(row.get("qty") or 0)
+        if not qty or row.get("legacy") or split_key(key)[1] == "spot":
+            continue
+        try:
+            sym = split_key(key)[0]
+            fired, unknown = order.stopped_out(env, sym, row["side"], _epoch((book.get(key) or {}).get("since")), wait=True, closing=qty)
+        except Exception as e:
+            odd.append((key, row, e))
+            del ledger[key]
+            continue
+        new = [s for s in unknown if not s["asked"]]
+        if unknown:   # for manager/flatten's record of whose the rest is
+            since, now, ids = _epoch((book.get(key) or {}).get("since")), time.time(), [str(s["id"]) for s in unknown]
+            row["asked"] = {"since": since, "at": now, "ids": ids, "fired": order.fired_qty(sym, row["side"], since, by=(now, ids)),
+                            "left": round(max(0.0, qty - fired), 12),
+                            "qty": round(min(max(0.0, qty - fired), sum(s["qty"] for s in unknown)), 12)}
+        if new and qty - fired > 1e-12:
+            waits = _waits(env, vid, sym, row["side"], qty - fired, unknown)
+            odd += [(key, row, order.stop_unknown(sym, s, min(s["qty"], waits))) for s in new]
+        odd += [(key, row, None)] * (len(unknown) > len(new))
+        went = sum(s["qty"] for s in unknown if s["ask"] is None)   # with a position that is over: no park row holds it back
+        left = float(f"{max(0.0, qty - fired - went - sum(s['qty'] for s in new)):.12g}")
+        if left < qty:
+            ledger.pop(key)
+            if left > 0:
+                ledger[key] = {**row, "qty": left, "size": float(row["size"]) * left / qty}
+    return odd
 
 
 def _book_reduce_qty(env, vid, order, sym, direction, usd, row, sold=0.0, key=None):
@@ -1220,22 +1728,52 @@ def _book_reduce_qty(env, vid, order, sym, direction, usd, row, sold=0.0, key=No
     failed one — the reduce-only order goes out at the book's quantity and the
     venue, which knows, fills or refuses it (what _reduce_qty has always done
     with a position it could not find). A non-empty short read still caps the
-    order: selling less than asked is safe whichever side is wrong."""
+    order: selling less than asked is safe whichever side is wrong. A side that
+    reads 0 is confirmed by lib.portfolio.follow_account's reads, not by the
+    ones here (_zero_waits), for every symbol it follows — a row whose entry
+    offset the user's opposite position only on its whole exit, and while the
+    account does not show theirs."""
     owned = max(0.0, row["owned"] - sold)
     qty = owned if row["full"] else min(abs(usd) / row["unit_cost"], owned)
     lot = 0.0
+    ZERO_READ.discard(key or sym)
     try:
         lot = _lot_base(order, env, sym)
     except Exception as e:
         logging.warning(f"[venue_wiring] {sym}: lot size unavailable ({e}) — unrounded")
     if lot > 0 and math.floor(qty / lot + 0.5) == 0 and not row["full"]:
         return 0.0, None, lot, False  # rounds to nothing: no account read to learn that
-    held = _held_base(env, vid, sym, direction)
+    try:
+        gone, sure = _stopped_out(env, vid, order, sym, direction, row.get("since"), row["owned"] - sold,
+                                 taking=None if row["full"] else math.floor(qty / lot + 0.5) * lot if lot > 0 else qty)
+    except Exception as e:
+        if hasattr(e, "parkable") and getattr(e, "sent_qty", None):   # lib/unconfirmed.OrderOutcomeUnknown
+            e.held_cost = e.sent_qty * row["unit_cost"]   # the rest of this close waits for no answer
+        raise
+    held = _held_for_close(env, vid, sym, direction, float(f"{owned - gone:.12g}"))
     confirmed = False
-    if held is not None and owned > 0:
-        confirmed = _account_short(key or sym, held < owned * (1 - 1e-9))
+    if gone > 0:   # what else is on that side is the user's
+        left = max(0.0, float(f"{row['owned'] - gone - sold:.12g}"))
+        waits = held is not None and held <= 0 and _zero_waits(key or sym, held)
+        short = held is not None and held < left * (1 - 1e-9)   # of what the stops left, not of the book
+        seen = held is not None and left > 0 and _account_short(key or sym, short) and not waits
+        # nothing says it is gone: no more than what the stops left is asked for
+        if left > 0 and (held is None or held <= 0 and not seen):
+            owned, held = min(owned, left), None
+            if waits:
+                ZERO_READ.add(key or sym)
+        else:
+            held, confirmed = left if held is None else min(held, left), sure and (not short or seen)
+    elif held is not None and owned > 0:
+        waits, theirs = _zero_waits(key or sym, held), False
+        if held <= 0 and row.get("netted"):   # None = not read: nothing says theirs is there
+            theirs = bool(_held_base(env, vid, sym, "short" if direction == "long" else "long"))
+            waits = waits and row["full"] and not theirs
+        confirmed = _account_short(key or sym, held < owned * (1 - 1e-9), other=theirs) and not waits
         if held <= 0 and not confirmed:
             held = None
+            if waits:
+                ZERO_READ.add(key or sym)
     cap = owned if held is None else min(owned, held)
     if lot > 0:
         qty = min(math.floor(qty / lot + 0.5), math.floor(cap / lot + 1e-9)) * lot
@@ -1258,9 +1796,9 @@ def _book_writeoff(row, qty, held, lot, executed, sold=0.0, confirmed=False):
     if confirmed and held is not None and held <= 0:
         return "account holds none of it"
     if executed < qty * (1 - 1e-9):
-        return None if qty > 0 else "below one lot"
+        return None
     if lot > 0 and rest < lot * (1 - 1e-9):
-        return "remainder below one lot"
+        return "remainder below one lot" if executed else "below one lot"
     if confirmed and held is not None and held < owned:
         return "account held less than the book"
     return None
@@ -1361,6 +1899,8 @@ def auto_limit_toolkit(symbol, reduce_only=False):
     vid = detect_venue(env)
     if vid is None:
         _no_venue()
+    if reduce_only and venue_traits.has(venue_of(vid), "close_market_only"):
+        return None
     order = importlib.import_module(f"lib.order_{venue_of(vid)}")
     sym, market = split_key(symbol)
 
@@ -1381,6 +1921,7 @@ def auto_limit_toolkit(symbol, reduce_only=False):
                 if row is not None and not row["legacy"]:
                     # self_ledger: same sizing as auto_place_order's spot sell
                     owned = max(0.0, row["owned"] - sold)
+                    held = _spot_mine(vid, symbol, held, owned, price)
                     base_qty = min(owned if row["full"] else abs(usd) / row["unit_cost"],
                                    owned, held)
                     if base_qty <= 0:
@@ -1463,6 +2004,7 @@ def auto_limit_toolkit(symbol, reduce_only=False):
         else:
             direction = "long" if _buy else "short"
             qty = _entry_qty(order, env, sym, qty)
+            _entry_at[sym] = time.time()
         try:
             return order.place_limit_order(
                 env, sym, direction, qty, price, client_order_id=cid or _cid(),
@@ -1496,6 +2038,7 @@ def auto_limit_toolkit(symbol, reduce_only=False):
         "place": _place,
         "status": lambda oid: _norm_order(order.get_order(env, sym, oid)),
         "cancel": lambda oid: order.cancel_order(env, sym, order_id=oid),
+        **({"fill_read_s": order.FILL_READ_S} if hasattr(order, "FILL_READ_S") else {}),
         **({"cancel_cid": lambda c: order.cancel_order(env, sym, client_order_id=c)}
            if _takes_kw(order.cancel_order, "client_order_id") else {}),
     }
@@ -1621,9 +2164,11 @@ PROTECT_FULL_PASSES = 2     # passes in a row with every contract locked, and
 PROTECT_FULL_TELL_S = 60    # how long, before it is told (P1): passes can be seconds apart
 
 
-def _protect_words(vid, sym, side, reason, change):
+def _protect_words(vid, sym, side, reason, change, paused=None, unsure=None, stop=None, why=None, gave_up=None):
     """The machine's own Telegram line (a runtime without the events channel): the api push copy, zh."""
-    leg = f"{_label(vid)} 上 {sym} {'多單' if side == 'long' else '空單' if side == 'short' else ''}"
+    leg_only = f"{sym} {'多單' if side == 'long' else '空單' if side == 'short' else ''}"
+    leg = f"{_label(vid)} 上 {leg_only}"
+    to = stop and f"{stop.get('qty')}" + (f"（{stop['contracts']:,} 張）" if stop.get("contracts") else "")   # where the user types it
     if reason == "partial":
         return (f"{leg}部位大小變了。有一張停損停利單本來就只蓋部分部位，Blave 不改它的數量。"
                 f"要它跟著新部位，請 agent 調整。")
@@ -1635,6 +2180,64 @@ def _protect_words(vid, sym, side, reason, change):
                 + ("價格已越過觸發價，Blave 現在不會補掛。" if change == "past"
                    else "Blave 還沒補掛，能掛時會自動補，價格越過觸發價就不掛。")
                 + f"要平倉請直接到 {_label(vid)} 平，要留著請 agent 換價位重掛。")
+    if venue_traits.has(venue_of(vid), "stops_follow_book") and (said := _own_stop_words(vid, leg, reason, change, paused, unsure, stop, why, gave_up)):
+        return said
+    if reason == "failed" and unsure:
+        what = {"tp": "停利", "both": "停損停利"}.get(stop and stop["kind"], "停損")
+        one = f"{stop['price'].replace('/', '／')} 那張{what}" if stop and stop["price"] else f"先前掛的{what}"
+        return (f"⚠️ {leg}，Blave 的部位已經平完，但讀不到{' ' if one[0] != '先' else ''}{one}還在不在。還在的話，觸發時會平到你自己的部位。"
+                f"請到 {_label(vid)} app 看，還在就撤掉。讀到之前，這個標的先不開新倉。")
+    if reason == "missing" and unsure:
+        return (f"🚨 {leg}可能沒有停損。Blave 讀不到停損單。先到 {_label(vid)} app 看有沒有，別自己掛。"
+                f"沒有就跟 agent 說「app 上沒有 {leg_only}的停損」，Blave 就會補掛。要馬上處理，到 {_label(vid)} 平倉。")
+    if reason == "resize_unseen":
+        return f"⚠️ {leg}更改停損停利時，Blave 讀不到新掛的那張。舊的還在，現在可能有兩張。Blave 會繼續查，先別自己撤。"
+    if reason == "left_to_user":
+        what, app = {"tp": "停利", "both": "停損停利"}.get(stop["kind"], "停損"), f"請到 {_label(vid)} app "
+        one = f"{stop['price'].replace('/', '／')} 那張{what}"
+        if change == "closed":
+            return (f"🚨 {leg}，Blave 的部位已經平完，{what}{'可能還在' if unsure else '還在'}。"
+                    f"{one}{'掛的時候是' if unsure else '是'} {stop['stop_qty']}，觸發時會平到你自己的部位。"
+                    f"Blave 不會撤這張，{app}撤掉。{'撤過了就不用理。' if unsure else ''}")
+        if unsure and stop["stop_qty"] == stop["qty"]:   # back at the size it was placed with: wrong only if they changed it
+            return (f"⚠️ {leg}，Blave 的部位變回 {stop['qty']} 了。{one}的數量，你改過的話{app}改回 {to}。"
+                    f"沒改過就不用理。")
+        now = f"{what}沒跟上。{one}{'掛的時候是' if unsure else '還是'} {stop['stop_qty']}，"
+        done = "改過了就不用理。" if unsure else ""
+        if change == "down_all":
+            return (f"⚠️ {leg}變小了，{now}部位只剩 {stop['qty']}。{_label(vid)} 可能會撤掉比部位大的單，撤掉就沒有{what}。"
+                    f"{app}把數量改成 {to}，不見了就重掛一張。{done}")
+        return (f"⚠️ {leg}" + (f"變大了，{now}Blave 的部位是 {stop['qty']}，多出來的沒有{what}。" if change == "up"
+                              else f"變小了，{now}Blave 的部位只剩 {stop['qty']}，觸發時可能平到你自己的部位。")
+                + f"Blave 不會改這張，{app}把數量改成 {to}。{done}")
+    if reason == "stop_stuck":
+        what = {"tp": "停利", "both": "停損停利"}.get(stop["kind"], "停損")
+        one, n, app = stop["price"].replace("/", "／"), stop["stop_qty"], f"請到 {_label(vid)} app 撤掉"
+        if change == "both":
+            return (f"🚨 {leg}，Blave 換了{what}，但 {one} 那張舊的撤不掉，現在有兩張。舊的先觸發，就會照舊的價格平倉。"
+                    f"{app} {one} 那張。")
+        if change == "moved":
+            return (f"🚨 {leg}，Blave 換{what}時，{one} 那張舊的撤不掉。它是 {n}，觸發時可能平到你自己的部位。{app}"
+                    + ("。按「啟動下單」之後 Blave 才會掛新的。" if paused else "，新的不用自己掛。"))
+        return f"🚨 {leg}，Blave 的部位已經平完，但 {one} 那張{what}撤不掉。它是 {n}，觸發時會平到你自己的部位。{app}。"
+    if reason == "stop_short":
+        what, one = "停損停利" if stop["kind"] == "both" else "停損", stop["price"].replace("/", "／")
+        if change == "fired":
+            return (f"🚨 {leg}，{one} 那張{what}觸發了，但數量沒跟上加倉。平掉 {stop['stop_qty']}，Blave 的部位還剩 {stop['qty']}，"
+                    f"沒有停損。Blave 不會補掛，請到 {_label(vid)} app 自己掛停損，或把這 {to} 平掉。".replace("） ", "）"))
+        return (f"🚨 {leg}變大了，{what}沒跟上。{one} 那張舊的只有 {stop['stop_qty']}，Blave 的部位是 {stop['qty']}，多出來的沒有停損。"
+                + ("下單暫停中，按「啟動下單」之後 Blave 才會再試。" if paused else "Blave 每輪會再試。")
+                + f"要馬上處理，到 {_label(vid)} app 把那張改成 {to}，別撤掉、也別另外掛。")
+    if reason == "took_yours":
+        what = {"tp": "停利", "both": "停損停利"}.get(stop["kind"], "停損")
+        return (f"🚨 {leg}，{stop['price'].replace('/', '／')} 那張{what}觸發了。"
+                + (f"平掉的 {stop['stop_qty']} 都是你自己的部位。" if stop["stop_qty"] == stop["qty"]
+                   else f"平掉 {stop['stop_qty']}，其中 {stop['qty']} 是你自己的部位。")
+                + f"到 {_label(vid)} app 看你還剩多少。")
+    if reason == "missing":
+        return (f"🚨 {leg}目前沒有停損。停損單已經不在交易所上，Blave 還沒補掛成功。"
+                + ("下單暫停中，按「啟動下單」之後 Blave 才會補掛。" if paused else "Blave 會繼續補，補上會通知你。")
+                + f"要馬上處理，到 {_label(vid)} 平倉。")
     if reason == "rejected_gave_up":
         return (f"🚨 {leg}的停損停利單多次觸發，都被交易所拒絕。Blave 不再自動補掛，部位可能沒有停損。"
                 f"要平倉請直接到 {_label(vid)} 平，要留著請 agent 查。")
@@ -1655,29 +2258,122 @@ def _protect_words(vid, sym, side, reason, change):
             f"Blave 每輪會自動重試，下單照常。要馬上處理，請 agent 查原因。")
 
 
-def _protect_alert(vid, sym, side, reason, change, err=None, replaced=None, past=None):
-    """protect_not_resized: reason 'failed' (retried every round), 'partial' (a stop covering part
+def _own_stop_words(vid, leg, reason, change, paused, unsure, stop, why, gave_up):
+    """_protect_words of a venue whose stops follow the book, where they are other than elsewhere: what Blave gave up first, then a stop
+    that may be the user's, then the reason. None = as elsewhere."""
+    app, stop = f"到 {_label(vid)} app ", stop or {}
+    what = {"sl": "停損", "tp": "停利"}.get(gave_up or stop.get("kind"), "停損停利")
+    if gave_up:
+        return (f"🚨 {leg}，Blave 連續掛了 3 次{what}，都查不到有沒有掛上，先不再掛。可能沒掛上，也可能有好幾張。"
+                f"{app}看有幾張{what}，跟 agent 說，先別自己撤或掛。要馬上處理，到 {_label(vid)} 平倉。")
+    at, n, has = str(stop.get("price") or "").replace("/", "／"), stop.get("count") or 1, stop.get("stop_qty")
+    to = f"{stop.get('qty')}" + (f"（{stop['contracts']:,} 張）" if stop.get("contracts") else "")
+    if stop.get("maybe_yours") and reason == "left_to_user":
+        if change == "closed":
+            return (f"🚨 {leg}，Blave 的部位已經平完。" + (f"{at} 有 {n} 張{what}還在（每張 {has}）" if n > 1 else f"{at} 那張{what}還在（{has}）")
+                    + f"，觸發時會平到你自己的部位。Blave 分不出是誰掛的，不會撤。不是你掛的，就{app}撤掉。")
+        been = "掛的時候是" if unsure else "還是"
+        return (f"🚨 {leg}變{'大' if change == 'up' else '小'}了。" + (f"{at} 有 {n} 張{what}，每張{been} {has}，" if n > 1 else f"{at} 那張{what}{been} {has}，")
+                + (f"Blave 的部位是 {stop['qty']}，多出來的沒有{what}。" if change == "up" else f"Blave 的部位只剩 {stop['qty']}，觸發時可能平到你自己的部位。")
+                + f"Blave 分不出是誰掛的，不會改。不是你掛的{'那張，' if n > 1 else '，就'}{app}把數量改成 {to}。")
+    if stop.get("maybe_yours") and reason == "failed" and unsure:
+        return (f"⚠️ {leg}，Blave 的部位已經平完，但讀不到 {at} 那張{what}還在不在。還在的話，觸發時會平到你自己的部位。"
+                f"請{app}看，不是你掛的就撤掉。讀到之前，這個標的先不開新倉。")
+    if reason == "stops_alike":
+        return (f"🚨 {leg}，{at} 有 {n} 張一樣的{what}，每張 {has}。Blave 認不出多的是誰掛的，先都留著。都觸發時，可能平到你自己的部位。"
+                f"不是你掛的，就{app}撤到剩一張。")
+    if reason == "no_stop_by_user":
+        tail = "Blave 不會補掛，要補跟 agent 說。"
+        if change == "resized":
+            return f"🚨 {leg}，{at} 那張{what}被改成 {has}，Blave 的部位是 {stop['qty']}，多出來的沒有停損。{tail}"
+        return f"🚨 {leg}的停損被撤掉了，Blave 的部位現在沒有停損。{tail}"
+    if reason == "larger_by_user":
+        return (f"⚠️ {leg}變小了。{at} 那張{what}先前被改成 {has}，Blave 的部位只剩 {stop['qty']}，觸發時可能平到你自己的部位。Blave 不會改。"
+                f"只要{what} Blave 那份，就{app}改成 {to}。")
+    if reason == "larger_paused":
+        return (f"⚠️ {leg}變小了。{at} 那張{what}{'掛的時候' if unsure else '還'}是 {has}，Blave 的部位只剩 {stop['qty']}，觸發時可能平到你自己的部位。"
+                f"下單暫停中，Blave 不會去改。要馬上處理，{app}把那張改成 {to}，別撤掉、也別另外掛。")
+    if reason == "price_put_back":
+        user = str(stop.get("user_price") or "").replace("/", "／")
+        return (f"⚠️ {leg}的{what}在 app 被" + (f"改成 {user}，Blave 已改回策略的 {at}。" if user and at else "改過，Blave 已改回策略的價格。")
+                + "要換價格，跟 agent 說。")
+    why = why or stop.get("why")
+    if (reason, change) == ("stop_stuck", "price") or reason == "failed" and why == "price":
+        return f"⚠️ {leg}，{at} 那張{what}還沒改到新價格，觸發會照舊的價格平倉。Blave 每輪會再試。"
+    if reason == "failed" and why == "unread":
+        return (f"⚠️ {leg}變小了，但 Blave 讀不到{what}單。{at} 那張掛的時候是 {has}，Blave 的部位只剩 {stop['qty']}，觸發時可能平到你自己的部位。"
+                f"Blave 每輪會再試。要馬上處理，{app}把那張改成 {to}，別撤掉、也別另外掛。")
+    if reason == "failed" and not unsure:
+        return f"⚠️ {leg}的停損停利可能還沒改好。{app}看價格和數量，不對就跟 agent 說。"
+    return None
+
+
+def _protect_alert(vid, sym, side, reason, change, err=None, replaced=None, past=None, paused=None, unsure=None,
+                   stop=None, why=None, gave_up=None):
+    """protect_not_resized: reason 'failed' (retried every round; why, or stop.why: 'list_unread' = the venue's list of stops has not been
+    readable for STUCK_TELL_S, 'refused' = the venue does not take the new price, 'slots' = it takes no more stops on that position, 'tp_short' = a
+    take-profit closes less than Blave's part, 'price' = only the old price stands, 'unread' = `stop` was
+    larger than Blave's part when last seen and the list cannot be read, contracts = what to set it to; unsure = Blave's part is closed and it cannot be read whether
+    this one of its stops, `stop`, still stands: _tell_flat_unread), 'partial' (a stop covering part
     of the leg, left as it is), 'locked' (contracts locked by a resting close: the stops cover the
-    rest), 'restored' (a refused stop is back after the user was told none stands) — P2;
-    'locked_full' (every contract locked: no stop can execute), 'rejected' (a stop triggered and
+    rest), 'restored' (a stop is back after the user was told none stands) — P2;
+    'missing' (the stop-loss is gone from the venue and not back yet; any venue where Blave puts it back; paused = only
+    after 啟動下單, unsure = it could not be read whether it is gone, or one sent is not recognised), 'resize_unseen' (re-placed for a new size, the new one is not
+    recognised on the venue and the old one still stands: there may be two), 'left_to_user' (a stop Blave does not change any
+    more is not at the size of Blave's part; stop = lib/order_coinw.left_state's, change its; contracts = qty in the unit the
+    user has to type) — P2, 'left_to_user' of change 'closed' P1,
+    'stop_stuck' (one of Blave's cannot be taken off, the user has to; change 'closed' | 'moved' | 'both' | 'price' and stop =
+    lib/order_coinw.stuck_state's, paused = the one in its place comes only after 啟動下單), 'stop_short' (Blave's stop-losses
+    close less than its part, stop_qty of qty: change 'stuck' = the old one neither changes nor goes, paused as above; 'fired' = it
+    triggered before its size followed, qty is what is left, and Blave places none),
+    'stops_alike' (`count` stops of the same price, contracts and stop_qty each, stand and Blave cannot tell which is the user's: they are to
+    leave one), 'larger_by_user' (P2: the stop the user set to more, stop_qty, closes some of theirs now that Blave's part, qty, is smaller; change 'down';
+    contracts = what to set it to), 'larger_paused' (P2: the same of a stop as Blave placed it, orders being held; unsure = the venue's list cannot be read), 'took_yours' (one of Blave's fired and was larger than Blave's part: stop = {price, kind, stop_qty: what it closed,
+    qty: how much of it was theirs}), 'locked_full' (every contract locked: no stop can execute), 'rejected' (a stop triggered and
     the venue refused it; replaced = a new one stands, else past = the price is past its trigger), 'rejected_gave_up' (refused too often:
-    no longer put back) — P1. change 'up' | 'down', None when the size did not change. The event, else (a runtime without
-    the events channel) the machine's own Telegram. Never raises."""
+    no longer put back) — P1. With 'left_to_user' and 'failed' stop.maybe_yours = it may be one the user placed for their own part, count = that many are the
+    same; gave_up (with 'missing', 'resize_unseen', 'failed'; which kind of stop: 'sl' | 'tp' | 'both', sent as stop_kind) = it was sent as often as
+    it is, nothing more until the user has looked. change 'up' | 'down', None when the size did not change. The event, else (a runtime without
+    the events channel) the machine's own Telegram. Never raises. False = neither took it."""
     landed = None
     try:
         from lib.events import emit
         landed = emit("protect_not_resized", venue=vid, symbol=str(sym)[:40], side=side,
                       reason=reason, change=change, error=str(err)[:200] if err else None,
-                      replaced=replaced, past=past)
+                      replaced=replaced, past=past, paused=paused, unsure=unsure, gave_up=True if gave_up else None,
+                      **({"price": stop["price"], "stop_qty": stop["stop_qty"], "qty": stop.get("qty"), "stop_kind": stop["kind"],
+                          **{k: stop[k] for k in ("contracts", "why", "count", "maybe_yours", "user_price") if stop.get(k)}}
+                         if stop else {"why": why} if why else {"stop_kind": gave_up} if gave_up else {}))
     except Exception:
         pass
     if landed:
-        return
+        return True
     try:
-        from lib.notify import send_text
-        send_text(_protect_words(vid, sym, side, reason, "replaced" if replaced else "past" if past else change))
+        from lib.notify import _load_config, send_text
+        words = _protect_words(vid, sym, side, reason, "replaced" if replaced else "past" if past else change, paused, unsure, stop, why, gave_up)
+        send_text(words)
+        _load_config()   # raises where none is paired: that one was only logged
+        return True
     except Exception as e:
         logging.warning(f"[venue_wiring] protect_not_resized notice dropped ({e})")
+        return False
+
+
+UNSENT_RETRY_S = 600
+_unsent = {}   # (venue, symbol, side, reason, change, gave_up) → when neither channel took it
+
+
+def sent_alert(vid, sym, side, reason, change, *a, **k):
+    """_protect_alert for what is told once: False = nobody was told, so it is not to be written down as said. Then tried again after
+    UNSENT_RETRY_S."""
+    key = (vid, sym, side, reason, change, bool(k.get("gave_up")))
+    if time.time() - _unsent.get(key, 0) < UNSENT_RETRY_S:
+        return False
+    if _protect_alert(vid, sym, side, reason, change, *a, **k) is False:
+        _unsent[key] = time.time()
+        return False
+    _unsent.pop(key, None)
+    return True
 
 
 def _save_protect_legs(state):
@@ -1736,6 +2432,641 @@ def _rejected_stops(vid, env, order, on_hold, tick):
             logging.error(f"[venue_wiring] {vid}: refused stop {oid} not settled ({e})")
 
 
+def book_stop_qty(symbol, side, unknown=True):
+    """Coins the bot's own book holds on that side of a perpetual, less what its stops have closed (`unknown`: or may have): 0.0 = none; None = self_ledger is off, the whole
+    position is the bot's. Raises when the book cannot be read or the row has no quantity."""
+    if not _own_only():
+        return None
+    from lib.portfolio import ledger_book
+    want = str(symbol).replace("-", "").upper()
+    for key, r in ledger_book().items():
+        sym, market = split_key(key)
+        if market == "spot" or sym.replace("-", "").upper() != want:
+            continue
+        if (r["cost"] > 0) != (side == "long"):
+            return 0.0
+        if r["legacy"]:
+            raise RuntimeError(f"{symbol}: the bot's share of this position has no recorded quantity")
+        vid = detect_venue(read_env())
+        order = importlib.import_module(f"lib.order_{venue_of(vid)}") if vid else None
+        gone = order.fired_qty(sym, side, _epoch(r.get("since")), unknown=unknown) if hasattr(order, "fired_qty") else 0.0
+        return max(0.0, float(f"{abs(r['qty']) - gone:.12g}"))
+    return 0.0
+
+
+def book_has(symbol, side):
+    """The bot's own book has something of a perpetual on that side, whatever its stops have closed; None = self_ledger is off.
+    Raises when it cannot be read."""
+    if not _own_only():
+        return None
+    from lib.portfolio import ledger_book
+    want = str(symbol).replace("-", "").upper()
+    return any((r["qty"] or r["cost"] or r["legacy"]) and (r["cost"] > 0) == (side == "long") for k, r in ledger_book().items()
+               if split_key(k)[1] != "spot" and split_key(k)[0].replace("-", "").upper() == want)
+
+
+def book_less_stops(symbol, side, after):
+    """stops_follow_book: {left (book_stop_qty's), doubt (order.in_doubt), from (order.doubt_from: `left` does not have those off), theirs
+    (order.not_fired since `after`), at, hand (order.closed_by_hand)} of the bot's book on that side, for lib.portfolio.follow_account. No network."""
+    order = importlib.import_module(f"lib.order_{venue_of(detect_venue(read_env()))}")
+    sym = split_key(symbol)[0]
+    theirs, at = order.not_fired(sym, side, after)
+    return {"left": book_stop_qty(sym, side), "doubt": order.in_doubt(sym, side, _book_since(sym, side)), "from": order.doubt_from(sym, side),
+            "theirs": theirs, "at": at, "hand": order.closed_by_hand(sym, side, _book_since(sym, side))}
+
+
+def stops_read(symbol, side):
+    """stops_follow_book: Blave's stops on that side read off the exchange now, those that fired since written down. Raises
+    when they cannot be."""
+    env, sym = read_env(), split_key(symbol)[0]
+    order = importlib.import_module(f"lib.order_{venue_of(detect_venue(env))}")
+    if (sym, side) in order.own_stop_legs():
+        order.stopped_out(env, sym, side, _book_since(sym, side))
+
+
+BOOK_FLAT_READS_S = 20   # the book reads flat on a side twice, this far apart, before its stops go
+_book_flat_since = {}    # (venue, symbol, side) → when it first did
+_follow_told = {}        # (venue, symbol, side, reason) → when its owner was last told
+MISSING_TELL_S = 120     # a stop-loss still gone is told in the next round, or this long after the close that took it
+MISSING_CHECK_S = 20     # between two reads for the second of these
+UNSEEN_TOLD_CHECK_S = 600   # … of an unrecognised one its owner has heard of: it may turn into the other notice
+ROUND_AT = None          # when the reconciler's round under way began (manager/reconciler._resize_protection)
+FOLLOW_FAILED = False    # the pass under way could not bring a stop to the book (_follow_book_stops); the reconciler clears it before each
+STOPS_FIRST_S = 300      # how long after a funding settlement an entry waits at most for Blave's stops there to be looked at first
+STUCK_TELL_S = 120       # one that did not go when it was cancelled is told of after this: the rounds since tried again
+_stuck_checked = {}      # stop → when it was last read
+_missing_checked = {}    # position → when it was last read
+_left_checked = {}       # … by _tell_left, and the book's quantity then
+_unread_checked = {}     # … by _tell_flat_unread
+_alike_checked = {}      # … by _tell_alike
+_gone_checked = {}       # … by _tell_gone_held
+_followed = {}           # (symbol, side) → when a pass last brought its stops to the book, or found nothing held there, and the book's quantity then
+_larger_checked = {}     # … by _tell_larger: Blave's part, since when, and not before
+_changed_checked = {}    # … by _tell_changed, and the book's quantity then
+
+
+def _book_since(symbol, side):
+    from lib.portfolio import ledger_book
+    return max((_epoch(r.get("since")) for k, r in ledger_book().items() if split_key(k)[1] != "spot"
+                and split_key(k)[0].replace("-", "").upper() == symbol and (r["cost"] > 0) == (side == "long")), default=0.0)
+
+
+def _last_flat(symbol):
+    """When Blave last came to hold none of it, or its book was last written down (epoch), holding some now or not. 0 = never."""
+    from lib.portfolio import _ledger_walk
+    return max((_epoch(r.get("since")) for k, r in _ledger_walk()[0].items() if split_key(k)[1] != "spot"
+                and split_key(k)[0].replace("-", "").upper() == symbol), default=0.0)
+
+
+def _executions(symbol):
+    from lib.execute import list_inflight
+    return [m for m in list_inflight()
+            if split_key(str(m.get("key") or "").split("#")[0])[0].replace("-", "").upper() == symbol]
+
+
+def _executing(symbol):
+    return bool(_executions(symbol))
+
+
+def unbooked_since(symbol):
+    """When the oldest execution under way on the symbol began (epoch): its fills reach the book when it is over. None =
+    none is."""
+    return min((datetime.fromisoformat(m["started_ts"]).timestamp() for m in _executions(symbol)), default=None)
+
+
+def _parked_symbols():
+    from lib import unconfirmed
+    return {split_key(k)[0].replace("-", "").upper() for k in unconfirmed.held_keys(unconfirmed.load())}
+
+
+def _parked(symbol):
+    """An order on the symbol has an unknown outcome. A park file that cannot be read raises."""
+    return symbol in _parked_symbols()
+
+
+def _drop_flat_book_stops(vid, env, order):
+    """stops_follow_book, every round, under HALT too (a cancel): the book is flat on a side and the user's own position
+    is not — Blave's book-sized stop would close the user's."""
+    for (sym, side), booked in order.own_stop_legs().items():
+        key = (vid, sym, side)
+        try:
+            if booked and not _executing(sym) and not _parked(sym) and book_stop_qty(sym, side, unknown=False) == 0:
+                order.book_is_flat(env, sym, side)
+        except Exception as e:
+            logging.warning(f"[venue_wiring] {vid} {sym} {side}: what closes while the book is flat not looked at ({e})")
+        # not flat while a stop only may have closed it: the one that stands is all Blave's part has
+        if not booked or book_stop_qty(sym, side, unknown=False) != 0 or _executing(sym) or _parked(sym):
+            _book_flat_since.pop(key, None)
+        elif time.time() - _book_flat_since.setdefault(key, time.time()) >= BOOK_FLAT_READS_S:
+            try:
+                out = order.cancel_book_stops(env, sym, side)
+            except Exception as e:   # the other legs' still go; tried again next round
+                logging.warning(f"[venue_wiring] {vid} {sym} {side}: the book is flat, its stops not taken off ({e})")
+                continue
+            logging.info(f"[venue_wiring] {vid} {sym} {side}: the book is flat, its stops are off ({out})")
+            _book_flat_since.pop(key, None)
+
+
+def _none_left(sym, side):
+    """Blave's book surely holds none on that side; one that cannot be read does not say so."""
+    try:
+        return book_stop_qty(sym, side, unknown=False) == 0
+    except Exception:
+        return False
+
+
+def _over_part(order, sym, side):
+    try:
+        qty = book_stop_qty(sym, side)
+        return bool(qty) and order.over_part(sym, side, qty)
+    except Exception:
+        return False
+
+
+ASK_AFTER_S = 300   # a stop that is gone, or contracts nobody can account for: the user is asked this long after, no exit due
+
+
+def _ask_about_stops(vid, env, order, sym, side, unknown):
+    """stops_follow_book: what became of a stop has not been listed for ASK_AFTER_S. The user is asked now, not when the exit is due: parked
+    as that exit would (_stopped_out). Once a stop; let go by itself when it is listed after all."""
+    from lib import guard, portfolio
+    late = next((s for s in unknown if not s["asked"] and s["ask"] and time.time() - s["gone_at"] >= ASK_AFTER_S), None)
+    if late is None or guard.halted() or _parked(sym):
+        return
+    row = _book_row(sym, -1.0 if side == "long" else 1.0)
+    if not row or row["legacy"]:
+        return
+    left = row["owned"] - order.fired_qty(sym, side, _epoch(row.get("since")))
+    if left <= 1e-12:
+        return
+    e = order.stop_unknown(sym, late, min(late["qty"], _waits(env, vid, sym, side, left, unknown)))
+    portfolio.park_or_halt(sym, vid, e, (-1 if side == "long" else 1) * e.sent_qty * row["unit_cost"], True)
+
+
+def _settling_order():
+    """The order lib of the venue this machine trades on, when that venue takes no order around its funding settlements. None = another."""
+    vid = detect_venue(read_env())
+    if vid is None or not venue_traits.has(venue_of(vid), "settle_window"):
+        return None
+    return importlib.import_module(f"lib.order_{venue_of(vid)}")
+
+
+def stops_first(symbol):
+    """An entry waits: a funding settlement is just over, Blave has a stop on that symbol, and no pass has brought it to the book since, or the
+    book has another quantity by now. The entry's execution would keep it at the old one until it ends."""
+    order = _settling_order()
+    legs = {leg: booked for leg, booked in order.own_stop_legs().items() if leg[0] == symbol} if order else {}
+    if not legs or any(not str(m.get("key")).endswith("#market") for m in _executions(symbol)):   # one under way: no other goes out beside it
+        return False   # ("#market" is the leg this is asked for: lib/portfolio marks it first)
+    over = order.last_settled(symbol)
+    if not 0 <= time.time() - over < STOPS_FIRST_S:
+        return False
+    for leg, booked in legs.items():
+        at, qty = _followed.get(leg, (0, None))
+        if at < over or booked and book_stop_qty(*leg) != qty:
+            return True
+    return False
+
+
+def settled_at(more=()):
+    """When the funding settlement is over that is near or under way for what Blave has: its stops, orders of unknown outcome, `more`.
+    None = none is, or the venue has no such window."""
+    order = _settling_order()
+    if order is None:
+        return None
+    symbols, over = {sym for sym, _ in order.own_stop_legs()} | set(more), []
+    try:
+        symbols |= _parked_symbols()
+    except Exception as e:
+        logging.warning(f"[venue_wiring] parked orders not read ({e})")
+    for sym in symbols:
+        try:
+            over.append(order.settle_hold_until(sym) or 0)
+        except Exception:   # not a contract of this venue, or its times do not read: the next one's still count
+            continue
+    return max(over, default=0) or None
+
+
+def _follow_book_stops(vid, env, order, tick):
+    """stops_follow_book: each of Blave's stops is brought to the book's quantity on its side (the leg's when
+    self_ledger is off; lib/order_<id>.resize_protective_orders says which follow and which only shrink). A side with an
+    execution under way or a book that cannot be read is left for the next pass. Returns the legs changed."""
+    global FOLLOW_FAILED
+    done, tried, legs = [], set(), order.own_stop_legs()
+    if not legs:
+        return done
+    acct = importlib.import_module(f"lib.account_{venue_of(vid)}")
+    tick()
+    held = {(p["symbol"], p["side"]): float(p["size"]) for p in acct.get_positions(env)}
+    for (sym, side), booked in sorted(legs.items()):
+        if (sym, side) not in held:
+            try:
+                _followed[(sym, side)] = time.time(), book_stop_qty(sym, side) if booked else None
+            except Exception:   # the book cannot be read: no entry goes either
+                pass
+            continue
+        tick()
+        try:
+            if _executing(sym) or order.settle_hold_until(sym, True) is not None:
+                continue
+            tried.add((sym, side))
+            if booked and _own_only():   # one that fired since: known before the others are sized
+                _ask_about_stops(vid, env, order, sym, side, order.stopped_out(env, sym, side, _book_since(sym, side))[1])
+            qty = has = book_stop_qty(sym, side) if booked else None
+            if booked and qty is None:
+                qty = held[(sym, side)]
+            most = book_stop_qty(sym, side, unknown=False) if booked and qty == 0 else None
+            if order.resize_protective_orders(env, sym, side, book_qty=qty, at_most=most):
+                done.append(f"{sym}|{side}")
+            if has != 0 and any((r["symbol"], r["direction"]) == (sym, side) for r in order.owed_stops()):
+                FOLLOW_FAILED = True   # one is off and could not be put back
+            else:
+                _followed[(sym, side)] = time.time(), has
+            for key in [k for k in _follow_told if k[:4] == (vid, sym, side, "failed")]:
+                _follow_told.pop(key)
+        except Exception as e:
+            FOLLOW_FAILED = True
+            logging.error(f"[venue_wiring] {vid} {sym} {side}: stops not brought to the book ({e})")
+            if getattr(e, "stays", None) or getattr(e, "behind", None):
+                continue   # _tell_stuck
+            if booked and getattr(e, "list_unread", None) and _over_part(order, sym, side):
+                order.note_unread(sym, side)
+                continue   # it would close the user's, or no harm: _tell_flat_unread
+            if any((r["symbol"], r["direction"]) == (sym, side) for r in order.owed_stops()):
+                continue   # tell_missing_stops says which of the two it is
+            if getattr(e, "unseen", None):
+                continue   # … and this too: 'failed' promises a retry, and it is sent again only once it is known not to be there
+            if booked and getattr(e, "list_unread", None) and _none_left(sym, side):
+                order.note_unread(sym, side)
+                continue   # none of Blave's to bring to size, and entries wait: _tell_flat_unread
+            why = "list_unread" if getattr(e, "list_unread", None) else getattr(e, "why", None)
+            if why == "list_unread" and time.time() - order.note_unread(sym, side) < STUCK_TELL_S:
+                continue
+            key = (vid, sym, side, "failed", *([why] if why else []))
+            if time.time() - _follow_told.get(key, 0) >= PROTECT_ALERT_EVERY_S:
+                if sent_alert(vid, sym, side, "failed", None, e, why=why):
+                    _follow_told[key] = time.time()
+    tell_missing_stops(tried)
+    return done
+
+
+ENTRY_UNREAD_TELL_S = 1800
+_entry_unread_told = None   # symbols with a row, None = not known yet: one the process before this one wrote may be there
+_entry_unread_from = 0      # when it was looked up
+_ENTRY_UNREAD = {
+    'zh': "暫時不開新倉：Blave 讀不到先前掛的停損單。讀到就會照常進場。",
+    'cn': "暂时不开新仓：Blave 读不到先前挂的止损单。读到就会照常进场。",
+    'en': "No new entries for now: Blave can’t read its earlier stop orders. Entries resume once it can."}
+
+
+def _tell_entries_unread(vid, order):
+    """An entry has waited half an hour because the venue's stop orders cannot be read (lib/order_coinw.entry_hold_until): one row on
+    the page, taken down once they read or the entry is no longer wanted."""
+    global _entry_unread_told, _entry_unread_from
+    waits = {r["symbol"] for r in order.entries_unread() if time.time() - r["since"] >= ENTRY_UNREAD_TELL_S}
+    if waits == _entry_unread_told:
+        return
+    from lib.portfolio import KIND_BOOK_UNCLEAR, _machine_lang, _record_order_error, _this_accounts, mark_rows_released
+    ours = lambda r: r.get("why") == "stops_unread" and _this_accounts(r)   # noqa: E731
+    if _entry_unread_told is None:
+        found = set()
+        mark_rows_released(lambda r: found.add(r.get("symbol")) if ours(r) else None)   # only looked at
+        _entry_unread_told, _entry_unread_from = found, time.time()
+    told = _entry_unread_told
+    if time.time() - _entry_unread_from < order.UNREAD_ASKED_S:   # just started: it may not have been asked for again yet
+        waits |= told & {r["symbol"] for r in order.unread_lists()}
+    if told - waits:
+        mark_rows_released(lambda r: False if ours(r) and r.get("symbol") not in waits else None)
+    for symbol in sorted(waits - told):
+        guard.audit("entry_held_stops_unread", symbol=symbol, venue=vid)
+        # the pages have their own words for this `why`, an older one prints the sentence; silent: on the page only
+        _record_order_error(symbol, vid, _ENTRY_UNREAD[_machine_lang()], extra={"kind": KIND_BOOK_UNCLEAR, "why": "stops_unread", "silent": True})
+    _entry_unread_told = waits
+
+
+_HEARTBEAT_STALE_S = 300   # lib/halt_release.HEARTBEAT_STALE_S; not imported, that file stays out of what reads the keys
+
+
+def _reconciler_runs():
+    """Its last beat is fresh: it looks at what is owed every poll, paused or not."""
+    try:
+        return time.time() - os.path.getmtime(p("state/heartbeat/reconciler")) < _HEARTBEAT_STALE_S
+    except OSError:
+        return False
+
+
+def tell_missing_stops(tried=(), close_done=False):
+    """The owner's notice that a position lost its stop-loss (protect_not_resized 'missing', P1) — for an order lib that
+    keeps what it owes (owed_stops / missing_state), of one that was sent and is not recognised (_tell_unseen), and of one the user has to change themselves (_tell_left). Not on the first failure: when the round after it tried again too
+    (`tried` = the legs this round did), when a close run while orders are held is over (`close_done`: nothing tries
+    again until 啟動下單; one that waits to be put back is left to the reconciler while that runs. When it does not they are told there and then,
+    and from then on it is not put back by itself while orders are held: only after 啟動下單), and MISSING_TELL_S after the close at the latest (the reconciler asks every poll). Read again
+    first: never told for a position that is not Blave's any more, nor as gone when it could not be read. Once per
+    position per PROTECT_ALERT_EVERY_S, apart from 'failed'. Never raises."""
+    global _entry_unread_told
+    try:
+        libs = {v: importlib.import_module(f"lib.order_{venue_of(v)}") for v in venue_traits.TRAITS
+                if venue_traits.has(venue_of(v), "stops_follow_book")}
+        held = guard.halted() or guard.restart_stopped()
+        if not held:
+            _larger_checked.clear()
+        if not any(held and lib.larger_stops() or lib.owed_stops(closing=True) or lib.unseen_stops() or lib.alike_stops() or lib.left_stops() or lib.changed_stops() or lib.stuck_stops() or lib.entries_unread() or lib.unread_lists() or lib.gone_stops()
+                   for lib in libs.values()) and not _entry_unread_told and _entry_unread_told is not None:
+            return   # every poll comes here: nothing else is asked until something is owed or in doubt
+        env = read_env()
+        vid = detect_venue(env)
+        order = libs.get(venue_of(vid)) if vid is not None else None
+        if order is None:
+            _entry_unread_told = set()
+            return
+        paused = bool(guard.halted() or guard.restart_stopped() or guard.account_held(vid))
+        try:
+            _tell_entries_unread(vid, order)
+        except Exception as e:
+            logging.warning(f"[venue_wiring] {vid}: entries that wait not told ({e})")
+        for r in order.owed_stops(closing=paused):   # not paused: every round reads the list
+            sym, side, now = r["symbol"], r["direction"], time.time()
+            try:
+                gave_up = _gave_up(r, now)
+                told = now - ((r["gave_up"] if gave_up else r)["told"] or 0) < PROTECT_ALERT_EVERY_S
+                if told:
+                    continue
+                settled = (sym, side) in tried and r["since"] < (ROUND_AT or 0) or close_done and paused
+                due = settled or now - r["since"] >= MISSING_TELL_S
+                looked = r.get("looked") or 0
+                if now < looked and not close_done:
+                    continue   # it may have fired: put back, or not, once that is known
+                again = r.get("closing") and (paused or looked)   # the round is minutes away, or there is none: what a close took off gets more tries before they are told
+                if not due and not again or not settled and now - _missing_checked.get(r["pid"], 0) < MISSING_CHECK_S:
+                    continue
+                _missing_checked[r["pid"]] = now
+                runs = not close_done and r.get("closing") and order.still_closing(r["pid"])
+                if runs and now - r["since"] < order.CLOSE_RUNS_S:
+                    continue   # it closes what the stop was for, or puts it back
+                if again and not runs and not _executing(sym):
+                    order.put_back_unclosed(env, sym, side)
+                if not due or now < looked and (not close_done or _reconciler_runs()):
+                    continue   # one that waits goes on again, or is told of, at the reconciler's next look
+                # a close still running, or one just done elsewhere, is not in the book yet
+                unbooked = None if settled else min(now - MISSING_TELL_S, unbooked_since(sym) or now)
+                said = order.missing_state(env, r["pid"], book_stop_qty(sym, side), unbooked)
+                if said is None or said[0] == "missing" and book_stop_qty(sym, side, unknown=False) == 0:
+                    continue   # … nor where what may have fired is all there is to it: the book has none left, whichever it was
+                reason, unsure, sent = *said, False
+                if reason == "missing":
+                    logging.error(f"[venue_wiring] {vid} {sym} {side}: no stop-loss on the venue"
+                                  f"{' as far as can be read' if unsure else ''}, not put back yet")
+                    sent = sent_alert(vid, sym, side, reason, None, paused=paused or None, unsure=unsure or None, gave_up=gave_up)
+                    if sent:
+                        order.note_missing_told(r["pid"])
+                elif gave_up or not paused and now - _follow_told.get((vid, sym, side, "owed"), 0) >= PROTECT_ALERT_EVERY_S:   # not one a round that brings the others to size forgets
+                    sent = sent_alert(vid, sym, side, reason, None, gave_up=gave_up)
+                    if sent:
+                        _follow_told[(vid, sym, side, "owed")] = now
+                if gave_up and sent:
+                    order.note_gave_up_told(r["pid"])
+            except Exception as e:
+                logging.warning(f"[venue_wiring] {vid} {sym} {side}: a gone stop not checked ({e})")
+        if paused:
+            _tell_gone_held(vid, env, order)
+        _tell_unseen(vid, env, order, tried)
+        _tell_alike(vid, env, order)
+        _tell_left(vid, env, order)
+        _tell_changed(vid, env, order)
+        if held:
+            _tell_larger(vid, env, order)
+        _tell_stuck(vid, env, order, paused)
+        _tell_flat_unread(vid, env, order, paused)
+    except Exception as e:
+        logging.warning(f"[venue_wiring] gone stops not checked ({e})")
+
+
+def _tell_gone_held(vid, env, order):
+    """While orders are held no round looks at the stops, and nobody is asked (_ask_about_stops): what became of one that is not listed any more is looked into here, and told as
+    ever once it is known. Not known ASK_AFTER_S after it went: that there may be none ('missing', unsure, P1), once per PROTECT_ALERT_EVERY_S."""
+    for r in order.gone_stops():
+        pid, sym, side, now = r["pid"], r["symbol"], r["direction"], time.time()
+        try:
+            if _executing(sym) or _parked(sym) or now - _gone_checked.get(pid, 0) < MISSING_CHECK_S:
+                continue
+            _gone_checked[pid] = now
+            order.stopped_out(env, sym, side, _book_since(sym, side))
+            if now - r["since"] < ASK_AFTER_S or now - r["told"] < PROTECT_ALERT_EVERY_S or pid not in {x["pid"] for x in order.gone_stops()} or book_stop_qty(sym, side, unknown=False) == 0:
+                continue
+            logging.error(f"[venue_wiring] {vid} {sym} {side}: a stop-loss is not listed, and what became of it is not known")
+            if sent_alert(vid, sym, side, "missing", None, paused=True, unsure=True):
+                order.note_missing_told(pid)
+        except Exception as e:
+            logging.warning(f"[venue_wiring] {vid} {sym} {side}: a stop that is gone not looked into ({e})")
+
+
+def _tell_flat_unread(vid, env, order, paused):
+    """Also what was larger than Blave's part when that got smaller and the list has not been readable since: 'failed' of why
+    'unread', told again for another quantity.
+    Blave's part is closed and the venue's list of its stops has not been readable for STUCK_TELL_S on end: one that still
+    stands would close the user's own part, and only they can see it (protect_not_resized 'failed' unsure, P2). Once per
+    PROTECT_ALERT_EVERY_S each; not while orders are held, nor while an order on the symbol is under way or of unknown outcome.
+    Since when, and when each was told, are on the stops' own record: a restart neither loses nor repeats one."""
+    for r in order.unread_lists():
+        pid, sym, side, now = r["pid"], r["symbol"], r["direction"], time.time()
+        due = lambda told: now - told >= PROTECT_ALERT_EVERY_S   # noqa: E731
+        try:
+            if paused:
+                order.forget_unread(pid)   # the next round that cannot read them begins anew
+                continue
+            over = _over_part(order, sym, side)
+            if _executing(sym) or _parked(sym) or now - _unread_checked.get(pid, 0) < (MISSING_CHECK_S if over or any(map(due, r["told"])) else UNSEEN_TOLD_CHECK_S):
+                continue
+            _unread_checked[pid] = now
+            held = book_stop_qty(sym, side, unknown=False)
+            if held and over:
+                stops = order.unread_over(env, pid, book_stop_qty(sym, side))
+                if stops is None:
+                    order.forget_unread(pid)
+                elif now - r["since"] >= STUCK_TELL_S:
+                    for s in [s for s in stops if s["said"] != s["contracts"] or not s.get("maybe_yours") and due(s["told"])]:
+                        logging.error(f"[venue_wiring] {vid} {sym} {side}: its stop of {s['stop_qty']} cannot be read, Blave's part is {s['qty']}")
+                        if s.get("maybe_yours"):   # as _tell_left once it reads: it is not tried again
+                            if sent_alert(vid, sym, side, "left_to_user", "down", unsure=True, stop=s):
+                                order.note_left_told(pid, {**s, "n": s["contracts"], "unsure": True})
+                            continue
+                        if sent_alert(vid, sym, side, "failed", None, stop=s):
+                            order.note_over_told(pid, s["id"], s["contracts"])
+                continue
+            if held:
+                continue   # _follow_book_stops tells, by how long it has not read
+            stops = order.unread_stops(env, pid)
+            if stops is None:
+                order.forget_unread(pid)
+            elif held == 0 and now - r["since"] >= STUCK_TELL_S:
+                for s in [s for s in stops if due(s["told"])]:
+                    logging.error(f"[venue_wiring] {vid} {sym} {side}: Blave's part is closed, its stop of {s['stop_qty']} cannot be read")
+                    sent = sent_alert(vid, sym, side, "failed", None, unsure=True, stop={k: s[k] for k in ("price", "kind", "stop_qty", "maybe_yours", "count") if k in s})
+                    for i in s["ids"] if sent else ():
+                        order.note_unread_told(pid, i)
+        except Exception as e:
+            logging.warning(f"[venue_wiring] {vid} {sym} {side}: stops that cannot be read not told of ({e})")
+
+
+def _gave_up(r, now):
+    """The last stop sent there (order lib's owed_stops, unseen_stops) has had its time as well, and Blave sends no other: its kind, else None."""
+    gave = r.get("gave_up")
+    return gave["kind"] if gave and now - gave["since"] >= MISSING_TELL_S else None
+
+
+def _tell_unseen(vid, env, order, tried):
+    """A stop that was sent and is not recognised in the venue's list: none may stand ('missing', unsure, P1), or two
+    ('resize_unseen', P2). Told once more, at once, when Blave stops sending it (`gave_up`). Told in the round after the one it was sent in, or MISSING_TELL_S after it; each once per
+    PROTECT_ALERT_EVERY_S until the user has looked."""
+    for r in order.unseen_stops():
+        sym, side, now = r["symbol"], r["direction"], time.time()
+        try:
+            gave_up = _gave_up(r, now)
+            told = now - (r["gave_up"]["told"] if gave_up else max(t or 0 for t in r["told"].values())) < PROTECT_ALERT_EVERY_S
+            if not ((sym, side) in tried and r["since"] < (ROUND_AT or 0)) and (
+                    now - r["since"] < MISSING_TELL_S
+                    or now - _missing_checked.get(r["pid"], 0) < (UNSEEN_TOLD_CHECK_S if told else MISSING_CHECK_S)):
+                continue
+            _missing_checked[r["pid"]] = now
+            reason = order.unseen_state(env, r["pid"], book_stop_qty(sym, side), gave_up)
+            if reason is None or (told if gave_up else now - (r["told"].get(reason) or 0) < PROTECT_ALERT_EVERY_S):
+                continue
+            logging.error(f"[venue_wiring] {vid} {sym} {side}: the last stop sent is not recognised on the venue ({reason})")
+            if not sent_alert(vid, sym, side, reason, None, unsure=True if reason == "missing" else None, gave_up=gave_up):
+                continue
+            (order.note_missing_told if reason == "missing" else order.note_unseen_told)(r["pid"])
+            if gave_up:
+                order.note_gave_up_told(r["pid"])
+        except Exception as e:
+            logging.warning(f"[venue_wiring] {vid} {sym} {side}: an unrecognised stop not checked ({e})")
+
+
+def _tell_alike(vid, env, order):
+    """Two or more stops of the same price and quantity stand, whose the extra one is cannot be told, and together they close some of
+    the user's part: all stay, and once they have for MISSING_TELL_S the user is asked to leave one ('stops_alike'). Again only when
+    there is another one, PROTECT_ALERT_EVERY_S later at the earliest."""
+    for r in order.alike_stops():
+        pid, sym, side, now = r["pid"], r["symbol"], r["direction"], time.time()
+        try:
+            if (now - r["since"] < MISSING_TELL_S or now - r["told"] < PROTECT_ALERT_EVERY_S or now - _alike_checked.get(pid, 0) < MISSING_CHECK_S
+                    or _executing(sym) or _parked(sym)):
+                continue
+            _alike_checked[pid] = now
+            stop = order.alike_state(env, pid, book_stop_qty(sym, side))
+            if stop:
+                logging.error(f"[venue_wiring] {vid} {sym} {side}: {stop['count']} stops of {stop['stop_qty']} at {stop['price']}, whose is not known")
+                if sent_alert(vid, sym, side, "stops_alike", None, stop=stop):
+                    order.note_alike_told(pid)
+        except Exception as e:
+            logging.warning(f"[venue_wiring] {vid} {sym} {side}: stops that are the same not checked ({e})")
+
+
+def _tell_changed(vid, env, order):
+    """The user took a stop of Blave's off or changed its quantity in the app, and Blave's part is not covered since ('no_stop_by_user'), or changed
+    its price, which is the strategy's again ('price_put_back'): told once, the former again when it gets worse, orders held or not. Or
+    set it to more, and Blave's part has got smaller since ('larger_by_user', P2): once in the life of a stop."""
+    for r in order.changed_stops():
+        pid, sym, side, now = r["pid"], r["symbol"], r["direction"], time.time()
+        try:
+            if _executing(sym) or _parked(sym):
+                continue
+            qty = book_stop_qty(sym, side)
+            at, last = _changed_checked.get(pid, (0, None))
+            if now - at < (MISSING_CHECK_S if r["due"] or last != qty else MISSING_TELL_S):
+                continue
+            _changed_checked[pid] = (now, qty)
+            for said in order.changed_state(env, pid, qty):
+                logging.warning(f"[venue_wiring] {vid} {sym} {side}: a stop changed by the user ({said['reason']})")
+                if sent_alert(vid, sym, side, said["reason"], said["change"], stop=said):
+                    order.note_changed_told(pid, said)
+        except Exception as e:
+            logging.warning(f"[venue_wiring] {vid} {sym} {side}: a stop the user changed not checked ({e})")
+
+
+def _tell_larger(vid, env, order):
+    """Orders are held until 啟動下單, so no round brings a stop to size, and Blave's part has got smaller than one of its stops beside the user's own part (protect_not_resized
+    'larger_paused', P2): once for each size Blave's part has stayed at for STUCK_TELL_S. By the book alone until then: nothing is read from the venue before there is something to say."""
+    for r in order.larger_stops():
+        pid, sym, side, now = r["pid"], r["symbol"], r["direction"], time.time()
+        try:
+            if _executing(sym) or _parked(sym):
+                continue
+            qty = book_stop_qty(sym, side)
+            if qty is None or all(n <= qty + 1e-9 for n, _ in r["stops"]):
+                _larger_checked.pop(pid, None)
+                if any(told for _, told in r["stops"]):
+                    order.note_larger_told(pid)
+                continue
+            was, since, after = _larger_checked.get(pid, (None, now, 0))
+            if was != qty:
+                since, after = now, 0
+            _larger_checked[pid] = (qty, since, after)
+            if not qty or now < after or now - since < STUCK_TELL_S or all(n <= qty + 1e-9 or told and abs(told - qty) < 1e-9 for n, told in r["stops"]):
+                continue
+            _larger_checked[pid] = (qty, since, now + MISSING_CHECK_S)
+            for said in order.larger_state(env, pid, qty):
+                logging.warning(f"[venue_wiring] {vid} {sym} {side}: a stop of {said['stop_qty']}, Blave's part is {said['qty']}, orders are held")
+                if sent_alert(vid, sym, side, "larger_paused", "down", paused=True, unsure=said["unsure"] or None, stop=said):
+                    order.note_larger_told(pid, said)
+            _larger_checked[pid] = (qty, since, now + UNSEEN_TOLD_CHECK_S)
+        except Exception as e:
+            logging.warning(f"[venue_wiring] {vid} {sym} {side}: a stop larger than Blave's part not checked ({e})")
+
+
+def _tell_left(vid, env, order):
+    """A stop the user was asked to change themselves is not at the quantity of Blave's part (protect_not_resized
+    'left_to_user', P2, P1 once Blave's part is closed or it may be the user's own): once for each quantity, orders held or not, never while an order on the symbol is under way or of
+    unknown outcome."""
+    for r in order.left_stops():
+        pid, sym, side, now = r["pid"], r["symbol"], r["direction"], time.time()
+        try:
+            if _executing(sym) or _parked(sym):
+                continue
+            qty = book_stop_qty(sym, side)
+            at, last = _left_checked.get(pid, (0, None))
+            if now - at < (MISSING_CHECK_S if r["due"] or last != qty else UNSEEN_TOLD_CHECK_S):
+                continue
+            _left_checked[pid] = (now, qty)
+            said = order.left_state(env, pid, qty)
+            if said:
+                logging.warning(f"[venue_wiring] {vid} {sym} {side}: a stop left to the user has {said['stop_qty']}, "
+                                f"Blave's part is {said['qty']}")
+                if sent_alert(vid, sym, side, "left_to_user", said["change"], unsure=said["unsure"] or None, stop=said):
+                    order.note_left_told(pid, said)
+        except Exception as e:
+            logging.warning(f"[venue_wiring] {vid} {sym} {side}: a stop left to the user not checked ({e})")
+
+
+def _tell_stuck(vid, env, order, paused):
+    """A stop of Blave's that is still in the venue's list STUCK_TELL_S after its cancel, or not brought to size for as long
+    (protect_not_resized 'stop_stuck' or 'stop_short', P1; 'failed' of a take-profit): its owner has to take it off. Orders held
+    or not — but one that only has the old price protects until 啟動下單, and taken off then none would. Once per
+    PROTECT_ALERT_EVERY_S each, sooner when one that was at worst at the old price has got worse; never while an order on the
+    symbol is under way or of unknown outcome, nor on a list that cannot be read."""
+    for r in order.stuck_stops():
+        pid, sid, sym, side, now = r["pid"], r["id"], r["symbol"], r["direction"], time.time()
+        try:
+            told = now - (r["told"] or 0) < PROTECT_ALERT_EVERY_S
+            due, less = now - r["since"] >= STUCK_TELL_S and not (told and r["said"] not in ("price", None)), r.get("less")
+            if not (due or less) or now - _stuck_checked.get(sid, 0) < MISSING_CHECK_S or _executing(sym) or _parked(sym):
+                continue
+            _stuck_checked[sid] = now
+            if less and not order.still_closing(pid):   # the round is minutes away, or there is none
+                order.put_back_unclosed(env, sym, side)
+            if not due:
+                continue
+            said = order.stuck_state(env, pid, sid, book_stop_qty(sym, side))
+            change = said and said["change"]
+            if said and not (told and change in ("price", None)) and not (paused and change in ("price", None)):
+                logging.error(f"[venue_wiring] {vid} {sym} {side}: a stop of {said['stop_qty']} cannot be taken off, or brought to size "
+                              f"({said['reason']} {change}, {said['qty']})")
+                if sent_alert(vid, sym, side, said["reason"], change, stop=said if change or said.get("why") else None,
+                              paused=paused and (change == "moved" and said["alone"] or change == "stuck") or None):
+                    order.note_stuck_told(pid, sid, change, said.get("contracts"))
+        except Exception as e:
+            logging.warning(f"[venue_wiring] {vid} {sym} {side}: a stop that did not go not checked ({e})")
+
+
 def resize_protection(on_each=None):
     """The reconciler, after each completed round: on a venue whose stops close a fixed
     quantity (venue_traits fixed_qty_stops), a leg whose size changed since the last pass
@@ -1756,6 +3087,10 @@ def resize_protection(on_each=None):
     tick = on_each if callable(on_each) else (lambda: None)
     env = read_env()
     vid = detect_venue(env)
+    if vid is not None and venue_traits.has(venue_of(vid), "stops_follow_book"):
+        if venue_guessed(load_portfolio_config()) or guard.halted() or guard.restart_stopped() or guard.account_held(vid):
+            return []
+        return _follow_book_stops(vid, env, importlib.import_module(f"lib.order_{venue_of(vid)}"), tick)
     if vid is None or not venue_traits.has(venue_of(vid), "fixed_qty_stops"):
         return []
     if venue_guessed(load_portfolio_config()):   # the round before it sent nothing either
@@ -1951,6 +3286,43 @@ def _paper_contract_order(env, symbol, signed_diff, asset_spec, reduce_only):
     return placed
 
 
+def position_margin(exchange=None):
+    """Does the account hold margin for positions: 'none' | 'some' | 'unknown' (no answer, or the field is not there). None = its
+    account lib has no position_margin: what that field shows was not checked on a real account."""
+    env = read_env()
+    acct = importlib.import_module(f"lib.account_{venue_of(exchange or detect_venue(env))}")
+    if not hasattr(acct, "position_margin"):
+        return None
+    try:
+        margin = acct.position_margin(env)
+        return "unknown" if margin is None or not math.isfinite(margin) else "some" if abs(margin) > 1e-9 else "none"
+    except Exception as e:
+        logging.warning(f"[venue_wiring] {exchange}: margin of the open positions unreadable ({type(e).__name__}: {e})")
+        return "unknown"
+
+
+def own_stops_standing(symbol, side, exchange=None):
+    """Is a stop-loss / take-profit Blave placed still open on this leg, by the id it was sent with (venue_traits: stop_ids)?
+    Reads only. False where the list cannot say whose it is: BingX sends its stops without one, Bybit keeps a price on the
+    position."""
+    env = read_env()
+    vid = exchange or detect_venue(env)
+    order, close = importlib.import_module(f"lib.order_{venue_of(vid)}"), "sell" if side == "long" else "buy"
+    if hasattr(order, "own_stops_standing"):
+        return order.own_stops_standing(env, symbol, side)
+    ours = venue_traits.get(venue_of(vid), "stop_ids")
+    if not ours:
+        return False
+    kinds = getattr(order, "PROTECTIVE_ALGO_ORD_TYPES", None)   # OKX lists them by kind
+    for o in order.get_open_algo_orders(env, symbol, *([kinds] if kinds else [])) or []:
+        initial = o.get("initial") or {}
+        leg = {"close_long": "sell", "close_short": "buy"}.get(initial.get("auto_size")) or str(o.get("side") or close).lower()
+        cid = o.get("clientAlgoId") or o.get("algoClOrdId") or o.get("client_order_id") or initial.get("text")
+        if leg == close and re.fullmatch(ours, str(cid or "")):
+            return True
+    return False
+
+
 def query_parked_order(entry):
     """A parked order's outcome (lib/unconfirmed): (executed_qty, avg_price) once known,
     None while unknown — including any query failure. Read-only, with one exception:
@@ -2108,13 +3480,19 @@ def auto_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
                 reduce_only)
     if exchange and exchange != vid:
         if exchange in official_venues(env):
-            msg = (f"target routed to {exchange} but this wiring is on {vid} — "
-                   f"refusing to trade it on the wrong venue (re-save 下單設定 "
-                   f"to re-route)")
+            # not from reconcile, which holds these itself (route_elsewhere): a slice after the setting changed, a strategy's own call
+            linked, left = route_linked(exchange), left_behind(exchange)
+            msg = elsewhere_words(exchange, vid, linked, [symbol])
             logging.error(f"[venue_wiring] {symbol}: {msg}")
             try:
                 from lib.portfolio import _record_order_error
-                _record_order_error(symbol, exchange, msg)
+                told, at = _elsewhere_told.get((symbol, exchange)), time.time()
+                again = told is not None and 0 <= at - told < 86400
+                _record_order_error(symbol, vid, msg, repeat=again, extra={
+                    "route_held": "elsewhere", "route_old": exchange, "route_now": vid, "route_symbols": [symbol],
+                    **({} if linked is None else {"route_old_linked": linked}), **({} if left is None else {"route_old_held": left})})
+                if not again:
+                    _elsewhere_told[symbol, exchange] = at
             except Exception:
                 pass
             return False
@@ -2146,6 +3524,7 @@ def auto_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
                 # No lot rounding: the spot lib floors to its own precision.
                 owned = max(0.0, row["owned"] - sold)
                 want = owned if row["full"] else min(abs(signed_diff) / row["unit_cost"], owned)
+                held = _spot_mine(vid, symbol, held, owned, price)
                 qty = min(want, held)
                 # a wallet short of the book: believed on the second read only
                 # (_account_short). Spot has no reduce-only order to let the
@@ -2153,8 +3532,10 @@ def auto_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
                 confirmed = owned > 0 and _account_short(symbol, held < owned * (1 - 1e-9))
                 result = _placing_spot(vid, sym, cid, order, env, "sell", base_qty=qty) if qty > 0 else False
                 if result is False:
-                    if not (row["full"] and owned > 0) or (held <= 0 and not confirmed):
+                    if not (row["full"] and owned > 0) or (held < owned * (1 - 1e-9) and not confirmed):
                         return False
+                    if held > 0 and not _too_small(order, env, sym, qty, spot=True):
+                        raise _still_booked(sym, qty)
                     return {"executed_qty": 0.0, "exchange": vid,
                             "writeoff": "account holds none of it" if held <= 0
                             else "below the venue minimum"}
@@ -2175,7 +3556,8 @@ def auto_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
             else abs(signed_diff) / order.get_mark_price(env, sym)
         if row is not None:
             direction = "long" if signed_diff < 0 else "short"
-            confirmed = short_read = False
+            confirmed = short_read = small = False
+            refusal = None
             if row["legacy"]:
                 held = lot = None
                 if row["full"]:
@@ -2208,6 +3590,10 @@ def auto_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
             # on a one-way account — recorded in the book (netted_qty), the only
             # thing a later netted exit may undo (_netted_exit)
             netted_room = _netted_room(env, vid, order, sym, direction) if _own_only() else 0.0
+            (OTHER_UNREAD.discard if netted_room is not None else OTHER_UNREAD.add)(symbol)
+            if netted_room is None:
+                return False
+            _entry_at[sym] = time.time()
         try:
             result = _placing(vid, sym, cid, order.place_market_order, env, sym, direction,
                               qty, client_order_id=cid, reduce_only=reduce_only)
@@ -2216,14 +3602,17 @@ def auto_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
                 # lib/unconfirmed.OrderOutcomeUnknown: what of it nets into the user's opposite
                 # position, for the book once it resolves (same as netted_qty on a fill)
                 e.netted_room = netted_room if _own_only() else 0.0
-            if not isinstance(e, ValueError):
+            # all of the book, refused by the exchange itself as too small: as with a False
+            small = (row is not None and not row["legacy"] and row["full"] and held is not None
+                     and not hasattr(e, "parkable") and _refused_as_small(e))
+            if not isinstance(e, ValueError) and not small:
                 raise
             # the older bingx lib RAISES below-min (predates the False-skip
             # contract). WHITELIST the min-size wording (audit M2): the same
             # type also carries real faults (missing keys, underivable
             # symbol) that must surface, not become a silent "skip".
-            if "below" in str(e) or "floors to" in str(e):
-                result = False
+            if small or "below" in str(e) or "floors to" in str(e):
+                result, refusal = False, e
             else:
                 raise
         if row is not None and not row["legacy"]:
@@ -2232,9 +3621,19 @@ def auto_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
                 # said only with the account in view: without a believed read
                 # (failed, or empty and unconfirmed) "nothing to reduce" and
                 # "too small" look the same from here
-                return ({"executed_qty": 0.0, "exchange": vid,
-                         "writeoff": "below the venue minimum"}
-                        if row["full"] and held is not None else False)
+                if not row["full"] or held is None:
+                    return False
+                if held < max(0.0, row["owned"] - sold) * (1 - 1e-9) and not confirmed:
+                    # less than the book for a read not yet believed: too small may be that read. The next one says
+                    if small:
+                        raise _still_booked(sym, qty, refusal)
+                    return False
+                if refusal is None and lot and qty >= lot * (1 - 1e-9) and venue_traits.has(venue_of(vid), "closes_any_lot"):
+                    # a whole lot is never too small there: its list showed none just after `held` did. Next round
+                    return False
+                if not _too_small(order, env, sym, qty):
+                    raise _still_booked(sym, qty, refusal)
+                return {"executed_qty": 0.0, "exchange": vid, "writeoff": "below the venue minimum"}
             placed = dict(result)
             placed["exchange"] = vid
             placed["unit_cost"] = row["unit_cost"]
@@ -2245,6 +3644,9 @@ def auto_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
             why = _book_writeoff(row, qty, held, lot, executed, sold, confirmed)
             if why:
                 placed["writeoff"] = why
+            # the exchange's own report: this close filled all the account showed on its side
+            elif row["full"] and row.get("netted") and held and abs(executed - held) <= 1e-9 * held:
+                _note_closed_out(symbol, max(0.0, row["owned"] - sold) - executed)
             return placed
     if result is False:
         return False

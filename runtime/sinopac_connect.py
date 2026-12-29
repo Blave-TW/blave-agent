@@ -426,7 +426,7 @@ def run_finish(local=False, push=None):
     own schedule. Nothing here asks it for a read (Windows cloud apart: `--install` restarts the service,
     which logs in and reads again). An unbind meanwhile (WANTED gone) ends it too, writing nothing: the
     unbind removed the status file, and the step's lock would refuse a reconnect."""
-    _update("worker", status="running", error=None)   # keeps ok_at: only a new certificate clears it (store_cert)
+    _update("worker", status="running", error=None)   # keeps ok_at: a new certificate clears it (store_cert), a desktop key change puts it back (sinopac_local._resume_after_rebind)
     if push:
         push()
     p = _paths()

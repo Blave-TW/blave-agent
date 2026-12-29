@@ -107,6 +107,9 @@ def _sync_time(env):
         pass
 
 
+_UNDER_VALUE = 110094   # "Order notional value below the lower limit" (docs/v5/error)
+
+
 class BybitError(Exception):
     """code = Bybit retCode and http_status = HTTP status, when known —
     lib/account_bybit.classify reads them."""
@@ -116,7 +119,7 @@ class BybitError(Exception):
         if kind == _STOCK_AGREEMENT and args:
             # POST /v5/user/agreement (categoryV2 1) needs a transfer/withdraw-permission key and a
             # main account — Blave keys are trade-only, so no signing on the user's behalf here.
-            args = (f"要先簽 Bybit 股票永續協議：請用主帳戶在 Bybit 網頁或 App 開這檔合約交易頁簽署（子帳戶不能簽），簽完下一輪自動再下（{args[0]}）",) + args[1:]
+            args = (f"要先簽 Bybit 股票永續協議：請用主帳戶在 Bybit 網頁或 App 開這檔合約交易頁簽署（子帳戶不能簽），簽完約 1 小時內會自動再下（{args[0]}）",) + args[1:]
         super().__init__(*((reject_token.tag(kind, args[0]),) + args[1:] if args and kind else args))
         self.code = code
         self.http_status = http_status
@@ -577,8 +580,17 @@ def _find_order_row(env, category, ident, venue_symbol=None):
     for path in ("/v5/order/realtime", "/v5/order/history"):
         rows = _request(env, "GET", path, {"category": category, **sym, **ident}).get("list") or []
         if rows:
-            return rows[0]
+            return _said_fill(rows[0])
     return None
+
+
+def _said_fill(row):
+    # how much an ended order filled not given, or a filled one with 0, is no answer: read as nothing filled it is sent again
+    said, state = row.get("cumExecQty"), str(row.get("orderStatus") or "").lower()
+    if (state in _FILLED or state in _GONE - {"rejected"}) and (
+            said in (None, "") or state in _FILLED and not float(said)):
+        raise BybitError(f"bybit order {row.get('orderId')} {state} without how much it filled ({said!r})")
+    return row
 
 
 def _fills(row):
@@ -596,7 +608,11 @@ def place_market_order(env: dict, symbol: str, direction: str, qty: float,
                        client_order_id: str = None, reduce_only: bool = False):
     """Confirmed market order. qty is BASE currency. Returns exchange-reported
     fills, or False when the size is below the venue minimum (intentional skip,
-    not an error — no phantom-trade notification)."""
+    not an error — no phantom-trade notification). A close has the minimum
+    size, not the minimum value: "Closing orders will not be restricted by the
+    minimum notional value but still be subject to the preset minimum order size"
+    (bybit.com/en/help-center/article/Futures-Trading-Rules § 3; read, not
+    measured), so one refused for its value (_UNDER_VALUE) is a skip too."""
     guard.arm_restore(symbol, direction, qty, reduce_only)  # HALT's one netted-restore pass
     rules = get_contract_rules(env, symbol)
     step = rules["step"]
@@ -604,7 +620,7 @@ def place_market_order(env: dict, symbol: str, direction: str, qty: float,
     if sized < rules["min_qty"]:
         return False
     rows = _position_rows(env, symbol)
-    if rules["min_notional"]:
+    if rules["min_notional"] and not reduce_only:
         # markPrice off the row we already hold — a separate get_bbo call per
         # order is one more request per reconciler cycle against a rate limit
         # that already returns 10006 under load.
@@ -619,7 +635,12 @@ def place_market_order(env: dict, symbol: str, direction: str, qty: float,
     }
     if reduce_only:
         body["reduceOnly"] = True
-    row = _market_and_confirm(env, symbol, body, client_order_id)
+    try:
+        row = _market_and_confirm(env, symbol, body, client_order_id)
+    except BybitError as e:
+        if reduce_only and e.code == _UNDER_VALUE:
+            return False
+        raise
     status = str(row.get("orderStatus") or "").lower()
     if status in _GONE and float(row.get("cumExecQty") or 0) == 0:
         raise BybitError(
@@ -790,7 +811,7 @@ def place_limit_order(env: dict, symbol: str, direction: str, qty: float,
                       post_only: bool = False):
     """Limit order. Returns {'order_id', 'status'} — or
     {'status': 'post_only_rejected'} when a post-only order would have crossed,
-    or False below the venue minimum.
+    or False below the venue minimum (a close: place_market_order).
 
     Bybit ACCEPTS a crossing post-only order and then auto-cancels it with
     rejectReason EC_PostOnlyWillTakeLiquidity (measured) — there is no rejection
@@ -801,7 +822,7 @@ def place_limit_order(env: dict, symbol: str, direction: str, qty: float,
     sized = _floor_to(abs(float(qty)), step)
     if sized < rules["min_qty"]:
         return False
-    if rules["min_notional"] and sized * float(price) < rules["min_notional"]:
+    if rules["min_notional"] and not reduce_only and sized * float(price) < rules["min_notional"]:
         return False
     body = {
         "category": "linear", "symbol": _linear(env, symbol),
@@ -814,8 +835,12 @@ def place_limit_order(env: dict, symbol: str, direction: str, qty: float,
         body["reduceOnly"] = True
     if client_order_id:
         body["orderLinkId"] = client_order_id
-    res = _request(env, "POST", "/v5/order/create", body=body)
-    oid = _limit_id(res, body, "bybit")
+    try:
+        res = _request(env, "POST", "/v5/order/create", body=body)
+        oid = _limit_id(res, body, "bybit")
+    except OrderNotConfirmed as e:
+        e.limit = True  # may rest: cancelled each round it reads unfinished (lib/portfolio.park_or_halt)
+        raise
     if post_only and _post_only_refused(env, "linear", oid):
         return {"status": "post_only_rejected", "order_id": oid}
     return {"order_id": oid, "status": "open"}
@@ -833,7 +858,7 @@ def get_order(env: dict, symbol: str, order_id: str) -> dict:
     if not rows:
         # not listed is not "ended with no fill": the caller would send the same order again
         raise BybitError(f"bybit {symbol}: order {order_id} is in neither realtime nor history")
-    row = rows[0]
+    row = _said_fill(rows[0])
     raw = str(row.get("orderStatus") or "").lower()
     status = "filled" if raw in _FILLED else ("canceled" if raw in _GONE else "open")
     avg = row.get("avgPrice")

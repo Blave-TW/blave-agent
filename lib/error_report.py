@@ -49,7 +49,7 @@ EXPECTED = frozenset({
     "BinanceSymbolNotFound",   # lib/data.py: Binance's -1121 Invalid symbol — the caller's ticker
     "BingXBusy",   # lib/data.py: BingX kline still 100410 / 100500 after the page's retries
     "ForexUnavailable", "ForexNotHere", "ForexNotFound",
-    "DataAccessError", "FeedNotPublished", "Halted", "PaperMarketClosed", "EntryDeferred", "SessionClosed",
+    "DataAccessError", "FeedNotPublished", "FeedDiscontinued", "Halted", "PaperMarketClosed", "EntryDeferred", "SessionClosed",
     "RateLimited", "QueryInProgress", "TurnMoneyBusy",
     "ReadAgain",   # lib/drawings.py: a label read off the user's chart does not fit; the agent reads it again in the turn
     "ReportRefused",   # lib/report.py: publish()'s "fix every one, then re-send" — the agent recovers in the turn

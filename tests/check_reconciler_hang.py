@@ -105,14 +105,15 @@ check(out is None and types_sent() == ["execution_interrupted"] and "cause" not 
       and (halt_info() or {}).get("source") == "execute",
       f"19 no record, marker: HALT, execution_interrupted without cause ({sent})")
 
-# one account's process: the event names it, and the machine's own Telegram goes only when the event did not land
+# one account's process: the event names it. With or without an account, the machine's own Telegram goes only when the
+# event did not land
 from lib import accounts as _accounts  # noqa: E402
 told, sender, row = [], events._appender, _accounts.accounts
 execute._notify_fn = told.append
 _accounts.accounts = lambda: {"binance__a2": {"name": "帶單 A"}, "binance__a3": {"name": "Binance 2"}, "binance": {"name": "Binance"}}
 for acct, landed, who in (("binance__a2", True, None), ("binance__a2", False, "「帶單 A」（Binance）已自動暫停"),
                           ("binance__a3", False, "🚨 Binance 2 已自動暫停"),
-                          ("binance", False, "🚨 Binance 已自動暫停"), (None, True, "已自動暫停下單——請先核對")):
+                          ("binance", False, "🚨 Binance 已自動暫停"), (None, True, None), (None, False, "已自動暫停下單——請先核對")):
     for cause in (True, False):
         fresh(True); marker("BTCUSDT@spot#market"); marker("ETHUSDT")
         if cause:
@@ -144,7 +145,7 @@ real_run, real_err = execute.run_twap, portfolio._record_order_error
 execute.run_twap = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
 portfolio._record_order_error = lambda *a, **k: None
 for acct, landed, who in (("binance__a2", True, None), ("binance__a2", False, "「帶單 A」（Binance）已自動暫停"),
-                          (None, True, "BTCUSDT TWAP 執行中斷,成交可能沒有記進帳本。已自動暫停下單")):
+                          (None, True, None), (None, False, "BTCUSDT TWAP 執行中斷,成交可能沒有記進帳本。已自動暫停下單")):
     fresh(True)
     del told[:]
     events._appender = lambda t, p: (sent.append((t, p)), 7 if landed else None)[1]
@@ -156,6 +157,15 @@ for acct, landed, who in (("binance__a2", True, None), ("binance__a2", False, "�
     check(types_sent() == ["execution_interrupted"] and sent[0][1].get("account") == acct
           and (halts == [] if who is None else len(halts) == 1 and who in halts[0]),
           f"19c TWAP crash, account {acct}, event landed {landed}: one pause notice in all ({sent}, {told})")
+for landed, wrote, asked in ((True, True, 0), (True, None, 0), (False, True, 1), (False, None, 1)):
+    fresh(True)
+    del told[:]
+    asks = []
+    events._appender = lambda t, p: 7 if landed else None
+    portfolio._record_order_error = lambda *a, **k: (asks.append(a), wrote)[1]
+    execute._twap_thread("BTCUSDT", 100, None, False, "binance", [], 1, 1, threading.Event())
+    check(len(asks) == asked and len(told) == asked and not any("execution error" in m for m in told),
+          f"19c event landed {landed}, row written {wrote}: {'the event alone' if landed else 'a row, and one message from the machine'} ({asks}, {told})")
 execute.run_twap, portfolio._record_order_error = real_run, real_err
 events._appender, _accounts.accounts = sender, row
 execute._notify_fn = lambda m: None

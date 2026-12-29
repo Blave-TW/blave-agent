@@ -582,6 +582,75 @@ check(res["status"] == "sent" and res["fill_qty"] == 0.0
       and len([c for c in api.calls if isinstance(c, tuple)]) == 1,
       "IOC not taken (Cancelled, no deals) → sent, no MKP retry", res)
 
+
+class OddReply(FakeApi):
+    """An order that comes back with a deal nobody can read."""
+    def place_order(self, contract, order):
+        t = super().place_order(contract, order)
+        t.status.deals = [object()]
+        return t
+
+
+for ending in ("Failed", "Cancelled", "Filled"):
+    api = OddReply(fill=(ending, []))
+    res = w.execute(api, acct, req(), simulation=True)
+    check(res["status"] == "unknown" and len([c for c in api.calls if isinstance(c, tuple)]) == 1,
+          f"{ending}, an answer that cannot be read after the send → unknown, sent once", res)
+
+_real_log, _logged = w._log, []
+w._log = _logged.append
+api = FakeApi(fill=("Cancelled", []))
+res = w.execute(api, acct, req(), simulation=True)
+w._log = _real_log
+check(_logged.count("order status=Cancelled order_quantity=None deal_quantity=0 cancel_quantity=None") == 1 and res["status"] == "sent",
+      "the status and the three counts are logged as given, a blank one as None", _logged)
+check(w._status_counts(None).startswith("order status not logged"), "…an order that cannot be read logs that, and raises nothing")
+
+
+def log_full(api, r):
+    """execute() while no log line can be written once the order is out: (answer, lines refused)."""
+    refused = []
+
+    def full(msg):
+        if any(isinstance(c, tuple) for c in api.calls):
+            refused.append(msg)
+            raise OSError(28, "No space left on device")
+        _real_log(msg)
+    w._log = full
+    try:
+        return w.execute(api, acct, r, simulation=True, timeout=5), refused
+    finally:
+        w._log = _real_log
+
+
+for ending, deals, want in (("Filled", [(1, 23000.0)], "filled"), ("Cancelled", [], "sent"), ("Failed", [], "rejected")):
+    res, refused = log_full(FakeApi(fill=(ending, deals)), req())
+    check(res["status"] == want and refused, f"{ending}, the log cannot be written → still {want}", res)
+api = FakeApi()
+_upd, _n = api.update_status, []
+api.update_status = lambda *a, **k: (_n.append(1), _upd(*a, **k), len(_n) == 1 and [][0])
+_st = api.place_order
+api.place_order = lambda *a: (lambda t: (setattr(t.status, "status", _E("PendingSubmit")), t)[1])(_st(*a))
+_lt = api.list_trades
+api.list_trades = lambda: [(setattr(t.status, "status", _E("Filled")), t)[1] for t in _lt()]
+res, refused = log_full(api, req())
+check(res["status"] == "filled" and len(_n) == 2 and any("update_status failed" in m for m in refused),
+      "…nor the line of a status read that failed → read again, filled", (res, refused))
+_real_write = w._atomic_write
+
+
+def _no_tags(path, payload):
+    if path == w.TAGS_PATH:
+        raise OSError(28, "No space left on device")
+    return _real_write(path, payload)
+
+
+w._atomic_write = _no_tags
+res, refused = log_full(FakeApi(), req(tag="LOGF1"))
+w._atomic_write = _real_write
+check(res["status"] == "filled" and any("client_tag book" in m for m in refused),
+      "…nor the line of a tag book not written → filled", (res, refused))
+
 # MKP fallback: once, only after a Failed MKT with no fill
 api = FakeApi(fill=[("Failed", []), ("Filled", [(1, 23001.0)])])
 res = w.execute(api, acct, req(), simulation=True)
@@ -993,6 +1062,35 @@ check(served is None and os.path.exists(os.path.join(w.ORDERS_DIR, "busy.taken")
       "an answer that cannot be written: logged, the worker keeps serving (the requester parks it)", served)
 os.remove(os.path.join(w.ORDERS_DIR, "busy.taken"))
 
+
+def _dead_log(msg):
+    raise OSError(28, "No space left on device")
+
+
+with open(os.path.join(w.ORDERS_DIR, "busy.req.json"), "w") as f:
+    json.dump(dict(req(ttl=-1), id="busy"), f)
+w._atomic_write, w._log = _busy, _dead_log
+served = raises(Exception, lambda: w.serve_requests(FakeApi(), acct, True))
+w._atomic_write, w._log = real_aw, _real_log
+check(served is None and os.path.exists(os.path.join(w.ORDERS_DIR, "busy.taken")),
+      "…nor its log line: the worker keeps serving", served)
+os.remove(os.path.join(w.ORDERS_DIR, "busy.taken"))
+# the file's entry point, a crash whose log line cannot be written: still the hard exit
+_entry = open(w.__file__, encoding="utf-8").read().split('\nif __name__ == "__main__":\n')
+check(len(_entry) == 2, "the worker has one entry point", len(_entry))
+
+
+def _crash():
+    raise RuntimeError("boom")
+
+
+_exits, _argv = [], sys.argv
+sys.argv, w._log = ["sinopac_worker.py"], _dead_log
+_err = raises(Exception, lambda: exec("if True:\n" + _entry[1], dict(  # noqa: S102
+    vars(w), main=_crash, _hard_exit=_exits.append, _utf8_console=lambda: None, _exit_on_signals=lambda: None)))
+sys.argv, w._log = _argv, _real_log
+check(_err is None and _exits == [1], "a crash that cannot be logged still ends in the hard exit, code 1", (_err, _exits))
+
 real_await = osj._await_response
 osj._await_response = lambda rid, timeout: real_await(rid, 0.3)
 open(w.HEARTBEAT_PATH, "w").close()
@@ -1019,6 +1117,15 @@ e = raises(osj.OrderNotConfirmed, lambda: osj.place_futures_market_order({}, "TX
 osj._await_response = real_await
 th.join(2)
 check(e is not None, "taken but unanswered → OrderNotConfirmed (may have been sent)", e)
+osj._await_response = lambda rid, timeout: {"status": "unknown", "error": "TypeError", "symbol": "TXFL6"}
+open(w.HEARTBEAT_PATH, "w").close()
+e = raises(osj.OrderNotConfirmed, lambda: osj.place_futures_market_order({}, "TXF", "buy", 1, "entry"))
+osj._await_response = real_await
+for n in os.listdir(w.ORDERS_DIR):
+    if n.endswith(".req.json"):
+        os.remove(os.path.join(w.ORDERS_DIR, n))
+check(e is not None and e.contract == "TXFL6" and "result not known (TypeError)" in str(e) and "did not answer" not in str(e),
+      "an unknown answer → OrderNotConfirmed that says the result is not known", e)
 check(raises(ValueError, lambda: osj.place_futures_market_order({}, "TXFK6", "buy", 1, "entry")) is not None
       and raises(ValueError, lambda: osj.place_futures_market_order({}, "TXF", "buy", 1, "open")) is not None,
       "a month code or an unknown intent is refused before anything is written")
@@ -2137,6 +2244,8 @@ check("Session Property modification ok /PYAPI/<id>/" in got and "<id>" in got.s
       "quiet_sdk: native fd writes and Python prints reach fd 1 with every id masked", got)
 check(w.redact("order 2330 qty 1000000000 TXFK6") == "order 2330 qty 1000000000 TXFK6",
       "redact leaves codes and long numbers alone")
+check(w.redact("x\\nA123456789 b'\\xa4A123456789' \\u865fA123456789 a%3AA123456789 TWA1234567891") == "x\\n<id> b'\\xa4<id>' \\u865f<id> a%3A<id> <id>",
+      "an id behind an escape or in a certificate's name is masked too, by the one pattern the TW brokers share")
 check(w.redact("CA not activated for: a123456789 / Ab12345678") == "CA not activated for: <id> / <id>",
       "redact masks a lowercase id too (a hand-typed .env value, echoed as given; audit S1)")
 # 11-23 live run: the worker log carried the futures account in full (broker_id / account_id)

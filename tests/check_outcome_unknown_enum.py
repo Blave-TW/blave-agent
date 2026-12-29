@@ -2,7 +2,7 @@
 OrderNotConfirmed subclasses lib.unconfirmed.OrderOutcomeUnknown, so a result-unknown
 order is parked by its own class — never left to the venue_wiring name-based wrapper.
 Enumerates lib/order_*.py; a new venue defining the class without the base fails here.
-order_sinopac is excluded: the TW brokers keep their own unconfirmed system (spec §4.7).
+order_sinopac and order_fubon are excluded: the TW brokers keep their own unconfirmed system (spec §4.7).
 No network.
 
 Run: cd blave-agent && .venv/bin/python tests/check_outcome_unknown_enum.py
@@ -19,7 +19,7 @@ os.environ.setdefault("MPLBACKEND", "Agg")
 
 from lib.unconfirmed import OrderOutcomeUnknown
 
-TW_OWN_SYSTEM = {"order_sinopac"}
+TW_OWN_SYSTEM = {"order_sinopac", "order_fubon"}
 
 fails = 0
 

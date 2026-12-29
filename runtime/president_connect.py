@@ -132,7 +132,8 @@ _SECTIONS = ("setup", "cert", "probe", "test_order", "worker")
 _LOGIN_CMDS = ("president_probe", "president_host", "president_test_order", "president_finish")
 # desktop state, this process only (see "desktop app" below)
 _LOCAL = {"key": None, "secrets": None, "pending": None, "worker": None, "on_secrets": None,
-          "on_ready": None}
+          "on_ready": None, "resume": False}   # resume: the step that just ran hands its lock to _resume_job
+RESUME_STEP = "president_local:resume"  # = shell/renderer/president.js PRES_BUSY_STEP
 _busy = threading.Lock()
 _status_lock = threading.Lock()
 
@@ -857,7 +858,14 @@ _SWEEPER_LOCK = threading.Lock()
 
 
 def _release_step():
-    """Deferred cleanup. If even the retried status write fails, a `busy` left on disk
+    """Deferred cleanup (after the ack). A key change's certificate step hands the lock on instead."""
+    hand_on, _LOCAL["resume"] = _LOCAL["resume"], False
+    if not (hand_on and _start_resume()):
+        _end_and_release()
+
+
+def _end_and_release():
+    """If even the retried status write fails, a `busy` left on disk
     holds the page on 「確認中…」 and hides the retry that would reach _sweep_interrupted —
     so the sweep is retried from here until it lands or a newer step owns the lock."""
     try:
@@ -960,7 +968,11 @@ def dispatch(cmd, args, deferred_cls, push=None, local=False):
 #            checked HERE (wrong password / not a certificate / expired never
 #            reach the broker), COPIED to credentials/president.pfx (the
 #            original stays for next year's renewal), .env written through the
-#            normal bind (_cmd_credentials: eviction, manifest) with sentinels
+#            normal bind (_cmd_credentials: eviction, manifest) with sentinels.
+#            {resume: true} inside the seal: on a machine that had finished
+#            connecting, the login and the worker's start follow here by
+#            themselves (_resume_job); the result says `resume: true`. A bind
+#            that fails puts the certificate in use back
 #   secrets  {sealed: account, password, ca_password, live}: the app re-sends
 #            the bundle after every daemon start; refused unless it is the
 #            account and password .env was bound with
@@ -1038,6 +1050,8 @@ def _bundle(d, need_src=False):
                 and "\0" not in src and len(src) <= 1024):
             _refuse("BAD_ARGS", "certificate file")
         out["src"] = src
+        if d.get("resume") is True:   # an app that leaves the login and the worker's start to us (_resume_job)
+            out["resume"] = True
     return out
 
 
@@ -1165,6 +1179,15 @@ def _env_bound_to(b):
         return False
     return (env.get(_ACCOUNT) == b["account"]
             and env.get(_SECRET) == VAULT_PW_PREFIX + vault_fingerprint(b["account"], b["password"]))
+
+
+def login_pending():
+    """The credentials handed over are not confirmed yet: a step is running, or a key change's login is still to
+    come. local_daemon holds the reconciler's rounds and its respawn meanwhile: one wrong password, one login."""
+    if _LOCAL["secrets"] is None:
+        return False
+    step = ((read_status() or {}).get("worker") or {}).get("resume")
+    return step != "start" if step else _busy.locked()   # start: the login passed, only the worker is still coming up
 
 
 def _set_secrets(b):
@@ -1377,7 +1400,9 @@ def _local_cert(b, push, account=None):
     # the file is checked before the section is touched: a wrong file / password while a
     # certificate is in use must not wipe its status and expiry (the worker keeps logging in
     # with it, the page keeps the date) — only the error goes on record, like the cloud import
-    in_use = ((read_status() or {}).get("cert") or {}).get("status") == "ok"
+    st0 = read_status() or {}
+    old_cert = st0.get("cert") if isinstance(st0.get("cert"), dict) else {}
+    in_use = old_cert.get("status") == "ok"
     try:
         try:
             with open(b["src"], "rb") as f:
@@ -1396,6 +1421,8 @@ def _local_cert(b, push, account=None):
     _update("cert", status="importing", error=None, source="local", reset=True)
     if push:
         push()
+    old_pfx = _read_bytes(p["pfx"])
+    was_bound = _env_bound_to(b)
     try:
         # 統一 opens production only after a test-host order: a new account starts on
         # the test host; a rebind of the same account keeps what the app says it was in
@@ -1408,14 +1435,28 @@ def _local_cert(b, push, account=None):
         _LOCAL["pending"] = b
         try:
             bound = _cl().broker_bind(_cl().venue_traits.PRESIDENT, _bound_env(b), account)
+        except Exception as e:
+            # refused = nothing written. One that broke after .env took the new pair is bound: going back
+            # here would leave the app with the old password and .env with the new one
+            if was_bound or not _env_bound_to(b):
+                raise
+            print(f"[president_connect] bind finished with {type(e).__name__}", file=sys.stderr)
+            bound = None
         finally:
             _LOCAL["pending"] = None
     except Exception as e:
-        _update("cert", status="failed", error=cc._code(e, "IMPORT_FAILED"),
-                not_after=getattr(e, "not_after", None))
+        code = cc._code(e, "IMPORT_FAILED")
+        if in_use and old_pfx is not None:
+            # the certificate in use goes back beside the password it opens with, and its row with it
+            with atomic_file.replacing(p["pfx"], "wb", perm=0o600) as f:
+                f.write(old_pfx)
+            _update("cert", reset=True, **dict(old_cert, last_error=code, last_error_not_after=None))
+        else:
+            _update("cert", status="failed", error=code, not_after=getattr(e, "not_after", None))
         raise
+    ok_at = _finished_at(b, same)
     for sec in ("probe", "worker") + (() if same else ("test_order",)):
-        _update(sec, reset=True, status="idle")
+        _update(sec, reset=True, status="idle", **({"ok_at": ok_at, "resume": "login"} if ok_at and sec == "worker" else {}))
     if same:
         _update(env="live" if b["live"] else "test")
     else:
@@ -1433,7 +1474,124 @@ def _local_cert(b, push, account=None):
            "env": "live" if b["live"] else "test"}
     if account is not None and isinstance(bound, dict) and bound.get("account"):
         out["account"] = bound["account"]   # the id the bind gave it ("new": the added 統一's)
+    if ok_at:
+        out["resume"] = _LOCAL["resume"] = True   # the app sends no login of its own; _release_step starts it
     return out
+
+
+def _pfx_opens_with(password):
+    """REBOUND when the certificate here opens with another password (a renewal the app never heard back
+    about). Anything else wrong with the file is the login's to say."""
+    data = _read_bytes(_paths()["pfx"])
+    try:
+        if data is not None:
+            inspect_pfx(data, password)
+    except Exception as e:
+        if cc._code(e, "") == "PFX_PASSWORD":
+            _refuse("REBOUND", "the certificate here opens with another password")
+
+
+def _read_bytes(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+# ── a key change on a machine that had finished connecting ───────────────────
+# Its login and the worker's start run here, not from the app's box: closed or not, the machine carries on. The
+# app quitting takes this daemon with it; worker.resume says how far it got and the next hand-over (`secrets`)
+# goes on from there. worker.ok_at is kept across the change, so a login that fails is 「登入已停止」 with its
+# way back, never 「開通中」. It touches no HALT and starts no reconciler: a paused machine stays paused.
+#   worker.resume: login = not asked yet · asked = one login went out · start = it passed, the worker is next
+
+def _finished_at(b, same):
+    """worker.ok_at when this change goes on by itself: the app asked for it, the same account, on
+    production, connected before and not switched off since. None = the app's box walks the steps."""
+    w = (read_status() or {}).get("worker") or {}
+    off = w.get("status") == "ok" and not w.get("wanted")
+    return w.get("ok_at") if b.get("resume") and same and b["live"] and not off else None
+
+
+def _start_resume():
+    """_busy is held and goes to the thread as it is (no moment for another step's login). False = not started."""
+    try:
+        _update(busy=RESUME_STEP)
+    except (OSError, ValueError) as e:
+        print(f"[president_connect] resume step not named ({type(e).__name__})", file=sys.stderr)
+    try:
+        threading.Thread(target=_resume_job, daemon=True, name="president-resume").start()
+        return True
+    except RuntimeError:
+        _resume_failed("LOGIN_FAILED:UNKNOWN")
+        return False
+
+
+def _resume_job():
+    try:
+        _resume()
+    except Exception as e:
+        print(f"[president_connect] resume after the key change stopped ({type(e).__name__})", file=sys.stderr)
+        _resume_failed(cc._code(e, "WORKER_FAILED"))
+    finally:
+        _end_and_release()
+
+
+def _resume():
+    """One login (統一 locks an account after three wrong ones): any failure waits for the user's 「確認登入」."""
+    w = (read_status() or {}).get("worker") or {}
+    if w.get("resume") == "login":
+        _update("worker", resume="asked")
+        state = run_probe().get("state")
+        if _LOCAL["secrets"] is None:   # unbound meanwhile
+            return
+        if state == "maintenance":      # 統一 takes no login now, none went out
+            return _resume_by_worker()
+        if state != "ok":
+            return _resume_failed("LOGIN_FAILED:" + str(state or "unknown").upper())
+        _update("worker", resume="start")
+    try:
+        _local_start(None)
+    except Exception as e:
+        if cc._code(e, "") != "MARKET_CLOSED":
+            raise
+        return _resume_by_worker()
+    _update("worker", resume=None)
+
+
+def _resume_by_worker():
+    """The worker waits for the next window and logs in by itself, as every day; a login that fails there
+    stops it (local_tick)."""
+    _LOCAL["worker"].start()
+    _update("worker", status="ok", error=None, wanted=True, retry_at=None, resume=None)
+    _ready()
+
+
+def _resume_failed(code):
+    if _LOCAL["secrets"] is None:
+        return
+    try:
+        _update("worker", status="failed", error=code, wanted=False, resume=None)
+    except (OSError, ValueError) as e:
+        print(f"[president_connect] resume failure not written ({type(e).__name__})", file=sys.stderr)
+    _ready()
+
+
+def _take_up_resume():
+    """The hand-over after a restart: a key change the last daemon left half way. True = taken care of here."""
+    step = ((read_status() or {}).get("worker") or {}).get("resume")
+    if not step:
+        return False
+    try:
+        _sweep_interrupted()
+    except OSError as e:
+        print(f"[president_connect] interrupted step not swept ({type(e).__name__})", file=sys.stderr)
+    if step == "asked":   # its answer is lost and the next one might be 統一's third: the user's press
+        _resume_failed("LOGIN_FAILED:UNKNOWN")
+    elif _busy.acquire(blocking=False) and not _start_resume():
+        _end_and_release()
+    return True
 
 
 def _env_account():
@@ -1521,8 +1679,8 @@ def _local_start(push):
                 if os.path.getmtime(out) >= t0:
                     snap = atomic_file.load_json(out, encoding="utf-8") or {}
                     if snap.get("ok") is True:
-                        # ok_at outlives every later failure (_update merges; only a new
-                        # certificate resets the section): the pages tell "never finished
+                        # ok_at outlives every later failure (_update merges; only a certificate
+                        # step without a resume resets it): the pages tell "never finished
                         # onboarding" from "onboarded, then the login failed" by it
                         _update("worker", status="ok", error=None, wanted=True, ok_at=int(time.time()))
                         _ready()
@@ -1625,9 +1783,17 @@ def local_dispatch(args, deferred_cls, push=None):
         return {"worker": "stopped"}
     if op == "secrets":
         b = _bundle(open_sealed(args.get("sealed")))
+        if _busy.locked() and (read_status() or {}).get("busy") in ("president_local:cert", RESUME_STEP):
+            _refuse("BUSY", "a key change is running")   # which pair .env ends up with is not settled yet
         if not _env_bound_to(b):
             _refuse("REBOUND", "this computer's .env is bound to other 統一 credentials")
-        _set_secrets(b)
+        held = _LOCAL["secrets"]
+        if not held or held.get("ca_password") != b["ca_password"]:
+            _pfx_opens_with(b["ca_password"])   # .env's fingerprint does not cover this one
+        if held != {k: b[k] for k in ("account", "password", "ca_password", "live")}:
+            _set_secrets(b)
+        if _take_up_resume():
+            return {"secrets": "ok"}
         w = (read_status() or {}).get("worker") or {}
         if w.get("wanted") and w.get("status") == "ok" and current_env() == "live":
             try:
@@ -1636,8 +1802,12 @@ def local_dispatch(args, deferred_cls, push=None):
                 _update("worker", status="failed", error=cc._code(e, "WORKER_FAILED"))
         return {"secrets": "ok"}
     if op in _LOGIN_OPS:
+        if _busy.locked() and (read_status() or {}).get("busy") in ("president_local:cert", RESUME_STEP):
+            _refuse("BUSY", "a key change is running")   # before the pair is compared: it is being replaced
         _held_matches(args["expect"])
     _sweep_interrupted()
+    if op != "cert" and ((read_status() or {}).get("worker") or {}).get("resume") and not _busy.locked():
+        _resume_failed("LOGIN_FAILED:UNKNOWN")   # left half way and not taken up: the user is driving now
     job = _local_jobs(op, args)
     if not _busy.acquire(blocking=False):
         _refuse("BUSY", f"another 統一 step is running ({(read_status() or {}).get('busy')})")

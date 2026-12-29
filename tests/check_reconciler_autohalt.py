@@ -13,7 +13,7 @@ per its venue table, body code before HTTP status; order-lib exceptions too;
 transient failures neither count nor reset the counter; the 30-min
 exchange_unreachable event fires once and exchange_recovered follows; a
 credential error halts at once; unknown halts at 3; an existing HALT is never
-cleared; 3a (empty read at a trigger) and 3b (account id changed) trip, hold
+cleared; 3a (an empty read at a trigger, trusted as the 3rd in a row, 60 s or more after the first) and 3b (account id changed) trip, hold
 while HALT stands, and are confirmed by the user clearing HALT; a key change
 is a trigger and the raw key never reaches the state file.
 
@@ -180,7 +180,16 @@ rec.get_positions = _positions
 rec._current_venue = lambda: S["venue"]
 rec.aggregate_portfolio = lambda: TARGET
 rec.send_telegram = sent.append
-rec.events.emit = lambda t, **p: emitted.append((t, p))
+CHANNEL = {"on": True}  # False: the event file cannot be written (or an old machine without one)
+
+
+def _emit(t, **p):
+    if CHANNEL["on"]:
+        emitted.append((t, p))
+        return len(emitted)
+
+
+rec.events.emit = _emit
 account_okx.get_account_id = _acct_id
 
 
@@ -191,6 +200,8 @@ def snapshot(actual):
 
 def reset(venue="okx"):
     guard.clear_halt("test")
+    if os.path.exists(guard.AUDIT_PATH):
+        os.remove(guard.AUDIT_PATH)  # the last start was long ago (_just_resumed)
     if os.path.exists(rec.ACCOUNT_GUARD_PATH):
         os.remove(rec.ACCOUNT_GUARD_PATH)
     rec._account_guard = {}
@@ -212,6 +223,7 @@ def ext_clear():
     so only the file goes; the reconciler's poll must notice."""
     rec._sync_halt_flag(os.path.getmtime(guard.HALT_PATH))
     os.remove(guard.HALT_PATH)
+    guard.audit("halt_cleared", source="web")
     rec._sync_halt_flag(0)
 
 
@@ -252,8 +264,96 @@ out = rnd(60, order_okx.OKXError("50111", "Invalid OK-ACCESS-KEY", "p"))
 check(isinstance(out, order_okx.OKXError), "credential error propagates (not a skip)")
 check(guard.halted() and "50111" in guard.halt_info()["reason"]
       and guard.halt_info()["source"] == "reconciler", "credential halts at once, names 50111")
-check(len(sent) == 1 and "rejected the API key / permission (okx 50111)" in sent[0],
-      "one Telegram, naming the key rejection and its code")
+check(not sent and "rejected the API key / permission (okx 50111)" in guard.halt_info()["reason"],
+      f"the HALT is the notice (the platform's halt event carries this reason): no machine Telegram ({sent})")
+
+# 3.2a the platform sends `halt` only when one report runs and the next is paused: a trip right after a resume,
+# or another reason over our own HALT, may never show it that pair — the machine says those two itself
+ext_clear()
+rnd(120, order_okx.OKXError("50111", "Invalid OK-ACCESS-KEY", "p"))
+check(guard.halted() and len(sent) == 1 and sent[0].startswith("🚨 自動下單已全部暫停，平倉與停損也不會送。")
+      and sent[0].endswith("\n\n處理好後，到「自動下單」按「啟動下單」。") and "okx 50111" in sent[0].split("\n\n")[1],
+      f"啟動下單 with the key still bad: halted again within seconds, the machine says so ({sent})")
+rnd(420, order_okx.OKXError("50111", "Invalid OK-ACCESS-KEY", "p"))
+check(len(sent) == 1, f"…once, not every round under that HALT ({sent})")
+# the machine's reply language, and one account's process says only its own account stopped
+_on_file = guard.halt_on_file
+for _i, (_lang, _path, _want) in enumerate((
+        ("en", guard.HALT_PATH, "🚨 All trading paused. Exits and stops won't go out either.\n\nReason: "),
+        ("cn", guard.HALT_PATH, "🚨 自动下单已全部暂停，平仓与止损也不会送。\n\n原因："),
+        ("en", "state/HALT-okx__a2", "🚨 Account paused. Exits and stops"),
+        ("cn", "state/HALT-okx__a2", "🚨 这个账户已暂停下单，平仓"),
+        ("zh", "state/HALT-okx__a2", "🚨 這個帳戶已暫停下單，平倉"))):
+    ext_clear()
+    del sent[:]
+    with open("state/reply_lang", "w") as f:
+        f.write(_lang)
+    guard.halt_on_file = lambda: _path
+    rnd(430 + _i, order_okx.OKXError("50111", "Invalid OK-ACCESS-KEY", "p"))
+    guard.halt_on_file = _on_file
+    check(len(sent) == 1 and sent[0].startswith(_want), f"the pause Telegram in {_lang}, {_path} ({sent})")
+# …and names it, in the platform's words; the whole machine's pause does not name one account
+from lib import accounts as _accounts  # noqa: E402
+_real_accounts = _accounts.accounts
+os.environ["BLAVE_ACCOUNT"] = "okx__a2"
+for _lang, _name, _want in (
+        ("zh", "帶單 A", "🚨 「帶單 A」（OKX）已自動暫停，不下任何單，平倉與停損也不會執行。其他帳戶照常下單。\n\n原因：x\n\n處理好後，到「自動下單」按「帶單 A」（OKX）那一列的「啟動下單」。"),
+        ("zh", "OKX 2", "🚨 OKX 2 已自動暫停，不下任何單，平倉與停損也不會執行。其他帳戶照常下單。\n\n原因：x\n\n處理好後，到「自動下單」按 OKX 2 那一列的「啟動下單」。"),
+        ("cn", "帶單 A", "🚨 「帶單 A」（OKX）已自动暂停，不下任何单，平仓与止损也不会执行。其他账户照常下单。\n\n原因：x\n\n处理好后，到「自动下单」按「帶單 A」（OKX）那一列的「启动下单」。"),
+        ("en", "Lead A", "🚨 Lead A (OKX) is auto-paused. It sends no orders, including exits and stops. Your other accounts keep trading.\n\n"
+                         "Reason: x\n\nOnce it's fixed, press Start Trading on the Lead A (OKX) row on the Auto trading page.")):
+    with open("state/reply_lang", "w") as f:
+        f.write(_lang)
+    _accounts.accounts = lambda _name=_name: {"okx__a2": {"name": _name}}
+    guard.halt_on_file = lambda: "state/accounts/okx__a2/HALT"
+    _t = rec._paused_telegram("x")
+    check(_t == _want, f"an account's pause: what stopped, why, the way out, {_lang} {_name} ({_t})")
+    # a reason that already says to press the button is not followed by the same words again, whatever language it is in
+    for _why in ("到統一 app 核對後，再按「啟動下單」。", "核对后，再按「启动下单」。", "Check President, then press Start Trading."):
+        _t = rec._paused_telegram(_why)
+        check(_t == _want.split("x\n\n")[0] + _why, f"…the reason has the way out, {_lang} {_name} ({_t})")
+    guard.halt_on_file = _on_file
+_accounts.accounts = lambda: 1 / 0
+guard.halt_on_file = lambda: "state/accounts/okx__a2/HALT"
+check(rec._paused_telegram("x").startswith("🚨 OKX is auto-paused. "), "its name cannot be read: the exchange's name")
+guard.halt_on_file = lambda: guard.HALT_PATH
+for _lang, _want in (("zh", "🚨 自動下單已全部暫停，平倉與停損也不會送。\n\n原因：x\n\n處理好後，到「自動下單」按「啟動下單」。"), ("cn", "🚨 自动下单已全部暂停，平仓与止损也不会送。\n\n原因：x\n\n处理好后，到「自动下单」按「启动下单」。"),
+                     ("en", "🚨 All trading paused. Exits and stops won't go out either.\n\nReason: x\n\nOnce it's fixed, press Start Trading on the Auto trading page.")):
+    with open("state/reply_lang", "w") as f:
+        f.write(_lang)
+    check(rec._paused_telegram("x") == _want, f"the machine's HALT: no account and no exchange named, {_lang}")
+    for _why in ("核對後，再按「啟動下單」。", "核对后，再按「启动下单」。", "Check it, then press Start Trading."):
+        check(rec._paused_telegram(_why) == _want.split("x\n\n")[0] + _why, f"…the reason has the way out: said once, {_lang}")
+guard.halt_on_file = _on_file
+os.environ.pop("BLAVE_ACCOUNT")
+_accounts.accounts = _real_accounts
+os.remove("state/reply_lang")
+ext_clear()
+with open(guard.AUDIT_PATH) as f:
+    _rows = [json.loads(line) for line in f]
+_rows[-1]["ts"] = "2026-01-01T00:00:00+00:00"
+with open(guard.AUDIT_PATH, "w") as f:
+    f.writelines(json.dumps(r) + "\n" for r in _rows)
+guard.audit("halt_cleared", source="user", scope="some_strategy")
+guard.audit("halt_cleared", source="web", account="bybit__a2")
+del sent[:]
+rnd(720, order_okx.OKXError("50111", "Invalid OK-ACCESS-KEY", "p"))
+check(guard.halted() and not sent,
+      f"control: resumed long ago (a strategy's or another account's resume does not count): the platform's event only ({sent})")
+
+# 3.2b the hourly 「這一輪沒跑完」 (main loop) stays silent only when this round's own read failure is on the
+# outage clock (exchange_unreachable tells the user); anything else has no other notice
+reset()
+rnd(0)
+rnd(60, busy)
+check(rec._outage_has_it(60) and not rec._outage_has_it(61),
+      "a read that failed this round is the outage's; a clock left open by an earlier round is not this round's")
+rnd(120)
+check(not rec._outage_has_it(0), "a good read closes the clock: a later error (a broken file) is told")
+_src = open(rec.__file__, encoding="utf-8").read()
+check(_src.index("round_at = time.time()") < _src.index("orders = reconcile(\n")
+      and "if not _outage_has_it(round_at) and _round_error_due():" in _src,
+      "the main loop starts the round's clock before the read and asks it before sending")
 
 # 3.3 unknown: never HALTs (Wei 12-15, spec desktop-halt-silent §4-1). The round fails, the reads go on,
 # the outage clock runs for unknown and transient alike, the next good read passes the account guard first
@@ -293,6 +393,63 @@ check(not os.path.exists(rec.OUTAGE_PATH) and rec._outage["since"] is None and r
 check(not [p for t, p in emitted if t == "exchange_recovered"],
       "…the guard tripped: no exchange_recovered — the HALT is the notice, never 'trading resumed' first (Wei 12-15)")
 S["acct"] = "A"
+
+# 3.3a the event did not land: nobody else says it, so the machine does, and it is not taken as announced
+reset()
+rnd(0)
+CHANNEL["on"] = False
+for t in range(60, 60 + 1800, 300):
+    rnd(t, busy)
+check(not sent, f"no event channel, under 30 min: nothing yet ({sent})")
+rnd(60 + 1800, busy)
+check(len(sent) == 1 and "30 分鐘讀不到 OKX 帳戶" in sent[0] and "停損也不執行" in sent[0]
+      and "直接到 OKX 下單" in sent[0] and "\n\n原因：" in sent[0] and not rec._outage["announced"],
+      f"30 min, the event not written: the machine's Telegram, not marked announced ({sent}, {rec._outage})")
+rnd(60 + 2100, weird)
+rec._outage.update(rec._load_outage(now=60 + 2200))
+rnd(60 + 2400, busy)
+check(len(sent) == 1, f"…not every round, nor after a restart ({len(sent)})")
+CHANNEL["on"] = True
+rnd(60 + 2700, busy)
+check(len(sent) == 1 and [p["minutes"] for t, p in emitted if t == "exchange_unreachable"] == [45]
+      and rec._outage["announced"], f"the channel is back: the event goes out on the next round ({emitted})")
+reset()
+rnd(0)
+CHANNEL["on"] = False
+rnd(60, busy)
+rnd(60 + 1800, busy)
+rnd(60 + 1800 + rec.UNREACHABLE_REPEAT_S - 1, busy)
+check(len(sent) == 1, "still down: silent until the event's own repeat interval")
+rnd(60 + 1800 + rec.UNREACHABLE_REPEAT_S, busy)
+check(len(sent) == 2, f"…then told again ({len(sent)})")
+CHANNEL["on"] = True
+
+for _lang, _real, _paper in (("zh", ("讀不到永豐帳戶。", "要處理部位就直接到永豐下單。"), "⚠️ 已經 30 分鐘讀不到模擬帳戶。這段時間不會下單。讀到就自動接回。\n\n原因：x"),
+                             ("cn", ("读不到永丰账户。", "要处理部位就直接到永丰下单。"), "⚠️ 已经 30 分钟读不到模拟账户。这段时间不会下单。读到就自动接回。\n\n原因：x"),
+                             ("en", ("🚨 SinoPac account unreadable", "To manage positions, trade at SinoPac directly."), "⚠️ Paper account unreadable for 30 min. "
+                              "No orders go out meanwhile. Trading resumes once it reads again.\n\nReason: x")):
+    with open("state/reply_lang", "w") as f:
+        f.write(_lang)
+    _t = rec._unreachable_words("sinopac", 30, "x")
+    check(all(s in _t for s in _real) and rec._unreachable_words("paper", 30, "x") == _paper,
+          f"the outage Telegram in {_lang}: which exchange, where to trade meanwhile; a paper account: neither stops nor that ({_t})")
+os.remove("state/reply_lang")
+check(rec._unreachable_words("binance", 30, "x") == "🚨 已經 30 分鐘讀不到 Binance 帳戶。這段時間不會下單，平倉與停損也不執行。讀到就自動接回。"
+      "要處理部位就直接到 Binance 下單。\n\n原因：x", "spaces around a Latin name, as the platform's")
+_t = rec._unreachable_words(None, 30, "x")
+check("分鐘讀不到帳戶。" in _t and "直接到交易所或券商下單。" in _t, f"the exchange is not known: no name, no gap ({_t})")
+_t = rec._unreachable_words("capital", 30, "x")
+check("讀不到群益帳戶。" in _t and "讀到就自動接回。請檢查群益連線。\n\n原因：x" in _t and "直接到" not in _t, f"Capital: check its connection ({_t})")
+os.environ["BLAVE_ACCOUNT"] = "binance__a2"
+_accounts.accounts = lambda: {"binance__a2": {"name": "帶單 A"}}
+_t = rec._unreachable_words("binance", 30, "x")
+check("讀不到「帶單 A」（Binance）帳戶。" in _t and "直接到 Binance 下單。" in _t, f"several accounts: which one ({_t})")
+os.environ["BLAVE_ACCOUNT"] = "sinopac"
+_accounts.accounts = lambda: {"sinopac": {"name": "永豐期貨"}}
+_t = rec._unreachable_words("sinopac", 30, "x")
+check("讀不到永豐期貨帳戶。" in _t and "直接到永豐下單。" in _t, f"a broker's default account name, its short name at the way out ({_t})")
+os.environ.pop("BLAVE_ACCOUNT")
+_accounts.accounts = _real_accounts
 
 # 3.3c the same outage, the guard passes: exchange_recovered once, only after the guard
 reset()
@@ -482,18 +639,113 @@ rnd(60, busy)
 rnd(360)
 check(guard.halted() and guard.halt_info()["source"] == "user", "recovery leaves a user HALT alone")
 
-# 3.5 3a: empty read at a trigger (venue without an account id → only 3a)
-reset(venue="binance")
+# 3.5 3a: empty read at a trigger (venue without an account id → only 3a). Trusted only as the 3rd empty
+# read in a row, 60 s or more after the first; each earlier one skips the round and wakes the loop 30 s later
 spot_flat = {"ETHUSDT@spot": {"side": None, "size": 0.0}}
-check(rnd(0, spot_flat) == "skip" and guard.halted()
-      and "read back empty" in guard.halt_info()["reason"],
-      "startup read empty (flat spot rows only) vs non-empty snapshot+target → HALT")
-n_sent = len(sent)
-check(rnd(60, spot_flat) == "skip" and len(sent) == n_sent,
-      "held while HALT stands, no second Telegram")
+
+
+def empties(*ats):
+    """One round per time, each reading an empty account; what the guard counts after the last."""
+    out = [rnd(t, spot_flat) for t in ats]
+    check(set(out) == {"skip"}, f"empty reads at {ats}: every round skipped")
+    return rec._account_guard.get("empty_seen")
+
+
+reset(venue="binance")
+rec._entry_wake_at = None
+seen = empties(1000)
+check(seen == {"venue": "binance", "since": 1000, "last": 1000, "reads": 1} and not guard.halted() and not sent
+      and json.load(open(rec.ACCOUNT_GUARD_PATH))["empty_seen"] == seen and rec._entry_wake_at == 1030,
+      f"1st empty read: no HALT, nothing said, counted on disk, read again in 30 s ({seen}, {rec._entry_wake_at})")
+rec._entry_wake_at = None
+check(empties(1030)["reads"] == 2 and not guard.halted() and rec._entry_wake_at == 1060, "2nd: the same")
+check(empties(1050)["reads"] == 3 and not guard.halted(), "3rd, 50 s after the first: not trusted yet")
+check(empties(1061) is None and guard.halted() and "read back empty" in guard.halt_info()["reason"]
+      and rec._account_guard["pending"]["reason"] == guard.halt_info()["reason"],
+      "still empty 61 s after the first: HALT, the same reason as ever")
+check(rnd(1120, spot_flat) == "skip" and not sent, f"held while HALT stands, no machine Telegram ({sent})")
 ext_clear()
-check(rnd(120, spot_flat) == "ok" and not rec._account_guard.get("pending"),
+check(rnd(1180, spot_flat) == "ok" and not rec._account_guard.get("pending"),
       "user clearing HALT confirms — the stale snapshot does not re-trip")
+reset(venue="binance")
+empties(0, 70)
+check(not guard.halted(), "two empty reads 70 s apart: only two")
+# read at the heartbeat alone (the 30 s wake lost to a busy loop): counted all the same
+reset(venue="binance")
+empties(0, 301, 602)
+check(guard.halted(), "empty at 0, 301 and 602 s: in a row at the 5-minute heartbeat too → HALT")
+reset(venue="binance")
+empties(0, 700, 1400)
+check(guard.halted(), "…and at 700 s apart: judged from the last empty read, not from the first")
+reset(venue="binance")
+check(empties(0, 30, 3630)["reads"] == 1 and not guard.halted(),
+      "an empty read an hour after the last one (idle, stopped): the count starts over")
+check(rec.EMPTY_GAP_S >= 2 * rec.RECONCILE_EVERY_S, "two heartbeats fit inside the gap that still counts")
+from lib.execute import _EMPTY_SEEN_MAX_S  # noqa: E402
+
+check(_EMPTY_SEEN_MAX_S == rec.EMPTY_GAP_S, "a running entry stops waiting when the count itself is over")
+reset(venue="binance")
+empties(0, 30)
+check(rnd(60) == "ok" and not guard.halted() and "empty_seen" not in rec._account_guard
+      and "empty_seen" not in json.load(open(rec.ACCOUNT_GUARD_PATH)), "the positions are back: trades on, count gone")
+check(rnd(90, spot_flat) == "ok", "…and that read passed the guard: a later round is no trigger")
+reset(venue="binance")
+empties(0, 30)
+rec._account_guard, rec._guard_due = rec._load_account_guard(), True
+empties(61)
+check(guard.halted(), "a reconciler restarted in between keeps the count")
+reset(venue="binance")
+empties(0, 30)
+guard.trip_halt("user request", "user")
+rnd(45, spot_flat)
+check("empty_seen" not in rec._account_guard and guard.halt_info()["source"] == "user", "someone else's HALT drops the count")
+reset(venue="binance")
+rec._save_account_guard({"empty_seen": {"venue": "okx", "since": 0, "last": 50, "reads": 2}})
+check(empties(100)["reads"] == 1 and not guard.halted(), "another venue's count does not carry over")
+reset(venue="binance")
+rec._save_account_guard({"empty_seen": {"venue": "binance", "since": "x"}})
+check(empties(100)["reads"] == 1 and not guard.halted(), "a count that does not read starts over")
+reset(venue="binance")
+ENV["BINANCE_API_KEY"] = "bin-1"
+empties(0, 30)
+ENV["BINANCE_API_KEY"] = "bin-2"
+check(empties(61)["reads"] == 1 and not guard.halted(), "a key change drops the count: the old key's reads say nothing")
+# …and a bind that found another account while the count stands (runtime `bind_reset`, on disk only) is not lost
+# with it: the key change must end in that account's own trip
+reset(venue="binance")
+empties(0, 30)
+json.dump({**json.load(open(rec.ACCOUNT_GUARD_PATH)), "bind_reset": {"venue": "binance", "at": 1}},
+          open(rec.ACCOUNT_GUARD_PATH, "w"))
+ENV["BINANCE_API_KEY"] = "bin-3"
+rnd(45, RuntimeError("no answer"))
+kept_ = json.load(open(rec.ACCOUNT_GUARD_PATH))
+rnd(61)
+check(kept_.get("bind_reset") == {"venue": "binance", "at": 1} and "empty_seen" not in kept_
+      and "another binance account" in rec._account_guard.get("pending", {}).get("reason", "")
+      and "bind_reset" not in json.load(open(rec.ACCOUNT_GUARD_PATH)),
+      f"a bind to another account in the middle of the count: its mark stays for the next good read, "
+      f"which trips on it ({kept_}, {rec._account_guard})")
+del ENV["BINANCE_API_KEY"]
+# a mark the round did not take (another venue's) outlives the guard's save
+reset(venue="binance")
+json.dump({"bind_reset": {"venue": "okx", "at": 1}}, open(rec.ACCOUNT_GUARD_PATH, "w"))
+empties(0)
+kept_ = json.load(open(rec.ACCOUNT_GUARD_PATH))
+check(kept_.get("bind_reset") == {"venue": "okx", "at": 1} and kept_["empty_seen"]["reads"] == 1,
+      f"another venue's bind mark is not dropped by a round that never read it ({kept_})")
+state_, why_, fresh_ = rec.account_guard_decide({"empty_seen": {"venue": "okx", "since": 0, "last": 90, "reads": 2}}, "okx", "B",
+                                                POS, TARGET, {}, False, reset_reason="another okx account", now=100)
+check(fresh_ and state_["pending"]["reason"] == "another okx account" and "empty_seen" not in state_,
+      "an account change over a count: its own trip, the count dropped")
+# after an outage: an empty read not trusted yet neither says trading resumed nor swallows it
+reset(venue="binance")
+rnd(0)
+for t in range(60, 60 + 1860, 300):
+    rnd(t, busy)
+check([p for t, p in emitted if t == "exchange_unreachable"], "(outage announced)")
+empties(2000)
+check(rec._recovered_pending and not [p for t, p in emitted if t == "exchange_recovered"], "empty right after an outage: not resumed yet")
+check(rnd(2030) == "ok" and len([p for t, p in emitted if t == "exchange_recovered"]) == 1, "…the next good read says it once")
 reset(venue="binance")
 snapshot({})
 check(rnd(0, {}) == "ok" and not guard.halted(), "empty snapshot + empty read → no trip")
@@ -551,7 +803,9 @@ ENV["OKX_API_KEY"] = "key-D"
 check(rnd(120) == "ok" and not guard.halted(), "no id returned → 3b skipped, round proceeds")
 S["acct"] = order_okx.OKXError("50120", "perm", "p")
 ENV["OKX_API_KEY"] = "key-E"
-check(rnd(180, {}) == "skip" and "read back empty" in guard.halt_info()["reason"],
+rnd(180, {})
+rnd(210, {})
+check(rnd(241, {}) == "skip" and "read back empty" in guard.halt_info()["reason"],
       "3a still runs when the account-id read fails")
 
 # 3.7b an unreadable id after a key change, with the bot's book open on the venue:
@@ -578,8 +832,8 @@ check(rnd(120) == "skip", "held on the next round too")
 ext_clear()
 check(rnd(180) == "skip" and guard.halted() and "could not be read" in guard.halt_info()["reason"],
       "clearing HALT does not release the hold: the next round re-HALTs with the hold's reason")
-n_sent = len(sent)
-check(rnd(200) == "skip" and len(sent) == n_sent, "…once: a HALT that stands is not re-sent")
+check(rnd(200) == "skip" and len(sent) == 1 and "could not be read" in sent[0],
+      f"…told once by the machine: the platform may see paused before and after ({sent})")
 S["acct"] = "A"
 check(rnd(240) == "ok" and not rec._account_guard.get("book_hold")
       and "okx" not in json.load(open("manager/ledger_seed.json")).get("venue_reset", {}),
@@ -708,6 +962,19 @@ ENV["OKX_API_KEY"] = "key-G"
 check(rnd(120) == "skip" and guard.halt_info()["source"] == "reconciler"
       and "another okx account" in guard.halt_info()["reason"],
       "the reconciler's own HALT is re-tripped with the account reason")
+check(len(sent) == 1 and "another okx account" in sent[0],
+      f"…and the machine says the new reason: the platform sends nothing from paused to paused ({sent})")
+reset()
+seed_open_book()
+rnd(0)
+rnd(60, order_okx.OKXError("50111", "Invalid OK-ACCESS-KEY", "p"))  # our own HALT
+S["acct"] = order_okx.OKXError("50120", "perm", "p")
+ENV["OKX_API_KEY"] = "key-J"
+check(rnd(120) == "skip" and "could not be read" in guard.halt_info()["reason"]
+      and len(sent) == 1 and "could not be read" in sent[0],
+      f"the same for an account id that cannot be read over our own HALT ({sent})")
+rnd(180)
+check(len(sent) == 1, f"…once ({sent})")
 
 # 3.10 a transient or an unknown error is an outage, a credential error is not; no "resumes by itself"
 # while halted (Wei 12-15: unknown joined the outage clock when it stopped halting)
@@ -816,6 +1083,21 @@ rec._save_account_guard({"venue": "okx", "account_id": "A", "pending": {
     "reason": "exchange account changed", "venue": "okx", "account_id": "B"}})
 check(recon(960, ETH) == "skip" and placed == [],
       "pending account-guard trip: not even the reduce leg reaches place_order_fn")
+
+# the empty reads not trusted yet, through a whole round: nothing placed, and the snapshot they are compared
+# with is not overwritten — or the 3rd would find an empty one and never trip
+reset()
+rec._guard_due = True
+snap_before = open("manager/last_reconcile.json", "rb").read()
+outs = []
+for t in (1000, 1030):
+    outs.append((recon(t, {}), list(placed)))
+check(outs == [("skip", []), ("skip", [])] and not guard.halted()
+      and open("manager/last_reconcile.json", "rb").read() == snap_before,
+      f"empty reads 1 and 2: nothing placed, last_reconcile.json untouched ({outs})")
+check(recon(1061, {}) == "skip" and placed == [] and guard.halted() and "read back empty" in guard.halt_info()["reason"],
+      "…the 3rd still sees what was held, and trips")
+guard.clear_halt("test")
 
 # 3.15 close-all's kick: the file the flatten touches is a watched mtime, and the
 # round it triggers under the flatten's HALT re-reads the actuals into the

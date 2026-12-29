@@ -86,6 +86,13 @@ d.fetch_twfutures_institutional = lambda c, s, e, h: pd.DataFrame({"foreign_net_
 fx = run([["tw_futures_inst", {}], ["tw_futures_inst", {"contract": "MTX"}]])
 check([x["title"][:10] for x in titled(fx)] == ["外資期貨淨部位 -7", "MTX 外資期貨淨部"] and "MTX 外資期貨淨多單" in fx.context and "外資期貨淨多單" in fx.context,
       "tw_futures_inst: 不是 TX 的商品帶商品代號,兩個商品不共用同一格")
+whole = d.fetch_twfutures_institutional
+d.fetch_twfutures_institutional = lambda *a: whole(*a).tail(1)
+one = run([["tw_futures_inst", {}]], kpi=["tw_futures_inst"])
+d.fetch_twfutures_institutional = whole
+item = [i for x in one.blocks if x["type"] == "kpi_row" for i in x["items"]][0]
+check(item["value"] == "-70,000" and "口" not in item.get("delta", "") and "+0" not in one.context["外資期貨淨多單"] and not titled(one),
+      f"tw_futures_inst: 只有一天(免費路徑第一次):不寫增減、不畫圖 — {item} / {one.context['外資期貨淨多單']}")
 
 # ── 2330 個股外資 next to the whole market's: never the same label, never the same key ──
 b = B.Build({"id": "mix", "bricks": []}, "2026-09-02", H, 90)

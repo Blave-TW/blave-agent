@@ -1,7 +1,7 @@
 """Minimal check: the two TW reference examples attach their flow data with align_feed.
 
 On daily bars, the numbers must match the old join (reindex + fillna(0)) exactly, because a
-flow published on day D (20:00 / next day 00:00) is known by bar D's close (D+1 00:00). Live,
+flow published on day D (20:00) is known by bar D's close (D+1 00:00). Live,
 a day whose row has not landed must raise FeedNotPublished instead of reusing the previous
 day's value. Both examples must pass the runner's look-ahead check. No network: the lib.data
 fetchers are stubbed with synthetic data (with a stock that has no flow data and a hole day).
@@ -45,7 +45,7 @@ def load(rel):
 
 
 TW100 = load("examples/tw100_foreign_zscore/strategy.py")
-TW2317 = load("examples/tw2317_broker_zscore/strategy.py")
+TW2317 = load("examples/tw2317_inst_zscore/strategy.py")
 
 rng = np.random.default_rng(21)
 DAYS = pd.bdate_range("2022-01-03", "2023-12-29")
@@ -61,16 +61,17 @@ def price(n=len(DAYS)):
 PRICES = {sid: price() for sid in IDS}
 INST = {sid: pd.DataFrame({"foreign_net": rng.normal(0, 1000, len(DAYS)).round(-2)}, index=DAYS).drop(HOLE)
         for sid in IDS[:-2]}                      # the last two stocks have no flow data at all
-BRANCH = pd.DataFrame(rng.normal(0, 50, (len(DAYS), 30)).round(), index=DAYS,
-                      columns=[f"B{i}" for i in range(30)]).drop(HOLE)
-BRANCH_PRICE = price()
+GROUPS = ("foreign", "foreign_dealer_self", "trust", "dealer_self", "dealer_hedge")
+FLOW = pd.DataFrame({f"{g}_{side}": rng.integers(0, 5000, len(DAYS)) for g in GROUPS for side in ("buy", "sell")},
+                    index=DAYS).drop(HOLE)
+FLOW_PRICE = price()
 
 
-def stub(inst=INST, branch=BRANCH):
+def stub(inst=INST, flow=FLOW):
     D.fetch_twstock_price_adj_batch = lambda ids, s, e, h: {k: v.copy() for k, v in
-                                                             {**PRICES, "2317": BRANCH_PRICE}.items() if k in ids}
+                                                             {**PRICES, "2317": FLOW_PRICE}.items() if k in ids}
     D.fetch_twstock_institutional_batch = lambda ids, s, e, h: {k: v.copy() for k, v in inst.items() if k in ids}
-    D.fetch_twstock_branch_daily_net = lambda sid, s, e, h, **k: branch.copy()
+    D.fetch_twstock_institutional = lambda sid, s, e, h: flow.copy()
 
 
 stub()
@@ -90,16 +91,17 @@ check(new[0].index.equals(close.index) and np.array_equal(w_new, w_old),
 
 with contextlib.redirect_stdout(q):
     df_new = TW2317.fetch_data({})
-old_df = BRANCH_PRICE.copy()
-old_df.attrs["branch_df"] = BRANCH
+old_df = FLOW_PRICE.copy()
+NET = sum(FLOW[f"{g}_buy"] - FLOW[f"{g}_sell"] for g in GROUPS if g != "foreign_dealer_self")
+old_df["inst_net"] = NET.reindex(old_df.index).fillna(0)
 s_new, s_old = TW2317.compute_signals(df_new), TW2317.compute_signals(old_df)
 check(df_new.index.equals(old_df.index) and s_new.equals(s_old),
-      f"tw2317_broker_zscore: same bars and identical signals as the old reindex join "
+      f"tw2317_inst_zscore: same bars and identical signals as the old reindex join "
       f"({int((s_new == 1).sum())} long bars)")
 
 # ── live gate: the last day's flow row has not landed ─────────────────────────────────
-stub(inst={k: v.drop(DAYS[-1]) for k, v in INST.items()}, branch=BRANCH.drop(DAYS[-1]))
-for name, mod in (("tw100_foreign_zscore", TW100), ("tw2317_broker_zscore", TW2317)):
+stub(inst={k: v.drop(DAYS[-1]) for k, v in INST.items()}, flow=FLOW.drop(DAYS[-1]))
+for name, mod in (("tw100_foreign_zscore", TW100), ("tw2317_inst_zscore", TW2317)):
     try:
         with D.live_feeds(), contextlib.redirect_stdout(q):
             mod.fetch_data({})
@@ -117,7 +119,7 @@ WS = Path(tempfile.mkdtemp(prefix="examples-feed-", dir=os.environ.get("SCRATCHP
 os.chdir(WS)
 runner._REPO_ROOT = WS
 os.environ["BLAVE_MODE"] = "backtest"
-for name, mod in (("tw100_foreign_zscore", TW100), ("tw2317_broker_zscore", TW2317)):
+for name, mod in (("tw100_foreign_zscore", TW100), ("tw2317_inst_zscore", TW2317)):
     cfg = {k: v for k, v in vars(mod).items() if k.isupper()}
     cfg.update({"STRATEGY_NAME": name, "MCPT": False})
     out, refused = io.StringIO(), None

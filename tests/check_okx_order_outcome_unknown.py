@@ -14,8 +14,8 @@ lib/portfolio treats as an unknown outcome, parkable, with the canonical symbol 
 id; a connect timeout and 50102 are still retried; a plain rejection is still OKXError; a
 poll that fails throughout ends in OrderNotConfirmed with the order id; a poll that fails and
 then reads the fill returns it; resolve_unknown_order through venue_wiring.query_parked_order
-reads a fill / a no-fill by clOrdId and keeps an order OKX cannot find unknown; spot and limit
-unknowns are not parkable (not looked up as swap orders).
+reads a fill / a no-fill by clOrdId and keeps an order OKX cannot find unknown; a swap limit
+unknown is parkable as a limit, a spot one is not (not looked up as a swap order).
 
 Run: cd blave-agent && .venv/bin/python tests/check_okx_order_outcome_unknown.py
 """
@@ -259,7 +259,7 @@ for label, ans in (("not found", NOT_FOUND), ("a read timeout", requests.excepti
     wire([ACCEPTED], [ans])
     check(query() is None, f"resolve: {label} → still unknown (kept parked)")
 
-# ── outside this batch: spot / limit unknowns are not parked as swap orders ──
+# ── a spot unknown is not parked as a swap order; a swap limit is, as a limit (its rounds: check_lost_limit_parked) ──
 wire([requests.exceptions.ReadTimeout("t")], [FILLED])
 try:
     ok.place_spot_market_order(ENV, "BTCUSDT", "buy", quote_qty=10, client_order_id="rc2")
@@ -273,7 +273,9 @@ try:
     ok.place_limit_order(ENV, "BTCUSDT", "long", 0.01, 67000, client_order_id="rc3")
     check(False, "limit POST unknown must raise")
 except ok.OrderNotConfirmed as e:
-    check(len(CALLS["POST"]) == 1 and not e.parkable(), "limit POST unknown: sent once, not parkable")
+    check(len(CALLS["POST"]) == 1 and e.parkable() and e.limit is True and e.venue == "okx"
+          and e.venue_symbol == "BTCUSDT" and e.client_order_id == "rc3",
+          f"limit POST unknown: sent once, parkable as a limit ({e.venue_symbol!r}, {e.client_order_id!r})")
 
 # ── SL/TP: an algo POST is never resent; found by algoClOrdId, else ProtectionFailed ─
 def algo_wire(post_answer, pending):

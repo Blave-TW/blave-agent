@@ -132,6 +132,7 @@ CLOUD_ONLY = frozenset({
 # it (shell/daemon.js MAIN_ONLY_COMMANDS); its secrets arrive sealed.
 LOCAL_ONLY = frozenset({"president_local", "capital_local",   # 群益: runtime/capital_local.py, same shape
                         "sinopac_local",                      # 永豐: runtime/sinopac_local.py (credentials)
+                        "fubon_local",                        # 富邦: runtime/fubon_local.py, same shape
                         "touchance_local",                    # 達錢: runtime/touchance_local.py (quotes only)
                         "hyperliquid_local"})                 # Hyperliquid: runtime/hyperliquid_connect.py (keygen, handover)
 UNSIGNED_OK = frozenset({"halt"})
@@ -150,7 +151,7 @@ ACCOUNT_EVERY_S = 60       # the cloud's account timer cadence
 # again every round). A sample every 10 min keeps the median of 3 inside SAMPLE_MAX_AGE_S.
 CLOCK_EVERY_S = 600
 CLOCK_PATH = "/fx_rates"   # public, Redis only, already called by lib/paper_data
-CLOCK_VENUES = {"CAPITAL", "PRESIDENT"}
+CLOCK_VENUES = {"CAPITAL", "PRESIDENT", "FUBON"}
 ACCOUNT_TIMEOUT_S = 180
 RESTART_DELAY_S = 10       # = manager/start_reconciler.sh's `sleep 10`
 CAPITAL_RESTART_EXIT = 76  # = manager/reconciler.py: 群益 9997, a fresh process logs in again
@@ -452,6 +453,82 @@ def _write_json_atomic(path, doc):
         json.dump(doc, f, ensure_ascii=False)
 
 
+# This computer's Hyperliquid API wallets about to expire, or expired. The api tells it for a cloud machine from the
+# report (openclaw/agent_overview.check_wallet_expiry); this computer's report reaches no such check, so the daemon
+# writes the same two events off the same fields, by the same rule. Written once per wallet and stage: a renewal has
+# another expiry and starts over.
+HL_EXPIRY_TOLD = os.path.join("state", "hl_expiry_told.json")
+_DAY_MS = 86_400_000
+
+
+def _expiry_stage(left_ms):
+    if left_ms <= 0:   # an hour's grace: the reader's own look (every 30 minutes) pauses the account first
+        return "expired" if left_ms <= -3_600_000 else None
+    return "7d" if left_ms <= 7 * _DAY_MS else "31d" if left_ms <= 31 * _DAY_MS else None
+
+
+def _account_funded(cfg, acct):
+    """Any strategy has money on this account; a config that cannot be read counts as yes (= the api's rule)."""
+    if not isinstance(cfg, dict):
+        return True
+    if "__a" in acct:
+        rows = cfg.get("allocations")
+        cells = [r.get(acct) for r in rows.values() if isinstance(r, dict)] if isinstance(rows, dict) else []
+    else:
+        rows = cfg.get("amounts") if isinstance(cfg.get("amounts"), dict) else cfg.get("weights")
+        routes = cfg.get("exchanges") if isinstance(cfg.get("exchanges"), dict) else {}
+        cells = [v for n, v in rows.items() if (routes.get(n) or acct) == acct] if isinstance(rows, dict) else []
+    return any(not isinstance(v, bool) and _lib_float(v) > 0 for v in cells)
+
+
+def _pause_settled(doc, acct, halts, until):
+    """Whether "expired" is worth telling: not when the pause for that wallet is on, nor while it may still come — a
+    computer opened days later writes a status before the reader has asked Hyperliquid."""
+    on = [str(h.get("reason")) for h in halts if isinstance(h, dict) and h.get("halted")]
+    if any("[hl_agent_gone]" in r for r in on):
+        return False
+    venues = (doc.get("account") or {}).get("venues") or {}
+    w = (venues.get(acct) or {}).get("api_wallet") or {}
+    if w.get("agent_check") in (None, "unknown") or not w.get("checked_at", 0) * 1000 > until:
+        return False
+    return bool(on) or w["agent_check"] != "gone"
+
+
+def hl_expiry_events(ws, doc, events_mod, now=None):
+    """broker_cert_expiring / broker_cert_expiring_live off one status document. Never raises."""
+    try:
+        now_ms = (time.time() if now is None else now) * 1000
+        hla = doc.get("hl_addresses")
+        rows = hla.get("accounts") if isinstance(hla, dict) else None
+        trade = [r for r in doc.get("trade_accounts") or [] if isinstance(r, dict)]
+        for acct, row in sorted((rows or {}).items()):
+            until = row.get("valid_until")
+            stage = _expiry_stage(until - now_ms) if type(until) is int and until > 0 else None
+            halts = [doc.get("halt")] + [r.get("halt") for r in trade if r.get("id") == acct]
+            if not stage or stage == "expired" and not _pause_settled(doc, acct, halts, until):
+                continue
+            path = os.path.join(ws, HL_EXPIRY_TOLD)
+            try:
+                told = atomic_file.load_json(path)
+                told = told if isinstance(told, dict) else {}
+            except (FileNotFoundError, ValueError):
+                told = {}
+            mine = told.get(acct) if isinstance(told.get(acct), dict) and told[acct].get("until") == until else {}
+            stages = [s for s in mine.get("stages") or [] if isinstance(s, str)]
+            if stage in stages:
+                continue
+            # the mark goes down first: with a file that cannot be written it would be told at every status
+            _write_json_atomic(path, {**told, acct: {"until": until, "stages": stages + [stage]}})
+            live = stage != "31d" and _account_funded(doc.get("config"), acct)
+            payload = {"venue": "hyperliquid", "not_after": until, "stage": stage}
+            if len(trade) > 1 or "__a" in acct:
+                payload["account"] = acct
+            if events_mod.append("broker_cert_expiring_live" if live else "broker_cert_expiring", payload) is None:
+                _write_json_atomic(path, told)
+    except Exception as e:
+        _log(f"Hyperliquid wallet expiry not looked at: {type(e).__name__}")
+
+
 def _lib_float(v):
     """= lib/accounts._float: a bad or non-finite cell (inf, -inf, nan) is 0."""
     try:
@@ -557,15 +634,16 @@ def strategy_kinds(strat_dir, cfg, cache):
                         portfolio = False
                 attrs = sr._type_market({"name": name, "code": src, "is_portfolio": portfolio})
                 sname = sr.strategy_consts(src).get("STRATEGY_NAME") or name
+                txf_daily = sr.txf_daily(src)
             except Exception:   # one pathological file (RecursionError in ast…) must not blank every strategy
-                needs_stats, attrs, sname = False, {}, name
+                needs_stats, attrs, sname, txf_daily = False, {}, name, None
             # A performance refresh (or an old lib's live tick) rewrites stats.json, but the Type C verdict
             # only follows the code: once a stats.json written after this strategy.py has been read,
             # later rewrites change nothing.
             settled = not needs_stats or (bsig is not None and bsig[0] >= sig[0])
             hit = {"sig": sig, "bsig": bsig, "settled": settled, "sname": sname,
                    "type": attrs.get("type"), "market": attrs.get("market"),
-                   "market_hint": attrs.get("market_hint")}
+                   "market_hint": attrs.get("market_hint"), "txf_daily": txf_daily}
             cache[name] = hit
         out[name] = {"type": hit["type"], "market": hit["market"], "market_hint": hit.get("market_hint"),
                      "bt": bsig is not None,
@@ -573,6 +651,14 @@ def strategy_kinds(strat_dir, cfg, cache):
     for gone in set(cache) - set(out):
         del cache[gone]
     return out
+
+
+def txf_daily_late(cache, access):
+    """The strategies (folder and STRATEGY_NAME) whose TXF daily bars reach this computer the next morning
+    now: there is no Blave data, or the strategy asks for the key-free bars itself. For the app's start box.
+    `cache`: strategy_kinds'; `access`: command_listener._data_access_flags(), what a live tick reads."""
+    late = ("free", "any") if access.get("BLAVE_DATA_ACCESS") == "0" else ("free",)
+    return sorted({n for folder, hit in cache.items() if hit.get("txf_daily") in late for n in (folder, hit["sname"])})
 
 
 class Rejected(Exception):
@@ -992,11 +1078,13 @@ class ReconcilerSupervisor:
     UPDATE_HOLD = os.path.join("state", "execution", "hold")
     IDLE_WAIT_S = 600
 
-    def respawn_when_idle(self, why, wait_s=None, poll_s=0.5):
+    def respawn_when_idle(self, why, wait_s=None, poll_s=0.5, after=None):
         """respawn_if_running, but never between an order leg and its reply (a 統一
         market order waits up to 15 s for it, and the fill would go unrecorded):
         hold new rounds, wait for the round marker to clear, then respawn. Runs on
-        its own thread — the caller (a command handler) must not block the queue."""
+        its own thread — the caller (a command handler) must not block the queue.
+        `after` (統一 / 群益 login_pending): waits while it is true as well — the new
+        password is confirmed by one login first, never by the reconciler's beside it."""
         def _run():
             with self._idle_lock:
                 hold = os.path.join(self.ws, account_rel(self.UPDATE_HOLD, self.account))
@@ -1009,7 +1097,7 @@ class ReconcilerSupervisor:
                     hold = None
                 try:
                     deadline = time.time() + (self.IDLE_WAIT_S if wait_s is None else wait_s)
-                    while os.path.exists(marker) and time.time() < deadline:
+                    while (os.path.exists(marker) or (after is not None and after())) and time.time() < deadline:
                         time.sleep(poll_s)
                     self.respawn_if_running(why)
                 finally:
@@ -1503,7 +1591,7 @@ def _venue_of(account):
 def _tw_futures_venues():
     """The venues whose reconcilers trade 台指期 (the contract switch and its rollover): the TW brokers and paper."""
     import venue_traits
-    return {venue_traits.CAPITAL, venue_traits.PRESIDENT, venue_traits.SINOPAC, "paper"}
+    return {venue_traits.CAPITAL, venue_traits.PRESIDENT, venue_traits.SINOPAC, venue_traits.FUBON, "paper"}
 
 
 class AccountSupervisors:
@@ -1787,19 +1875,21 @@ class AccountSupervisors:
             t.join()
         return all(done)
 
-    def respawn_when_idle(self, why, venue=None, account=None):
-        """New 統一 / 群益 credentials: only the reconciler of the account that owns `venue` takes them. A Hyperliquid
-        key: `account`'s own reconciler; account None with no venue = every one (a restart's handover)."""
+    def respawn_when_idle(self, why, venue=None, account=None, after=None):
+        """New 統一 / 群益 credentials: only the reconciler of the account that owns `venue` takes them, once `after`
+        (their login_pending) is false. A Hyperliquid key: `account`'s own reconciler; account None with no venue =
+        every one (a restart's handover)."""
+        kw = {"after": after} if after is not None else {}
         with self._lock:
             if not self.multi():
-                return self._sups[None].respawn_when_idle(why) if None in self._sups else None
+                return self._sups[None].respawn_when_idle(why, **kw) if None in self._sups else None
             if venue is None and account is None:
                 sups = list(self._sups.values())
             else:
                 owner = account or (self._owner_of(venue) if (venue and self._owner_of) else None)
                 sups = [self._sups[owner]] if owner in self._sups else []
         for sup in sups:
-            sup.respawn_when_idle(why)
+            sup.respawn_when_idle(why, **kw)
         return None
 
     def reap_orphan(self):
@@ -1902,8 +1992,10 @@ class Daemon:
         import president_connect
         import capital_local
         import sinopac_local
+        import fubon_local
         import touchance_local
         self.pc, self.capl, self.spl, self.tcl = president_connect, capital_local, sinopac_local, touchance_local
+        self.fbl = fubon_local
         self.sup = AccountSupervisors(
             workspace, _reconciler_env(cl._local_child_env), cl._pid_cmdline, cl._child_kw,
             secret_line=secret_line_all, plan=lambda: local_plan(cl, self.ws), owner_of=self._owner_of,
@@ -2126,6 +2218,10 @@ class Daemon:
             except Exception as e:   # telemetry input only: never costs the status file
                 _log(f"strategy kinds failed: {type(e).__name__}: {e}")
                 doc["strategy_kinds"] = None
+            try:
+                doc["txf_daily_late"] = txf_daily_late(self._kinds_cache, self.cl._data_access_flags())
+            except Exception as e:
+                _log(f"late TXF daily strategies not listed: {type(e).__name__}: {e}")
             doc["daemon"] = {
                 "pid": os.getpid(), "started_at": self.started_at,
                 "heartbeat_at": int(time.time()), "version": self.version,
@@ -2147,6 +2243,7 @@ class Daemon:
             doc["president_local"] = self.pc.local_info()
             doc["capital_local"] = self.capl.local_info()
             doc["sinopac_local"] = self.spl.local_info()
+            doc["fubon_local"] = self.fbl.local_info()
             doc["touchance_local"] = self.tcl.local_info()
             try:
                 _write_json_atomic(self.status_path, doc)
@@ -2154,6 +2251,7 @@ class Daemon:
                 _log(f"status write failed: {type(e).__name__}")
             else:
                 _slide_events(self.events, doc.get("events"))
+                hl_expiry_events(self.ws, doc, self.events)   # in the next status, STATUS_EVERY_S from now
 
     def _status_loop(self):
         """Rebuild every STATUS_EVERY_S and at once on `dirty` — a command's ack
@@ -2243,6 +2341,10 @@ class Daemon:
             except Exception as e:
                 _log(f"sinopac tick failed: {type(e).__name__}")
             try:
+                self.fbl.local_tick()
+            except Exception as e:
+                _log(f"fubon tick failed: {type(e).__name__}")
+            try:
                 self.tcl.local_tick()
             except Exception as e:
                 _log(f"touchance tick failed: {type(e).__name__}")
@@ -2302,30 +2404,35 @@ class Daemon:
         # (president_connect.local_bind_gate) — the chat bind still cannot.
         # Bitget: only once its real-account run passed (venue_traits verified_modes) — the
         # shell's connect screen and trusted set follow the same cell. Bitunix: the same gate
-        # (venue_traits bitunix verified_modes; the shell lists it once its connect screen opens).
-        # 永豐: only through sinopac_local's bind (sinopac_service.bind_gate)
+        # (venue_traits bitunix verified_modes; the shell lists it once its connect screen opens). CoinW: the same.
+        # 永豐: only through sinopac_local's bind (sinopac_service.bind_gate); 富邦 through fubon_local's
         cl.LOCAL_OPEN_VENUES = frozenset(cl.LOCAL_OPEN_VENUES
                                          | {"BINANCE", "OKX", "BINGX", "GATEIO", "BYBIT", "STOCKCOIN", "PRESIDENT", "CAPITAL"}
                                          | ({"BITGET"} if cl.venue_traits.verified_modes("bitget") else set())
                                          | ({"BITUNIX"} if cl.venue_traits.verified_modes("bitunix") else set())
+                                         | ({"COINW"} if cl.venue_traits.verified_modes("coinw") else set())
                                          | ({"HYPERLIQUID"} if cl.venue_traits.verified_modes("hyperliquid") else set())
                                          | ({"SINOPAC"} if "futures" in cl.venue_traits.verified_modes(cl.venue_traits.SINOPAC)
-                                            else set()))
+                                            else set())
+                                         | ({"FUBON"} if cl.venue_traits.readable(cl.venue_traits.FUBON) else set()))
         self.pc.set_seal_key(self.secret)
         self.pc._LOCAL["on_secrets"] = lambda: self.sup.respawn_when_idle(
-            "統一期貨 credentials handed over", venue=cl.venue_traits.PRESIDENT)
+            "統一期貨 credentials handed over", venue=cl.venue_traits.PRESIDENT, after=self.pc.login_pending)
         self.pc._LOCAL["on_ready"] = self.account_kick.set
         self.pc._LOCAL["worker"].reap_orphan(cl._pid_cmdline)
         # 群益: only through capital_local's bind step (capital_local.local_bind_gate)
         self.capl.set_seal_key(self.secret)
         self.capl._LOCAL["on_secrets"] = lambda: self.sup.respawn_when_idle(
-            "群益 credentials handed over", venue=cl.venue_traits.CAPITAL)
+            "群益 credentials handed over", venue=cl.venue_traits.CAPITAL, after=self.capl.login_pending)
         self.capl._LOCAL["on_ready"] = self.account_kick.set
         self.capl._LOCAL["worker"].reap_orphan(cl._pid_cmdline)
         # 永豐: wanted by its own rule (sinopac_service.wanted + the app's handover), started from the
         # supervise loop; its credentials reach only the worker (sinopac_local)
         self.spl.set_seal_key(self.secret)
         self.spl.reap_orphan(cl._pid_cmdline)
+        # 富邦: the same (fubon_service.wanted, fubon_local)
+        self.fbl.set_seal_key(self.secret)
+        self.fbl.reap_orphan(cl._pid_cmdline)
         # Hyperliquid: keys made here and handed to the app sealed (hyperliquid_local); a new key respawns the
         # reconciler of the account it belongs to (all of them after a restart's handover)
         import hyperliquid_connect
@@ -2391,6 +2498,10 @@ class Daemon:
             self.spl.local_shutdown()
         except Exception as e:
             _log(f"sinopac worker not stopped ({type(e).__name__})")
+        try:
+            self.fbl.local_shutdown()
+        except Exception as e:
+            _log(f"fubon worker not stopped ({type(e).__name__})")
         try:
             self.tcl.local_shutdown()
         except Exception as e:

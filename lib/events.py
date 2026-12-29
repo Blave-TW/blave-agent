@@ -102,6 +102,13 @@ def emit(ev_type, **payload):
         return None
 
 
+def row_reported(written):
+    """A row of manager/order_errors.json is the platform's to send: True once it is written, under the file's lock
+    (lib.portfolio._record_order_error: 'unlocked' may be gone again), AND this machine has the runtime that reports the
+    file (the same payload as the events). False = nobody else will say it, so the caller does."""
+    return bool(written) and written != 'unlocked' and _resolve() is not None
+
+
 def emit_target_stale(strategy, keys, age_s):
     """lib/portfolio: `strategy`'s target went stale — once per transition, not per round.
 

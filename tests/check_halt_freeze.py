@@ -102,6 +102,34 @@ check(not in_pass["reduce"] and in_pass["protective"] and not entry_out,
 check(seen == [True], "G6 the thread-local pass is this thread's only")
 check(refused("reduce"), "G7 …and ends with the block")
 check(len(audits("order_allowed_halt_close")) == 1, "G8 the passed reduce is audited")
+STOP = {"id": 7, "closePiece": 3, "stopLossPrice": 50000.0, "stopProfitPrice": None}
+
+
+def stop_refused(intent="protective", **other):
+    try:
+        guard.check_restart_stop(intent, {"symbol": "BTCUSDT", **{k: v for k, v in {**STOP, **other}.items() if v is not None}})
+        return False
+    except guard.Halted:
+        return True
+
+
+with guard.kept_stop("BTCUSDT", 3, 8, STOP, "test"):
+    out = [stop_refused(), stop_refused(closePiece=4), stop_refused(closePiece=2), stop_refused(stopLossPrice=49000.0), stop_refused(stopProfitPrice=70000.0),
+           stop_refused(id=8), stop_refused(symbol="ETHUSDT"), stop_refused("reduce"), stop_refused("entry")]
+    t = threading.Thread(target=lambda: seen.append(stop_refused()))
+    t.start()
+    t.join()
+    os.makedirs(os.path.dirname(guard.RESTART_STOP_PATH), exist_ok=True)
+    with open(guard.RESTART_STOP_PATH, "w") as f:
+        f.write("{}")
+    after_restart = stop_refused()
+    os.remove(guard.RESTART_STOP_PATH)
+check(out == [False] + [True] * 8 and seen[-1] and after_restart and stop_refused(),
+      f"G10 a stop kept through a close: that one request, on this thread, inside the block; not after a machine restart ({out}, {seen}, {after_restart})")
+check([(r.get("was"), r.get("closePiece"), r.get("source")) for r in audits("order_allowed_kept_stop")] == [(8, 3, "test")], "G11 …audited, once")
+for qty in (9, 0):
+    with guard.kept_stop("BTCUSDT", qty, 8, STOP, "test"):
+        check(stop_refused(), f"G12 …never for more than it covered, nor for none ({qty})")
 reset_halt()
 
 child = subprocess.run([sys.executable, "-c", f"""
@@ -305,9 +333,7 @@ check(c["market"] == 1 and c["cancel"] >= 1 and not errors
       f"E5 HALT before the market remainder: stopped, no error notice, no order error ({c}, {notes}, {errors})")
 c = _halt_chase(lambda n: {"order_id": "o1", "status": "new"} if n == 1 else _refuse(),
                 lambda: {"avg_price": 1.0, "executed_qty": 1.0}, 2.0, filled_qty=0.3)
-check(not errors and any(m.startswith("Chase done: SELL $30.00/$100.00") and "state/HALT set" in m for m in notes)
-      and not any("error" in m.lower() or "crashed" in m for m in notes),
-      f"E6 part filled before the pause: the user gets what did fill, still no error ({notes}, {errors})")
+check(not errors and not notes, f"E6 part filled before the pause: nothing to tell, no error ({notes}, {errors})")
 # E7/E8 (audit 0127-docs-chase P3-B1): the same race with a machine-restart stop or an account
 # hold — Halted too — names that stop, not state/HALT, and is no order error either
 _real_rs, _real_held = guard.restart_stopped, execute._account_held
@@ -336,8 +362,8 @@ for which, want in (("restart", "machine restarted"), ("hold", "exchange account
         _root.removeHandler(_h)
         _root.setLevel(_lvl)
         guard.restart_stopped, execute._account_held = _real_rs, _real_held
-    check(not errors and any(m.startswith("Chase done: SELL $30.00/$100.00") and f"({want})" in m for m in notes)
-          and not any("state/HALT" in m for m in notes) and any(f"chase stopped: {want}" in m for m in logs),
+    check(not errors and not notes and any(m.startswith("Chase done: SELL $30.00/$100.00") and f"({want})" in m for m in logs)
+          and not any("state/HALT" in m for m in logs) and any(f"chase stopped: {want}" in m for m in logs),
           f"E{7 if which == 'restart' else 8} {which} between the check and the re-post: named '{want}', no order error ({notes}, {errors})")
 execute._notify_fn, portfolio._record_order_error = _real_notify, _real_err
 execute._CHASE_TIMEOUT_S = 2.0
@@ -359,18 +385,18 @@ for base in ("lib", "manager", "runtime", "strategies", "allocators"):
                 scoped.add(rel)
 check(holders == {"manager/flatten.py", "manager/close_symbol.py"},
       f"P1 the process-wide pass: flatten.py and close_symbol.py only ({sorted(holders)})")
-# lib/sinopac_worker.py sends the orders other processes hand it: it reopens the pass only for a
-# reduce whose request says the requesting process held one (lib/order_sinopac._submit_futures)
-check(scoped == {"lib/sinopac_worker.py"},
-      f"P2 the thread-local pass: lib/sinopac_worker.py only, no deferred close-all leg is sent under HALT ({sorted(scoped)})")
+# lib/sinopac_worker.py and lib/fubon_worker.py send the orders other processes hand them: they reopen the pass only
+# for a reduce whose request says the requesting process held one (the order lib's _submit_futures)
+check(scoped == {"lib/sinopac_worker.py", "lib/fubon_worker.py"},
+      f"P2 the thread-local pass: the 永豐 and 富邦 workers only, no deferred close-all leg is sent under HALT ({sorted(scoped)})")
 # P4 (audit S4): the worker reopens a pass only for a reduce whose request carries it, and only
 # around the gate check; the requester sets the flag only from the pass its own process holds
 import ast  # noqa: E402
 
 
-def _pass_shape():
+def _pass_shape(vid):
     errs = []
-    src = open(os.path.join(ROOT, "lib", "sinopac_worker.py"), encoding="utf-8").read()
+    src = open(os.path.join(ROOT, "lib", f"{vid}_worker.py"), encoding="utf-8").read()
     tree = ast.parse(src)
     parents = {c: p for p in ast.walk(tree) for c in ast.iter_child_nodes(p)}
     flags = {"halt_close_pass": "halt_close_pass", "close_all_relay": "close_all_pass"}
@@ -396,27 +422,28 @@ def _pass_shape():
         else:
             withs.add(w)
     for w in withs:
-        # exactly the two pass ifs, then the two gates — the restart stop, then the 永豐 account's HALT and hold
+        # exactly the two pass ifs, then the two gates — the restart stop, then the broker account's HALT and hold
         # (coexist spec ⑱): a third `if` before them would hide here (audit N-D)
         if ([type(b) for b in w.body] != [ast.If, ast.If, ast.Expr, ast.Expr]
                 or [ast.unparse(b.value) for b in w.body[2:]]
                 != ["guard.check_restart_stop(fields['intent'], fields)",
-                    "guard.check_hand_wired_account(venue_traits.SINOPAC, fields['intent'], fields)"]):
+                    f"guard.check_hand_wired_account(venue_traits.{vid.upper()}, fields['intent'], fields)"]):
             errs.append("the with body is more than the passes, guard.check_restart_stop and "
                         "guard.check_hand_wired_account")
     if len(withs) != 1:
         errs.append(f"the passes sit in {len(withs)} with blocks, not one")
-    osrc = open(os.path.join(ROOT, "lib", "order_sinopac.py"), encoding="utf-8").read()
+    osrc = open(os.path.join(ROOT, "lib", f"order_{vid}.py"), encoding="utf-8").read()
     kws = {k.arg: ast.unparse(k.value) for n in ast.walk(ast.parse(osrc)) if isinstance(n, ast.Call)
            for k in n.keywords if k.arg in ("halt_close_pass", "close_all_pass")}
     if kws != {"halt_close_pass": "fields['intent'] == 'reduce' and guard.halt_closes_allowed()",
                "close_all_pass": "fields['intent'] == 'reduce' and guard.close_all_granted()"}:
-        errs.append(f"order_sinopac's request flags do not come from the pass its process holds: {kws}")
+        errs.append(f"order_{vid}'s request flags do not come from the pass its process holds: {kws}")
     return errs
 
 
-_errs = _pass_shape()
-check(not _errs, f"P4 the worker reopens a pass only for a reduce carrying it, only around the gate check {_errs}")
+for _vid in ("sinopac", "fubon"):
+    _errs = _pass_shape(_vid)
+    check(not _errs, f"P4 the {_vid} worker reopens a pass only for a reduce carrying it, only around the gate check {_errs}")
 flat = open(os.path.join(ROOT, "manager", "flatten.py"), encoding="utf-8").read()
 check(flat.index("grant_halt_closes(") > flat.index("claim_close_all_pass()"),
       "P3 flatten takes the pass only past the restart-stop branch (no pass → nothing closes there)")

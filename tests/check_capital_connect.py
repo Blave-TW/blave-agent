@@ -18,6 +18,15 @@
   6. dispatch: local / non-Windows refused; one long step at a time (BUSY), released by cleanup; a step
      killed by a bridge restart is swept (stage deleted, section → INTERRUPTED) on the next command;
      command_listener routes all five names here and _cmd_credentials writes the sentinels
+  8. one login per connection: a bind for another ID number is refused before anything is written, whatever
+     holds the stored one (vault, plain .env); the Administrator vehicle answers same / not and the ID is
+     never on a command line; a vault that is gone or broken → ID_UNREADABLE, and the unbind still goes
+     through; no answer from the vehicle → ID_NOT_CHECKED; the same ID's new password is taken,
+     and so is a corrected ID number while no login has got through yet; the whole of it ends within
+     BIND_CHECK_S whichever step hangs, its task deleted; every refusal is said in Chinese and English
+  9. an unbind stops the account worker (cloud): service, snapshots, healthcheck row, the status' last step;
+     a service that does not stop leaves the unbind done, and then no login is taken until it does;
+     the desktop and other exchanges untouched
 
 Needs `cryptography` (the machine gets it from capital_setup; /usr/bin/python3 on the dev Macs has it).
 Run: cd blave-agent && /usr/bin/python3 tests/check_capital_connect.py
@@ -258,7 +267,7 @@ cc._kw = lambda **kw: kw  # CREATE_NO_WINDOW exists only on Windows
 calls = []
 
 
-def fake_icacls(path, *a):
+def fake_icacls(path, *a, timeout=30):
     # A-2: record whether a vault tmp (plaintext) already existed when this ran
     tmps = [f for f in os.listdir(cc._paths()["cred"]) if f.endswith(".tmp")] if os.path.isdir(cc._paths()["cred"]) else []
     calls.append((os.path.basename(path), a, bool(tmps)))
@@ -635,9 +644,10 @@ finally:
     cc.subprocess.run = real_run
     d.cleanup()
 blk = json.load(open(cc._paths()["block"]))
-check("R-1 a probe that never reached a login closes the window; the retry still counts as used",
-      blk.get("allow_once") is False and blk.get("unlock_used") is True
-      and refused(lambda: cc.dispatch("capital_probe", {"after_unlock": True}, D), "PW_RECHECK_NEEDED") is True)
+check("R-1 a probe that never reached a login closes the window and gives the retry back; its own grant is dead",
+      blk.get("allow_once") is False and blk.get("unlock_used") is False and cc.pw_blocked() == 307
+      and cv.login_blocked("Z123456789", "trade-pw", consume_retry=True) == 307
+      and os.path.exists(f"{cv.BLOCK}.claim-{blk['grant']}"), blk)
 os.remove(cc._paths()["block"])
 open(os.path.join(WS, ".env"), "w").write("capital_api_key=\ncapital_password=vault:" +
                                              cc.vault_fingerprint("Z123456789", "new-pw") + "\n")
@@ -658,8 +668,8 @@ cc._busy.release()                                             # the new process
 d5 = cc.dispatch("capital_setup", {}, D)                       # next command sweeps
 d5.cleanup()
 blk = json.load(open(cc._paths()["block"]))
-check("R-4 the interrupted sweep closes an open unlock window (the retry stays spent)",
-      blk.get("allow_once") is False and blk.get("unlock_used") is True
+check("R-4 the interrupted sweep closes an open unlock window; no login was made: the retry is given back",
+      blk.get("allow_once") is False and blk.get("unlock_used") is False
       and cv.login_blocked("Z123456789", "trade-pw", consume_retry=True) == 307, blk)
 cc.clear_block()
 # R-5: two --once probes racing for one retry — exactly one gets it
@@ -746,6 +756,7 @@ wk7.capital_vault = cv
 # after-login recording is exercised with that pre-check stubbed open
 oc7.capital_vault = type("cvp", (), {"resolve": staticmethod(cv.resolve), "record_login": staticmethod(cv.record_login),
                                      "login_blocked": staticmethod(lambda i, p, c=False: None),
+                                     "login_turn": staticmethod(cv.login_turn), "login_mark": staticmethod(cv.login_mark),
                                      "skcom_dll": staticmethod(cv.skcom_dll), "set_log_path": staticmethod(cv.set_log_path)})
 oc7._init_com = lambda: None
 for label, code, fail in (("321", 321, None), ("602", 602, None), ("600", 600, None),
@@ -828,6 +839,269 @@ cl._in_workspace(cl._cmd_credentials, {"env": {"capital_api_key": "Z123456789", 
 cl._in_workspace(cl._cmd_credentials_remove, {"env": ["capital_api_key", "capital_password"]})
 check("6 credentials_remove drops the vault with the lines", not os.path.exists(cc._paths()["vault"])
       and "capital_" not in open(os.path.join(WS, ".env")).read())
+
+# ── 8. one login per connection ──
+IDA, IDB = "A123456789", "B223456789"
+VAULT, ENVF, CRED = cc._paths()["vault"], os.path.join(WS, ".env"), cc._paths()["cred"]
+with open(cc._paths()["admin_pw"], "w") as f:
+    f.write("admin-pw")
+argvs, vehicle = [], {"up": True, "mute": False}
+
+
+def fake_schtasks(argv, timeout, what, env=None):
+    """/run does what the Administrator task does: the program named by /create, able to open the vault."""
+    if argv[0] == "nssm":
+        return type("R", (), {"returncode": 3, "stdout": b"", "stderr": b""})()  # no such service
+    argvs.append([str(a) for a in argv])
+    if argv[:2] == ["schtasks", "/run"] and vehicle["up"] and not vehicle["mute"]:
+        words = next(a for a in reversed(argvs) if a[:2] == ["schtasks", "/create"])
+        words = words[words.index("/tr") + 1].split()
+        assert words[-2] == "--vehicle-same-id", words
+        os.chmod(VAULT, 0o600)
+        try:
+            subprocess.run(words, check=True, env={k: v for k, v in os.environ.items() if k != "BLAVE_AGENT_WORKSPACE"})
+        finally:
+            os.chmod(VAULT, 0)
+    return type("R", (), {"returncode": 0 if vehicle["up"] else 1, "stdout": b"", "stderr": b""})()
+
+
+def bind(login_id, pw, **extra):
+    return cl._in_workspace(cl._cmd_credentials, dict({"env": {"capital_api_key": login_id, "capital_password": pw}}, **extra))
+
+
+def isolate():
+    os.chmod(VAULT, 0)  # what the ACL does to every identity but Administrator
+
+
+def on_disk():
+    """Every file's bytes under the workspace state, the credentials folder and .env."""
+    got = {}
+    for base in (os.path.join(WS, "state"), os.path.join(WS, "manager"), CRED):
+        for d, _, files in os.walk(base):
+            for n in files:
+                q = os.path.join(d, n)
+                mode = os.stat(q).st_mode & 0o777
+                os.chmod(q, 0o600)
+                got[q] = open(q, "rb").read()
+                os.chmod(q, mode)
+    got[ENVF] = open(ENVF, "rb").read()
+    return got
+
+
+def text_of(fn):
+    try:
+        fn()
+    except ValueError as e:
+        return str(e)
+    return ""
+
+
+class Clock:
+    """time, moved only by what is waited for."""
+    now = 1000.0
+    strftime, localtime = time.strftime, time.localtime
+
+    def time(self):
+        return self.now
+
+    monotonic = time
+
+    def sleep(self, s):
+        self.now += s
+
+
+def compared(hang):
+    """refuse_other_login with every step for which hang(argv) is true running into its limit:
+    what it said, how long it took, the schtasks verbs."""
+    clock, verbs = Clock(), []
+
+    def quiet(argv, timeout, what, env=None):
+        verbs.append(argv[1])
+        if hang(argv):
+            clock.now += timeout
+            raise RuntimeError(f"{what} timed out")
+        return fake_schtasks(argv, timeout, what, env)
+
+    def icacls(path, *a, timeout=30):
+        if hang(["icacls"]):
+            clock.now += timeout
+            raise subprocess.TimeoutExpired("icacls", timeout)
+
+    kept = cc.time, cc._run_quiet, cc._icacls
+    cc.time, cc._run_quiet, cc._icacls = clock, quiet, icacls
+    try:
+        said = text_of(lambda: cc.refuse_other_login({"capital_api_key": IDB, "capital_password": "pw-2"}))
+    finally:
+        cc.time, cc._run_quiet, cc._icacls = kept
+    return said.split(":", 1)[0], clock.now - Clock.now, verbs
+
+
+def turned_away(name, code, login_id, pw, **extra):
+    before = on_disk()
+    manifest.clear()
+    said = refused(lambda: bind(login_id, pw, **extra), code)
+    check(f"{name} → {code}, nothing written", said is True and on_disk() == before and not manifest, said)
+    zh, en = text_of(lambda: bind(login_id, pw, **extra)).split(": ", 1)[1].split(" (", 1)
+    check(f"{name}: said in Chinese, then in English", zh.endswith("。") and not zh.isascii() and en.endswith(".)")
+          and en.replace("’", "'").isascii(), (zh, en))
+
+
+real_quiet, cc._run_quiet = cc._run_quiet, fake_schtasks
+try:
+    beat = cc._paths()["heartbeat"]
+    for q in (beat, cc._paths()["status"]):
+        if os.path.exists(q):
+            os.remove(q)
+    bind(IDB, "pw-1")
+    isolate()
+    bind(IDA, "pw-1")
+    check("8 no login has got through yet: the ID number can still be corrected, nothing is asked",
+          argvs == [] and json.load(open(VAULT))["capital_api_key"] == IDA)
+    isolate()
+    cc._update("worker", ok_at=1)
+    turned_away("8 connected once, by the status file alone", "ID_CHANGED", IDB, "pw-2")
+    os.remove(cc._paths()["status"])
+    os.makedirs(os.path.dirname(beat), exist_ok=True)
+    open(beat, "w").close()
+    turned_away("8 connected, another ID number", "ID_CHANGED", IDB, "pw-2")
+    turned_away("8 the same through the command that names the account", "ID_CHANGED", IDB, "pw-2", venue="capital", account="capital")
+    flat = " ".join(w for a in argvs for w in a)
+    check("8 no ID number on a command line, and its folder is gone",
+          argvs and IDA not in flat and IDB not in flat and not os.path.exists(cc._paths()["same_id_stage"]), flat)
+    check("8 the vehicle has a task of its own", cc.SAME_ID_TASK in flat and cc.VEHICLE_TASK not in flat)
+    for name, hang in (("every step", lambda a: True), ("the folder's rights", lambda a: a[0] == "icacls"),
+                       ("the create", lambda a: "/create" in a), ("the run", lambda a: "/run" in a),
+                       ("each schtasks", lambda a: a[0] == "schtasks")):
+        code, took, verbs = compared(hang)
+        check(f"8 {name} hangs: given up within {cc.BIND_CHECK_S} s", code == "ID_NOT_CHECKED" and took <= cc.BIND_CHECK_S + 0.5,
+              (code, took))
+        check(f"8 {name} hangs: a task that may have been created is deleted", "/create" not in verbs or verbs[-1] == "/delete", verbs)
+    vehicle["mute"] = True
+    code, took, verbs = compared(lambda a: False)
+    vehicle["mute"] = False
+    check("8 the task never answers: the same limit", code == "ID_NOT_CHECKED" and took <= cc.BIND_CHECK_S + 0.5 and verbs[-1] == "/delete",
+          (code, took, verbs))
+    code, took, verbs = compared(lambda a: "/delete" in a)
+    check("8 a delete that hangs does not cost the answer", code == "ID_CHANGED" and took <= cc.BIND_CHECK_S + 0.5, (code, took))
+    argvs.clear()
+    bind(IDA, "pw-1")
+    check("8 the very pair already stored is taken without asking", argvs == [])
+    isolate()
+    bind(IDA, "pw-3")
+    check("8 the same ID number with a new password is taken",
+          json.load(open(VAULT)) == {"capital_api_key": IDA, "capital_password": "pw-3"}
+          and "vault:" + cc.vault_fingerprint(IDA, "pw-3") in open(ENVF).read())
+    isolate()
+    vehicle["up"] = False
+    turned_away("8 the vehicle does not start", "ID_NOT_CHECKED", IDA, "pw-4")
+    vehicle["up"] = True
+    os.remove(VAULT)
+    with open(VAULT, "w") as f:
+        f.write("{")
+    turned_away("8 a broken vault", "ID_UNREADABLE", IDA, "pw-4")
+    os.remove(VAULT)
+    turned_away("8 no vault", "ID_UNREADABLE", IDA, "pw-4")
+    os.makedirs(cc._paths()["same_id_stage"])  # left by a bridge killed during a comparison
+    cl._in_workspace(cl._cmd_credentials_remove, {"env": ["capital_api_key", "capital_password"]})
+    check("8 an unbind clears the comparison's folder", not os.path.exists(cc._paths()["same_id_stage"]))
+    check("8 …and so does the bridge's start",
+          "capital_connect.sweep_same_id_stage()" in open(cl.__file__, encoding="utf-8").read().split("\ndef run(", 1)[1])
+    argvs.clear()
+    bind(IDA, "pw-2")
+    isolate()
+    bind(IDB, "pw-2")
+    check("8 …the unbind goes through all the same, then another login connects, and until one gets through its ID "
+          "number can be corrected", argvs == [] and json.load(open(VAULT)) == {"capital_api_key": IDB, "capital_password": "pw-2"})
+    open(beat, "w").close()
+    os.remove(VAULT)
+    with open(ENVF, "w") as f:
+        f.write(f"capital_id={IDA.lower()}\ncapital_password=pw-1\n")
+    turned_away("8 a plain .env, another ID number", "ID_CHANGED", IDB, "pw-2")
+    bind(IDA, "pw-5")
+    check("8 a plain .env, the same ID number in another case is taken",
+          json.load(open(VAULT)) == {"capital_api_key": IDA, "capital_password": "pw-5"})
+finally:
+    cc._run_quiet = real_quiet
+
+# ── 9. an unbind stops the account worker ──
+nssm = {"calls": [], "state": None, "stuck": False, "env_then": None}  # state None = no such service
+
+
+def fake_nssm(argv, timeout, what, env=None):
+    if argv[0] == "nssm":
+        nssm["calls"].append(list(argv[1:]))
+        if argv[1] == "stop":
+            nssm["env_then"] = open(ENVF).read() if os.path.exists(ENVF) else ""
+            if not nssm["stuck"]:
+                nssm["state"] = "SERVICE_STOPPED"
+    return type("R", (), {"returncode": 0 if nssm["state"] else 3, "stdout": ((nssm["state"] or "") + "\r\n").encode("utf-16-le"), "stderr": b""})()
+
+
+def running():
+    """群益 connected here and its worker up: snapshots, its healthcheck row, the flow finished."""
+    if os.path.exists(ENVF):
+        os.remove(ENVF)
+    nssm.update(state=None, stuck=False)
+    bind(IDA, "pw-1")
+    for q in ("snapshot", "bars", "heartbeat"):
+        with open(cc._paths()[q], "w") as f:
+            f.write("{}")
+    with open(cc._paths()["deployments"], "w") as f:
+        json.dump({"capital_worker": {"type": "daemon"}, "another": {"type": "daemon"}}, f)
+    cc._update("probe", status="ok", state="ok")
+    cc._update("worker", status="ok", ok_at=1)
+    nssm.update(calls=[], state="SERVICE_RUNNING", env_then=None)
+
+
+def stopped(name):
+    st = cc.read_status()
+    check(f"9 {name}: the service is stopped once the keys are out of .env",
+          nssm["calls"] == [[w, cc.WORKER_SERVICE] for w in ("status", "stop", "status")]
+          and "capital_" not in nssm["env_then"], nssm)
+    check(f"9 {name}: the next connection starts as one no login has got through on", not cc._ever_read())
+    check(f"9 {name}: no snapshot is left, healthcheck expects it no more, the flow has its last step ahead",
+          not any(os.path.exists(cc._paths()[q]) for q in ("snapshot", "bars"))
+          and list(json.load(open(cc._paths()["deployments"]))) == ["another"]
+          and st["worker"] == {"status": "idle", "at": None} and st["probe"]["state"] == "ok", st)
+
+
+CAP_NAMES = {"env": ["capital_api_key", "capital_password"]}
+real_quiet, cc._run_quiet = cc._run_quiet, fake_nssm
+real_reset, cl._reset_unbound_books = cl._reset_unbound_books, lambda venues: False
+try:
+    running()
+    cl._in_workspace(cl._cmd_credentials_remove, CAP_NAMES)
+    stopped("unbind")
+    running()
+    cl._in_workspace(cl._cmd_credentials, {"env": {"OKX_API_KEY": "k", "OKX_SECRET_KEY": "s", "OKX_PASSPHRASE": "p"}})
+    stopped("another exchange takes its place")
+    running()
+    nssm["stuck"] = True
+    said = cl._in_workspace(cl._cmd_credentials_remove, CAP_NAMES)
+    check("9 a service that does not stop leaves the unbind done", said.startswith("credentials_remove=")
+          and "capital_" not in open(ENVF).read() and cc.read_status()["worker"]["status"] == "idle", said)
+    turned_away("9 its worker still up, 群益 connected anew", "WORKER_NOT_STOPPED", IDB, "pw-2")
+    nssm["stuck"] = False
+    with open(cc._paths()["snapshot"], "w") as f:
+        f.write("{}")
+    bind(IDB, "pw-2")
+    check("9 …taken once it stops, and what it had written is gone", nssm["state"] == "SERVICE_STOPPED"
+          and not os.path.exists(cc._paths()["snapshot"]) and json.load(open(VAULT))["capital_api_key"] == IDB, nssm)
+    running()
+    os.remove(cc._paths()["status"])
+    cc.stop_worker(CAP_NAMES["env"])
+    st = cc.read_status() or {}
+    check("9 connected over RDP: the first two steps stay done without the heartbeat",
+          (st.get("setup") or {}).get("status") == "ok" and (st.get("cert") or {}).get("status") == "ok" and not cc._ever_read(), st)
+    running()
+    cc.stop_worker(["okx_api_key"])
+    os.environ["BLAVE_AGENT_LOCAL"] = "1"
+    cc.stop_worker(CAP_NAMES["env"])
+    del os.environ["BLAVE_AGENT_LOCAL"]
+    check("9 another exchange's names, or the desktop: nothing is touched",
+          nssm["calls"] == [] and os.path.exists(cc._paths()["snapshot"]), nssm["calls"])
+finally:
+    cc._run_quiet, cl._reset_unbound_books = real_quiet, real_reset
 
 shutil.rmtree(TMP, ignore_errors=True)
 print("PASS" if not fails else f"FAIL {len(fails)}")

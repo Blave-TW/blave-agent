@@ -17,6 +17,11 @@ a real machine). The real _tick on a fake clock, the feed serving bars as the ap
   M  really missing: no bar by 16:00 → one alert at 16:15; the day after, again; a bar landing clears
      it; holiday table wrong (the market traded) → waited on; another label convention → old alerting;
      no data yet → old alerting; a crypto 1d never reaches the code.
+  F  the desktop's key-free bars (lib.data._TAIFEX_OPEN_DATA_LAG: the next morning): no alert in the evening,
+     computed once a trading day, that morning before the open, also when it lands after the 08:00 UTC day
+     change (08:20) or the computer is only opened after it (08:30; Friday's on Monday, Tuesday's after
+     Wednesday's holiday); a bar not in by D+1 07:50 → one alert at 08:05 or when the computer opens, Friday's
+     on Saturday; every other source keeps 16:00.
 
 Run: cd blave-agent && .venv/bin/python tests/check_tw_futures_daily_quiet.py
 """
@@ -264,6 +269,62 @@ try:
     drive("pcr", T(11, 3, 15), T(11, 5, 15))
     check(wfb._load_state("pcr").get("last_processed_bar") and runs, "another label convention: still runs (the quiet never decides a run)")
     feed["labeller"] = label
+
+    # ── F ────────────────────────────────────────────────────────────────────
+    import lib.data as D
+    F_START, F_END = T(11, 2, 16), T(11, 14, 6)
+    for lag in (timedelta(days=1, hours=7), timedelta(days=1, hours=7, minutes=45), timedelta(days=1, hours=8, minutes=20)):
+        feed["served"] = lambda d, lag=lag: datetime(d.year, d.month, d.day) + lag - TPE
+        D._tw_bars["daily_lag"] = None
+        drive("pcr", F_START, F_END)
+        noisy = len(alerts)
+        real_reset, D._tw_bars_reset = D._tw_bars_reset, lambda: D._tw_bars.__setitem__("daily_lag", D._TAIFEX_OPEN_DATA_LAG)
+        drive("pcr", F_START, F_END)
+        D._tw_bars_reset = real_reset
+        D._tw_bars["daily_lag"] = None
+        name = f"F the bar lands D+1 {(datetime(2026, 1, 1) + lag):%H:%M}"
+        bars = [(r[1] + TPE).date() for r in runs]
+        check(noisy > 0, f"{name}: under the 16:00 rule this alerted ({noisy})")
+        if lag <= D._TAIFEX_OPEN_DATA_LAG:
+            check(not alerts, f"{name}: no alert in twelve days", tpe(a for a, _ in alerts)[:5])
+            check(all((r[0] + TPE).strftime("%H:%M") <= "07:50" for r in runs[1:]), f"{name}: computed that morning, before the open", tpe(r[0] for r in runs))
+        else:
+            check(alerts and {(a + TPE).strftime("%H:%M") for a, _ in alerts} == {"08:05"}, f"{name}: late, said at 08:05", tpe(a for a, _ in alerts)[:6])
+            check({(r[0] + TPE).strftime("%H:%M") for r in runs[1:]} == {"08:20"}, f"{name}: computed on the poll that finds it", tpe(r[0] for r in runs))
+        check(len(bars) == len(set(bars)) and [d for d in bars[1:]] == [d for d in PRICE if trading(d) and date(2026, 11, 2) <= d <= date(2026, 11, 12)],
+              f"{name}: every trading day computed once", (bars, tpe(r[0] for r in runs)))
+    D._tw_bars_reset = lambda: D._tw_bars.__setitem__("daily_lag", D._TAIFEX_OPEN_DATA_LAG)
+    feed["served"] = lambda d: datetime(d.year, d.month, d.day) + timedelta(days=1, hours=7) - TPE
+    # a computer opened at 08:30 on trading days only, shut at 18:00 (or later): Friday's bar on Monday, Tuesday's
+    # after Wednesday's holiday. All before 08:45.
+    nxt = lambda d: next(x for x in (d + timedelta(days=i) for i in range(1, 9)) if trading(x))
+    DAYS = [d for d in PRICE if trading(d) and date(2026, 11, 2) <= d <= date(2026, 11, 13)]
+    closed = lambda a, b: [x for i in range(16) for d in [date(2026, 11, 2) + timedelta(days=i)]
+                           for x in ([(label(d), label(d) + timedelta(days=1))] if not trading(d) else
+                                     [(label(d), label(d) + a), (label(d) + b, label(d) + timedelta(days=1))])]
+    H = lambda h, mi=0: timedelta(hours=h, minutes=mi)
+    for lag, a, b, at in ((H(31), H(8, 30), H(18), "08:30"), (H(31), H(8, 15), H(24), "08:15"),
+                          (H(32, 20), H(8, 15), H(24), "08:20")):
+        feed["served"] = lambda d, lag=lag: datetime(d.year, d.month, d.day) + lag - TPE
+        st = drive("pcr", T(11, 2, 8), T(11, 16, 18), off=closed(a, b))
+        got = [((r[1] + TPE).date(), (r[0] + TPE).strftime("%m-%d %H:%M")) for r in runs[1:]]
+        # served the morning after its date, whatever day that is: found when the computer is next opened
+        want = [(d, f"{nxt(d):%m-%d} {at if trading(d + timedelta(days=1)) else f'{datetime(2026, 1, 1) + a:%H:%M}'}") for d in DAYS]
+        check(got == want, f"F on {a}–{b}, landing D+1 {lag - H(24)}: each bar at {at}, before the open", got)
+        check(st["last_seen_bar"] <= st["last_processed_bar"], f"F on {a}–{b}: the wake hold reads it as recomputed",
+              (st["last_seen_bar"], st["last_processed_bar"]))
+    feed["served"] = lambda d: datetime(d.year, d.month, d.day) + timedelta(days=1, hours=7) - TPE
+    feed["skip"] = {date(2026, 11, 4)}
+    drive("pcr", T(11, 2, 8), T(11, 5, 18), off=closed(H(8, 30), H(18)))
+    check(tpe(a for a, _ in alerts) == ["11-05 08:30"], "F opened at 08:30, Wed's bar never comes: one alert", tpe(a for a, _ in alerts))
+    for gone, want in ((date(2026, 11, 4), "11-05 08:05"), (date(2026, 11, 6), "11-07 08:05")):
+        feed["skip"] = {gone}
+        drive("pcr", T(11, 3, 15), T(gone.month, gone.day) + timedelta(days=1, hours=20))
+        check(tpe(a for a, _ in alerts) == [want], f"F {gone:%a}'s bar never comes: one alert, {want}", tpe(a for a, _ in alerts))
+    feed["skip"] = set()
+    D._tw_bars_reset = real_reset
+    D._tw_bars["daily_lag"] = None
+    feed["served"] = lambda d: datetime(d.year, d.month, d.day, 13, 46) - TPE
 
     calls = []
     orig = wfb._tw_fut_daily_quiet

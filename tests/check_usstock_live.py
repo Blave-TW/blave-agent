@@ -334,7 +334,7 @@ st_file = WS / "strategies" / NAME / "state.json"
 before = st_file.read_bytes()
 st = tick(NAME, "2026-10-21T00:30", last="2026-10-19T00:00:00")
 check(len(alerts) == 1 and alerts[0][1] == "fetch_error" and "美股日線這輪抓不到" in alerts[0][2][-500:]
-      and "部位維持原樣" in alerts[0][2][-500:] and runs == [] and st["last_attempt_failed_at"]
+      and "部位維持原樣，稍後自動再試。" in alerts[0][2][-500:] and runs == [] and st["last_attempt_failed_at"]
       and st["last_processed_bar"] == "2026-10-19T00:00:00" and st_file.read_bytes() == before,
       f"Yahoo down at the probe: one fetch_error alert whose last 500 chars say the position is held, no run, state.json untouched ({alerts[:1]})")
 check(alerts[0][3] == {"transient": True}, f"…flagged transient: the alert must not also say the error repeats every run ({alerts[0][3]})")
@@ -346,7 +346,7 @@ def probe_refused(mod, expected):
 
 wfb._check_freshness = probe_refused
 st = tick(NAME, "2026-10-21T00:30", last="2026-10-19T00:00:00")
-check(len(alerts) == 1 and alerts[0][3] == {"transient": False} and "稍後自動重試" not in alerts[0][2],
+check(len(alerts) == 1 and alerts[0][3] == {"transient": False} and "稍後自動再試" not in alerts[0][2],
       f"a routing refusal (UsStockNotHere) repeats every run: not transient, no 'retries later' line ({alerts[:1]})")
 
 # the real alert text: transient says the next run retries; the default keeps "will likely repeat"

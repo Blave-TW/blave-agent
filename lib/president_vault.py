@@ -65,12 +65,15 @@ Imported two ways like capital_vault: `import president_vault` from the
 worker script (lib/ is sys.path[0]), `lib.president_vault` elsewhere. Keep it
 free of other lib imports.
 """
+import functools
 import hashlib
 import json
 import os
 import re
 import secrets
+import sys
 import time
+import traceback
 from datetime import datetime, time as dtime, timedelta, timezone
 from contextlib import contextmanager
 from urllib.parse import urlparse
@@ -132,6 +135,12 @@ def _timeouts_path():
 # delays its refresh-flag read to match, so a close waits ~20–22 s after the
 # previous order.
 ORDER_SETTLE_S = 20
+
+
+def order_over(code):
+    """The 統一 codes that end an order with what it lacks not filled: canceled, or refused after its first 0000
+    (codes: lib/order_president). Not 0001 (no end), 9868 (too few lots held: another close may be out), 9999 (unreadable)."""
+    return str(code) in ("0002", "9876") or (str(code).startswith("99") and code != "9999")
 
 
 LOCAL_FLAG = "BLAVE_PRESIDENT_LOCAL"
@@ -206,19 +215,89 @@ class LoginError(RuntimeError):
         super().__init__(f"統一期貨 login failed: {kind} — {self.TEXT.get(kind, '')}")
 
 
-# The one place personal-id shapes live: 國民身分證 (letter + 1/2 + 8 digits), 新式居留證
+# The one place personal-id shapes live, for every TW broker: 國民身分證 (letter + 1/2 + 8 digits), 新式居留證
 # (letter + 8/9 + 8 digits) and 舊式居留證 (two letters, second A-D, + 8 digits); the
-# certificate CN wraps one as "TW" + id + "1".
-ID_PATTERN = r"(?:TW)?[A-Z][A-D1289]\d{8}1?"
-_ID_RE = re.compile(ID_PATTERN)
+# certificate CN wraps one as "TW" + id + "1". Not after a letter or a digit (a hash, an order id), except the end of an
+# escape: text that went through repr() or JSON has \n, \xa4 or \u865f in front, a URL %3A. The front is the platform's and
+# shell/mobileview.js's; behind it a letter is allowed here: an SDK prints without a line end and the next line is glued on.
+ID_PATTERN = (r"(?:(?<![A-Za-z0-9])|(?<=\\[nrt])|(?<=\\x[0-9A-Fa-f]{2})|(?<=\\u[0-9A-Fa-f]{4})|(?<=%[0-9A-Fa-f]{2}))"
+              r"(?:TW([A-Za-z][1289A-Da-d][0-9]{8})1?|([A-Za-z][1289A-Da-d][0-9]{8}))(?![0-9])")
+_MASK_RE = re.compile(ID_PATTERN, re.I)
+_ID_RE = re.compile(r"(?:TW)?[A-Z][A-D1289]\d{8}1?")   # classify() only: what a certificate refusal's text holds
 _BLOB_RE = re.compile(r"\{.*\}", re.S)
 
 
 def sanitize(text, limit=200):
     """A broker message safe to log, store or show: no national ids, no dict /
     certificate blobs, bounded length."""
-    s = _BLOB_RE.sub("{…}", str(text or ""))
-    return _ID_RE.sub("<id>", s)[:limit]
+    return mask_id(_BLOB_RE.sub("{…}", str(text or "")))[:limit]
+
+
+_own_ids = set()   # the ids this process logs in with (resolve(), 群益's too): masked whatever stands around them
+
+
+def remember_id(value):
+    """Masked by mask_id from here on. A short one is not: it would eat order numbers."""
+    value = str(value or "").strip()
+    if len(value) >= 8:
+        _own_ids.add(value)
+
+
+def mask_id(text):
+    """The text with the national ids out of it and the rest as it was. In any case: a hand-typed one can be lowercase."""
+    text = str(text)
+    for v in sorted(tuple(_own_ids), key=len, reverse=True):
+        text = re.sub(re.escape(v), "<id>", text, flags=re.I)
+    return _MASK_RE.sub("<id>", text)
+
+
+def _plain(exc):
+    """`exc` with sanitize() over its text when there is an id in it: the same object, since callers branch on its type
+    and code. A class that keeps its text elsewhere (its own __str__) comes back as a RuntimeError naming it. The errors behind it
+    are printed with it: cut off at the first with an id."""
+    todo, seen = [exc], set()
+    while todo:
+        e = todo.pop()
+        seen.add(id(e))
+        for k in ("__cause__", "__context__"):
+            x = getattr(e, k)
+            if x is not None and mask_id(x) != str(x):
+                setattr(e, k, None)
+            elif x is not None and id(x) not in seen:
+                todo.append(x)
+    text = str(exc)
+    if mask_id(text) == text:
+        return exc
+    exc.args = tuple(a if mask_id(a) == str(a) else sanitize(a, None) for a in exc.args)
+    if isinstance(exc, OSError):   # its text is made of these
+        for k in ("strerror", "filename", "filename2"):
+            if isinstance(getattr(exc, k, None), str):
+                setattr(exc, k, sanitize(getattr(exc, k), None))
+    if mask_id(exc) != str(exc):
+        exc = RuntimeError(f"{type(exc).__name__}: {sanitize(text, None)}")
+    exc.__cause__ = exc.__context__ = None   # and the error behind it is not printed: the same text is in it
+    return exc
+
+
+def plain_errors(fn):
+    """fn, with what it raises through _plain(): every order function that calls a broker's SDK (群益's too)."""
+    @functools.wraps(fn)
+    def run(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except Exception as e:
+            plain = _plain(e)
+        raise plain   # out here: raised in there, a new one would have the first behind it
+    return run
+
+
+def run_plain(main):
+    """main() of a worker. An error it lets out ends the process as ever (traceback on stderr, exit 1), masked."""
+    try:
+        return main()
+    except Exception:
+        sys.stderr.write(mask_id(traceback.format_exc()))
+        sys.exit(1)
 
 
 def classify(text):
@@ -332,6 +411,7 @@ def resolve(_ignored=None):
         raise ValueError("president_account / president_password missing from .env")
     if not creds["president_ca_path"]:
         raise ValueError("president_ca_path missing from .env (the .pfx certificate)")
+    remember_id(creds["president_account"])
     return {"url": endpoint(env), "account": creds["president_account"],
             "password": creds["president_password"], "ca_path": creds["president_ca_path"],
             "ca_password": creds["president_ca_password"], "live": live()}
