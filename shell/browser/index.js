@@ -283,8 +283,8 @@ function createBrowser(o) {
       if (t.status === "loading" || t.status === "ready") { emit("page_fail", { id: t.id, reason }); tabs.failed(t.id, reason); }
     });
     wc.on("render-process-gone", () => { if (t.status === "loading" || t.status === "ready") { emit("page_fail", { id: t.id, reason: "network" }); tabs.failed(t.id, "network"); } });
-    // 別的網站的 iframe(Google 的登入鈕就是)裡按的那一下不進下面的 input-event,只有這裡看得到。只記真的按下,agent 自己的不算
-    wc.on("before-mouse-event", (_e, m) => { if (m.type === "mouseDown" && t.visible && !agentActive(wc.id) && !v.agentInputting && Date.now() - v.agentInputAt > 1500) v.pressedAt = Date.now(); });
+    // 別的網站的 iframe(Google 的登入鈕就是)裡按的那一下不進下面的 input-event,只有這裡看得到。只記真的按下,agent 自己的不算;輸入計數也在這裡記(autoHandback)
+    wc.on("before-mouse-event", (_e, m) => { if (m.type === "mouseDown" && t.visible && !agentActive(wc.id) && !v.agentInputting && Date.now() - v.agentInputAt > 1500) { v.pressedAt = v.userInputAt = Date.now(); v.userInputs = (v.userInputs || 0) + 1; } });
     // 接手:用戶在展開的那一頁點或打字(agent 自己的輸入 600ms 內不算)
     wc.on("input-event", (_e, inp) => {
       const users = /^(mouseDown|rawKeyDown|keyDown)$/.test(inp.type) && !expected(v, inp.type === "mouseDown" ? "down" : "key");

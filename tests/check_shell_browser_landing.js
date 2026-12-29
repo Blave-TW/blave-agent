@@ -115,7 +115,7 @@ class View {
   constructor() {
     const wc = new EventEmitter(), dbg = new EventEmitter(); let url = "", on = false; const page = new Page(wc); pages.push(page);
     Object.assign(dbg, { isAttached: () => on, attach: () => { on = true; }, detach: () => { on = false; }, sendCommand: (m, a) => page.cdp(m, a || {}) });
-    Object.assign(wc, { id: ++seq, debugger: dbg, setAudioMuted() {}, setWindowOpenHandler() {}, getURL: () => url, getTitle: () => "t", isDestroyed: () => false, isLoading: () => false, focus() {}, setBackgroundThrottling() {}, getZoomFactor: () => 1,
+    Object.assign(wc, { id: ++seq, debugger: dbg, setAudioMuted() {}, setWindowOpenHandler(f) { wc.ask = (u) => f({ url: u, disposition: "new-window" }).action; }, getURL: () => url, getTitle: () => "t", isDestroyed: () => false, isLoading: () => false, focus() {}, setBackgroundThrottling() {}, getZoomFactor: () => 1,
       loadURL: async (u) => { url = u; if (/^http/.test(u)) setTimeout(() => { wc.emit("did-navigate", {}, u, 200); wc.emit("did-stop-loading"); }, 5); }, close() {}, stop() {}, navigationHistory: { canGoBack: () => false, canGoForward: () => false } });
     this.webContents = wc; this.b = { x: 0, y: 0, width: 1000, height: 700 };
   }
@@ -147,6 +147,25 @@ class View {
       P.vis = "no_frame"; r = await click(); ok("對照:不出畫面 → 直接按那一顆", r.ok === true && on() === "mouse:More,direct:More", [r, on()]);
       P.focus = 5; r = await enter(); ok("對照:搜尋框裡的 Enter", r.ok === true && P.got.length === 3, [r, on()]);
       P.vis = "visible"; P.label[7] = "Buy"; await look(); r = await click(); ok("對照:一開始就不該按的 → 不按", r.ok === false && P.got.length === 3, [r, on()]);
+    });
+
+    // ── 頁面要開新視窗:用戶剛按的那一下才算(別的網站的 iframe 裡按的只有 before-mouse-event;真的滑鼠在 check_shell_browser_signin_press.js)
+    await group("開新視窗", async () => {
+      const real = Date.now; let skew = 0; Date.now = () => real() + skew;   // 時間用撥的,不真的等
+      const IDP = "https://accounts.google.com/x", press = () => P.wc.emit("before-mouse-event", {}, { type: "mouseDown" }), later = (ms) => { skew += ms; };
+      try {
+        later(9000); ok("沒有人按 → 不開", P.wc.ask(IDP) === "deny");
+        press(); ok("對照:用戶按一下 → 開;同一下的第二個不開", P.wc.ask(IDP) === "allow" && P.wc.ask(IDP) === "deny");
+        press(); later(4900); const near = P.wc.ask(IDP); press(); later(5100); ok("按過 5 秒就不算", near === "allow" && P.wc.ask(IDP) === "deny", near);
+        press(); P.wc.emit("did-navigate", {}, "https://example.com/a", 200); ok("按完頁面換了一頁 → 那一下不算", P.wc.ask(IDP) === "deny");
+        press(); Br.collapse(); const away = P.wc.ask(IDP); later(5100); press(); Br.expand(live.id, BOX); ok("那一頁沒有顯示:開不了,這時的按下也不算", away === "deny" && P.wc.ask(IDP) === "deny", away);
+        const tabs = () => Br._tabs.all().length, was = tabs(); press(); const link = [P.wc.ask("https://docs.example.org/a"), P.wc.ask("https://docs.example.org/b")]; await sleep(50);
+        const more = Br._tabs.all().filter((t) => /docs\.example\.org/.test(t.url)); ok("一般連結:按一下只多一個分頁,算用戶的", link.join() === "deny,deny" && tabs() === was + 1 && more.length === 1 && more[0].by === "user", [link, more.map((t) => [t.url, t.by])]);
+        for (const t of more) Br._tabs.close(t.id); Br.expand(live.id, BOX);
+        await turn(); later(9000); press(); r = await click(); const during = P.wc.ask(IDP); P.wc.ask("https://docs.example.org/c"); await sleep(50);
+        ok("用戶的分頁,agent 剛動手:頁面要開的不開,也不多分頁", r.ok === true && during === "deny" && tabs() === was, [r, during, tabs(), was]);
+        later(3100); ok("…agent 動手之前用戶按的那一下已經作廢,時間窗過了也不開", P.wc.ask(IDP) === "deny");
+      } finally { Date.now = real; }
     });
 
     // ── 送出前最後判一次 ──

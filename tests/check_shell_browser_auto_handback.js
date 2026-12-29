@@ -37,7 +37,7 @@ if (!process.versions.electron) (async () => {
   class FakeView {
     constructor() {
       const wc = new EventEmitter(); let url = "";
-      Object.assign(wc, { id: ++wcSeq, _body: "first", _focus: BODY, _dirty: 0, _desc: null, _loads: [], _backs: 0, setAudioMuted() {}, setWindowOpenHandler() {}, getURL: () => url, _go: (u) => { url = u; }, getTitle: () => "title of " + url, isDestroyed: () => false, isLoading: () => false,
+      Object.assign(wc, { id: ++wcSeq, _body: "first", _focus: BODY, _dirty: 0, _desc: null, _loads: [], _backs: 0, setAudioMuted() {}, setWindowOpenHandler(f) { wc._ask = f; }, getURL: () => url, _go: (u) => { url = u; }, getTitle: () => "title of " + url, isDestroyed: () => false, isLoading: () => false,
         loadURL: async (u) => { wc._loads.push(u); url = u; }, close() {}, stop() {}, navigationHistory: { canGoBack: () => true, goBack: () => { wc._backs++; } },
         debugger: { sendCommand: async () => ({ data: Buffer.from("img").toString("base64") }) } });
       this.webContents = wc; wcs.push(wc); this._b = { x: 20000, y: 0, width: 1280, height: 800 };
@@ -202,6 +202,18 @@ if (!process.versions.electron) (async () => {
     const e2 = await turn();
     t("對照:下一輪送出後沒再碰 → 交還", backs(e2, d).length === 1 && d.tab.userControl === false, e2);
     Br._tabs.close(d.tab.id); }
+  // 同一段時間他按的是別的網站的 iframe 裡的登入鈕(只有 before-mouse-event)、登入完換了一頁:一樣還是他的
+  { const real = Date.now, d = await open(); BT.end(Br); Br.expand(d.tab.id, { x: 0, y: 0, width: 900, height: 600 }); Date.now = () => real() + 9000;   // agent 開這一頁的時間窗過去了
+    try {
+      const at = sent.length, m = await Br.beginTurn(win, SID, SENT);
+      d.wc.emit("before-mouse-event", {}, { type: "mouseDown" }); const opened = d.wc._ask({ url: "https://accounts.google.com/x", disposition: "new-window" }).action; d.land(d.url + "?in");
+      await Br._acquire(m.key, {});
+      const e1 = sent.slice(at);
+      t("不交還:送出之後他在 iframe 裡按了登入、登入完換頁 → 還是「你在操作」", opened === "allow" && d.tab.userControl === true && backs(e1, d).length === 0, [opened, d.tab.userControl, e1]);
+      const e2 = await turn();
+      t("對照:下一輪送出後沒再按 → 交還", backs(e2, d).length === 1 && d.tab.userControl === false, e2);
+    } finally { Date.now = real; }
+    Br.collapse(); Br._tabs.close(d.tab.id); }
 
   // ---- 3. 交還之後的守門一條都不少
   Br.takeover(s.tab.id); evs = await turn();
