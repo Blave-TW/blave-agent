@@ -12,31 +12,31 @@ const tradeSrc = fs.readFileSync(path.join(SHELL, "renderer", "trade.js"), "utf8
 const caplFlag = tradeSrc.match(/^const CAPL_LOCAL_ON = (true|false);$/m), caplOn = !!caplFlag && caplFlag[1] === "true";
 const spFlag = tradeSrc.match(/^const SINOPAC_LOCAL_ON = (true|false);$/m), spOn = !!spFlag && spFlag[1] === "true";
 // 磚的順序同網頁(Hyperliquid 沒開時後面往前補)
-const NAMES = { okx: "OKX", binance: "Binance", hyperliquid: "Hyperliquid", bybit: "Bybit", bingx: "BingX", gateio: "Gate.io", bitget: "Bitget", stockcoin: "StockCoin", bitunix: "Bitunix" };
+const NAMES = { okx: "OKX", binance: "Binance", hyperliquid: "Hyperliquid", bybit: "Bybit", bingx: "BingX", gateio: "Gate.io", bitget: "Bitget", stockcoin: "StockCoin", bitunix: "Bitunix", coinw: "CoinW" };
 const TILES = Object.keys(NAMES).filter((v) => v !== "hyperliquid" || require("../shell/cloudcmd").HYPERLIQUID_VERIFIED_MODES.length > 0);
 let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") + n); if (!c) { red++; if (got !== undefined) console.log("      實際:" + (typeof got === "string" ? got : JSON.stringify(got))); } };
 const J = JSON.stringify;
 
 if (!process.versions.electron) (async () => {
   ok("⓪ trade.js 有 PRES_LOCAL_ON 旗標,「台灣期貨」那組磚看它(cxPresListed);群益本機另受 CAPL_LOCAL_ON 管(0.1.50 起開);不是 Windows 只出永豐(SINOPAC_LOCAL_ON 開才出;0.1.61 起開)", !!presFlag && !!caplFlag && !!spFlag
-    && tradeSrc.includes('function cxTwTiles(env, platform) {\n  const sp = SINOPAC_LOCAL_ON ? ["sinopac", "sp.venue"] : null;\n  if (env !== "local") return [[CAPITAL, "cap.venue"], sp].filter(Boolean);'
-      + '   // 雲端:Linux 與為群益／統一開的 Windows 主機都開永豐(Wei 11-17)\n  if (platform !== "win32") return sp ? [sp] : null;\n'
-      + '  return [cxCaplListed() ? [CAPITAL, "cap.venue"] : null, cxPresListed() ? ["president", "pres.venue"] : null, sp].filter(Boolean);')
+    && tradeSrc.includes('function cxTwTiles(env, platform) {\n  const sp = SINOPAC_LOCAL_ON ? ["sinopac", "sp.venue"] : null;\n  const fb = typeof FUBON_LOCAL_ON !== "undefined" && FUBON_LOCAL_ON ? ["fubon", "fb.venue"] : null;\n  if (env !== "local") return [[CAPITAL, "cap.venue"], sp].filter(Boolean);'
+      + '   // 雲端:Linux 與為群益／統一開的 Windows 主機都開永豐(Wei 11-17)\n  if (platform !== "win32") return sp || fb ? [sp, fb].filter(Boolean) : null;\n'
+      + '  return [cxCaplListed() ? [CAPITAL, "cap.venue"] : null, cxPresListed() ? ["president", "pres.venue"] : null, sp, fb].filter(Boolean);')
     && /const tw = CXF\.acct \? \[\] : cxTwTiles\(CXF\.env, window\.blave\.platform\);/.test(tradeSrc));   // 帳戶模式(新增帳戶)不列台灣期貨組(設計稽核 M8,下一版)
   // ── ① daemon 白名單 ──
   const { argsOk } = require(path.join(SHELL, "daemon.js"));
   const CC = require(path.join(SHELL, "cloudcmd.js"));
   const K = "not-a-real-key-0001", S = "not-a-real-secret-0001", P = "not a real passphrase";
   const set = (v) => Object.fromEntries(CC.venueEnvNames(v).map((n) => [n, /PASSPHRASE$/.test(n) ? P : /SECRET/.test(n) ? S : K]));
-  ok("① trusted:OKX / BingX / Gate.io / Bybit / StockCoin / Bitget / Bitunix 各自剛好一整組 → 收", ["okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix"].every((v) => argsOk("credentials", { env: set(v) }, true) === true));
+  ok("① trusted:OKX / BingX / Gate.io / Bybit / StockCoin / Bitget / Bitunix / CoinW 各自剛好一整組 → 收", ["okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "coinw"].every((v) => argsOk("credentials", { env: set(v) }, true) === true));
   ok("① OKX 少了 PASSPHRASE(半組)→ 不收;混兩家 → 不收;多一個 BLAVE_* → 不收",
     argsOk("credentials", { env: { OKX_API_KEY: K, OKX_SECRET_KEY: S } }, true) === false
     && argsOk("credentials", { env: { OKX_API_KEY: K, BYBIT_SECRET_KEY: S } }, true) === false
     && argsOk("credentials", { env: { ...set("bybit"), BLAVE_API_KEY: K } }, true) === false);
   ok("① 值帶換行 / 空白金鑰 → 不收(passphrase 可以有空白)", argsOk("credentials", { env: { ...set("okx"), OKX_API_KEY: K + "\nX=1" } }, true) === false
     && argsOk("credentials", { env: { ...set("bingx"), BINGX_API_KEY: "has space" } }, true) === false && argsOk("credentials", { env: set("okx") }, true) === true);
-  ok("① renderer 那條路(沒有 trusted)→ 這七家一律不收", ["okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix"].every((v) => argsOk("credentials", { env: set(v) }) === false && argsOk("credentials", { env: set(v) }, "true") === false));
-  ok("① 解除綁定:七家的名字(含 OKX_PASSPHRASE、BITGET_PASSPHRASE)都拿得掉", ["okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix"].every((v) => argsOk("credentials_remove", { env: CC.venueEnvNames(v) }) === true));
+  ok("① renderer 那條路(沒有 trusted)→ 這八家一律不收", ["okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "coinw"].every((v) => argsOk("credentials", { env: set(v) }) === false && argsOk("credentials", { env: set(v) }, "true") === false));
+  ok("① 解除綁定:八家的名字(含 OKX_PASSPHRASE、BITGET_PASSPHRASE)都拿得掉", ["okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "coinw"].every((v) => argsOk("credentials_remove", { env: CC.venueEnvNames(v) }) === true));
   ok("① Binance 照舊:一整對才收", argsOk("credentials", { env: { BINANCE_API_KEY: "A".repeat(64), BINANCE_SECRET_KEY: "b".repeat(64) } }, true) === true
     && argsOk("credentials", { env: { BINANCE_API_KEY: "A".repeat(64) } }, true) === false);
 
@@ -74,12 +74,12 @@ if (!process.versions.electron) (async () => {
   const t = (k) => k;
   eval(src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction trEl(")).replace(/^const /gm, "var "));
   eval(cut("trEnvNames")); eval(cut("trVenueLabel"));
-  ok("② trEnvNames 與主行程 cloudcmd.venueEnvNames 同一組(解除綁定送的就是機器寫的)", ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix"].every((v) => J(trEnvNames(v)) === J(CC.venueEnvNames(v)))
+  ok("② trEnvNames 與主行程 cloudcmd.venueEnvNames 同一組(解除綁定送的就是機器寫的)", ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "coinw"].every((v) => J(trEnvNames(v)) === J(CC.venueEnvNames(v)))
     && J(trEnvNames("paper")) === J(["PAPER_API_KEY", "PAPER_SECRET_KEY", "PAPER_BOUND_TS"]));
   ok("② 名字表 = 主行程貼金鑰那份,加上用錢包連的 Hyperliquid(不在貼金鑰那份)", J(Object.keys(CX_VENUES).sort()) === J([...Object.keys(CC.CONNECT_VENUES), "hyperliquid"].sort()) && !("hyperliquid" in CC.CONNECT_VENUES) && CX_VENUES.okx.pass === true && !CX_VENUES.bybit.pass);
   ok("② 提領不再檢查(Wei 2026-10-15):沒有任何一家帶 noWdCheck,renderer 也不再提 cx.note.wdUnchecked", Object.keys(CX_VENUES).every((v) => !("noWdCheck" in CX_VENUES[v])) && !/noWdCheck|wdUnchecked|WITHDRAW_ENABLED/.test(src));
-  ok("② 顯示名:Gate.io / OKX / BingX / StockCoin(首字大寫會寫錯)", trVenueLabel("gateio") === "Gate.io" && trVenueLabel("okx") === "OKX" && trVenueLabel("bingx") === "BingX" && trVenueLabel("stockcoin") === "StockCoin" && trVenueLabel("bitunix") === "Bitunix" && trVenueLabel("paper", true) === "cx.paperShort");
-  ok("② 兩個視角都列每一家,磚的順序同網頁(runtime 已在電腦版開放 Binance 以外這七家,寫入前讀一次帳戶;Bitget 0.1.29 經典帳戶;Bitunix 0.1.68)", J(cxVenuesFor("local")) === J(TILES) && J(cxVenuesFor("cloud")) === J(cxVenuesFor("local")));
+  ok("② 顯示名:Gate.io / OKX / BingX / StockCoin(首字大寫會寫錯)", trVenueLabel("gateio") === "Gate.io" && trVenueLabel("okx") === "OKX" && trVenueLabel("bingx") === "BingX" && trVenueLabel("stockcoin") === "StockCoin" && trVenueLabel("bitunix") === "Bitunix" && trVenueLabel("coinw") === "CoinW" && trVenueLabel("paper", true) === "cx.paperShort");
+  ok("② 兩個視角都列每一家,磚的順序同網頁(runtime 已在電腦版開放 Binance 以外這八家,寫入前讀一次帳戶;Bitget 0.1.29 經典帳戶;Bitunix 0.1.68;CoinW 0.2.12)", J(cxVenuesFor("local")) === J(TILES) && J(cxVenuesFor("cloud")) === J(cxVenuesFor("local")));
 
   // ── ③ 交給 Electron ──
   const bin = GATE.bin(SHELL, "③");
@@ -117,7 +117,7 @@ app.whenReady().then(async () => {
 
   // 雲端視角
   await js(`(() => { trPollSoon = () => {}; trPoll = async () => {};
-    TR_BAGS.cloud.st = { alive: true, cloud: { code: "OK", machine: { state: "running", public_ip: "203.0.113.9" }, strategies: [], config_supports_bitget: true, config_supports_bitunix: true }, report: {} };
+    TR_BAGS.cloud.st = { alive: true, cloud: { code: "OK", machine: { state: "running", public_ip: "203.0.113.9" }, strategies: [], config_supports_bitget: true, config_supports_bitunix: true, config_supports_coinw: true }, report: {} };
     if (ENV.cur !== "cloud") envSwitch("cloud"); cxModalOpen(null, null), (($m) => { if ($m && !$m.checked) { $m.checked = true; $m.dispatchEvent(new Event("change")); } })($("cx-mode-real")); })()`);
   await wait(150);
   const cloudOpts = await tiles();
@@ -129,10 +129,10 @@ app.whenReady().then(async () => {
   ok("③ 磚上是交易所的正式名字;群益" + (spOn ? "、永豐" : "") + "(字串表的名字)在自己那一組", J(labels) === J(TILES.map((v) => NAMES[v]).concat(capL[0], spOn ? [capL[2]] : []))
     && groups.length === 2 && groups[1] === capL[1] && capL[0] !== "cap.venue" && (!spOn || capL[2] !== "sp.venue"));
   const byVenue = {};
-  for (const v of ["okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix"]) { await pick(v); byVenue[v] = await fields(); }
+  for (const v of ["okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "coinw"]) { await pick(v); byVenue[v] = await fields(); }
   ok("③ OKX、Bitget 三格(API Key / Secret Key / Passphrase);BingX / Gate.io / Bybit / StockCoin / Bitunix 兩格", J(byVenue.okx) === J(["cx-api", "cx-secret", "cx-pass"])
     && J(byVenue.bitget) === J(["cx-api", "cx-secret", "cx-pass"])
-    && ["bingx", "gateio", "bybit", "stockcoin", "bitunix"].every((v) => J(byVenue[v]) === J(["cx-api", "cx-secret"])));
+    && ["bingx", "gateio", "bybit", "stockcoin", "bitunix", "coinw"].every((v) => J(byVenue[v]) === J(["cx-api", "cx-secret"])));
   await pick("okx");
   const ph = await js(`(() => { const h = $("cx-pass-hint"); return h ? [h.textContent, $("cx-pass").getAttribute("aria-describedby"), h.closest("label") === $("cx-pass").closest("label")] : null; })()`);
   ok("③ OKX 的 Passphrase 欄下面一行說明(不是登入密碼),欄位用 aria-describedby 指到它(設計稽核 005 第 10 條)",
@@ -189,6 +189,11 @@ app.whenReady().then(async () => {
     && J(await js(`[...document.querySelectorAll("#cx-body .cx-grp")].map((g) => g.textContent)`)) === J(await js(`[t("cx.group.crypto"), t("cap.group.tw")]`))
     && (await js(`(() => { const n = document.querySelector("#cx-body .cx-macnote"), b = n && n.querySelector("button"), live = typeof p3Live === "function" && p3Live();
       return !!n && n.firstChild.nodeValue === t("cx.macTw") && (live ? !!b && b.textContent === t("cx.macTwGo") && n.textContent === t("cx.macTw") + t("cx.macTwGo") : !b && n.textContent === t("cx.macTw")); })()`)));
+  { // 沒有建金鑰鈕的(Bitget、StockCoin):不編號,權限句在 API Key 欄位下、用 aria-describedby 接上;有鈕的照舊兩步
+    const see = () => js(`(() => { const h = $("cx-api-hint"); return { steps: document.querySelectorAll("#cx-body .cx-step").length, hint: h && h.textContent, by: $("cx-api").getAttribute("aria-describedby"), first: getComputedStyle($("cx-api").closest("label")).marginTop }; })()`);
+    const bg = (await pick("bitget"), await see()), sc = (await pick("stockcoin"), await see()), ox = (await pick("okx"), await see()), p = await js(`t("cx.perm")`);
+    ok("③ 這台電腦的 Bitget、StockCoin 沒有 1、2 編號,權限句在 API Key 欄位下;OKX 照舊兩步", [bg, sc].every((x) => J(x) === J({ steps: 0, hint: p, by: "cx-api-hint", first: "0px" })) && ox.steps === 2 && ox.hint === null, { bitget: bg, stockcoin: sc, okx: ox });
+    await js(`cxModalOpen(null, null)`); await wait(100); }
   // spec mac-tw-row-0160:磚下面那行的〔改用雲端主機〕熱區不得往上蓋進磚(點磚最底排像素要開那塊磚、不是加購框)。
   // 磚底是小數,量在底 −1／+1;磚左右圓角那段點到的是底下的 .cx-tiles,只驗不是連結
   // 磚接說明行只在 Mac 有永豐磚時出;旗標關著就在框裡用同一組 class 搭一份量完拆掉,量的是真的樣式表

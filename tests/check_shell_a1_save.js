@@ -189,7 +189,7 @@ const draft = (o) => Object.assign({ picked: ["btc", "tw", "n5"], edits: { n5: 2
     const am = sends.filter((x) => x.cmd === "amounts");
     ok("② …按儲存:照 trCtSteps 送(contracts 帶著新合約)", am.length >= 1 && J(am[am.length - 1].args.contracts || {}).indexOf("MXF") >= 0, J(am)); }
   // ── 多帳戶 F 第八刀:雲端視角存那個帳戶那一欄(真的跑 trCfOpen 的 onOk;trSend、trPoAcct 用原文)
-  { vm.runInContext(cutF("trPoAcct") + "\n" + "function trSaveStarts() { return null; }\n" + cutF("trSend") + "\nvar TR_BURST_MS = 30000, TR_BURST_MAX_MS = 90000;\n" + cutF("trBurstBump") + "\nvar MACCT_EV = []; function trackEvent(e, p) { MACCT_EV.push([e, p]); }", ctx);
+  { vm.runInContext(cutF("trPoAcct") + "\n" + "function trSaveStarts() { return null; }\n" + /const TR_START_CMDS = [^\n]*\n/.exec(src)[0].replace("const", "var") + cutF("trSend") + "\nvar TR_BURST_MS = 30000, TR_BURST_MAX_MS = 90000;\n" + cutF("trBurstBump") + "\nvar MACCT_EV = []; function trackEvent(e, p) { MACCT_EV.push([e, p]); }", ctx);
     const D = require(path.join(__dirname, "..", "shell", "daemon.js"));
     const multi = () => ({ trade_accounts: [{ id: "binance", bound: true, halt: {} }, { id: "okx__a2", bound: true, halt: {} }],
       config: { amounts: { btc: 500, tw: 100000 }, allocations: { btc: { binance: 500, okx__a2: 200 }, tw: { binance: 100000 } } } });
@@ -802,6 +802,22 @@ const draft = (o) => Object.assign({ picked: ["btc", "tw", "n5"], edits: { n5: 2
     ok("B1 self_ledger 關著、快照有帳本(對帳器比真實帳戶):一樣不列單", !f.rows.some((x) => /tr\.cf\.(buy|sell)/.test(x)), J(f));
     bad({}, { self_ledger: true, last_reconcile: { ts: OLDTS, actual: {}, target: {}, gates: {}, ledger: { BTCUSDT: { side: "long", size: 500 } } } }); f = open();
     ok("B1 對照:讀帳失敗但有帳本:照帳本列單(買 1,500 那段)", f.rows.some((x) => /^tr\.cf\.buyBTCUSDT/.test(x)) && f.cap.startsWith("tr.cf.capOrders"), J(f));
+    /* 停損自己平掉的還記在帳本上(book_size 整本、size 停損剩下的):機器拿整本比,訊號沒變不補買,賣最多賣到剩下的。同一組數字真機器鏈在 tests/check_coinw_exec.py shown_waits_*
+       (0.001 BTC = 60、帳上 8 張 480;停損平光／平掉 3 張) */
+    { const took = (size, to, pos, gates) => { bag({ firing: true, amounts: { btc: 480 }, picked: ["btc", "tw"], edits: { btc: to }, ...(pos === undefined ? {} : { states: { btc: { symbol: "BTCUSDT", position: pos } } }), rep: { self_ledger: true, last_reconcile: { ts: new Date((now + 60) * 1000).toISOString().slice(0, 19),
+        actual: {}, gates: gates || {}, orders: [], caps: ["contract_override", "rollover_halt_freeze", "first_signal_wait"], target: { BTCUSDT: { side: "long", size: 480, gated: true, contributors: [{ strategy: "btc", position: 1, amount: 480, contribution: 480 }] } },
+        ledger: { BTCUSDT: { side: "long", size, qty: size / 60000, book_size: 480 } } } } }); return open(); };
+      const btc = (g) => g.rows.filter((x) => /^tr\.cf\.(buy|sell)BTC/.test(x)), n = (g) => { const m = /BTCUSDT([\d.,]+)/.exec(btc(g)[0] || ""); return m ? Number(m[1].replace(/,/g, "")) : null; }, px = 50000;
+      let g = took(0, 600); ok("停損平光、金額 480→600:列「買」差的 120(不是整筆 600)", btc(g).length === 1 && /^tr\.cf\.buy/.test(btc(g)[0]) && Math.abs(n(g) - 120 / px) < 1e-6, J(g));
+      ok("  …而且不同時說那一檔在等新訊號", !g.notes.some((x) => /tr\.cf\.gated/.test(x)), J(g.notes));
+      g = took(0, 300); ok("停損平光、480→300:不送單就不列買賣", btc(g).length === 0, J(g));
+      ok("  …說那一檔在等新訊號", g.notes.some((x) => /tr\.cf\.gated/.test(x) && /BTCUSDT/.test(x)), J(g.notes));
+      g = took(300, 600); ok("停損平掉一部分、480→600:買 120", /^tr\.cf\.buy/.test(btc(g)[0] || "") && Math.abs(n(g) - 120 / px) < 1e-6, J(g));
+      g = took(300, 300); ok("停損平掉一部分、480→300:賣 180", /^tr\.cf\.sell/.test(btc(g)[0] || "") && Math.abs(n(g) - 180 / px) < 1e-6, J(g));
+      g = took(120, 300); ok("剩 120、480→300:最多賣剩下的 120", /^tr\.cf\.sell/.test(btc(g)[0] || "") && Math.abs(n(g) - 120 / px) < 1e-6, J(g));
+      const G = { BTCUSDT: { entry_usd: 100, reduce_usd: 50, close_usd: 10 } }, waits = (g) => g.notes.some((x) => /tr\.cf\.gated/.test(x));
+      g = took(0, 10, -1, G); ok("停損平光後翻向、新倉 10 低於進場門檻 100:不列買賣,也不說在等新訊號", btc(g).length === 0 && !waits(g), J(g));
+      g = took(5, 300, 1, G); ok("停損剩 5、480→300:差整本 180 過門檻,賣剩下的 5", /^tr\.cf\.sell/.test(btc(g)[0] || "") && Math.abs(n(g) - 5 / px) < 1e-6 && !waits(g), J(g)); }
     bad({}, { last_reconcile: { ts: new Date((now + 60) * 1000).toISOString().slice(0, 19), actual: { BTCUSDT: { side: "long", size: 500 } }, target: {}, gates: {} } }); f = open();
     ok("B1 對照:快照比讀帳新:照快照的帳列單", f.rows.some((x) => /^tr\.cf\.buyBTCUSDT/.test(x)), J(f)); }
   // 設計稽核 B2:判不出部位時補一句;確定有標平倉、確定沒有什麼都不出;trStratHeld 單標的讀帳正常回 true(實測,不是一律 null)

@@ -105,7 +105,7 @@ ok("② 句子:下架、已買過用原型句;其他原因講已刷 N、錢在�
   && keys(P.libBbRes(res({ status: "failed", amount_twd: null }), 7)) === "lib.bb.failed" && keys(P.libBbRes(res({ status: "ok", trial_until: "2026-11-20" }), 7)) === "", keys(P.libBbRes(res({ reason: "unavailable", trial_until: "2026-11-20T23:59:59+08:00" }), 7)));
 ok("② 字串照設計稽核 ①(錢包一律「已存入錢包」)與 ⑤", STR.zh["lib.bb.wallet"] === "已刷 {p}，錢已存入錢包，策略沒買成。" && STR.zh["lib.bb.gone"] === "已下架沒買成，{p} 已存入錢包。" && STR.zh["lib.bb.owned"] === "已買過，{p} 已存入錢包。"
   && STR.zh["lib.bb.walletNoAmt"] === "策略沒買成，錢已存入錢包。" && STR.zh["lib.bb.expired"] === "沒收到付款結果。沒付的話不會扣款。" && !("lib.bb.seeBalance" in STR.zh) && !/lib\.bb\.seeBalance/.test(src)
-  && STR.zh["lib.bb.due"] === "你的方案欠費 {p}，綁卡後會一起補扣。" && STR.zh["lib.bb.failed"] === "刷卡沒成功，沒有扣款。" && STR.zh["lib.bb.trialOn"] === "試用照常，到 {d}。"
+  && STR.zh["lib.bb.due"] === "你的方案欠費 {p}，綁卡後會補扣。" && STR.zh["lib.bb.failed"] === "刷卡沒成功，沒有扣款。" && STR.zh["lib.bb.trialOn"] === "試用照常，到 {d}。"
   && Object.keys(STR.zh).filter((k) => k.startsWith("lib.bb.")).every((k) => typeof STR.en[k] === "string" && STR.en[k].length > 0));
 ok("② 有卡購買:400 already purchased 帶 amount_twd 是 charged(不再當成功);402／500 帶也是;沒帶照舊",
   P.libBuyBranch(400, { error: "already purchased", amount_twd: 1500.0, reason: "already_purchased" }) === "charged" && P.libBuyBranch(402, { error: "insufficient credits", amount_twd: 1500 }) === "charged"
@@ -147,7 +147,7 @@ ok("③ 付款頁開著:這支是等待態,別支不受影響", P.libCta(S(), C(
     && flat(run("zh", { trialDays: 30, trialWas: 14, boost: false }))[2].textContent === "方案試用 30 天，原本 14 天，推薦碼加碼", J(enK)); }
 
 // ── ④ 主行程 ──
-const M = { URL, Buffer }; vm.createContext(M);
+const M = { URL, Buffer, require: (m) => require(path.join(__dirname, "..", "shell", m)) }; vm.createContext(M);
 vm.runInContext(["libCode", "libPurchaseBody", "libBindBuyBody", "libPayForm", "libPayHtml", "libBindResultOut", "libCheckoutBody"].map((n) => cutFn(mainSrc, n)).join("\n") + "\nvar LIB_PAY_HOSTS = " + /const LIB_PAY_HOSTS = (\[[^\]]*\]);/.exec(mainSrc)[1] + ";"
   + "\nvar LIB_PAY_SRC = " + /const LIB_PAY_SRC = (\[[^\]]*\]);/.exec(mainSrc)[1] + ";\nvar LIB_DAY_RE = /^\\d{4}-\\d{2}-\\d{2}$/; var libDay = (v) => (typeof v === \"string\" && LIB_DAY_RE.test(v) ? v : null);", M);
 const form = (o) => Object.assign({ url: "https://core.newebpay.com/MPG/mpg_gateway", MerchantID: "MS12345", TradeInfo: "ab".repeat(40), TradeSha: "C".repeat(64), Version: "2.0" }, o);
@@ -201,6 +201,19 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
     && co(409, { error_code: "PLAN_ALREADY_ACTIVE" }).kind === "refresh" && co(0, null).kind === "fail" && co(429, null).kind === "rate"
     // 稽核 B-1:方案那段漲價(PlanError PLAN_CONFIRM_REQUIRED 原樣回)也是重報價,不是「購買失敗」
     && co(409, { error_code: "PLAN_CONFIRM_REQUIRED", plan_status: "failed" }).kind === "requote");
+  { // USDT 還在確認:三條購買路都分得出來,不講成處理中或購買失敗
+    const u = "https://pay.example.com/i", raw = { error: "x", error_code: "ORDER_PENDING", order_id: "o", action: "start", invoice_url: u }, bad = Object.assign({}, raw, { invoice_url: "http://pay.example.com/" });
+    ok("⑥ ORDER_PENDING:綁卡購買、一步開通、有卡購買都是 usdt,主行程只帶 https 的連結",
+      J([P.libBbBox(409, M.libBindBuyBody(raw)), co(409, M.libCheckoutBody(raw))]) === J([{ kind: "usdt", url: u, seen: false, kept: false }, { kind: "usdt", url: u, seen: false, kept: false }]) && P.libBbBox(409, M.libBindBuyBody(bad)).url === null && co(409, M.libCheckoutBody(bad)).url === null
+      && P.libBuyBranch(409, M.libPurchaseBody(raw)) === "usdt" && M.libPurchaseBody(raw).invoice_url === u && M.libPurchaseBody(bad).invoice_url === null
+      && [M.libPurchaseBody, M.libBindBuyBody, M.libCheckoutBody].every((f) => !("invoice_url" in f({ error_code: "X", invoice_url: u }))) && P.libBuyBranch(409, { error: "purchase in progress" }) === "inProgress");
+    { const see = Object.assign({}, raw, { payment_seen: true });
+      ok("⑥ 鏈上已經看到轉帳:三條都帶得到畫面;別的錯誤碼不帶", P.libBbBox(409, M.libBindBuyBody(see)).seen === true && co(409, M.libCheckoutBody(see)).seen === true && M.libPurchaseBody(see).payment_seen === true && M.libPurchaseBody(raw).payment_seen === false
+        && [M.libPurchaseBody, M.libBindBuyBody, M.libCheckoutBody].every((f) => !("payment_seen" in f({ error_code: "X", payment_seen: true }))) && /p3UsdtBox\(r\.body\.invoice_url \|\| null, opener, r\.body\.payment_seen === true, r\.body\.abandoned === true\)/.test(cutFn(src, "libPurchase")));
+      const kept = Object.assign({}, see, { abandoned: true });
+      ok("⑥ 放棄過的那張單:三條都帶得到畫面;舊 api 沒帶、不是布林當沒放棄過", [kept, see, Object.assign({}, see, { abandoned: "true" })].every((x, i) => [P.libBbBox(409, M.libBindBuyBody(x)).kept, co(409, M.libCheckoutBody(x)).kept, M.libPurchaseBody(x).abandoned].every((v) => v === (i === 0)))); }
+    ok("⑥ ORDER_PENDING 的畫面:三條都出同一個框,付款頁那段也接得到", /if \(q\.kind === "usdt"\) \{ p3UsdtBox\(q\.url, opener, q\.seen, q\.kept\); return; \}/.test(cutFn(src, "libBindBuyBox"))
+      && /"owned", "usdt"\]\.includes\(q2\.kind\)/.test(cutFn(src, "libBindBuyGo")) && /if \(o\.kind === "usdt"\) \{ p3UsdtBox\(o\.url, libCtaMain\(\), o\.seen, o\.kept\); return; \}/.test(cutFn(src, "libCardGo")) && /branch === "usdt"\) p3UsdtBox\(/.test(cutFn(src, "libPurchase"))); }
   const cl = (b) => P.libCardLines(P.libCardOut(200, Object.assign({ status: "partial" }, b))).map((l) => l.key + (l.p ? ":" + l.p : "")).join();
   ok("⑥ partial 的句子:刷了沒買成講金額在錢包;錢包交易出錯講錢在錢包;刷卡被拒、錢包不夠講沒扣", cl({ purchase_reason: "insufficient", amount_twd: 600 }) === "lib.bb.planPart:600"
     && cl({ purchase_reason: "error" }) === "lib.bb.planPartNoAmt" && cl({ purchase_reason: "card_declined" }) === "lib.bb.partNoCharge" && cl({ purchase_reason: "source_changed" }) === "lib.bb.partNoCharge");

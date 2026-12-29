@@ -7,6 +7,8 @@
    載在 app.js 之前(handoff.js 前一支);用到 app.js 的 $ / t / running / stopTurn / trackFeature / setClose / csShowList / paneSt / paneToggle / scrollChat——都在呼叫時才取。 */
 const BUSY = {
   update:   { key: "busy.update",   fix: "view" },
+  updateTrade: { key: "busy.updateTrade", fix: null },   // 不是鎖:按了更新,被還沒做完的交易擋下(app.js upTradeTell);不記 lock_update
+  updateUnsure: { key: "busy.updateUnsure", fix: null },   // 同上,平倉到一半背景程式掛掉:再按也一樣,結束時才會裝
   rerun:    { key: "busy.rerun",    fix: "view" },
   restore:  { key: "busy.restore",  fix: "view" },
   chatDel:  { key: "busy.chatDel",  fix: "stop" },

@@ -84,7 +84,7 @@ ok("② 接線:觸發鈕開關、面板點選 libSortPick、鍵盤與市場選�
 { const lp = cutFn(src, "libPaintList");
   ok("② 沉底組標籤接線:平鋪與分兩組都走同一支 fill(分組時每組各自找沉底段);標籤是 h6 組標題(讀屏念得到)、字串 lib.sinkHead,畫在 libSinkAt 那一列正上方",
     /const at = libSinkAt\(arr, B\.sort\);/.test(lp) && /if \(i === at\) host\.appendChild\(libEl\("h6", "lib-grp-h lib-sink-h", t\("lib\.sinkHead"\)\)\); host\.appendChild\(libRow\(s, B\.sort\)\);/.test(lp)
-    && /\{ fill\(rows, v\); libSparkAll\(\); return; \}/.test(lp) && /const d = libEl\("div", "lib-rows"\); fill\(d, arr\); return d;/.test(lp)); }
+    && /\{ fill\(rows, v\); putOff\(false\); libSparkAll\(\); return; \}/.test(lp) && /const d = libEl\("div", "lib-rows"\); fill\(d, arr\); return d;/.test(lp)); }
 { const names = [...src.matchAll(/^function (\w+)\(/gm)].map((m) => m[1]), dup = names.filter((n, i) => names.indexOf(n) !== i);
   ok("② library.js 沒有同名的頂層函式(後宣告的會蓋掉前一支:libMdd 撞名時列上回撤全變 —)", dup.length === 0, dup.join()); }
 ok("② 列不開 lightweight-charts:libRow／libSparkDraw 沒有 LightweightCharts、曲線 aria-hidden", !/LightweightCharts/.test(cutFn(src, "libRow") + cutFn(src, "libSparkDraw")) && /cv\.setAttribute\("aria-hidden", "true"\)/.test(cutFn(src, "libRow")));

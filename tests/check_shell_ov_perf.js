@@ -77,7 +77,7 @@ ok("錯誤碼表(含新增換句、前端先擋兩句)、唯讀原因六句、�
 // ── ② 畫面(假 DOM)──
 const pureSec = src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")), envb = src.slice(src.indexOf("/* ── 視角純邏輯("), src.indexOf("/* ── 視角純邏輯到此"));
 const ovRegion = src.slice(src.indexOf("/* ── 總覽:PnL 條"), src.indexOf("// 機器側事件 → 兩段字")).replace(/^(const|let) /gm, "var ");
-const consts = ["tr2", "trMD"].map((c) => src.match(new RegExp("^const " + c + " = [^\\n]*", "m"))[0].replace(/^const /, "var ")).join("\n");
+const consts = ["tr2", "trMD", "trRouteSig"].map((c) => src.match(new RegExp("^const " + c + " = [^\\n]*", "m"))[0].replace(/^const /, "var ")).join("\n");
 const fns = ["trEl", "trSec", "trReport", "trVenueId", "trVenueLabel", "trCcy", "trUnit", "trWithUnit", "trEquity", "trOvEquity", "trEquitySegs", "trIsPaper", "trFmt", "trFmt2", "trStamp", "trHM", "trTipLabel", "trWith", "trZRows",
   "trMulti", "trAcctVenue", "trAcctSeq", "trAcctNameClean", "trAcctFillNames", "trAcctList", "trAcctName"].map(cutF).join("\n");
 const node = (tag) => ({ tag, id: "", className: "", kids: [], text: "", dataset: {}, attrs: {}, style: {}, appendChild(c) { this.kids.push(c); return c; }, append(...c) { c.forEach((x) => this.kids.push(x)); },
@@ -242,7 +242,7 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
     b.api = { tradeEquity: async (q) => { asked.push(q.days); return { ...LOCAL, curve: [P1], total }; }, tradePerformance: async () => PERF, tradeEvents: async () => ({ code: "OK", events: [] }) };
     ctx.TR = b; await vm.runInContext("TR = this.TR; trLoadCurve()", ctx); const few1 = J(asked); total = 2; asked.length = 0; await vm.runInContext("trLoadCurve()", ctx); const more = J(asked);
     b.api.tradeEquity = async () => { throw new Error("x"); }; await vm.runInContext("trLoadCurve()", ctx);
-    ok("不到兩筆照 1M 抓,他選過的區間(1D)不改掉,滿兩筆就回到 1D 重抓;讀不到時記得上一次有幾筆", few1 === "[30]" && more === "[30,1]" && b.ov.days === 1 && b.ov.total === 2 && b.ov.curveErr === true, J([few1, more, b.ov.total])); }
+    ok("不到兩筆照 1M 抓,他選過的區間(1D)不改掉,滿兩筆就回到 1D 重抓;讀不到時記得上一次有幾筆、照畫上一份", few1 === "[30]" && more === "[30,1]" && b.ov.days === 1 && b.ov.total === 2 && b.ov.curveErr === false && b.ov.curve.curve.length === 1, J([few1, more, b.ov.total])); }
   // 原文:重畫判準、登入／開關換了就重讀、小框開著不重畫、寫入走 flowSend 帶 since
   const po = cutF("trPaintOver");
   ok("trPaintOver:登入／上傳開關換了就把 at 歸零(不等 60 秒);小框開著不重畫;重畫判準吃 gate／更多指標／出入金表展開／選中",

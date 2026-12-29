@@ -81,8 +81,12 @@ function credSecrets(a) {
   return { secrets: { capital_api_key: id, capital_password: pw } };
 }
 
+// 連過群益的主機存帳密前要先比對身分證字號(runtime capital_connect.refuse_other_login,最久 15 秒),還可能排在別的指令後面:等久一點(同網頁 CAP_CREDS_ACK_MS)
+const CREDS_ACK_MS = 90 * 1000;
+
 /* opts:{ send(cmd, args, secrets, sendOpts, owner) → cloudCmd.send 的回傳(owner = 開框時那一份是誰的哪一台,main.js ownedSend 比對), pick() → Promise<string|null>(選到的路徑), readFile(path) → Buffer,
-          stat(path) → { size }, basename(path), after() 每次送完叫(main.js 拿來要一份新狀態) } */
+          stat(path) → { size }, basename(path), after() 每次送完叫(main.js 拿來要一份新狀態),
+          known() → 這台主機連過群益(回報裡有) } */
 function createCapital(opts) {
   let picked = null;   // { buf, name }:只在這裡,不往外交
   const after = () => { try { if (opts.after) opts.after(); } catch (_) { /* 狀態刷新失敗不影響回傳 */ } };
@@ -107,11 +111,13 @@ function createCapital(opts) {
   async function saveCreds(a, owner) {
     const built = credSecrets(a);
     if (built.error) return { code: built.error };
-    const r = await send(owner, "credentials", { venue: "capital" }, built.secrets, { keyChangeCode: a.keyChangeCode, lang: a.lang });
+    let known = false; try { known = !!(opts.known && opts.known()); } catch (_) { /* 沒有回報:照第一次連接 */ }
+    const r = await send(owner, "credentials", { venue: "capital" }, built.secrets,
+      Object.assign({ keyChangeCode: a.keyChangeCode, lang: a.lang }, known ? { ackWindowMs: CREDS_ACK_MS } : {}));
     built.secrets.capital_password = ""; built.secrets = null;
     const out = interpret(r);
-    // credentials 在主機上是同步寫檔:回條沒到就是不知道寫了沒(畫面講「沒回應」,不當成功)
-    return out.code === "SENT" ? { code: "UNKNOWN_RESULT" } : out;
+    // credentials 在主機上是同步寫檔:回條沒到就是不知道寫了沒,不當成功(連過的講「還沒回報進度」,第一次的講「沒回應」)
+    return out.code === "SENT" ? { code: known ? "NO_ANSWER" : "UNKNOWN_RESULT" } : out;
   }
 
   async function step(name, owner) {
@@ -145,4 +151,4 @@ function createCapital(opts) {
   return { pickPfx, saveCreds, step, upload, unbind, forget, hasFile: () => !!picked };
 }
 
-module.exports = { createCapital, seal, interpret, credSecrets, STEPS, ENV_NAMES, ALG, PFX_MAX_BYTES };
+module.exports = { createCapital, seal, interpret, credSecrets, STEPS, ENV_NAMES, ALG, PFX_MAX_BYTES, CREDS_ACK_MS };

@@ -29,6 +29,8 @@ function tt(k, v) {
   return teamZs(t(k, o));
 }
 function teamMD(iso) { const d = new Date(iso); return isNaN(d) ? "" : String(d.getMonth() + 1).padStart(2, "0") + "/" + String(d.getDate()).padStart(2, "0"); }
+// 扣款日已經過了、還沒扣到(整點續扣還沒跑,或在等鏈上的 USDT):那天不能再印成續扣日
+const teamDue = (iso) => Date.parse(iso) <= Date.now();
 function teamEl(tag, cls, txt) { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
 function teamBtn(cls, label, on, k) { const b = teamEl("button", cls, label); b.type = "button"; if (k) b.dataset.k = k; if (on) b.addEventListener("click", on); return b; }
 function teamAct(action) { trackEvent("team_action", { action }); }
@@ -89,6 +91,7 @@ function teamReset() {
   TEAM.inflight = false; TEAM.failAt = 0; TEAM.askN = 0; TEAM.audit = { open: false, data: null, err: false, busy: false };
   TEAM_BAL.state = null; TEAM_ERR.text = null; TEAM_ERR.refusal = null;
   if (typeof trHlFeeReset === "function") trHlFeeReset();
+  if (typeof trOvOwner === "function") trOvOwner();
   teamCatPaint();
   teamPaint();
 }
@@ -374,7 +377,7 @@ function teamRemoveAsk(m, opener) {
   const audit = teamEl("div", "tm-au-in");
   const go = teamBtn("btn-quiet hit44", t("team.audit"), () => { go.remove(); audit.appendChild(teamAuditList()); TEAM.audit.inBox = audit; teamAuditLoad(); });
   audit.appendChild(go);
-  const more = [t("team.rm.1"), t("team.rm.2")].concat(b.paid_by_owner && b.next_charge_at ? [t("team.rm.3", { d: teamMD(b.next_charge_at) })] : []).concat([audit]);
+  const more = [t("team.rm.1"), t("team.rm.2")].concat(b.paid_by_owner && b.next_charge_at && !teamDue(b.next_charge_at) ? [t("team.rm.3", { d: teamMD(b.next_charge_at) })] : []).concat([audit]);
   teamSimpleAsk({ title: tt("team.rm.t", { name }), lines: [t("team.rm.key")], key: 0, more, ok: t("team.rm.go"), opener, op: "remove", fields: { member_key: m.member_key },
     done: () => trackEvent("team_member_removed", { evicted: "y" }) });
 }
@@ -448,7 +451,9 @@ function teamPlanRows(box) {
     if (sub) val.appendChild(teamEl("small", "", sub));
     r.append(teamEl("span", "k", t(k)), val); box.appendChild(r);
   };
-  row("team.ac.plan", team ? tt("team.ac.planV", { team }) : "—", pl.paid_until ? t("team.ac.planS", { d: teamMD(pl.paid_until) }) : null);
+  // 扣款失敗、已取消的不是在等扣款:日期過了就不出小字
+  const when = !pl.paid_until ? null : !teamDue(pl.paid_until) ? t("team.ac.planS", { d: teamMD(pl.paid_until) }) : pl.failing || pl.cancel_at_period_end ? null : t("team.ac.planDue");
+  row("team.ac.plan", team ? tt("team.ac.planV", { team }) : "—", when);
   row("team.ac.ai", owner ? tt("team.ac.aiV", { owner }) : t("team.ac.aiV0"), st ? t(st) : null);
   row("team.ac.host", owner ? tt("team.ac.hostV", { owner }) : t("team.ac.hostV0"), acct && acct.own_machine === true ? t("team.ac.hostOwn") : null);
   return true;

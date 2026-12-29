@@ -5,6 +5,7 @@
 //        node tests/check_shell_relay_api_responses.js --write   重產
 //   api 那份:BLAVE_RELAY_API_DIR 或 ../api 底下的 tests/fixtures/relay_api_responses.json,找不到就 SKIP
 const fs = require("fs"), os = require("os"), path = require("path");
+require("./_own_tmp.js")();
 const RL = require(path.join(__dirname, "..", "shell", "relay.js"));
 const FIX = path.join(__dirname, "fixtures", "relay_api_responses.json");
 let red = 0; const ok = (n, c, d) => { console.log((c ? "PASS  " : "FAIL  ") + n + (c ? "" : "  " + JSON.stringify(d))); if (!c) red++; };

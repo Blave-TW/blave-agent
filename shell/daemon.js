@@ -32,11 +32,14 @@ const CMD_TIMEOUT_MS = { manage_optimize: 150000, rename_strategy: 90000 };
 // send() 記下最近一次真的寫出去的這幾道(trade_stopped 的用戶三類,telemetry.js STOP_USER_CMD 同一組)
 const STOP_CMDS = new Set(["halt", "close_all", "close_then_unbind", "credentials_remove", "credentials"]);
 const PAUSE_CMDS = new Set(["halt", "close_all", "close_then_unbind"]);
-const MAIN_ONLY_COMMANDS = new Set(["preferences_set", "reply_lang_set", "president_local", "capital_local", "sinopac_local", "touchance_local", "strategy_import", "hyperliquid_local"]);
+const CLOSE_CMDS = new Set(["close_all", "close_then_unbind"]), LAUNCH_CMDS = new Set(["resume", "resume_wait", "restart_reconciler"]);
+const LAUNCH_SEEN_MS = 30000, LAUNCH_MAX_MS = 5 * 60000;   // 啟動成功之後等狀態檔反映(見 launchPending);心跳停住時最多等五分鐘
+const MAIN_ONLY_COMMANDS = new Set(["preferences_set", "reply_lang_set", "president_local", "capital_local", "sinopac_local", "fubon_local", "touchance_local", "strategy_import", "hyperliquid_local"]);
 const PRESIDENT_OPS = ["setup", "cert", "secrets", "probe", "host", "test_order", "start", "stop"];   // = runtime president_connect.LOCAL_OPS
 const CAPITAL_OPS = ["setup", "bind", "secrets", "probe", "start", "stop"];   // = runtime capital_local.LOCAL_OPS
 const TOUCHANCE_OPS = ["check", "start", "stop"];   // = runtime touchance_local.LOCAL_OPS
 const SINOPAC_OPS = require("./sinopac_local").OPS, SINOPAC_LOGIN_OPS = require("./sinopac_local").LOGIN_OPS;
+const FUBON_OPS = require("./fubon_local").OPS, FUBON_LOGIN_OPS = require("./fubon_local").LOGIN_OPS;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX_BYTES = 16 * 1024;          // = daemon 的 MAX_BYTES;超過它會直接拒收
 const HEARTBEAT_DEAD_MS = 60 * 1000;  // 設計 §4:heartbeat_at 超過 60 秒 = daemon 死了
@@ -72,6 +75,9 @@ if (require("./cloudcmd").BITGET_VERIFIED_MODES.length) TRUSTED_SETS.push(BITGET
 // Bitunix 同上(cloudcmd.BITUNIX_VERIFIED_MODES)
 const BITUNIX_SET = { BITUNIX_API_KEY: ANY_KEY, BITUNIX_SECRET_KEY: ANY_KEY };
 if (require("./cloudcmd").BITUNIX_VERIFIED_MODES.length) TRUSTED_SETS.push(BITUNIX_SET);
+// CoinW 同上(cloudcmd.COINW_VERIFIED_MODES)
+const COINW_SET = { COINW_API_KEY: ANY_KEY, COINW_SECRET_KEY: ANY_KEY };
+if (require("./cloudcmd").COINW_VERIFIED_MODES.length) TRUSTED_SETS.push(COINW_SET);
 const TRUSTED_CRED_KEYS = Object.assign({}, ...TRUSTED_SETS);
 // 統一的五行由 president_local 的 cert 步寫(runtime local_bind_gate);解除綁定是安全方向,renderer 可以拿掉
 // = runtime president_connect._bound_env 寫的六行(稽核 S4:少一行解綁後會留 PRESIDENT_TEST_URL)
@@ -80,12 +86,18 @@ const PRESIDENT_ENV = ["PRESIDENT_ACCOUNT", "PRESIDENT_PASSWORD", "PRESIDENT_CA_
 const CAPITAL_ENV = ["CAPITAL_API_KEY", "CAPITAL_PASSWORD"];
 // 永豐的五行(runtime sinopac_service.bound_env 寫的哨兵與憑證路徑;機器端用小寫名)。只有 sinopac_local 的 bind 寫得進去,renderer 可以拿掉
 const SINOPAC_ENV = ["SINOPAC_API_KEY", "SINOPAC_SECRET_KEY", "SINOPAC_CA_PASSWD", "SINOPAC_PERSON_ID", "SINOPAC_CA_PATH"];
+// 富邦的四行(runtime fubon_service.bound_env):同上,只有 fubon_local 的 bind 寫得進去
+const FUBON_ENV = ["FUBON_API_KEY", "FUBON_CA_PASSWORD", "FUBON_PERSON_ID", "FUBON_CA_PATH"];
 // Hyperliquid 的兩行(主地址＋vault 標記)由 daemon 的 hyperliquid_local 寫;不進 TRUSTED_SETS(沒有貼金鑰這條路),解除綁定拿得掉
 const HYPERLIQUID_ENV = ["HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"];
-const REMOVABLE = new Set([...HYPERLIQUID_ENV, ...Object.keys(CRED_KEYS), ...Object.keys(TRUSTED_CRED_KEYS), ...Object.keys(BITGET_SET), ...Object.keys(BITUNIX_SET), ...PRESIDENT_ENV, ...CAPITAL_ENV, ...SINOPAC_ENV]);
+const REMOVABLE = new Set([...HYPERLIQUID_ENV, ...Object.keys(CRED_KEYS), ...Object.keys(TRUSTED_CRED_KEYS), ...Object.keys(BITGET_SET), ...Object.keys(BITUNIX_SET), ...Object.keys(COINW_SET), ...PRESIDENT_ENV, ...CAPITAL_ENV, ...SINOPAC_ENV, ...FUBON_ENV]);
 // 帳戶 id、名稱、種類(= api accounts.valid_id／clean_name／KINDS;spec desktop-multi-account §4.3)
 const ACCT_ID_RE = /^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/, ACCT_KINDS = ["normal", "lead"], ACCT_MAX_PER = 32;   // = api TRADE_ACCOUNTS_MAX
 const acctVenue = (id) => String(id).replace(/__a[0-9]{1,3}$/, "");
+/* 這個帳戶在回報 venues 裡還有沒有金鑰。台灣四家期貨商一台只有一個帳戶、鍵名固定,加開的(capital__a2)在 venues 裡是交易所名;
+   其他家照帳戶代號找,同一家別的帳戶不算(= trade.js trAcctCred) */
+const TW_FUTURES = new Set(["president", "capital", "sinopac", "fubon"]);
+const acctCred = (v, id) => !!((v[id] && v[id].credentials) || (TW_FUTURES.has(acctVenue(id)) && v[acctVenue(id)] && v[acctVenue(id)].credentials));
 // 台灣券商換金鑰那一步:多帳戶時多一個 account(它自己的帳戶 id);其餘形狀照舊兩個鍵
 const ownAcctOk = (a, keys, bind, venue) => keys.length === 2 || (bind && keys.length === 3 && ACCT_ID_RE.test(String(a.account)) && acctVenue(a.account) === venue);
 /* 這台有好幾個交易所帳戶時,這家台灣券商自己的帳戶 id(runtime 沒帶就回 UPDATE_APP);一個帳戶 = null,照原本的形狀送。
@@ -136,14 +148,14 @@ function argsOk(cmd, a, trusted) {
   if (cmd === "account_rename") return keys.length === 2 && ACCT_ID_RE.test(String(a.account)) && acctNameOk(a.name);
   // 照帳戶解除(多帳戶):account 取代 env,兩者互斥;其餘鍵同單帳戶那條
   if ((cmd === "credentials_remove" || cmd === "close_then_unbind") && keys.indexOf("account") >= 0)
-    return ACCT_ID_RE.test(String(a.account)) && keys.every((k) => k === "account" || (k === "clear_book" && a.clear_book === true) || (cmd === "close_then_unbind" && k === "request_id"))
+    return ACCT_ID_RE.test(String(a.account)) && keys.every((k) => k === "account" || (k === "clear_book" && a.clear_book === true) || (cmd === "close_then_unbind" && (k === "request_id" || (k === "close_state" && a.close_state === true))))
       && (a.request_id === undefined || (typeof a.request_id === "string" && ID_RE.test(a.request_id)));
   // 解除綁定只准拿掉這一版認得的憑證 key(handler 自己也永遠不刪 blave_*)
   // clear_book:只收 true(畫面說了解除後帳本清掉才帶,runtime _cmd_credentials_remove)
   if (cmd === "credentials_remove") return keys.every((k) => k === "env" || (k === "clear_book" && a.clear_book === true)) && Array.isArray(a.env) && a.env.length > 0 && a.env.length <= 16
     && a.env.every((n) => typeof n === "string" && REMOVABLE.has(n.toUpperCase()));
-  // 平倉後解除:同一份名字,多一個選填的 request_id(機器端靠它認重送)
-  if (cmd === "close_then_unbind") return keys.every((k) => k === "env" || k === "request_id" || (k === "clear_book" && a.clear_book === true)) && Array.isArray(a.env) && a.env.length > 0 && a.env.length <= 16
+  // 平倉後解除:同一份名字,多一個選填的 request_id(機器端靠它認重送)、close_state: true(畫面認得 nothing_to_close／key_rejected)
+  if (cmd === "close_then_unbind") return keys.every((k) => k === "env" || k === "request_id" || (k === "clear_book" && a.clear_book === true) || (k === "close_state" && a.close_state === true)) && Array.isArray(a.env) && a.env.length > 0 && a.env.length <= 16
     && a.env.every((n) => typeof n === "string" && REMOVABLE.has(n.toUpperCase())) && (a.request_id === undefined || (typeof a.request_id === "string" && ID_RE.test(a.request_id)));
   // 多帳戶存金額:只帶 allocations {策略: {帳戶 id: 金額}}(機器自己推 amounts／exchanges;= api _allocations_error,金額上限照這一層的 1e9)
   // wait_account(選填):這個帳戶這次加上去的金額等新訊號才進場,要在 allocations 裡有格子。畫面看回報的 can_wait_account 才帶
@@ -253,6 +265,12 @@ function argsOk(cmd, a, trusted) {
     if (SINOPAC_LOGIN_OPS.indexOf(a.op) >= 0) return keys.length === 2 && typeof a.expect === "string" && a.expect.length > 0 && a.expect.length <= 8192 && /^[A-Za-z0-9+/]+={0,2}$/.test(a.expect);
     return keys.length === 1;
   }
+  if (cmd === "fubon_local") {
+    if (FUBON_OPS.indexOf(a.op) < 0) return false;
+    const blob = a.op === "bind" || a.op === "secrets" ? "sealed" : FUBON_LOGIN_OPS.indexOf(a.op) >= 0 ? "expect" : null;   // 會登入的必帶 expect,同永豐
+    if (!blob) return keys.length === 1;
+    return ownAcctOk(a, keys, a.op === "bind", "fubon") && typeof a[blob] === "string" && a[blob].length > 0 && a[blob].length <= 8192 && /^[A-Za-z0-9+/]+={0,2}$/.test(a[blob]);
+  }
   /* 優化與移動窗格回測:剛好 members / allocator / params(= runtime _validate_manage_args 的形狀;語意由 handler 再驗)。
      成員 1–64 支、不重複、名字不帶路徑字元;allocator 是 null(舊腳本的內建)或目錄名;params ≤ 32 個、值只收有限數字 / 布林 / ≤200 字 */
   if (cmd === "manage_optimize" || cmd === "manage_backtest") {
@@ -267,7 +285,7 @@ function argsOk(cmd, a, trusted) {
   return keys.length === 0;   // retest_accounts / manage_cancel:不收參數
 }
 function createDaemonHost({ python, script, base, workspace, env, extraEnv = {}, log = () => {}, spawnFn = spawn, lockRetryMs = LOCK_RETRY_MS, lockSettleMs = LOCK_SETTLE_MS,
-  platform = process.platform, stopKillMs = STOP_KILL_MS, stopGiveUpMs = STOP_GIVE_UP_MS }) {
+  updateGate = () => null, onAct = () => {}, onCloseRefused = () => {}, platform = process.platform, stopKillMs = STOP_KILL_MS, stopGiveUpMs = STOP_GIVE_UP_MS }) {
   const stateDir = path.join(workspace, "state");
   const inDir = path.join(stateDir, "local_cmd", "in"), ackDir = path.join(stateDir, "local_cmd", "ack");
   const statusFile = path.join(stateDir, "local_status.json");
@@ -366,14 +384,51 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
   // 送出過幾次會停住這個啟動的暫停:整台的,加上它點名的帳戶(整台啟動不解用戶按的單一帳戶暫停,不算)
   const pauses = {};
   function stopSeq(args) { return [""].concat((args && Array.isArray(args.accounts) && args.accounts) || []).reduce((n, k) => n + (pauses[k] || 0), 0); }
+  /* 為了更新要重開時擋在這裡(畫面、選單列、手機、規則、綁金鑰、匯入策略都走這一個口;spec win-update-after-shutdown A5-3)。
+     updateGate():null = 照常 | "hold" = 正要換版、還沒交給安裝程式:只收平倉 | "shut" = 已經交出去或正在收工:平倉也不收。
+     暫停不進來,任何時候都放行。收下的啟動、平倉叫 onAct(cmd, args):main.js 靠它取消這次換版;它回一支函式的話,指令送到了才叫(確定沒送到的不叫)。平倉沒收叫 onCloseRefused(cmd, args):重開後補講。open = 還沒回覆的指令數(暫停不算) */
+  const NOT_SENT = ["DAEMON_DOWN", "SUPERSEDED", "TOO_LARGE", "WRITE_FAILED", "TIMEOUT"];   // deliver() 確定機器沒收到的那幾種
+  let open = 0;
+  async function send(cmd, args, opts = {}) {
+    const trusted = opts.trusted === true;
+    if (!UI_COMMANDS.has(cmd) && !(trusted && MAIN_ONLY_COMMANDS.has(cmd))) return { ok: false, error: "NOT_ALLOWED" };
+    if (!argsOk(cmd, args || {}, trusted)) return { ok: false, error: "BAD_ARGS" };
+    if (cmd === "halt") return deliver(cmd, args, opts);
+    const gate = updateGate();
+    if (gate && !(gate === "hold" && CLOSE_CMDS.has(cmd))) { if (CLOSE_CMDS.has(cmd)) onCloseRefused(cmd, args); return { ok: false, error: "APP_UPDATING" }; }
+    const sent = CLOSE_CMDS.has(cmd) || LAUNCH_CMDS.has(cmd) ? onAct(cmd, args) : null;
+    open++;
+    try {
+      const r = await deliver(cmd, args, opts);
+      if ((r.ok || r.error === "UNKNOWN_RESULT") && LAUNCH_CMDS.has(cmd)) launchAt = Date.now();   // 被收走但沒回覆的也可能正在起來
+      if (typeof sent === "function" && NOT_SENT.indexOf(r.error) < 0) sent();
+      return r;
+    } finally { open--; }
+  }
+  /* 啟動回了 ok、狀態檔還沒反映的那一段也算沒做完。反映了 = 監督者說在跑(或要它跑)而且沒掛著暫停,之後由「在下單」那道擋;
+     沒真的起來的(先問帳戶、起來就停)等到狀態檔的心跳比回覆晚 LAUNCH_SEEN_MS 才放。常駐程式不在 = 沒有東西會起來 */
+  let launchAt = 0;
+  function launchPending(st) {
+    if (!launchAt) return false;
+    const r = st.report, d = (r && !r.error && r.daemon) || {}, up = [d.reconciler].concat(Object.values(d.reconcilers || {})).some((x) => x && (x.running || x.wanted));
+    if (!child || (up && !(r.halt && r.halt.halted)) || Number(d.heartbeat_at || 0) * 1000 >= launchAt + LAUNCH_SEEN_MS || Date.now() >= launchAt + LAUNCH_MAX_MS) launchAt = 0;
+    return launchAt > 0;
+  }
+  const pending = () => open > 0 || launchPending(status());
   /* 送一個指令並等 ack。stops = 開始送之前的 stopSeq:之後又按了暫停就不送(SUPERSEDED)。回 {ok, result} / {ok:false, error};daemon 沒在跑、逾時也走 error。
      `halt` 在 daemon 沒跑(或 secret 不在)時照送不簽——它是安全方向,daemon 起來就會吃到。 */
-  async function send(cmd, args, { timeoutMs = CMD_TIMEOUT_MS[cmd] || 20000, trusted = false, by = null, stops = null } = {}) {
-    if (!UI_COMMANDS.has(cmd) && !(trusted === true && MAIN_ONLY_COMMANDS.has(cmd))) return { ok: false, error: "NOT_ALLOWED" };
-    if (!argsOk(cmd, args || {}, trusted === true)) return { ok: false, error: "BAD_ARGS" };
+  async function deliver(cmd, args, { timeoutMs = CMD_TIMEOUT_MS[cmd] || 20000, by = null, stops = null } = {}) {
     const live = !!(child && secret);
     if (!live && cmd !== "halt") return { ok: false, error: "DAEMON_DOWN" };
     if (stops !== null && stopSeq(args) !== stops) return { ok: false, error: "SUPERSEDED" };
+    /* 解除帳戶成功:單帳戶、或解除的就是有記錄的那一個 → 曲線重新起算;解除別的帳戶,有記錄的那一個的曲線不動。
+       記的是哪一個要在送出之前看,之後的回報裡它可能已經不見了。
+       平倉後解除:機器平完才自己刪金鑰——曲線的 reset 與時間軸的「解除」等回報裡那一家真的不見了才記(status()) */
+    const unbinds = cmd === "credentials_remove" || cmd === "close_then_unbind", cuts = unbinds && (!args.account || args.account === liveId(status().report));
+    const unbound = () => {
+      if (cmd === "close_then_unbind") (args.account ? [args.account] : unbindVenues(args.env)).forEach((id) => ubWaiting.set(id, { account: args.account, cuts }));
+      else if (cuts) eqReset();
+    };
     let id;
     try { fs.mkdirSync(inDir, { recursive: true }); id = writeCommand(cmd, args, live); }
     catch (e) { return { ok: false, error: e.message === "TOO_LARGE" ? "TOO_LARGE" : "WRITE_FAILED" }; }
@@ -381,17 +436,15 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     if (STOP_CMDS.has(cmd)) lastCmd = { cmd, at: Date.now() };
     if (PAUSE_CMDS.has(cmd)) { const k = (args && args.account) || ""; pauses[k] = (pauses[k] || 0) + 1; }
     if (!live) return { ok: true, result: { queued: true } };
-    const closes = cmd === "close_all" || cmd === "close_then_unbind";
+    const closes = CLOSE_CMDS.has(cmd);
     if (closes) closeSent.set(id, Date.now());
     const until = Date.now() + timeoutMs;
     while (Date.now() < until) {
       const a = readAck(id);
-      if (a && a.ok && cmd === "credentials_remove") { eqAppend({ ts: Math.floor(Date.now() / 1000), reset: true }); eqLast = null; }
-      // 平倉後解除:機器平完才自己刪金鑰——曲線的 reset 與時間軸的「解除」等回報裡那一家真的不見了才記(status())
-      if (a && a.ok && cmd === "close_then_unbind") (args.account ? [args.account] : unbindVenues(args.env)).forEach((id) => ubWaiting.set(id, args.account));
+      if (a && a.ok && unbinds) unbound();
       if (a && closes) closeAcked(id, a);
       if (a && a.ok && (cmd === "credentials" || cmd === "retest_accounts")) setTimeout(eqTick, 12000);   // 連上後第一筆:等帳戶讀取器讀完
-      if (a && a.ok) uiAccounts(cmd, args, a.result).forEach((id) => uiEvent(cmd, cmd === "close_all" ? { closing: closeAllStarted(a.result) } : cmd === "halt" && by === "phone" ? { by } : undefined, id));
+      if (a && a.ok) uiAccounts(cmd, args, a.result).forEach((id) => uiEvent(cmd, cmd === "close_all" ? { closing: closeAllStarted(a.result) } : cmd === "halt" && by === "phone" ? { by } : cmd === "credentials" && args.venue ? { venue: args.venue } : undefined, id));   // 加開帳戶、換它的金鑰:寫這次連的那一家,不是有記錄的那一家
       if (a) return a.ok ? { ok: true, result: a.result } : { ok: false, error: String(a.error || "FAILED") };
       if (!child) { const w = withdraw(id); if (closes) closeAcked(id, w ? { ok: false } : null); return { ok: false, error: w ? "DAEMON_DOWN" : "UNKNOWN_RESULT" }; }
       await new Promise((r) => setTimeout(r, 150));
@@ -400,20 +453,21 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     if (withdraw(id)) { if (closes) closeAcked(id, { ok: false }); return { ok: false, error: "TIMEOUT" }; }
     const late = readAck(id);
     if (closes) closeAcked(id, late);
+    if (late && late.ok && unbinds) unbound();
     if (late) return late.ok ? { ok: true, result: late.result } : { ok: false, error: String(late.error || "FAILED") };
     return { ok: false, error: "UNKNOWN_RESULT" };   // daemon 已經收走、還沒回:可能已執行,畫面不能說「沒送到」
   }
 
   /* 狀態檔原樣交出去,外加宿主這一側知道的事。檔案是 daemon 原子寫的,讀到一半的情形不存在;
      讀不到 / 壞掉 → report:null,畫面照「還沒有狀態」處理,不猜。 */
-  const ubWaiting = new Map();   // venues 的鍵 → 解除的帳戶(多帳戶);單帳戶的是 undefined
+  const ubWaiting = new Map();   // 帳戶代號(單帳戶是交易所名)→ { account 解除的帳戶(單帳戶的是 undefined), cuts 曲線要不要重新起算 }
   function ubSettle(report) {
     const v = report && report.venues;
-    if (!ubWaiting.size || !v || typeof v !== "object") return;
-    for (const [id, account] of [...ubWaiting]) {
-      if (v[id] && v[id].credentials) continue;
+    if (!ubWaiting.size || !v || typeof v !== "object" || report.venues_unread === true) return;   // venues_unread:這一輪讀不到 .env,venues 是空的,不代表解除了
+    for (const [id, { account, cuts }] of [...ubWaiting]) {
+      if (acctCred(v, id)) continue;
       ubWaiting.delete(id);
-      if (!account) { eqAppend({ ts: Math.floor(Date.now() / 1000), reset: true }); eqLast = null; }
+      if (cuts) eqReset();
       uiEvent("credentials_remove", null, account);
     }
   }
@@ -443,13 +497,22 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
      模擬帳戶的 10,000 跟下一個帳戶的淨值不能連成一條線。 */
   const eqFile = path.join(stateDir, "equity_history.jsonl");
   let eqTimer = null, eqLast = null;          // eqLast = {venue, bucket}:同一小時同一帳戶只記一筆
+  /* 記哪一個帳戶:只看有沒有連著,不看這一輪讀不讀得到。接了多個帳戶時要是帳戶清單上的 id——
+     固定鍵名的期貨商在 venues 裡是交易所名(capital),加開的那個帳戶是 capital__a2:名字對不上的不是帳戶,選了它就誰都沒記到。
+     原本的帳戶都解除了、只剩後來加開的(venues 裡一個都對不上):記最早加開、還綁著的那一個。只當退路——照清單排會把原本的帳戶換掉。
+     編號整台共用、不重複發(lib/accounts.next_seq),照它排,之後再加開也不會換人 */
+  const acctList = (report) => (report && Array.isArray(report.trade_accounts) && report.trade_accounts.length ? report.trade_accounts : null);
+  const acctSeq = (id) => Number((/__a([0-9]{1,3})$/.exec(id) || [])[1] || 0);
+  function liveId(report) {
+    const v = (report && report.venues) || {}, ta = acctList(report);
+    const own = Object.keys(v).filter((k) => v[k] && v[k].credentials && v[k].account && (!ta || ta.some((x) => x && x.id === k))).sort()[0];
+    return own || (ta || []).filter((x) => x && x.bound === true && acctSeq(String(x.id))).map((x) => x.id).sort((a, b) => acctSeq(a) - acctSeq(b))[0] || null;
+  }
   function liveAccount(report) {
-    const v = (report && report.venues) || {}, a = (report && report.account && report.account.venues) || {};
-    const id = Object.keys(v).filter((k) => v[k] && v[k].credentials && v[k].account).sort()[0];
-    const e = id && a[id];
+    const a = (report && report.account && report.account.venues) || {}, id = liveId(report), e = id && a[id];
     // bound:這次綁定的身分。解除後再綁同一家(不論從畫面或從聊天)bound 會換,曲線就不會連成一條(稽核 S9)
     const bound = boundTs(id), tot = e && e.ok ? liveTotal(e) : null;
-    return tot ? { venue: id, equity: tot.v, basis: tot.basis, partial: tot.partial, currency: e.currency || "USDT", bound } : null;
+    return tot ? { venue: id, equity: tot.v, basis: tot.basis, partial: tot.partial, currency: e.currency || null, bound } : null;
   }
   /* 曲線記的是整個帳戶(各錢包加總,沒有才退回 equity),跟畫面 trLiveTotal 與平台 agent_equity_snapshot 同一條:
      equity 只是下單那個錢包,拿它畫曲線會跟上面的總權益對不起來。basis = 這個數字是哪一種:
@@ -472,6 +535,7 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     } catch (_) { return null; }
   }
   function eqAppend(row) { try { wsfile.append(eqFile, JSON.stringify(row) + "\n"); } catch (_) { /* 記不到就少一個點 */ } }
+  function eqReset() { eqAppend({ ts: Math.floor(Date.now() / 1000), reset: true }); eqLast = null; }
   function eqTick() {
     const st = status(); if (!st.alive) return;
     const acc = liveAccount(st.report); if (!acc || acc.partial) return;
@@ -494,15 +558,19 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
   /* 給畫面的形狀(renderer/trade.js 的 trLoadCurve):curve 只含最後一次 reset 之後、現在這個帳戶的點。
      today = 今天(本地時間)第一個可用基準到現在的損益;本機帳戶讀取器沒有未實現,不帶 unrealized,畫面不畫那一格。
      total = 起算點之後的總筆數(裁區間之前);now = 現在的權益,畫面在區間只有一筆時拿來當線的終點,不寫進紀錄檔。
+     venue = 這份屬於哪個帳戶(接了多個帳戶時畫面照它放在那個帳戶的頁);那個帳戶這一輪讀不到也是同一個 id、歷史照它篩,
+     連記哪一個都不知道(還沒有狀態檔)才是 null,那時照最後一筆那一家篩——有帳戶清單、它已經不在上面(解除了)就給空的,不掛在別的帳戶下面。currency:讀不到就用最後一筆的,都沒有是 null。
      now 要跟紀錄同一種算法,對不上或讀不到就是 null:硬接會畫出假的漲跌(spec empty-no-sentences §3) */
   const EQ_NOW_MAX_S = 360;   // 帳戶每分鐘讀一次(runtime local_daemon.ACCOUNT_EVERY_S);超過就是連幾輪都沒讀到,不能叫「現在」
   function equity({ days } = {}) {
     const rows = eqRead(); let from = 0;
     rows.forEach((r, i) => { if (r.reset) from = i + 1; });
-    const st = status(), acc = liveAccount(st.report);
-    let pts = rows.slice(from).filter((r) => !r.reset && typeof r.equity === "number" && isFinite(r.equity) && (!acc || r.venue === acc.venue));
+    const st = status(), id = liveId(st.report), acc = liveAccount(st.report), bound = id ? boundTs(id) : null;
+    let pts = rows.slice(from).filter((r) => !r.reset && typeof r.equity === "number" && isFinite(r.equity));
+    const ta = acctList(st.report), last = pts.length ? pts[pts.length - 1].venue : null, venue = id || (!ta || ta.some((x) => x && x.id === last) ? last : null);
+    pts = pts.filter((r) => r.venue === venue);
     let fresh = true;   // 有這次綁定的點;沒有時曲線照舊畫沒帶 bound 的舊點,但起算點給 null(畫面送「現在」,不拿換綁前的歷史算績效)
-    if (acc && acc.bound) { const i = pts.findIndex((r) => r.bound === acc.bound); fresh = i >= 0; pts = i >= 0 ? pts.slice(i).filter((r) => r.bound === acc.bound) : pts.filter((r) => !r.bound); }
+    if (bound) { const i = pts.findIndex((r) => r.bound === bound); fresh = i >= 0; pts = i >= 0 ? pts.slice(i).filter((r) => r.bound === bound) : pts.filter((r) => !r.bound); }
     const baseline = pts.length && fresh ? pts[0].ts : null;
     // 當日損益只在同一個口徑裡算:從最後一次換口徑之後的點找基準(只算合約錢包的舊點減全帳戶的新值 = 把現貨、資金當成獲利)
     const cur = acc ? acc.basis : pts.length ? eqBasis(pts[pts.length - 1]) : null;
@@ -514,11 +582,11 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     // 「昨天最後一點」太舊(app 好幾天沒開)就不是今天的基準:退到今天第一點;兩個都沒有 → 不報當日損益
     const start = (before && midS - before.ts <= 12 * 3600 ? before : null) || first || null;
     const today = acc && !acc.partial && start ? { pnl: acc.equity - start.equity, start_equity: start.equity } : null;
-    const total = pts.length, nowS = Math.floor(Date.now() / 1000), readAt = st.report && st.report.account && st.report.account.read_at;
+    const total = pts.length, currency = (acc ? acc.currency : total && pts[total - 1].currency) || null, nowS = Math.floor(Date.now() / 1000), readAt = st.report && st.report.account && st.report.account.read_at;
     const live = st.alive && acc && !acc.partial && typeof readAt === "number" && nowS - readAt <= EQ_NOW_MAX_S && (!total || (fresh && eqBasis(pts[total - 1]) === acc.basis));
     const d = days === "all" ? 3660 : Number(days) > 0 ? Math.min(Number(days), 3660) : 90;   // "all" = 總覽「全部」(全歷史)
     pts = pts.filter((r) => r.ts >= Date.now() / 1000 - d * 86400);
-    return { curve: pts.map((r) => ({ ts: r.ts, equity: r.equity, basis: eqBasis(r) })), currency: (acc && acc.currency) || "USDT", baseline_ts: baseline, today,
+    return { curve: pts.map((r) => ({ ts: r.ts, equity: r.equity, basis: eqBasis(r) })), venue: id, currency, baseline_ts: baseline, today,
       total, now: live ? { ts: nowS, equity: acc.equity, basis: acc.basis } : null };
   }
 
@@ -539,7 +607,7 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
   function uiEvent(cmd, extra, account) {
     const type = UI_EVENT[cmd]; if (!type) return;
     const acc = liveAccount(status().report);
-    try { fs.mkdirSync(stateDir, { recursive: true }); wsfile.append(uiFile, JSON.stringify({ ts: Math.floor(Date.now() / 1000), type, venue: account ? acctVenue(account) : (acc && acc.venue) || null, ...(account ? { account } : {}), ...extra }) + "\n"); } catch (_) { /* 少一筆事件 */ }
+    try { fs.mkdirSync(stateDir, { recursive: true }); wsfile.append(uiFile, JSON.stringify({ ts: Math.floor(Date.now() / 1000), type, venue: account ? acctVenue(account) : acc ? acctVenue(acc.venue) : null, ...(account ? { account } : {}), ...extra }) + "\n"); } catch (_) { /* 少一筆事件 */ }
   }
   /* 自動下單執行中結束 app(主行程的結束確認框按了「結束 Blave」):這台電腦從這一刻起什麼單都不下、也不平倉,
      再開時是「已暫停」。不記的話時間軸上看不出下單是什麼時候停的(e2e 0.1.8 #76)。沿用 halt 那一列,
@@ -563,15 +631,17 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
   function sealHyperliquid(obj) { return child && secret ? require("./hyperliquid_local").sealFor(secret, obj) : null; }
   // 永豐本機的封裝(shell/sinopac_local.sealFor):同一把 secret、自己的 info／AAD
   function sealSinopac(obj) { return child && secret ? require("./sinopac_local").sealFor(secret, obj) : null; }
+  function sealFubon(obj) { return child && secret ? require("./fubon_local").sealFor(secret, obj) : null; }
 
-  // 統一／群益本機還有沒有部位(結束攔截、防睡眠用):讀不到時沿用最後一次讀成功的口數、並標成不確定(president_local.twHeld)
-  const twMemo = { president: {}, capital: {} };
+  // 台灣四家券商本機還有沒有部位(自動更新的閘看四家,結束攔截與防睡眠只看統一、群益;main.js twLots):讀不到時沿用最後一次讀成功的口數、並標成不確定(president_local.twHeld)
+  const twMemo = { president: {}, capital: {}, sinopac: {}, fubon: {} };
   function twHeld() {
     const P = require("./president_local"), r = status().report;
-    return { president: P.twHeld(r, "president", twMemo.president), capital: P.twHeld(r, "capital", twMemo.capital) };
+    return { president: P.twHeld(r, "president", twMemo.president), capital: P.twHeld(r, "capital", twMemo.capital),
+      sinopac: P.twHeld(r, "sinopac", twMemo.sinopac), fubon: P.twHeld(r, "fubon", twMemo.fubon) };
   }
 
-  return { start, stop, send, stopSeq, status, equity, events, noteQuit, lastCmd: () => lastCmd, sealPresident, sealCapital, twHeld, sealSinopac, brokerAccount: (v) => brokerAccount(status().report, v), openHyperliquid, sealHyperliquid, _eqTick: eqTick, isRunning: () => !!child };
+  return { start, stop, send, pending, stopSeq, status, equity, events, noteQuit, lastCmd: () => lastCmd, sealPresident, sealCapital, twHeld, sealSinopac, sealFubon, brokerAccount: (v) => brokerAccount(status().report, v), openHyperliquid, sealHyperliquid, _eqTick: eqTick, isRunning: () => !!child };
 }
 /* close_all 的 ack(runtime command_listener._cmd_close_all):只有 started / already_running 真的有平倉程式在跑;
    halted_only、halted_capital_manual、nothing_closed、capital_manual 只掛了暫停(或什麼都沒送),事件列不能寫成在平倉 */
@@ -583,6 +653,7 @@ function unbindVenues(names) {
     if (PRESIDENT_ENV.indexOf(k) >= 0 || PRESIDENT_ENV.indexOf(k.toUpperCase()) >= 0) out.add("president");
     else if (CAPITAL_ENV.indexOf(k) >= 0 || CAPITAL_ENV.indexOf(k.toUpperCase()) >= 0) out.add("capital");
     else if (SINOPAC_ENV.indexOf(k.toUpperCase()) >= 0) out.add("sinopac");
+    else if (FUBON_ENV.indexOf(k.toUpperCase()) >= 0) out.add("fubon");
     else { const m = /^(.+)_api_key$/.exec(k); if (m) out.add(m[1]); }
   });
   return [...out];
@@ -590,4 +661,4 @@ function unbindVenues(names) {
 /* 結果是「平倉已經開始(或本來就在跑)」;held、market_closed 那些也是 ok,但機器什麼都不會刪 */
 const CLOSING_RE = /^close_(?:all|then_unbind)=(?:restart_stopped:)?(?:started|already_running)$/, CLOSE_SENT_MS = 30000;
 function closeAllStarted(result) { return /^close_all=/.test(String(result || "")) && CLOSING_RE.test(String(result)); }
-module.exports = { CLOSING_RE, createDaemonHost, UI_COMMANDS, CMD_TIMEOUT_MS, MAIN_ONLY_COMMANDS, PRESIDENT_ENV, CAPITAL_ENV, SINOPAC_ENV, argsOk, closeAllStarted, ACCT_ID_RE, acctNameOk, acctVenue, brokerAccount };
+module.exports = { CLOSING_RE, createDaemonHost, UI_COMMANDS, CMD_TIMEOUT_MS, MAIN_ONLY_COMMANDS, PRESIDENT_ENV, CAPITAL_ENV, SINOPAC_ENV, FUBON_ENV, argsOk, closeAllStarted, ACCT_ID_RE, acctNameOk, acctVenue, brokerAccount };

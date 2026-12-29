@@ -31,6 +31,10 @@ html.ws-sc .side-nav { display: none; }
 html.ws-sc .pane-main > .tb { padding-left: var(--space-48); }   /* 側欄收起時中欄貼到紅綠燈旁邊,讓開 */
 .pane-main > .tb { gap: var(--space-8); }
 .tb .mode { height: 18px; }
+/* 記號與狀態字那一組。放不下時先收記號:字排在主軸起點,記號折到看不見的第二列(整顆收掉,不切成半個字);還放不下,字才出省略號 */
+.tb-say { flex: 1 1 0; min-width: 0; height: 18px; overflow: hidden; display: flex; flex-flow: row-reverse wrap; justify-content: flex-end; align-content: flex-start; column-gap: var(--space-8); }
+.tb-say .mode { order: 1; }
+.tb-say .tb-txt { line-height: 18px; min-height: 18px; }   /* 沒有字時也佔住第一列,記號放不下一樣整顆收掉 */
 .tb-txt .up { color: var(--ink); font-weight: 600; }
 .tb-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink-3); }
 
@@ -70,10 +74,10 @@ html[data-env="cloud"] .tb-home:hover { background: var(--bg-body); }
 /* 熱區寬 36 → 44:兩格相鄰,只往外側長(高已由 segment 共用規則補到 44;QA 0158 P3-5) */
 .envsw button:first-child::before { left: -8px; }
 .envsw button:last-child::before { right: -8px; }
-/* 格內唯一的記號:掛在圖示右上角,不佔寬;底下墊一圈格子的底色,跟圖示線條分開 */
-.envsw .run-dot, .envsw .dot { position: absolute; top: 3px; right: 5px; margin: 0; box-shadow: 0 0 0 2px var(--envsw-rail); }
-.envsw button[aria-pressed="true"] .run-dot, .envsw button[aria-pressed="true"] .dot { box-shadow: 0 0 0 2px var(--surface-segment-on); }
+/* 格內唯一的記號:掛在圖示右上角,不佔寬;底下墊一圈,跟圖示線條分開。圈用卡面色、不用格子底色:綠點是「在下單」的唯一線索,對那一圈四格都要 3:1 以上 */
+.envsw .run-dot, .envsw .dot { position: absolute; top: 3px; right: 5px; margin: 0; box-shadow: 0 0 0 2px var(--surface-card); }
 .envsw .dot.bad { top: 5px; }
+.envsw .run-dot.live { animation: none; }   /* 唯一線索不能淡掉:呼吸到最淡時對比只剩 1.4;灰點照閃 = 進行中 */
 .envsw-ic { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ---- 雲端視角:三段 52px 頂列同時上灰底(整塊表面變化,不加第二個強調色)。
@@ -194,7 +198,8 @@ html[data-env="cloud"] .cs-tabs .tab:not([aria-selected="true"]):has(+ .tab:not(
 .po-title { grid-column: 1; grid-row: 1; align-self: center; display: flex; align-items: center; gap: var(--space-8); min-width: 0; }
 .po-title .mode { flex: none; }
 /* 啟動在途時主鈕右邊多一顆「暫停下單」文字鈕(#tr-go-stop),間距 8 */
-.main-head .act { grid-column: 2; grid-row: 1; justify-self: end; display: flex; align-items: center; gap: var(--space-8); }
+.main-head .act { grid-column: 2; grid-row: 1; justify-self: end; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--space-8); }
+.main-head .act > button { white-space: nowrap; }
 /* `.txt` 底下其餘的孩子(狀態句、原因行、更新入口、唯讀說明、停機區塊、紅字)一律跨滿寬,自己一列 */
 .main-head-desc, .main-head .tr-noamt, .main-head .tr-go-upd, .main-head .tr-ro-note, .main-head #tr-verdict, .main-head .pf-alert, .main-head .tr-mm { grid-column: 1 / -1; }
 .main-head .tr-mm { margin-top: var(--space-12); }
@@ -204,12 +209,13 @@ html[data-env="cloud"] .cs-tabs .tab:not([aria-selected="true"]):has(+ .tab:not(
 .main-head .tr-go-stop:hover { color: var(--ink); }
 .main-head-name { margin: 0; font-size: 16px; font-weight: 600; color: var(--ink); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .main-head-desc { margin-top: var(--space-4); font-size: 12px; color: var(--ink-2); line-height: 1.5; min-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.main-head-desc.wrap { white-space: normal; overflow: visible; max-width: 44em; }   /* 折行的說明是要讀完的句子:行長上限(寬螢幕 A 版) */
+.main-head-desc.wrap { white-space: normal; text-wrap: pretty; overflow: visible; max-width: 44em; }   /* 折行的說明是要讀完的句子:行長上限(寬螢幕 A 版) */
 /* 有鈕時狀態句量的是「鈕底」:4 的話字面只剩約 7px、鈕的 44 熱區還蓋到字 3px(點那行字的上緣會按到「啟動下單」);12 → 字面約 15、熱區不碰字 */
 .main-head:has(.act > button:not([hidden])) .main-head-desc { margin-top: var(--space-12); }
 .main-head-desc .up { color: var(--ink); font-weight: 600; }
 .main-head-desc .ink { color: var(--ink); }   /* 已暫停的「重開過」原因行:正文墨色,不用紅、不加粗 */
 .main-head-desc .danger { color: var(--color-redText); }   /* 「可能仍在下單」的原因行:紅字只給錢還在外面暴露的時刻;不加粗、不鋪底 */
+.main-head-desc .acct-ln { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }   /* 句子裡點得到的帳戶名:顏色跟著那句 */
 .main-head-desc.fail { display: flex; align-items: flex-start; gap: var(--space-8); }   /* 串接失敗停著:設定分頁同一個紅記號 + 句子 */
 .main-head-desc.fail .fault-mark { margin-top: 8px; }   /* 12×1.5 首行視覺中線 */
 .main-head-desc.fail .txt { min-width: 0; }
@@ -221,7 +227,7 @@ html[data-env="cloud"] .cs-tabs .tab:not([aria-selected="true"]):has(+ .tab:not(
 .pf-alert { margin: var(--space-8) 0 0; font-size: 12px; line-height: 1.6; color: var(--color-redText); white-space: normal; overflow-wrap: anywhere; }
 .pf-alert[hidden] { display: none; }
 /* 狀態句與頂列狀態詞上的 tooltip(title＋可聚焦):虛線底標出「滑上去有說明」 */
-.main-head-desc .has-tip, .tb-txt.has-tip { text-decoration: underline dotted var(--ink-3); text-underline-offset: 3px; cursor: help; }
+.main-head-desc .has-tip { text-decoration: underline dotted var(--ink-3); text-underline-offset: 3px; cursor: help; }
 
 /* 兩層(同 app.css .rp-tabs / .rp-tabs-scroll):外層只畫 hairline(inset shadow 當 1px 線,畫在 padding box 內),內層橫捲。
    .main-tab 是 padding 0 的純文字分頁,ring 往內畫會壓在字上——改由捲動段四邊各留 4、等量負 margin 抵銷,ring 外擴也不被裁(spec-0.1.19 §2.3) */
@@ -320,6 +326,10 @@ html[data-env="cloud"] .cs-tabs .tab:not([aria-selected="true"]):has(+ .tab:not(
 .amt-in:focus { border-color: var(--ink); outline: none; }
 .amt-in[aria-invalid="true"] { border-color: var(--color-redText); }
 .pf-note.err { color: var(--color-redText); }
+/* 部位表失敗附註有標題的:標題紅、粗,原因與做法灰;暫停、舊的那幾列整行照舊灰 */
+.pf-note .hd { font-weight: 600; }
+.pf-note.err.has-head { color: var(--ink-3); }
+.pf-note.err.has-head .hd { color: var(--color-redText); }
 .amt-in:disabled { color: var(--ink-3); border-color: var(--border-hairline); background: var(--field-disabled-bg); }
 /* 雲端存完、報告還沒對上(.pend,spec-desktop-cloud-writable §1.2):數字灰一階 + 右邊 6×1 短線,不閃不轉;
    記號一定配儲存列那句字。短線那格在改過的列上留位不畫,欄不跳。目標部位欄整欄降灰 */
@@ -402,6 +412,7 @@ html[data-env="cloud"] .cs-tabs .tab:not([aria-selected="true"]):has(+ .tab:not(
 .pf-tbl td.pos.pend-col :is(.dir, .num) { color: var(--ink-3); }
 .pf-foot { margin-top: var(--space-8); font-size: 12px; line-height: 1.5; color: var(--ink-3); overflow-wrap: anywhere; }
 .pf-foot.err { color: var(--color-redText); }
+.pf-foot.is-ink2 { color: var(--ink-2); }
 .pf-foot.past .ts { margin-right: var(--space-8); }   /* 對帳器沒在跑時的「上次下單失敗」:色階留 .pf-foot 的 greyMedium,只多一個時間 */
 /* 保證金不夠的修法句與配置頁的倍數提醒(leverage-hint SPEC §3.3／§3.4,同網頁 .pf-foot.lev):合計列正下方靠右,一句一行、不帶線。
    部位頁任一列紅整段紅(.err 同 .pf-note.err),全是「上次…」時退 --ink-2 */
@@ -411,6 +422,7 @@ html[data-env="cloud"] .cs-tabs .tab:not([aria-selected="true"]):has(+ .tab:not(
 .pf-savebar { display: flex; align-items: center; gap: var(--space-12); margin-top: var(--space-12); }
 /* 自動開的啟動框取消後,焦點帶到〔到自動下單啟動〕(portfolio.js cfgAutoOpener):同全域 :focus-visible 那一圈;失焦就拿掉記號 */
 .pf-savebar .is-auto-focus:focus { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+#tr-go.is-auto-focus:focus { outline: 2px solid var(--focus-ring); outline-offset: 2px; }   /* 點開機提醒開的啟動框取消後(trade.js trBootOpener) */
 .pf-savebar[hidden] { display: none; }
 .pf-savebar .txt { margin-right: auto; min-width: 0; font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
 .pf-savebar .txt.ok { color: var(--color-greenText); }
@@ -486,6 +498,22 @@ html[data-env="cloud"] .cs-tabs .tab:not([aria-selected="true"]):has(+ .tab:not(
 .ov-stats .sg .pl { margin-right: var(--space-8); font-weight: 400; color: var(--ink-3); }
 .ov-stats .sv:has(> .sg + .sg) { white-space: normal; }   /* 幣別不同時一段一段折,不出格子 */
 .ov-stats .acct-excl { margin-left: var(--space-8); font-size: 12px; font-weight: 400; color: var(--ink-3); }
+/* 全部帳戶那一頁帶到有記錄的帳戶的那顆鈕:帳戶名太長只截名字,引號留著 */
+.pf-act.ov-rec { display: inline-flex; max-width: 100%; min-width: 0; white-space: nowrap; }
+.ov-rec .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* 這台電腦看全部帳戶:標記整個換行、不從中間拆,名字太長用「…」;兩個標記時第一個讓出第二個的位置,標題行最多兩行 */
+.ov-stats .sl.tags { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-12); white-space: normal; }
+.ov-stats .sl.tags .acct-excl { margin-left: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-stats .sl.tags .acct-excl:has(+ .acct-excl) { max-width: calc(100% - 84px); }
+/* 總權益寫成一個數字:單位是顯示幣的選單(安靜觸發器 24 高),各幣原本多少在數字下面,放不下整段換行 */
+.ov-stats .sv .ov-ccy { margin-left: var(--space-6); font: 400 12px/1 var(--font-sans); }
+.ov-ccy[aria-expanded="true"] { background: var(--surface-muted); }
+.ov-ccy[aria-expanded="true"] .mp-chev { transform: rotate(-135deg); margin-bottom: -2px; }
+.ov-ccy .spin16 { width: 12px; height: 12px; margin-right: -3px; border-width: 1.5px; }   /* 換幣在讀:跟箭頭同一格寬,旁邊的字不動 */
+.ct-menu.ov-ccy-menu { min-width: 96px; }
+.ov-stats .brk { display: flex; flex-wrap: wrap; column-gap: var(--space-12); margin-top: var(--space-6); font: 400 11px/1.5 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink-3); }
+.ov-stats .bk { white-space: nowrap; }
+.ov-stats .tip .ln { display: block; }
 .ov-stats .sub { margin-top: var(--space-4); font-size: 11px; color: var(--ink-3); }
 /* 組合績效六格(照網頁 .perf-stats):3 欄兩列,角落由 cell 自己收;還沒有數字的格是缺值「—」(.na),
    est = 真數字、只降到 muted(排在 .pos/.neg 之後,同特異度靠順序蓋掉漲跌色;不用 .na 的 greyDark,深色底上不到 AA) */
@@ -688,7 +716,7 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
 .ev-row { display: flex; gap: var(--space-16); padding: var(--space-4) 0; font-size: 12px; line-height: 1.6; color: var(--ink-2); border-bottom: 1px solid var(--border-hairline); }
 .ev-row:last-child { border-bottom: none; }
 .ev-row .ts { flex: none; width: 44px; color: var(--ink-3); }
-.ev-row .body { min-width: 0; overflow-wrap: anywhere; }
+.ev-row .body { min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
 .ev-row .hl { color: var(--ink); font-weight: 600; }
 .ev-row .err { color: var(--color-redText); font-weight: 600; }   /* P1:要你處理(同網頁 .ev-row .err) */
 .ev-row .dim { color: var(--ink-3); }
@@ -737,7 +765,7 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
      只有一顆鈕時留在標題那一列、靠右、自然寬:無條件換行會讓最常見的 running(只有「暫停下單」)憑空多一列,
      那顆鈕還會浮在標題與狀態句之間的空白裡(spec §12-4 第 3、4 條) */
   .main-head:has(.act button + button) .act { grid-column: 1 / -1; grid-row: 2; justify-self: stretch; margin-top: var(--space-12); margin-bottom: 0; }   /* 鈕底到狀態句由狀態句的 12 負責,換列時也是同一個 12 */
-  .main-head:has(.act button + button) .act > button { flex: 1; }
+  .main-head:has(.act button + button) .act > button { flex: 1 1 0; min-width: max-content; }   /* 一列放不下就各佔一列、滿寬 */
   .main-head:has(.act button + button) .act > .tr-go-stop { flex: none; }   /* 文字鈕照字寬靠右,不跟兩顆框線鈕均分(不然像一行浮在空格中間的字) */
   .main-tabs { padding: 0 var(--space-16) 1px; gap: var(--space-16); }   /* 底下的 1 是 hairline 的位子,不能跟著收 */
   .pf { padding: var(--space-16); }
@@ -838,7 +866,8 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
 .cx-step:has(> .cx-step-b > .fld:first-child) { align-items: baseline; }
 .cx-step:has(> .cx-step-b > .fld:first-child) .no { line-height: normal; }
 .cx-step-b { min-width: 0; }
-.cx-step-b > .fld:first-child, .cx-step-b > .cx-kp { margin-top: 0; }
+.cx-nostep { margin-top: var(--space-16); }
+.cx-step-b > .fld:first-child, .cx-nostep > .fld:first-child, .cx-step-b > .cx-kp { margin-top: 0; }
 /* 外連記號(.ic)是 display: block,鈕不排成 flex 的話會自己掉到下一行、超出鈕外:帶 cxIcon("ext") 的鈕都要列在這兩條 */
 .cx-kp .btn-out, #sp-sign, #cx-go:has(> .ic-ext) { display: inline-flex; align-items: center; gap: var(--space-6); }
 .cx-kp .ic-ext, #sp-sign .ic-ext, #cx-go .ic-ext { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -871,6 +900,14 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
 .f-input:disabled { color: var(--ink-3); border-color: var(--border-hairline); background: var(--field-disabled-bg); cursor: not-allowed; opacity: 1; }   /* 蓋掉 Chromium 內建 select:disabled 的 .7 */
 .f-selw:has(.f-input:disabled)::after { border-color: var(--border-hairline); }
 [data-theme="light"] .f-selw:has(.f-input:disabled)::after { border-color: var(--color-greyLightMedium); }   /* 亮色停用底是 greyLight,hairline 箭頭會不見 */
+/* 改金鑰的驗證碼那一步(trade.js kcStep;三家共用):框縮到 360,腳的目的地那行收掉(按連接之前講過);退回表單就回 480 */
+.cx-modal:has(.cx-kc-step) { width: min(360px, 92vw); }
+.cx-modal:has(.cx-kc-step) .del-where { display: none; }
+.cx-body:has(> .cx-kc-step) { padding: var(--space-16); }
+.cx-kc-say { margin: 0; font-size: 13px; line-height: 1.6; color: var(--ink); text-wrap: pretty; }
+.f-input.cx-kc-in { height: 44px; margin: var(--space-12) 0 0; padding: 0 0 0 .4em; font-family: var(--font-mono); font-size: 20px; letter-spacing: .4em; text-align: center; border-radius: var(--radius-md); }
+.cx-kc-step .plan-err, .cx-kc-step .cx-hint { margin: var(--space-8) 0 0; }
+.cx-kc-step .plan-err.is-lead { margin: 0; font-size: 13px; }
 .cx-manual-note { margin: var(--space-12) 0 0; font-size: 12px; line-height: 1.6; color: var(--ink-3); }
 .cx-row { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-12); row-gap: var(--space-8); margin-top: var(--space-12); }
 .cx-row .n { flex: 0 1 auto; min-width: 0; font-size: 13px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1134,6 +1171,11 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .pf-sec.mg-bt-head { align-items: center; }
 .mg-bt-head .btn-out { position: relative; margin-left: auto; height: 32px; white-space: nowrap; }
 /* 主欄窄:投入資金一列、三選一＋目標一列、預覽與套用同一列,原因句在鈕下佔整列 */
+/* 單位那一格寫「選幣別」時比幣別代碼寬(英文多 26):這一格在有空位時跟著放寬,數字的位子不變;沒空位就維持 224,不把整列撐出主欄 */
+@container mg-sz (min-width: 621px) {
+  .mg-sz.mg-pick-ccy { grid-template-columns: minmax(224px, 250px) auto auto auto; }
+  .mg-sz.mg-pick-ccy .mg-fund { width: auto; }
+}
 @container mg-sz (max-width: 620px) {
   .mg-sz { grid-template-columns: 1fr auto; grid-template-areas: "fund fund" "seg t" "pv go" "why why"; row-gap: var(--space-12); }
   .mg-szf, .mg-szf.mg-t { width: auto; }
@@ -1218,6 +1260,7 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 /* 自動下單 › 部位(策略組合配置對照帳上;autotrade-bridge-mockup A 案) */
 /* 拒單那行接在細節行底下、靠左(同網頁:列 → 細節 → 拒單) */
 .pf-tbl td.note.po-err { text-align: left; }
+.pf-tbl td.note .pf-note, .pf-foot .pf-note { text-wrap: pretty; }   /* 末行不只剩一個字 */
 /* 有說明的欄頭:虛線底線提示可以停上去看(同網頁欄頭 tip) */
 .pf-tbl th .th-tip { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
 .pf-total.po-foot { justify-content: flex-end; }
@@ -1236,7 +1279,7 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 /* 淨值倍數是合計後面另一塊(不放「·」):隔 16,放不下整塊掉到下一行靠右 */
 .pf-total .tot > .mult, .pf-total .tot > .pf-mult-w { display: inline-block; margin-left: var(--space-16); white-space: nowrap; }
 .po-bridge { font-size: 12px; }
-/* 全部帳戶的部位、資產:一個帳戶一組,看起來是一張表(同網頁 .acct-grp-*):組標題＝圖、名字、交易所、狀態,小計靠右;組與組靠上方間距分開、不畫線 */
+/* 全部帳戶的部位、資產:一個帳戶一組(同網頁 .acct-grp-*),部位看起來是一張表,資產每組自己的持幣表:組標題＝圖、名字、交易所、狀態,小計靠右;組與組靠上方間距分開、不畫線 */
 .pf-tbl tr.acct-grp-row > td { max-width: 0; padding: calc(var(--space-16) + var(--space-4)) 0 var(--space-6); border-bottom: 0; }   /* max-width 0:跨欄那一格不撐寬表 */
 .pf-tbl tbody:first-of-type tr.acct-grp-row > td { padding-top: var(--space-8); }
 .pf-tbl tr.acct-grp-extra > td { max-width: 0; padding: var(--space-4) 0 var(--space-8); border-bottom: 0; white-space: normal; }
@@ -1246,6 +1289,7 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .acct-grp { padding-bottom: var(--space-12); }
 .acct-grp > .acct-grp-h { padding: calc(var(--space-16) + var(--space-4)) 0 var(--space-6); }
 .pf-sec + .acct-grp > .acct-grp-h { padding-top: var(--space-8); }
+.acct-grp > .pf-scroll { margin-top: var(--space-4); }   /* 小標到欄名 8:4 加捲動框自己的留白 4 */
 .acct-grp-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4) var(--space-8); min-width: 0; font: 600 var(--text-12)/1.5 var(--font-sans); color: var(--ink); text-align: left; white-space: nowrap; }
 .acct-grp-h :is(.acct-logo, .acct-logo-gap) { align-self: center; }
 .acct-grp-h .nm { min-width: 0; max-width: 20em; overflow: hidden; text-overflow: ellipsis; }
@@ -1255,7 +1299,7 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .acct-grp-h .sum .tot { white-space: normal; }
 .acct-grp-h .sum .amt { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); }
 .acct-grp-h .sum .amt .lbl { margin-right: var(--space-8); font-family: var(--font-sans); color: var(--ink-2); }
-.pf-tbl tbody.is-stale td.n, .acct-grp.is-stale .w-amt { color: var(--ink-3); }
+.pf-tbl tbody.is-stale td.n, .acct-grp.is-stale :is(.w-amt, td.n) { color: var(--ink-3); }
 .pf-tbl td.note.po-det { padding-top: 0; font: 11px var(--font-sans); color: var(--ink-3); }
 /* 啟動確認框「照策略組合 N 支策略,合計 ≈ X 下單」:句子裡的半形空格在 CJK 字旁只剩一條縫,補 4 讓「合計 ≈」跟表底一樣分得開 */
 .del-body .plan-tot.approx { margin-left: var(--space-4); }
@@ -1308,7 +1352,8 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 }
 #tr-set .pf-act::before { content: ""; position: absolute; inset: -7px 0; }
 @media (hover: hover) { #tr-set .pf-act:hover:not(:disabled) { background: var(--surface-muted); } }
-#tr-set .pf-act:disabled { border-color: var(--border-hairline); color: var(--ink-disabled); }
+#tr-set .pf-act:disabled, #tr-set .macct-acts .pf-act[aria-disabled="true"] { border-color: var(--border-hairline); color: var(--ink-disabled); }
+#tr-set .macct-acts .pf-act[aria-disabled="true"] { background: transparent; cursor: not-allowed; }   /* 正在解除的這一列;別的帳戶在解除的(點得到,點了講原因) */
 @media (prefers-reduced-motion: reduce) { #tr-set .pf-act { transition: none; } }
 /* 設定列:名稱與控件一行,列下一個訊息位置 */
 .pfs-row { display: flex; align-items: center; gap: var(--space-16); min-height: 56px; padding: var(--space-12) 0; }
@@ -1460,7 +1505,7 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 /* 中文狀態詞放不下時斷在「·」後面,不拆詞 */
 .ar .c-st .tx:is(:lang(zh), :lang(cn)) { word-break: keep-all; overflow-wrap: anywhere; }
 /* 送不出去的那句:這一列最下面自己一行,不擠在狀態欄把整列撐高 */
-.ar .err { grid-area: 3 / 2 / 4 / -1; padding-top: var(--space-4); font-size: var(--text-12); line-height: 18px; color: var(--color-redText); }
+.ar .err { grid-area: 3 / 2 / 4 / -1; padding-top: var(--space-4); font-size: var(--text-12); line-height: 18px; color: var(--color-redText); text-wrap: pretty; }
 .ar .money { grid-area: 1 / 3 / 3 / 4; text-align: right; }
 .ar .c-eq { position: relative; line-height: 20px; }
 .ar .c-amt { position: relative; font-size: var(--text-12); line-height: 18px; color: var(--ink-3); }
@@ -1550,7 +1595,12 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .acct-trig[aria-expanded="true"] { background: var(--surface-muted); color: var(--ink); }
 @media (hover: hover) { .acct-trig:hover { background: var(--surface-muted); color: var(--ink); } }
 .acct-trig[aria-expanded="true"] .ct-cv { transform: translateY(2.5px) rotate(-135deg); }
-.acct-dot { flex: none; display: inline-block; width: 6px; height: 6px; margin-right: var(--space-6); border-radius: var(--radius-pill); background: var(--color-red); }
+/* 帳戶的記號:出事 = 紅短劃(同切換器 .dot.bad),在下單 = 綠點,暫停或沒設金額 = 空心圈。三種形狀不同,不只靠顏色 */
+.acct-dot { flex: none; display: inline-block; vertical-align: middle; width: 8px; height: 2px; margin-right: var(--space-6); background: var(--color-red); }
+.acct-dot.run, .acct-dot.hollow { box-sizing: border-box; width: 7px; height: 7px; border-radius: var(--radius-pill); background: var(--color-green); }
+.acct-dot.run { box-shadow: 0 0 0 2px var(--surface-card); }   /* 同切換器那一圈 */
+.acct-dot.hollow { background: none; border: 1.5px solid var(--ink-3); }
+.acct-trig .acct-dot { margin-right: 0; }   /* 鈕自己有 6px 間距;選單列尾的照留 */
 .acct-menu { min-width: 220px; max-width: 420px; }
 .acct-mi { justify-content: flex-start; align-items: center; gap: var(--space-8); min-height: 32px; }
 .acct-mi :is(.acct-logo, .acct-logo-gap) { width: 16px; height: 16px; }   /* 選單的圖 16,帳戶表 20 */

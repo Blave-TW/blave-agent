@@ -4,7 +4,8 @@
    開關:public_tiers desktop.first_run(主行程 firstrun.js 驗);關著或問不到照現行(ab_first_reply、第一次對話框、三欄)。
    版面:ui-prefs firstLayout = solo(置中)/ docked(三欄),判斷只在 frLayout 一處(trade.js envShowMain、browser.js 網頁層開收叫)。
    旗標:送出那一句前寫 ui-prefs firstRun { sid, value },主行程送出時帶 --first-run(runtime 停在第一張回測)。
-   接線:app.js enterWorkspace → frStart、submitMessage → frSent、turnEndPost → frTurnEnd、chunk first_run_none → frNoneChunk、maybeDataCard → frNoDataCard、
+   第二段(spec §8):第一張回測之後兩顆改法鈕(runtime 的 first_change),改完畫兩版並排(first_compare);數字與判定在主行程 firstrun.js compareOf。
+   接線:chunk first_change／first_compare → frChangeChunk;app.js enterWorkspace → frStart、submitMessage → frSent、turnEndPost → frTurnEnd、chunk first_run_none → frNoneChunk、maybeDataCard → frNoDataCard、
    paneToggle → frSolo;market.js mktPick → frPicked、abFirstFire → frGate;intro.js introInputs → FR.hold;trade.js envShowMain → frLayout;
    browser.js brExpand／brWall／brSnap／brCollapse → frLayout;planv3.js p3CuBoxPaid／p3CuPaid → frPlanPaid、p3WaitStart → frPayWait、p3WaitDrop → frPayDrop。
    index.html 接在 answers.js 之後(要 app.js 的 $、library.js 的 libEl) */
@@ -82,14 +83,44 @@ function frDecide(o) {
 function frInstallMsg(o) { return o.hasBacktest || o.flagOk !== true ? "plain" : "first_run"; }
 // 基準的代號 → 畫面上的名字(SOLUSDT → SOL、0050.TW → 0050)
 function frHoldName(sym) { return typeof sym === "string" ? sym.replace(/\.[A-Za-z]+$/, "").replace(/USDT$/, "") : ""; }
+// 改法鈕的 chunk 驗過才收:來源、策略、版號、剛好兩句(字的規則同 answers.js ansPick);回那一組的狀態或 null
+function frChangeOf(c, items, sid) {
+  if (!c || !items || items.length !== 2 || !/^(?:official:[1-9][0-9]{0,8}|web)$/.test(c.src) || typeof c.strategy !== "string" || !Number.isInteger(c.version)) return null;
+  return { sid, src: c.src, base: { strategy: c.strategy, version: c.version }, items, used: [], n: 0, el: null, at: 0 };
+}
+/* 兩版並排的字(spec §8 的表;判定 r 由主行程給):回 [第一句, 後面接的那幾句]。沒有交易另一句;換了標的不寫「改差了」;算不出來不寫句子 */
+function frCmpKeys(d) {
+  if (d.flat) return ["fr.cmp.flat"];
+  const out = d.key ? ["fr.cmp." + (d.sym && d.r === "worse" ? "x" : "") + d.key] : [];
+  if (d.loss) out.push("fr.cmp.loss");
+  if (d.sym) out.push("fr.cmp.sym");
+  return out;
+}
+// 改差了、或改的那版整段沒有交易:問句用「換個改法？」、卡上的鈕用文字鈕
+const frCmpBad = (d) => d.r === "worse" || d.flat === "mine";
+/* 並排卡上面那段字。ver = 同一支的兩版時的 { v, v0 }(「v2」「v1」),官方另存的那支 = null;沒有交易要點名是哪一版(designer first-change-copy-review §1) */
+function frCmpLine(d, ver, t, sep) {
+  const name = d.flat === "orig" ? (ver ? t("fr.cmp.ver", { v: ver.v0 }) : t("fr.cmp.o")) : ver ? t("fr.cmp.ver", { v: ver.v }) : t("fr.cmp.you");
+  return frCmpKeys(d).map((k) => t(k, { v: name, a: t(d.short ? "fr.cmp.ret" : "fr.cmp.ann") })).join(sep);
+}
+/* 兩條曲線共用一個對數縱軸(同 frPlot),橫軸是日期;有非正值 → null(只出數字) */
+function frPlot2(a, b, W, H) {
+  const all = [a, b].map((l) => (Array.isArray(l) && l.length > 1 && l.every((p) => Array.isArray(p) && isFinite(p[0]) && isFinite(p[1]) && p[1] > 0) ? l.map((p) => [p[0], Math.log(p[1])]) : null));
+  if (!all[0] || !all[1]) return null;
+  const v = all[0].concat(all[1]).map((p) => p[1]), mn = Math.min(0, ...v), span = Math.max(0, ...v) - mn || 1;
+  const y = (x) => +(H - 4 - ((x - mn) / span) * (H - 8)).toFixed(1);
+  return { one: y(0), pts: all.map((l) => l.map((p) => +(p[0] * W).toFixed(1) + "," + y(p[1])).join(" ")) };
+}
 /* ── 純邏輯到此 ── */
 
 /* phase:idle → wait → shown | none | own;shown 之後送出了我們的那句 → sent,別的一句 → gone(動作區收掉,卡留著當紀錄)。
    conf／info:undefined 還在問、null 問不到。hold:第一次對話框與 B 組那句在等卡定案(frGate)。fire:定案不出卡時要做的 B 組那句。
+   ch:第一張回測之後那兩顆改法鈕(一台只有一組,sid = 那條對話),chP／cmpP:這一輪收到、回合結束才畫的 chunk。
    layout:ui-prefs firstLayout;right:solo 但中央有東西、對話在右欄。login／pay:登入、付款的接續意圖。sending:我們自己送出那一句的期間 */
 const FR = { phase: "idle", conf: undefined, confQ: null, info: undefined, hold: false, fire: null, picked: null, t0: null, timer: 0,
   sid: null, mkt: null, id: null, s: null, rep: undefined, el: null, tip: 0, layout: null, right: false, docked: false, gen: 0, tok: null,
-  login: null, loginP: null, pay: null, payT: 0, busy: false, sending: false, flag: null, noneSid: null };
+  login: null, loginP: null, pay: null, payT: 0, busy: false, sending: false, flag: null, noneSid: null,
+  ch: null, chP: null, cmpP: null };
 
 function frConfQ() {
   if (!FR.confQ) FR.confQ = Promise.resolve().then(() => window.blave.firstRunConf()).then((r) => r || null, () => null).then((r) => { FR.conf = r; frLayout(); return r; });
@@ -347,7 +378,8 @@ async function frSendHere(sid, msg, value) {
   return frSend(msg, value, false);
 }
 // app.js submitMessage 真的送出去了:不是我們送的那一句 = 他自己打了別的,動作區收掉(卡留著),接續意圖清掉
-function frSent() {
+function frSent(change) {
+  frChangeSent(change);
   if (FR.sending) return;
   if (FR.phase === "wait") { frNone(true); return; }
   if (FR.phase !== "shown" || sessionId !== FR.sid) return;
@@ -548,8 +580,9 @@ async function frWebGo(b, mkt) {
 }
 /* runtime 的 first_run_none(上網找一個點子都沒有):回合結束在回覆下面畫〔再找一次〕〔從頭做並回測〕(spec §6.5) */
 function frNoneChunk() { FR.noneSid = sessionId; }
-function frTurnEnd(ok) {
+function frTurnEnd(ok, rt) {
   frLayout();
+  frChangeEnd(ok, rt);
   // 我們送出的那一輪(官方安裝、上網找)半途失敗或被停、本機還沒有回測:鈕放回來,可以再按一次(旗標照留)
   if (!ok && FR.phase === "sent" && sessionId === FR.sid && FR.el && FR.el.isConnected && !RP.list.some((x) => x.hasBacktest)) { FR.phase = "shown"; FR.slotKey = null; frPaintActs(); }
   const sid = FR.noneSid; FR.noneSid = null;
@@ -564,6 +597,109 @@ function frTurnEnd(ok) {
   go(t("fr.again"), t("fr.webMsg." + mkt), "web:" + mkt);
   go(t("fr.scratch"), t("fr.scratchMsg." + mkt), "scratch:" + mkt);
   host.appendChild(grp);
+}
+/* ── 第二段:改成自己的版本(spec §8)── 鈕與並排卡只在記憶體(同答案鈕):重載之後歷史裡只剩兩句改法的文字 */
+function frChangeChunk(c) {
+  // 開關已經關掉:手上還有首開旗標(留 24 小時)的人也不畫改法鈕
+  if (c.type === "first_change") FR.chP = FR.conf && FR.conf.on === false ? null : frChangeOf(c, ansPick(c), sessionId);
+  else FR.cmpP = typeof c.strategy === "string" && Number.isInteger(c.version) ? { sid: sessionId, strategy: c.strategy, version: c.version } : null;
+}
+// 這條對話有一句送出去了:按的是改法鈕 → 記第幾顆、鈕先藏著等並排卡;他送了別的一句(不一定是改法)→ 記 typed、整組收掉
+function frChangeSent(change) {
+  const c = FR.ch;
+  if (!c || c.sid !== sessionId) return;
+  const n = typeof change === "string" && change.startsWith(c.src + ":") ? Number(change.slice(-1)) : 0;
+  trackEvent("fr_change", { n: n ? String(n) : "typed" });
+  if (n) { c.n = n; if (c.el) c.el.hidden = true; }
+  else { if (c.el) c.el.remove(); FR.ch = null; }
+  frPhSync();
+}
+// 眼前這條對話的改法鈕看得到:輸入框提示字換成「或直接說要改什麼…」(判斷與寫入在 trade.js envPaint;鈕出現、收掉、切對話時叫它重算)
+function frChangeShown() {
+  const c = FR.ch;
+  return !!c && !!c.el && !c.el.hidden && c.el.isConnected && !!CS.cur && CS.cur.sid === c.sid;
+}
+function frPhSync() { if (typeof envPaint === "function" && !(typeof tabBg === "function" && tabBg())) envPaint(); }   // 背景分頁的事件:眼前那條的提示字沒變
+/* rt = 這一輪的結果卡紀錄(results.js):rt.cmp 回並排卡畫的是哪一支,那一支的結果卡就不畫;並排卡沒畫出來 = null,結果卡照出 */
+function frChangeEnd(ok, rt) {
+  const p = FR.chP, m = FR.cmpP, c = FR.ch, host = turnAiBubbles.filter((x) => x.parentNode).pop();
+  FR.chP = FR.cmpP = null;
+  if (ok && p && p.sid === sessionId && host) { FR.ch = p; frChangePut(host, "fr.ask"); return; }
+  if (!c || c.sid !== sessionId || !c.n) return;
+  const n = c.n; c.n = 0;
+  if (!ok || !m || m.sid !== sessionId || !host) { if (c.el) c.el.hidden = false; frPhSync(); return; }   // 停了、失敗或沒跑出新的一版:兩顆放回來
+  c.used.push(n);
+  if (c.el) { c.el.remove(); c.el = null; }
+  const done = Promise.resolve().then(() => window.blave.firstCompare({ orig: c.base, mine: { strategy: m.strategy, version: m.version } })).catch(() => null).then((d) => {
+    if (!host.isConnected) return null;
+    let card = null; try { card = d ? frCmpCard(d, c, m) : null; } catch (_) { card = null; }
+    if (card) { host.appendChild(card); if (d.r) trackEvent("fr_compare", { r: d.r }); }
+    if (FR.ch === c && !c.n) frChangePut(host, card && frCmpBad(d) ? "fr.ask3" : "fr.ask2");
+    if (sessionId === c.sid) scrollChat();
+    return card ? m.strategy : null;
+  });
+  if (rt) rt.cmp = done.catch(() => null);
+}
+// 「想改哪裡？」與還沒按過的那幾顆;都按過了就不畫
+function frChangePut(host, askKey) {
+  const c = FR.ch, left = [1, 2].filter((n) => !c.used.includes(n));
+  if (!left.length) { FR.ch = null; frPhSync(); return; }
+  const box = frEl("div", "fr-ch"), ask = frEl("p", "fr-why", t(askKey)), grp = frEl("div", "ans");
+  ask.dataset.i18n = askKey; ask.id = "fr-ch-" + ++FR.tip;
+  grp.setAttribute("role", "group"); grp.setAttribute("aria-labelledby", ask.id);
+  left.forEach((n) => {
+    const b = frEl("button", "ans-btn", c.items[n - 1]); b.type = "button";
+    b.addEventListener("click", () => {
+      if (FR.ch !== c || c.n || performance.now() - c.at < motionBaseMs()) return;   // 防誤觸同答案鈕
+      if (running) { busySendTell(); return; }
+      submitMessage(c.items[n - 1], { viewing: { env: "local" }, src: "button", firstChange: c.src + ":" + n });
+    });
+    grp.appendChild(b);
+  });
+  box.append(ask, grp); host.appendChild(box);
+  c.el = box; c.at = performance.now(); ansLayout(grp);
+  frPhSync();
+}
+/* 並排卡:第一句、圖例、兩條曲線、改的那版的年化與最大回撤(下面是原版的)、期間、打開那一版的鈕 */
+function frCmpCard(d, c, m) {
+  const ver = m.strategy === c.base.strategy, v = "v" + m.version, v0 = "v" + c.base.version;
+  const mine = ver ? v : t("fr.cmp.mine"), orig = ver ? v0 : t("fr.cmp.orig");
+  const box = frEl("div", "fr-cmp"), pick = frEl("div", "fr-pick"), line = frCmpLine(d, ver ? { v, v0 } : null, t, LANG === "en" ? " " : "");
+  if (line) { const p = frEl("p", "", line); p.setAttribute("role", "status"); box.appendChild(p); }
+  pick.appendChild(frEl("div", "fr-t", ver ? t("fr.cmp.verT", { a: v, b: v0 }) : t("fr.cmp.title")));
+  const lg = frEl("p", "fr-lg"), key = (cls, s) => { const x = frEl("span"); x.append(frEl("span", "fr-sw" + cls), s); lg.appendChild(x); };
+  key("", mine); key(" is-o", orig); pick.appendChild(lg);
+  const pl = frPlot2(d.orig.line, d.mine.line, 300, 96);
+  if (pl) {
+    const ns = "http://www.w3.org/2000/svg", host = frEl("div", "fr-plot"), svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 300 96"); svg.setAttribute("preserveAspectRatio", "none"); svg.setAttribute("aria-hidden", "true");
+    const mk = (tag, cls, at) => { const n = document.createElementNS(ns, tag); n.setAttribute("class", cls); Object.entries(at).forEach(([k, x]) => n.setAttribute(k, x)); svg.appendChild(n); };
+    mk("line", "fr-one", { x1: 0, x2: 300, y1: pl.one, y2: pl.one });
+    mk("polyline", "fr-ln is-o", { points: pl.pts[0] }); mk("polyline", "fr-ln", { points: pl.pts[1] });
+    host.appendChild(svg); pick.appendChild(host);
+  }
+  const stats = frEl("div", "fr-stats"), num = (x) => (typeof x === "number" ? libPct(x) : "—");
+  [[t(d.short ? "lib.kv.total" : "lib.kv.ann"), t(d.short ? "bt.tip.totalReturn" : "bt.tip.annReturn"), d.mine.ret, d.orig.ret],
+    [t("lib.kv.mdd"), t("bt.tip.maxDrawdown"), d.mine.mdd, d.orig.mdd]].forEach(([k, tip, x, o]) => {
+    const s = frEl("div", "fr-stat"), lab = frEl("div", "k"), h = frEl("div", "h");
+    lab.appendChild(frTip(k, tip)); h.append(orig + " ", frEl("span", "mono", num(o)));
+    s.append(lab, frEl("div", "n mono", num(x)), h); stats.appendChild(s);
+  });
+  pick.append(stats, frEl("p", "fr-since", t("fr.bt", { a: d.from.replace(/-/g, "/"), b: d.to.replace(/-/g, "/") })));
+  const row = frEl("div", "fr-row"), b = frEl("button", frCmpBad(d) ? "btn-quiet hit44" : "btn-fill", ver ? t("fr.cmp.openV", { v }) : t("fr.cmp.open"));
+  b.type = "button"; b.addEventListener("click", async () => { if ((await frCmpOpen(m.strategy, ver ? m.version : null)) === false) row.replaceWith(frEl("p", "fr-since", t("res.gone.strat"))); });
+  row.appendChild(b); pick.appendChild(row); box.appendChild(pick);
+  return box;
+}
+// 開那一支(同 results.js resGo:先收網頁展開層、切回這台電腦)。n = 卡上的版號,目前版已經不是它就接著選到那一版(versions.js)。回 false = 那支不在了
+async function frCmpOpen(name, n) {
+  brYield();
+  if (!frEnvLocal() && !envSwitchGuarded("local")) return null;
+  const r = await resOpenStrat({ kind: "strategy", sub: "backtest", env: "local", ref: name, facts: { has_bt: true } });
+  if (r !== true || !n) return r;
+  const S = VS.local;
+  if (S.data && S.name === name && S.data.current !== n && verEntry(S, n)) verPick(n);
+  return r;
 }
 // app.js maybeDataCard:上網找那條對話(旗標 web:*、還沒有回測、一天內)的回合不出綁卡卡片(runtime 那邊也擋了兩個來源)
 function frNoDataCard() {

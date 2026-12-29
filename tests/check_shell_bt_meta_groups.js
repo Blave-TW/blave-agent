@@ -45,7 +45,13 @@ ok("回測頁首:組與組之間一個點、頭尾沒有點;交易成本的標�
     /\.bt-meta > \.mgrp \+ \.mgrp:has\(> \.tip\)::before \{ position: static; flex: none; margin: 0 calc\(-1 \* var\(--space-4\)\) 0 calc\(-1 \* var\(--space-24\)\); \}/.test(css));
   ok("出現的那一刻(滑過、focus)才把泡泡挪到標籤上方、左右夾在容器裡;沒有 ResizeObserver",
     g.children[0].on && g.children[0].on.join() === "mouseenter,focus" && !/ResizeObserver/.test(cut(bt, "buildMeta"))
-    && /feeTip\.style\.left = Math\.max\(0, Math\.min\(b\.left - m\.left, m\.width - Math\.min\(260, m\.width\)\)\) \+ "px";/.test(cut(bt, "buildMeta"))); }
+    && /tip\.style\.left = Math\.max\(0, Math\.min\(b\.left - m\.left, m\.width - Math\.min\(260, m\.width\)\)\) \+ "px";/.test(cut(bt, "buildMeta"))); }
+// 這份回測用的是隔天早上才到的免費台指期日線(stats.json txf_daily_free,lib/runner.py):交易成本後面多一組「實盤較晚成交」
+{ const st = { symbol: "TXF", interval: "1d", start: "a", end: "b", "fee [%]": 0.01 }, late = btMeta({ ...st, txf_daily_free: true }), g = late.children[4];
+  ok("免費台指期日線:交易成本後面多一組,同一種帶說明的標籤、滑過與 focus 都出", shown(late) === "TXF·1d·a → b·BT.FEE0.01%·BT.LATE" && !!g
+    && g.children.map((x) => x.tag + "." + x.className).join() === "button.mp-tip,span.tip" && g.children[1].text === "BT.TIP.LATE" && g.children[0].on.join() === "mouseenter,focus", shown(late));
+  ok("…沒有這一欄就不出", [btMeta(st), btMeta({ ...st, txf_daily_free: false }), btMeta({ ...st, txf_daily_free: "x" })].every((m) => m.children.length === 4));
+  ok("…樣本外驗證分頁不帶(這一欄講的是這份回測)", /opts\.buildMeta\(Object\.assign\(\{\}, stats, own, \{ txf_daily_free: false \}\)\)/.test(read("report-wf.js"))); }
 const noSym = btMeta({ interval: "1d", start: "x", end: "y", fee: 0.001 });
 ok("沒有 symbol:第一組就是內容,不以點開頭", kids(noSym).every((c) => c === "mgrp") && shown(noSym) === "1d·x → y·BT.FEE0.10%", shown(noSym));
 const rm = robMeta({}, { rows: [1, 2, 3], cols: [1, 2], ctx: NOCTX }, { buildMeta: () => btMeta({ symbol: "ETHUSDT", interval: "4h" }), t: (k) => k });

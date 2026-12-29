@@ -9,7 +9,7 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
 if (a < 0 || b < 0) { console.log("FAIL  capital_local.js 找不到純邏輯段的記號"); process.exit(1); }
 const head = src.slice(0, src.indexOf("let CAPL = caplBlank();"));
 const ctx = {}; vm.createContext(ctx);
-vm.runInContext(head + "\n" + src.slice(a, b) + "\nthis.caplView = caplView; this.caplFootSpec = caplFootSpec; this.caplBlank = caplBlank; this.caplCloudOn = caplCloudOn; this.CAPL_FEATURE = CAPL_FEATURE; this.caplFlowView = caplFlowView; this.caplRunning = caplRunning; this.CAPL_FLOW = CAPL_FLOW; this.caplSetupFailMsg = caplSetupFailMsg;", ctx);
+vm.runInContext(head + "\n" + src.slice(a, b) + "\nthis.caplView = caplView; this.caplFootSpec = caplFootSpec; this.caplBlank = caplBlank; this.caplCloudOn = caplCloudOn; this.CAPL_FEATURE = CAPL_FEATURE; this.caplFlowView = caplFlowView; this.caplWhy = caplWhy; this.caplUnsure = caplUnsure; this.caplRunning = caplRunning; this.CAPL_FLOW = CAPL_FLOW; this.caplSetupFailMsg = caplSetupFailMsg;", ctx);
 const { caplView, caplFootSpec, caplCloudOn } = ctx;
 const W = { win: true };
 const ui = (o) => Object.assign(ctx.caplBlank(), o || {});
@@ -72,6 +72,11 @@ ok("這一段的每一態都列舉到了", SEGMENT.every((s) => CASES.some((c) =
   ok("全組合都落在這一段的態名裡", stray === null, stray);
   ok("全組合摸得到這一段的每一態", SEGMENT.every((s) => seen.has(s)), SEGMENT.filter((s) => !seen.has(s))); }
 
+// 主行程與下單程式擋下另一個身分證:有自己的一句,不落到「沒有接受這一步」
+ok("ID_CHANGED 有自己的句子", /ID_CHANGED: "capl\.idChanged"/.test(src));
+ok("ID_UNREADABLE 有自己的句子", /ID_UNREADABLE: "capl\.idUnreadable"/.test(src));
+ok("BOOK_NOT_RESET(以前的帳本沒清掉,什麼都沒綁)→ 沒有存成那一句", /BOOK_NOT_RESET: "cap\.err\.notStopped"/.test(src));
+
 // 腳
 const F = (s, cloud) => JSON.stringify(caplFootSpec(s, ui({ cloud: !!cloud })));
 ok("l-cert-none:沒有主鈕、只有稍後再來", F("l-cert-none") === JSON.stringify({ msg: null, anyway: false, go: null, cancel: "pres.later" }));
@@ -92,11 +97,12 @@ ok("精靈開著 / 找憑證中 / Mac:只有取消;私鑰用不了:只有關閉(
   const cc = (o) => Object.assign({ v: 1, updated_at: S2 - 5, busy: null, setup: { status: "ok", at: S2 - 100 }, probe: { status: "idle", at: null }, worker: { status: "idle", at: null } }, o || {});
   const fv = (c, o) => caplFlowView(c, ui(Object.assign({ flow: true }, o || {})), NOW2);
   const P = (state, extra) => ({ probe: Object.assign({ status: state === "ok" ? "ok" : "failed", state, at: S2 - 3 }, extra || {}) });
+  const STOP = (why, p) => cc(Object.assign({}, p, { worker: { status: "failed", error: "LOGIN_FAILED:" + why, at: S2 - 5 } })), UNK = (p) => STOP("unknown", p);
   const FLOW = [
     ["l-setup", cc({ setup: { status: "idle", at: null } })], ["l-setup", cc({ setup: { status: "running", at: S2 - 2 } })], ["l-setup", cc({ busy: "capital_local:setup", setup: { status: "idle" } })],
     ["l-setup-fail", cc({ setup: { status: "failed", at: S2 - 2 } })],
     ["l-probe-idle", cc()], ["l-probe", cc({ probe: { status: "running", at: S2 - 2 } })], ["l-probe", cc(), { sent: { step: "bind", at: NOW2 } }],
-    ["l-pw-err", cc(P("pw_wrong"))], ["l-pw-err", cc(P("no_credentials"))], ["l-pw-locked", cc(P("pw_locked"))], ["l-pw-change", cc(P("pw_locked")), { unlockUsed: true }],
+    ["l-pw-err", cc(P("pw_wrong"))], ["l-pw-err", cc(P("no_credentials"))], ["l-pw-locked", cc(P("pw_locked"))], ["l-pw-unlock-wait", cc(P("pw_locked")), { unlockOpened: true }], ["l-pw-change", cc(P("pw_locked")), { unlockOpened: true, unlockUsed: true }], ["l-pw-err", cc(P("pw_wrong")), { unlockOpened: true }], ["l-pw-change", cc(P("pw_locked")), { unlockUsed: true }],
     ["l-pw", cc(P("pw_wrong")), { recheck: true }], ["l-pw-change", cc(P("pw_locked")), { recheck: true, unlockUsed: true }],
     ["l-verify", cc(P("verify_needed"))], ["l-sign", cc(P("no_accounts"))], ["l-sign-wait", cc(P("no_accounts")), { signOpened: true }], ["l-sign-none", cc(P("no_accounts")), { signOpened: true, signChecked: true }],
     ["l-cert-bad", cc(P("cert_old"))], ["l-cert-bad", cc(P("cert_expired")), { old: { n: 0, keep: null } }], ["l-old-row", cc(P("cert_old")), { old: { n: 1, keep: "2027/10/20" } }],
@@ -107,9 +113,27 @@ ok("精靈開著 / 找憑證中 / Mac:只有取消;私鑰用不了:只有關閉(
     ["l-start-fail", cc(Object.assign(P("ok"), { worker: { status: "failed", error: "SNAPSHOT_TIMEOUT", at: S2 - 1 } }))],
     ["l-pw-err", cc(Object.assign(P("ok", { at: S2 - 9 }), { worker: { status: "failed", error: "LOGIN_FAILED:pw_wrong", at: S2 - 1 } }))],
     ["l-start", cc(Object.assign(P("ok", { at: S2 - 1 }), { worker: { status: "failed", error: "LOGIN_FAILED:pw_wrong", at: S2 - 9 } }))],
+    // 停了、原因不明(設計 capital-login-stopped §10.2):打開框先自己確認一次,有答案才講;沒有答案不說密碼不對
+    ["l-probe-idle", UNK()], ["l-probe-idle", UNK(P("ok", { at: S2 - 9 }))], ["l-probe-idle", UNK(P("pw_wrong", { at: S2 - 9 }))], ["l-probe", UNK(), { sent: { step: "probe", at: NOW2 } }],
+    ["l-probe-fail", UNK(), { probeSent: true }], ["l-probe-fail", UNK(P("pw_wrong", { at: S2 - 9 })), { probeSent: true }], ["l-pw-err", UNK(P("pw_wrong")), { probeSent: true }], ["l-pw-err", UNK(P("no_credentials"))],
+    ["l-pw-locked", UNK(P("pw_locked"))], ["l-start", UNK(P("ok"))], ["l-pw", UNK(), { recheck: true }],
+    // 停止紀錄壞了(no_credentials)、讀帳程式沒起來(vehicle_failed):照機器說的,不拿先前那次「密碼不對」來講
+    ["l-pw-err", STOP("no_credentials", P("pw_wrong", { at: S2 - 9 }))], ["l-probe-fail", STOP("vehicle_failed", P("pw_wrong", { at: S2 - 9 }))],
   ];
   for (const [want, c, o] of FLOW) ok(`flow ${want} ← ${JSON.stringify(c.probe)} ${JSON.stringify(o || {})}`, fv(c, o) === want, fv(c, o));
   ok("flow:CAPL_FLOW 每一態都列舉到了", ctx.CAPL_FLOW.every((s) => FLOW.some((x) => x[0] === s)), ctx.CAPL_FLOW.filter((s) => !FLOW.some((x) => x[0] === s)));
+  { // 那兩格的字:真的 caplPaintFlow 那幾行抽出來跑
+    const pick = (re) => (re.exec(src) || [])[1], pw = pick(/caplPwBody\(t\((.+?)\)\)\)\);\n/), txt = pick(/const st = caplWhy\(cc\), key = ([^\n]+?);\n/), out = pick(/\n    const txt = ([^\n]+?);\n/);
+    const say = (view, c) => new Function("view", "cc", "caplWhy", "caplUnsure", "return " + pw + ";")(view, c, ctx.caplWhy, ctx.caplUnsure);
+    const fail = (c) => new Function("cc", "caplWhy", "caplUnsure", "t", "probe", "const st = caplWhy(cc), key = " + txt + "; return " + out + ";")(c, ctx.caplWhy, ctx.caplUnsure, (k, v) => k + (v ? ":" + v.code : ""), c.probe || {});
+    const got = [say("l-pw-err", cc(P("pw_wrong"))), say("l-pw-err", cc(P("no_credentials"))), say("l-pw-err", UNK(P("pw_wrong"))), say("l-pw-err", STOP("no_credentials", P("pw_wrong", { at: S2 - 9 }))), say("l-pw", UNK()), say("l-pw", cc(P("pw_wrong"))),
+      fail(UNK()), fail(UNK(P("pw_wrong", { at: S2 - 9, code: 300 }))), fail(cc(P("timeout"))), fail(cc(P("weird", { code: 555 }))), fail(cc(P("weird")))];
+    ok("flow:原因不明的不說密碼不對、不編代碼", JSON.stringify(got) === JSON.stringify(["cap.err.pw", "capl.noCreds", "cap.err.pw", "capl.noCreds", "capl.noCreds", "cap.err.pw", "capl.stepFail", "capl.stepFail", "cap.err.timeout", "cap.err.unknownCode:555", "capl.stepFail"]), got); }
+  { const cs = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "capital.js"), "utf8"), run = (s, fn, track, feat, box) => { const got = [], b = { seen: {} }, i = s.indexOf("function " + track + "("), j = s.indexOf("function " + fn + "(");
+      new Function("window", box, "CAP_UNLOCK_URL", feat, "trackFeature", "capPaint", "caplPaint", s.slice(i, s.indexOf("\n", i)) + "\n" + s.slice(j, s.indexOf("\n", j)) + "\n" + fn + "(); " + fn + "();")({ blave: { openExternal: (u) => got.push(u) } }, b, "U", { unlock: new RegExp("unlock: \"([^\"]+)\"").exec(s.slice(s.indexOf("const " + feat)))[1] }, (n) => got.push(n), () => {}, () => {}); return got.join() + "/" + b.unlockOpened; };
+    const got = [run(cs, "capUnlockOpen", "capTrack", "CAP_FEATURE", "CAP"), run(src, "caplUnlockOpen", "caplTrack", "CAPL_FEATURE", "CAPL")];
+    ok("〔到群益解鎖〕兩個視角都有埋點,每開一次框一次;頁照開", got[0] === "U,cap_unlock_open,U/true" && got[1] === "U,capl_unlock_open,U/true", got); }
+  ok("重存交易密碼:解鎖那兩個記號一起清(還沒去解鎖,主鈕不能是〔我已解鎖〕)", /CAPL\.unlockUsed = false; CAPL\.unlockOpened = false;/.test(src.slice(src.indexOf("async function caplRecheck()"))) && fv(cc(P("pw_locked")), { unlockOpened: false }) === "l-pw-locked");
   ok("flow:在跑卡 25 分鐘以上不算在跑", caplRunning(cc({ updated_at: S2 - 3600, probe: { status: "running", at: S2 - 3600 } }), null, NOW2) === null);
   ok("flow:每一態的腳只有關閉;完成 = 完成鈕 + 「Blave 開著才下單」那句、沒有取消", ctx.CAPL_FLOW.filter((s) => s !== "l-done").every((s) => F(s) === JSON.stringify({ msg: null, anyway: false, go: null, cancel: "set.close" }))
     && F("l-done") === JSON.stringify({ msg: "local", anyway: false, go: "cap.finish", cancel: null }));
@@ -147,7 +171,7 @@ ok("精靈開著 / 找憑證中 / Mac:只有取消;私鑰用不了:只有關閉(
 
 // trade.js:設定 › 帳戶 那一列(開通中 / 開通過又停掉 → 「繼續」回框;解除綁定走主行程)
 { const tsrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
-  const a1 = tsrc.indexOf("function trCapWip("), b1 = tsrc.indexOf("\n/* 統一在這台電腦開通中", a1);
+  const a1 = tsrc.indexOf("function trCapCloudStop("), b1 = tsrc.indexOf("\n/* 統一在這台電腦開通中", a1);
   const tctx = {}; vm.createContext(tctx); vm.runInContext(tsrc.slice(a1, b1) + "\nthis.w = trCapWip; this.s = trCaplStopped;", tctx);
   const L = (w) => ({ capital_local_connect: { setup: { status: "ok" }, worker: w } });
   ok("trade.js:本機群益從沒 ok 過 = 開通中;ok 過(ok_at)又停掉 = 不是開通中、但「繼續」照給;雲端那條不變",
@@ -155,7 +179,7 @@ ok("精靈開著 / 找憑證中 / Mac:只有取消;私鑰用不了:只有關閉(
     && !tctx.w(L({ status: "failed", ok_at: 1 }), "capital") && tctx.s(L({ status: "failed", ok_at: 1 }), "capital") && !tctx.s(L({ status: "ok", ok_at: 1 }), "capital")
     && !tctx.w(L({ status: "idle" }), "president") && tctx.w({ capital_connect: { worker: { status: "running" } } }, "capital") && !tctx.w({ capital_connect: { worker: { status: "ok" } } }, "capital"));
   ok("trade.js:本機解除綁定走 caplUnbind(主行程先拿掉 .env 兩行,成功了才丟帳密)、「繼續」帶群益進這台電腦的框", /id === CAPITAL \? await window\.blave\.caplUnbind\(\)/.test(tsrc)
-    && /CXF\.venue = CXF\.bound \? real : venue === CAPITAL \? CAPITAL :/.test(tsrc) && /if \(\(capWip && !presW && !spW && \(ro \|\| CAPL_LOCAL_ON\)\) \|\| caplStop\)/.test(tsrc) && /caplStop = !ro && trCaplStopped\(r, id\) && CAPL_LOCAL_ON;/.test(tsrc)); }
+    && /CXF\.venue = CXF\.bound \? real : venue === CAPITAL \? CAPITAL :/.test(tsrc) && /if \(\(\(capWip && !presW && !spW && \(ro \|\| CAPL_LOCAL_ON\)\) \|\| caplStop\) && !headRelogin\)/.test(tsrc) && /caplStop = !ro && trCaplStopped\(r, id\) && CAPL_LOCAL_ON;/.test(tsrc)); }
 
 // 雲端已連群益
 ok("雲端:帳密綁著、或下單程式起來過 → 已連;讀不到 → 沒有", caplCloudOn({ venues: { capital: { credentials: true } } }) === true && caplCloudOn({ capital_connect: { worker: { status: "ok" } } }) === true
@@ -240,6 +264,33 @@ const doneRows = (fsrc, fname, extra, probe, arg) => {
     ok("對照:一般回到找憑證那頁(沒帶 broken)庫裡有能用的照舊到帳密", (() => { const s = Object.assign({}, ctl, { scan: { usable: 1 }, done: "2027/10/20" }); return caplView(s, W) === "l-form"; })());
     ok("私鑰壞那列的腳:匯入備份 btn-fill 在前、重新申請 btn-out、再查一次 btn-quiet 最後;原因句與撤銷句在鈕上方",
       /add\(capRow\("bad", t\("capl\.s\.cert"\), "", capFrag\(capDo\(t\("capl\.certNoKey"\)\), capDo\(t\("capl\.reapplyCost"\)\),\n\s+capActs\(capBtn\("btn-fill", t\("capl\.importBak"\), \(\) => caplLeaveBroken\("have"\)[^\n]*\n\s+capBtn\("btn-out", t\("capl\.reapply"\), \(\) => caplLeaveBroken\("new"\)[^\n]*\n\s+capBtn\("btn-quiet", t\("cap\.retry"\), \(\) => caplStep\("probe"\)/.test(src));
+    { // 登入正常按設定那一列的〔換金鑰〕:開在帳密表單;一般開框照舊進清單。送出後手上還是換之前那份回報:不能先畫完成頁
+      const CC = { updated_at: 10, setup: { status: "ok" }, probe: { status: "ok", state: "ok", at: 1 }, worker: { status: "ok", at: 2, ok_at: 2 } }, sends = [], focused = [];
+      const W = new Function("CC", "sends", "focused", "caplBlank", "caplView", "caplFlowView",
+        "let CAPL = caplBlank(), done = null; const CAPITAL = 'capital', TR_BAGS = { cloud: {} }, caplCC = () => CC, caplCloudOn = () => false, caplPaint = () => {}, caplBurst = () => {}, caplTrack = () => {}, caplDown = () => false, caplScanNow = async () => {}, $ = (id) => ({ focus: () => focused.push(id) });\n"
+        + "const CAPL_ID_RE = /^A1\\d{8}$/, caplBegin = () => (CAPL.busy = true), caplSettle = async () => { CAPL.busy = false; return true; };\n"
+        + "const window = { blave: { caplLocale: async () => null, caplInfo: async () => ({ saved: true }), caplScan: async () => ({ code: 'OK', usable: 1, expiry: '2027/10/20', expired: null }), caplConnect: async (id, pw) => { sends.push([id, pw]); return { code: 'OK' }; } } };\n"
+        + "const cxModalOpen = () => { CAPL = caplBlank(); done = caplStart(); };\n" + src.slice(src.indexOf("let caplAsk = false;"), src.indexOf("async function caplStart(")) + fnSrc("async function caplStart(") + /const caplFormReady = .*/.exec(src)[0] + "\n" + fnSrc("async function caplGo(")
+        + "\nconst view = () => (CAPL.flow ? caplFlowView(CC, CAPL, 20000) : caplView(CAPL, { win: true }));\n"
+        + "return { rekey: async () => { caplRekeyOpen(null); await done; return view(); }, open: async () => { cxModalOpen(); await done; return view(); }, go: async (id) => { CAPL.id = id || ''; CAPL.pw = 'x'; await caplGo(); return view(); }, S: () => CAPL };")(CC, sends, focused, ctx.caplBlank, caplView, ctx.caplFlowView);
+      const v1 = await W.rekey(), r1 = W.S().rekey, f1 = focused.join(), v2 = await W.open(), r2 = W.S().rekey, n = sends.length; await W.rekey(); const v3 = await W.go(), up = W.S().sent && W.S().sent.upd;
+      ok("換金鑰:登入正常開框 → 帳密表單;一般開框 → 完成頁;開框不送任何東西;送出後舊回報還在時畫確認帳密中,不是完成頁",
+        v1 === "l-form" && r1 === true && v2 === "l-done" && r2 === false && n === 0 && v3 === "l-probe" && up === 10 && W.S().rekey === false && sends.length === 1, JSON.stringify([v1, r1, v2, r2, n, v3, up, sends]));
+      ok("改交易密碼:開框游標就在密碼欄;一般開框不搶", f1 === "capl-pw" && focused.length === 2, [f1, focused]);
+      ok("改交易密碼:只送密碼,身分證由主行程用存著的那個(送 null)", JSON.stringify(sends[0]) === JSON.stringify([null, "x"]), JSON.stringify(sends));
+      await W.open(); W.S().flow = false; await W.go(); const none = sends.length; W.S().busy = false; await W.go("A123456789");
+      ok("第一次開通:沒填身分證不送,填了照送", none === 1 && sends.length === 2 && sends[1][0] === "A123456789", JSON.stringify(sends));
+      const form = fnSrc("function caplFormBody("), drawn = (rekey) => { const got = []; new Function("got", "rekey", "const CAPL = { id: '', pw: '', rekey, msg: null, done: 'x' }, CAPL_ID_RE = /x/, t = (k) => k, caplPrimary = null, caplP = (c, x) => x, caplStore = () => 'store', caplWithMono = (c, k) => k, caplField = (id) => id;\n"
+        + "const document = { createDocumentFragment: () => ({ append: (...x) => got.push(...x), appendChild: (x) => got.push(x) }) };\n" + form + "\ncaplFormBody();")(got, rekey); return got.join(); };
+      ok("改交易密碼的框沒有身分證欄,也不講帳密存在哪;第一次開通照舊兩欄", drawn(true) === "capl-pw,tw.rekeyNotePw" && drawn(false) === "capl.found,capl-id,capl-pw,store", [drawn(true), drawn(false)]); }
+    { // 改交易密碼(登入被拒之後):機器自己接著做(resume)就不再送確認帳密,畫面停在確認帳密中;舊 runtime 沒回 resume 照舊由畫面送
+      const go = async (resume, code) => { const steps = [], CC = { updated_at: 10, probe: { status: "failed", state: "pw_wrong", at: 1 }, worker: { status: "failed", ok_at: 1, at: 2 } };
+        const S = await new Function("CC", "steps", "resume", "let CAPL = { busy: false, pw: 'n', sent: null, startSent: true, recheck: true }; const caplCC = () => CC, caplDown = () => false, caplPaint = () => {}, caplBurst = () => {}, caplBegin = () => (CAPL.busy = true), caplSettle = async () => { CAPL.busy = false; return true; }, caplStepSend = async (n) => { steps.push(n); CAPL.busy = false; };\n"
+          + "const window = { blave: { caplConnect: async () => (resume ? { code: 'OK', resume: true } : { code: '" + (code || "OK") + "' }) } };\n" + fnSrc("async function caplRecheck(") + "\nreturn caplRecheck().then(() => CAPL);")(CC, steps, resume); return [steps.join(), S.sent && S.sent.step, S.sent && S.sent.upd, S.busy, S.recheck]; };
+      const [auto, old] = [await go(true), await go(false)];
+      ok("改交易密碼:機器自己接著做就不再送確認帳密;舊 runtime 照舊送", JSON.stringify(auto) === JSON.stringify(["", "probe", 10, false, false]) && old[0] === "probe" && old[1] === null, [auto, old]);
+      const lost = await go(false, "SENT"); ok("改交易密碼、回條沒來:不送確認帳密,等回報動了再照它畫", lost[0] === "" && lost[1] === "bind" && lost[2] === 10 && lost[3] === false, lost);
+      ok("機器自己那一步(capital_local:resume)畫成確認帳密在跑", ctx.caplFlowView({ updated_at: 11, busy: "capital_local:resume", setup: { status: "ok" }, probe: { status: "idle" }, worker: { status: "idle", ok_at: 1 } }, Object.assign(ctx.caplBlank(), { flow: true }), 20000) === "l-probe"); }
     { // 〔再查一次〕在途(CAPL.busy)時按匯入備份／重新申請:不換掉 CAPL(在途那一支才清得掉記號,框不會一直鎖著)。擋在 caplLeaveBroken 開頭(DOM 段不看 busy)
       const hs = [...src.matchAll(/\(\) => caplLeaveBroken\("(have|new)"\)/g)].map((m) => m[0]), lb = fnSrc("function caplLeaveBroken(");
       const go = (busy, choice) => { const calls = [], st = { CAPL: { busy, loc: "x" } };

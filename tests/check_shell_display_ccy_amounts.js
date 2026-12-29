@@ -131,7 +131,10 @@ const plan = (venues, ex, am, extra, fx) => { C.TR_BAGS.cloud.st.cloud = fx ? { 
   const plans = PIN_GRID.PLAN.map(([v, am, ex]) => pick(v, am, ex));
   ok("PIN 部位表底的倍數(trPlanTotal 的 x、字串、分母)跟基底相同", J(plans) === J(PIN.planMult), [plans, PIN.planMult]);
   // §17-1 送出金額的那幾支一行不動:函式本體跟基底逐字相同(雜湊在 fixture)
-  const sha = (x) => require("crypto").createHash("sha256").update(x).digest("hex"), body = (n) => sha(cutF(/^mps|^mg/.test(n) ? psrc : src, n));
+  const sha = (x) => require("crypto").createHash("sha256").update(x).digest("hex"), raw = (n) => cutF(/^mps|^mg/.test(n) ? psrc : src, n);
+  // mpsSizingClean 只准比基底多這兩行(沒記幣別的投入資金當成沒填、記得要他自己選單位,Wei 12-28);其他字照樣要跟基底相同
+  const NOCCY = "  if ((out.fund !== null && !out.fundCcy) || v.fundAsk === true) out.fundAsk = true;\n  if (!out.fundCcy) out.fund = null;\n", body = (n) => sha(n === "mpsSizingClean" ? raw(n).replace(NOCCY, "") : raw(n));
+  ok("mpsSizingClean 比基底多的就是「沒記幣別當成沒填、要他選單位」那兩行,在 return 前", raw("mpsSizingClean").endsWith(NOCCY + "  return out;\n}"));
   const moved = Object.keys(PIN.bodies).filter((n) => body(n) !== PIN.bodies[n]);
   ok("§17-1 送出 amounts 的函式本體跟基底逐字相同(" + Object.keys(PIN.bodies).join("、") + ")", Object.keys(PIN.bodies).length === 6 && moved.length === 0, moved); }
 /* ── §4.6 啟動框計畫句 ── */

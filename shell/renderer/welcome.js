@@ -224,12 +224,13 @@ function wcAlert(cloud) {
 function onbPaint() {
   const wf = $("wf"); if (!wf || !WC.shown) return;
   const env = onbEnv(), d = onbData(env), add = d.known && d.bt && !d.funded && !d.amt;
+  const draw = typeof tdCan === "function" && tdCan();   // 跟左下選單〔TradingView〕同一個條件(tv-draw.js)
   wcPaint();
-  const key = JSON.stringify([LANG, env, add]);
+  const key = JSON.stringify([LANG, env, add, draw]);
   if (key === WC.key) return;
   WC.key = key;
   wf.hidden = false;
-  $("wf-po").hidden = !add;
+  $("wf-po").hidden = !add; $("wf-draw").hidden = !draw;
   // 雲端主機本來就含 Blave 資料(主機費含資料費):「免費 vs Blave 資料」那份清單在雲端會講錯事實,同網頁歡迎頁不出
   const cloud = env === "cloud", fold = $("wl-fold");
   fold.hidden = cloud;
@@ -239,6 +240,7 @@ function onbPaint() {
 $("wf-po").addEventListener("click", () => { trackFeature("wf_po_add"); poPick(); });
 // 籤:不帶市場(找點子帶主要市場)
 $("wf-idea").addEventListener("click", () => ideaOpen($("wf-idea"), "welcome", libIdeaMkt(mktLibOf(MKT.v))));
+$("wf-draw").addEventListener("click", () => { trackFeature("wf_tv_open"); tdOpen(); });   // 直接打開用戶自己的圖表;沒打開不送 tv_open
 $("wf-lib").addEventListener("click", () => libOpen());
 $("wf-ns").addEventListener("click", () => nsOpen($("wf-ns")));
 // 開機那次 stratRefresh / enterWorkspace 可能在這支載入前就跑完(script 之間會先跑掉 microtask,typeof 那時還是 undefined):補叫一次

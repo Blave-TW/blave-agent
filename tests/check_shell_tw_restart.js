@@ -20,12 +20,12 @@ function world(lang) {
     t: (k, v) => { const s = STR[lang][k]; if (s === undefined) return k; return s.replace(/\{(\w+)\}/g, (_, n) => (v && v[n] != null ? v[n] : "")); },
     trEl: node, trSec: (x) => x, trEnvNames: () => [], trShould: () => true, trExecStored: () => null, trExecSection() {}, trExecTw: () => null, trErrToken: () => null, envHeadState: () => "dead", trKeyBad: () => false,
     trNoAmounts: () => true, trRecRunning: () => false, trDeadKind: () => "off", trStamp: () => "", trFailStopped: () => true, trVenueId: () => ctx.VID, trReport: () => ctx.TR.st.report,
-    trAcctRowsSig: () => "", trAcctRows: () => null, trAcctHead: () => node("div"), trAcctAddErr: () => null, trAcctLogo: () => node("span"), trSetList: () => false, trHlSig: () => null, trHlLost: () => [], trHlRow: () => null };   // 多帳戶清單另由 tests/check_shell_multi_account.js 驗
+    trAcctRowsSig: () => "", trAcctRows: () => null, trAcctHead: () => node("div"), trAcctAddErr: () => null, trAcctLogo: () => node("span"), trSetList: () => false, trHlSig: () => null, trHlHead: () => null, trHlLost: () => [], trHlRow: () => null, trHeadStill: () => false };   // 多帳戶清單另由 tests/check_shell_multi_account.js 驗
   vm.createContext(ctx);
   const pure = trade.slice(trade.indexOf("/* ── 純邏輯("), trade.indexOf("/* ── 純邏輯到此"));
   const stubs = {}; for (const k of ["trExecStored", "trRecRunning", "trDeadKind", "trFailStopped", "trNoAmounts"]) stubs[k] = ctx[k];
   vm.runInContext(pure.replace(/^const /gm, "var "), ctx); Object.assign(ctx, stubs);
-  vm.runInContext(fn("trVenueLabel") + fn("trPaintSet") + fn("trStateParts") + fn("trLeadCut"), ctx);
+  vm.runInContext(fn("trVenueLabel") + fn("trCmdOff") + fn("trCmdOffText") + fn("trRetestGate") + fn("trPaintSet") + fn("trHlPaused") + fn("trStateParts") + fn("trLeadCut"), ctx);
   ctx.row = (id, r, env) => { ctx.VID = id; ctx.TR.env = env || "local"; ctx.TR.st = { alive: true, report: r }; ctx.trPaintSet(); return set.textContent; };
   ctx.head = (r) => { ctx.TR.env = "local"; ctx.TR.st = { alive: true, report: r }; return ctx.trStateParts("dead"); };
   return ctx;
@@ -39,6 +39,7 @@ function world(lang) {
   ok("重畫條件有等待種類(等開盤 → 重試登入)", base !== sig(null, "retry", null));
   ok("重畫條件有等開盤那一行(幾點自動連上)", base !== sig(null, "wait", "08:30 自動連上") && sig(null, "wait", "08:30") !== sig(null, "wait", "14:45"));
 }
+const REKEY = ["sinopac", "president", "capital"];   // 設定那一列有〔換金鑰〕的券商
 const zh = world("zh"), en = world("en"), NOW = Date.now(), S = Math.floor(NOW / 1000);
 const B = {
   president: { sec: "president_connect", loc: "president_local", boot: "TR_PRES_BOOT_MS", raw: "president snapshot stale (470s old) — 統一期貨 worker down?", miss: "president snapshot missing — is the 統一期貨 worker (lib/president_worker.py) running?" },
@@ -118,7 +119,7 @@ const num = (src, re) => { const m = re.exec(src); return m ? Number(m[1]) : NaN
     [v + "_connect"]: { worker: Object.assign({ status: "ok", ok_at: 1, at: 1, wanted: true }, wk) } });
   const z = mk("zh"), e2 = mk("en"), hz = mk("zh", "halted"), today = at("2026-12-23T14:45:00"), tomorrow = at("2026-12-24T08:30:00");
   for (const w of ["closed", "login", "account"]) { const r = R("president", { waiting: w, retry_at: today }), a = z.row("president", r), h = z.h(r);
-    ok(`統一 ${w}:帳戶列「等開盤」,不講失敗、沒有工程英文、留著解除連接`, a.includes("等開盤") && !a.includes(STR.zh["cx.failShort"]) && !/raw english|retry/.test(a) && z.trFailedIds(r).length === 0 && a.includes(STR.zh["tr.unbind"]) && !a.includes(STR.zh["cx.changeKey"]) && !a.includes(STR.zh["cx.retest"]), a);
+    ok(`統一 ${w}:帳戶列「等開盤」,不講失敗、沒有工程英文、留著解除連接`, a.includes("等開盤") && !a.includes(STR.zh["cx.failShort"]) && !/raw english|retry/.test(a) && z.trFailedIds(r).length === 0 && a.includes(STR.zh["tr.unbind"]) && !a.includes(STR.zh["cx.changeKey"]) && !a.includes(STR.zh["tw.changePw"]) && !a.includes(STR.zh["cx.retest"]), a);
     ok(`統一 ${w}:頁首「執行中」接「14:45 自動連上」,不是失敗;帳戶列不重複那一句`, h.top === STR.zh["tr.s.on"] && /14:45 自動連上$/.test(h.tail) && h.bad === false && !a.includes("自動連上"), { h, a }); }
   { const r = R("president", { waiting: "closed", retry_at: tomorrow }); ok("不同天:時刻帶日期", /12\/24|12 月 24/.test(z.h(r).tail) && /08:30/.test(z.h(r).tail) && /08:30/.test(e2.h(r).tail) && /Next connection: /.test(e2.h(r).tail), [z.h(r).tail, e2.h(r).tail]); }
   { const past = z.h(R("president", { waiting: "closed", retry_at: T0 / 1000 - 1 })).tail, none = z.h(R("president", { waiting: "closed" })).tail; ok("沒有時刻(舊 lib)或已過:「開盤前自動連上…」,不寫過去的時間", past === none && /開盤前自動連上/.test(past), [past, none]); }
@@ -127,6 +128,57 @@ const num = (src, re) => { const m = re.exec(src); return m ? Number(m[1]) : NaN
     ok("登入逾時等下一次:帳戶列「重試登入中」、頁首講幾點再試與單先停", a.includes(STR.zh["sp.st.retry"]) && !a.includes("等開盤") && !a.includes(STR.zh["cx.failShort"]) && h.top === STR.zh["sp.st.retry"] && /14:45/.test(h.tail) && /新單與平倉先停/.test(h.tail), { a, h }); }
   { const r = R("sinopac", { waiting: "closed" }), a = z.row("sinopac", r); ok("永豐休市:「等開盤」、開盤前自動連上", a.includes("等開盤") && /開盤前自動連上/.test(z.h(r).tail) && z.trFailedIds(r).length === 0, { a, h: z.h(r) });
     const l = R("sinopac", { waiting: "login" }); ok("永豐的 login 是登入中,不是休市:不寫「等開盤」", !z.row("sinopac", l).includes("等開盤") && z.trWaitLine(l, "sinopac") === null); }
+  { // 〔換金鑰〕:登入正常(已連接、串接中、剛送完單等快照)才有;其他狀態各有自己的出口,同一列不疊兩顆
+    const key = STR.zh["cx.changeKey"], pwKey = STR.zh["tw.changePw"], keyOf = (id) => (id === "sinopac" ? key : pwKey), cont = STR.zh["cap.continue"], re = STR.zh["tr.presRelogin"], has = (id, r, env) => { const x = z.row(id, r, env); return x.includes(key) || x.includes(pwKey); }, R0 = R;
+    ok("鈕字:永豐「換金鑰」,統一、群益「改交易密碼」;英文 Replace Key／Change Password", key === "換金鑰" && pwKey === "改交易密碼" && STR.en["cx.changeKey"] === "Replace Key" && STR.en["tw.changePw"] === "Change Password");
+    for (const id of REKEY) {
+      const R = (v, o, wk) => { const r = R0(v, o, wk); if (v === "capital") { r.capital_local_connect = r.capital_connect; delete r.capital_connect; } return r; };   // 群益在這台電腦的狀態檔是另一份
+      const good = R(id, { ok: true, error: null, equity: 1 }), first = R(id, {}); first.account.venues = {};
+      ok(`${id} 登入正常:有〔換金鑰〕,沒有〔繼續〕〔重新登入〕;串接中也有;雲端視角沒有`, z.row(id, good).includes(keyOf(id)) && !z.row(id, good).includes(keyOf(id) === key ? pwKey : key) && !z.row(id, good).includes(cont) && !z.row(id, good).includes(re) && has(id, first) && !has(id, good, "cloud"), z.row(id, good));
+      const off = { "等開盤": R(id, { waiting: "closed", retry_at: today }), "重試登入": R(id, { waiting: "login_retry", retry_at: today }), "讀不到帳": R(id, { error: { stage: "get_equity", type: "RuntimeError", msg: "boom" } }) };
+      if (id !== "sinopac") Object.assign(off, { "開通中": R(id, { ok: true, equity: 1 }, { status: "idle", ok_at: null }), "登入停了": R(id, { ok: true, equity: 1 }, { status: "failed", error: "LOGIN_FAILED:PASSWORD" }), "起不來": R(id, { ok: true, equity: 1 }, { status: "failed", error: "WORKER_FAILED" }) });
+      for (const k of Object.keys(off)) ok(`${id} ${k}:沒有〔換金鑰〕`, !has(id, off[k]) && !z.trTwRekeyOk(off[k], id), z.row(id, off[k])); }
+    { // 永豐登入停了:頁首講停了,帳戶列補原因(同富邦);統一、群益的原因頁首講完,這一列不重講
+      const s = mk("zh"); s.spLoginStopped = (r) => !!(r.sinopac_connect || {}).login_stop; s.spReasonText = (r) => "因:" + r.sinopac_connect.login_stop.reason;
+      const SP = (x) => { const r = R0("sinopac", { ok: true, equity: 1 }); if (x) r.sinopac_connect.login_stop = { reason: x, at: 1 }; return r; }, stop = SP("KEY");
+      ok("永豐登入停了:頁首說停了,帳戶列寫原因,只寫一次", s.trTwStopRun("running", stop) === "sinopac" && s.row("sinopac", stop).split("因:KEY").length === 2 && !s.h(stop).tail.includes("因:"), [s.row("sinopac", stop), s.h(stop)]);
+      ok("永豐沒停:沒有原因句", !s.row("sinopac", SP()).includes("因:")); }
+    { // 富邦走同一顆:哪些狀態給看 fubon.js 自己的三支;旗標關著就沒有
+      const fjs = read("shell", "renderer", "fubon.js"), all = [...fjs.matchAll(/^const fb(?:Conn|Entry) = .*$/gm)].map((m) => m[0].replace(/^const/, "var")).join("\n") + "\n" + ["fbWip", "fbLoginStopped", "fbRetryAt"].map((n) => { const i = fjs.indexOf("\nfunction " + n + "("), e = fjs.indexOf("\n", i + 1), one = fjs.slice(i, e); return one.trimEnd().endsWith("}") ? one : fjs.slice(i, fjs.indexOf("\n}\n", i) + 2); }).join("\n");
+      const f = mk("zh"), opened = []; Object.assign(f, { FUBON_LOCAL_ON: true, FUBON: "fubon", fbAcctErrKey: () => "fb.acct.readFail", trFbReason: (x) => "因:" + x, spSec: (c, k) => (c && c[k]) || {} }); vm.runInContext(all, f);
+      const F = (o, wk, c) => { const r = R0("fubon", o, wk); r.fubon_local = { secrets: true, worker_running: true, worker_started_at: T0 / 1000 - 3600 }; Object.assign(r.fubon_connect, c); return r; }, good = F({ ok: true, error: null, equity: 1 }), n = (r, env) => f.row("fubon", r, env).split(key).length - 1;
+      ok("富邦登入正常:一顆〔換金鑰〕;雲端視角沒有", n(good) === 1 && f.trTwRekeyOk(good, "fubon") && n(good, "cloud") === 0, f.row("fubon", good));
+      const off = { "開通中": F({ ok: true, equity: 1 }, { status: "idle", ok_at: null }), "登入停了": F({ ok: true, equity: 1 }, {}, { login_stop: { reason: "KEY", at: 1 } }), "重試登入": F({ waiting: "login_retry", retry_at: today }), "讀不到帳": F({}) };
+      for (const k of Object.keys(off)) ok(`富邦 ${k}:沒有〔換金鑰〕`, n(off[k]) === 0, f.row("fubon", off[k]));
+      { const why = (x) => { let d; f.trShould = (k, b, v) => { d = JSON.stringify(v); return true; }; const text = f.row("fubon", F({ ok: true, equity: 1 }, {}, { login_stop: { reason: x, at: 1 } })); f.trShould = () => true; return [d, text]; }, a = why("KEY"), b = why("CERT");
+        ok("富邦登入停了:講富邦自己的原因,原因換了那一列要重畫", a[1].includes("因:KEY") && b[1].includes("因:CERT") && a[0] !== b[0], [a[1], b[1]]); }
+      f.FUBON_LOCAL_ON = false; ok("富邦旗標關著:沒有〔換金鑰〕", !f.trTwRekeyOk(good, "fubon") && n(good) === 0);
+      f.fbRekeyOpen = (b) => opened.push(b); vm.runInContext(line(/^function trTwRekeyOpen.*$/m), f); f.trTwRekeyOpen("btn", "fubon"); ok("富邦的〔換金鑰〕開富邦自己的框", opened.join() === "btn"); }
+    // 換完機器自己接回下單的那一段(busy = :resume):連接中,不講失敗、不要人重開 Blave、沒有〔換金鑰〕;行程死掉留下的 busy 過久不算
+    const again = (v, sec, busy, w, o) => { const r = R(v, Object.assign({ ok: false, error: { stage: "get_equity", type: "RuntimeError", msg: B[v].raw } }, o)); if (v === "capital") { r[sec] = r.capital_connect; delete r.capital_connect; } r[sec].worker = Object.assign({ status: "idle", ok_at: 1 }, w); r[sec].busy = busy; r[sec].updated_at = T0 / 1000 - 20; return r; };
+    for (const [v, sec] of [["president", "president_connect"], ["capital", "capital_local_connect"]]) {
+      const step = (v === "capital" ? "capital_local" : "president_local") + ":resume", r = again(v, sec, step), a = z.row(v, r), late = again(v, sec, step); late[sec].updated_at = T0 / 1000 - 1200;
+      ok(`${v} 換完、機器自己接回下單中:連接中,不講失敗、沒有〔換金鑰〕;舊讀數還在時也不給;卡住的不算`, a.includes(STR.zh["cx.connecting"]) && !a.includes(STR.zh["cx.failShort"]) && !has(v, r) && z.trFailedIds(r).length === 0
+        && !has(v, again(v, sec, step, {}, { ok: true, error: null, equity: 1 })) && !has(v, again(v, sec, step.replace("resume", "probe"), { status: "ok", wanted: true }, { ok: true, error: null, equity: 1 })) && z.trFailedIds(late).join() === v, [a, z.trFailedIds(late)]);
+      // 接不回來:五分鐘內的舊快照還讀得到帳,那一列也要是紅的、有出路,不是「開通中」「已連接」
+      for (const [err, say] of [["LOGIN_FAILED:PASSWORD", v === "president" ? "tr.s.presStopped" : "sp.st.stopped"], ["WORKER_FAILED", null]]) { const s = again(v, sec, null, { status: "failed", error: err }, { ok: true, error: null, equity: 1 }), x = (err.startsWith("LOGIN") ? hz : z).row(v, s);   // 登入停了、對帳還在跑:出口與那一句在頁首(check_shell_topbar),那一列不重複;已暫停時也是(主鈕換成〔重新登入〕)
+        ok(`${v} 接不回來(${err}):紅字說停了、給出路(登入停了又暫停的在頁首),沒有〔換金鑰〕、不寫開通中`, (say ? x.includes(STR.zh[say]) : /下單程式已停止/.test(x)) && (x.includes(cont) || x.includes(re)) === !say && (!say || (hz.trHaltHeld("halted", s) || {}).btn === v) && !has(v, s) && !x.includes(STR.zh["cx.connecting"]), x); } }
+    { // 永豐換金鑰後:接回中是連接中;接不回來馬上紅、有出路;第一次開通與雲端照舊是開通中
+      const w = mk("zh"), wh = mk("zh", "halted"), en2 = mk("en"); for (const x of [w, wh, en2]) { x.SINOPAC = "sinopac"; x.spWip = (r) => ((r.sinopac_connect || {}).worker || {}).status !== "ok"; x.TR_SP_REASON = {};
+        const f = (n) => { const i = spjs.indexOf("\nfunction " + n + "("); return spjs.slice(i, spjs.indexOf("\n}\n", i) + 2); }, l = (n) => new RegExp("^const " + n + " = [^;]*;", "m").exec(spjs)[0];
+        vm.runInContext([l("spSec"), l("SP_PROBE_VIEW"), l("SP_ERR_KEY"), f("spProbeText"), /^const spReasonText = .*$/m.exec(spjs)[0]].join("\n").replace(/^const /gm, "var "), x); }
+      const S1 = (o, wk, c, noLocal) => { const r = R("sinopac", Object.assign({ ok: true, error: null, equity: 1 }, o), Object.assign({ status: "idle", ok_at: 5 }, wk)); Object.assign(r.sinopac_connect, { updated_at: T0 / 1000 - 5, busy: null }, c); if (!noLocal) r.sinopac_local = { secrets: true, worker_running: false }; return r; };
+      const go = S1({}, {}, { busy: "sinopac_local:resume", probe: { status: "running" } }), a1 = w.row("sinopac", go);
+      ok("永豐換金鑰、機器自己接回下單中:連接中,不是開通中、不是已連接,沒有〔換金鑰〕", a1.includes(STR.zh["cx.connecting"]) && !a1.includes(STR.zh["cap.pending"]) && !a1.includes(STR.zh["cx.failShort"]) && !a1.includes(key) && w.trFailedIds(go).length === 0, a1);
+      for (const [state, say] of [["key", "sp.err.key"], ["timeout", "sp.err.net"], [null, "cx.presStopped"]]) { const r = S1({}, {}, { probe: { status: state ? "failed" : "idle", state: state || undefined } }), a = w.row("sinopac", r), b = wh.row("sinopac", r), h = w.h(r);
+        ok(`永豐接不回來、停在登入(${state || "斷在半路"}):紅字「登入已停止」,頁首講新單與平倉都送不出去;已暫停時那一列有原因、〔重新登入〕在頁首;沒有〔換金鑰〕、不寫開通中`, a.includes(STR.zh["sp.st.stopped"]) && h.top === STR.zh["sp.st.stopped"] && !a.includes(key) && !a.includes(STR.zh["cap.pending"])
+          && !b.includes(STR.zh["sp.relogin"] + " ") && (wh.trHaltHeld("halted", r) || {}).btn === "sinopac" && b.includes(STR.zh[say]) && w.trSpLoginHeld(r, "sinopac") && en2.row("sinopac", r).includes(STR.en["sp.st.stopped"]), { a, b, h }); }
+      { const r = S1({}, { status: "failed", error: "WORKER_FAILED" }, { probe: { status: "ok", state: "ok" } }), a = w.row("sinopac", r); ok("永豐登入過了、下單程式沒起來:紅字說下單程式已停止、給〔繼續〕", a.includes(STR.zh["cx.failShort"]) && /下單程式已停止/.test(a) && a.includes(cont) && !a.includes(key), a); }
+      { const first = S1({}, { ok_at: undefined }, { probe: { status: "failed", state: "key" } }), cloud = S1({}, {}, { probe: { status: "failed", state: "key" } }, true);
+        ok("永豐第一次開通、雲端視角:照舊是開通中", w.row("sinopac", first).includes(STR.zh["cap.pending"]) && w.row("sinopac", cloud, "cloud").includes(STR.zh["cap.pending"]) && !w.trSpRekey(first, "sinopac") && !w.trSpRekey(cloud, "sinopac"), [w.row("sinopac", first), w.row("sinopac", cloud, "cloud")]); }
+      ok("永豐收尾寫好(worker ok):什麼都不算", w.trSpRekey(S1({}, { status: "ok" }), "sinopac") === null); }
+    z.spReasonText = () => ""; const sp = R("sinopac", { ok: true, equity: 1 }); for (const [k, v] of [["spWip", true], ["spLoginStopped", true], ["spRetryAt", 1]]) { const was = z[k]; z[k] = () => v; ok(`sinopac ${k}:沒有〔換金鑰〕`, !has("sinopac", sp), z.row("sinopac", sp)); z[k] = was; }
+    const ps = R("president", { ok: true, equity: 1 }); ps.president_connect.login_stop = { kind: "PASSWORD", at: 2 }; ok("統一還讀得到帳、下單的登入停了:沒有〔換金鑰〕", !has("president", ps)); }
   { const st = R("president", { waiting: "closed", retry_at: today }, { status: "failed", error: "MARKET_CLOSED", at: 2 }), wip = R("president", { waiting: "closed", retry_at: today }, { status: "failed", error: "MARKET_CLOSED", ok_at: null });
     ok("最後一步回 MARKET_CLOSED、下單程式已停:不寫會自動連上(沒有人會去連)", [st, wip].every((r) => z.trVenueWait(r, "president") === null && !z.row("president", r).includes("等開盤") && !/自動連上/.test(z.h(r).tail)), [z.h(st), z.row("president", st)]);
     const lg = R("president", { waiting: "login_retry", retry_at: today }, { status: "failed", error: "LOGIN_FAILED:PASSWORD" }); ok("登入停了的:照舊講登入已停止", z.h(lg).top === STR.zh["tr.s.presStopped"] && z.trVenueWait(lg, "president") === null); }

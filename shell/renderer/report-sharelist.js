@@ -180,6 +180,7 @@ async function shlGo(row) {
   setClose();
   const now = typeof ENV !== "undefined" ? ENV.cur : "local";
   if (env !== now && !envSwitchGuarded(env)) return;
+  brYield();
   const r = await resOpenReport({ env, ref: row.reportId });
   if (r === false) srSay(t("res.gone.report"));
 }

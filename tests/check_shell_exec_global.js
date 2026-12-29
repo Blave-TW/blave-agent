@@ -102,6 +102,9 @@ ok("③ custom 是現值:列成第四個選項並選中(只能跟 agent 建,這�
   ok("③ 限價追價＋Hyperliquid:多一行、選單留著限價追價;混了別家照掛提示;再加台灣期貨兩行都出;TWAP、市價、沒有 Hyperliquid 不出",
     J(got) === J([["chase", "tr.exec.chaseHl", null, "tr-exec-hl"], ["chase", "tr.exec.chaseHl", "tr.exec.noteChase", "tr-exec-hl"], ["chase", "tr.exec.chaseHl", "tr.exec.noteChase", "tr-exec-hl"], ["chase", "tr.exec.chaseHl,tr.exec.tw", null, "tr-exec-hl"],
       ["twap", "", "tr.exec.noteTwap", null], ["market", "", null, null], ["chase", "", "tr.exec.noteChase", null]]), got); }
+{ const multi = (l) => Object.assign(rep({ type: "chase" }), { trade_accounts: l.map((id) => ({ id })) }), look = (b) => [all(b).filter((n) => n.className === "pfs-msg tr-exec-note").map((n) => n.textContent).join(), find(b, "tr-exec-sel").attrs["aria-describedby"] || null];
+  const got = [paint(rep({ type: "chase" }), "coinw"), paint(multi(["hyperliquid", "coinw__a2"]), "hyperliquid"), paint(rep({ type: "market" }), "coinw"), paint(rep({ type: "twap", duration_min: 30 }), "coinw")].map(look);
+  ok("③ 限價追價＋CoinW:同一個位置一行「出場一律用市價」,跟 Hyperliquid 那行並存;市價、TWAP 不出", J(got) === J([["tr.exec.chaseCoinw", "tr-exec-cw"], ["tr.exec.chaseHl,tr.exec.chaseCoinw", "tr-exec-hl tr-exec-cw"], ["", null], ["", null]]), got); }
 for (const tw of ["president", "capital"]) {
   box = paint(rep({ type: "twap", duration_min: 30 }), tw);
   ok(`③ ${tw}(帳戶全部是台灣期貨券商):沒得選,寫「市價」、原因在它的 tooltip,不畫選單與時長格、不另寫一行`, !find(box, "tr-exec-sel") && !find(box, "tr-exec-min")
@@ -112,7 +115,7 @@ for (const tw of ["president", "capital"]) {
     && note(box) === "tr.exec.tw");
 }
 // 永豐開放後(旗標開)同樣停用、同一行;那一行不點名券商(設計稽核 11-24 必修 3:「台灣期貨一律以市價下單。」),之後再加券商不用改字
-ok("③ trade.js 的 trTwBroker 在旗標開時認永豐", /function trTwBroker\(id\) \{ return id === "capital" \|\| id === "president" \|\| \(id === "sinopac" && SINOPAC_LOCAL_ON\); \}/.test(trade));
+ok("③ trade.js 的 trTwBroker 在旗標開時認永豐、富邦", /function trTwBroker\(id\) \{ return id === "capital" \|\| id === "president" \|\| \(id === "sinopac" && SINOPAC_LOCAL_ON\) \|\| \(id === "fubon" && typeof FUBON_LOCAL_ON !== "undefined" && FUBON_LOCAL_ON\); \}/.test(trade));
 ctx.SINOPAC_LOCAL_ON = true;
 box = paint(rep({ type: "chase" }), "sinopac");
 ok("③ 旗標開、只有 sinopac:寫「市價」、原因在 tooltip", !find(box, "tr-exec-sel") && tipOf(box, "tr.exec.market") === "tr.exec.tw" && note(box) === undefined);
@@ -188,7 +191,7 @@ ok("③ 設定檔讀不到:沒有選單,一行說明", !find(box, "tr-exec-sel")
   const zh = S.slice(S.indexOf("\n  zh: {"));
   const en = S.slice(0, S.indexOf("\n  zh: {"));
   const KEYS = ["tr.exec", "tr.exec.market", "tr.exec.twap", "tr.exec.chase", "tr.exec.custom", "tr.exec.customAsk", "tr.exec.customPrefill", "tr.exec.customPrefillCloud", "tr.exec.minLabel", "tr.exec.minUnit", "tr.exec.badMin",
-    "tr.exec.noteTwap", "tr.exec.noteChase", "tr.exec.chaseHl", "tr.exec.tw", "tr.exec.unread"];
+    "tr.exec.noteTwap", "tr.exec.noteChase", "tr.exec.chaseHl", "tr.exec.chaseCoinw", "tr.exec.tw", "tr.exec.unread"];
   ok("⑤ tr.exec.* 中英兩份都有,而且來源是 .po(strings.js 是產生的)", KEYS.every((k) => en.indexOf(`"${k}":`) >= 0 && zh.indexOf(`"${k}":`) >= 0)
     && ["en", "zh"].every((l) => { const po = read(path.join(SHELL, "i18n", l + ".po")); return KEYS.every((k) => po.indexOf(`msgid "${k}"\n`) >= 0) && !/onlyWebExec/.test(po); }));
   ok("⑤ tr.exec.tw 不點名券商:中文「台灣期貨一律以市價下單。」、英文一句;twSp 與旗標分支都不在了",

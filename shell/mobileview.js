@@ -38,6 +38,7 @@ function tradeRow(r) {
   const out = {};
   for (const k of ["id", "venue", "name", "identity_hash"]) if (k in r) out[k] = r[k];
   out.bound = !!r.bound; out.alive = !!r.alive;
+  if (typeof r.starting === "boolean") out.starting = r.starting;   // 舊機器沒有這一鍵:不補 false。順序同 api _desktop_trade_row(逐 byte 比)
   if (r.halt && typeof r.halt === "object" && !Array.isArray(r.halt)) { out.halt = {}; for (const k of ACCOUNT_HALT_KEYS) if (k in r.halt && isPrim(r.halt[k])) out.halt[k] = r.halt[k]; }
   const hb = r.heartbeat_at; if (hb == null || typeof hb === "number" || typeof hb === "string") out.heartbeat_at = hb == null ? null : hb;
   if (r.account_guard && typeof r.account_guard === "object") out.account_guard = r.account_guard.book_hold ? { book_hold: true } : {};
@@ -83,6 +84,8 @@ const URL_QUERY_RE = /(https?:\/\/[^\s"'?]*)\?[^\s"']*/g;
 // 沒有 scheme 的網址(requests 的 ConnectionError 寫成 `with url: /fapi/v1/order?…&signature=…`)
 const PATH_QUERY_RE = /(^|[\s"'(=:])(\/[^\s"'?]*)\?[^\s"']*/g;
 const LONG_TOKEN_RE = /[A-Za-z0-9+/=_-]{32,}/g;
+// 前面不能接英數,除了被跳脫的字元(\n、\xa4、\u865f)與網址的 %3A;憑證名稱裡寫成 TW…1
+const PERSON_ID_RE = /(?:(?<![A-Za-z0-9])|(?<=\\[nrt])|(?<=\\x[0-9A-Fa-f]{2})|(?<=\\u[0-9A-Fa-f]{4})|(?<=%[0-9A-Fa-f]{2}))(?:TW([A-Za-z][1289A-Da-d][0-9]{8})1?|([A-Za-z][1289A-Da-d][0-9]{8}))(?![A-Za-z0-9])/g;   // = api agent_events._PERSON_ID_RE(測試逐字比對)
 
 // 裝置代號:install_id 的衍生值,跟 install_id 一樣穩定,但不能拿去串回使用追蹤事件(契約 §2)
 function deviceOf(installId) {
@@ -93,7 +96,7 @@ function scrubStr(s, freeText, home) {
   let out = s;
   if (home) out = out.split(home).join("~").split(home.replace(/\\/g, "/")).join("~");
   out = out.replace(HOME_RE, "~").replace(URL_QUERY_RE, "$1?…").replace(PATH_QUERY_RE, "$1$2?…");
-  return freeText ? out.replace(LONG_TOKEN_RE, "…") : out;
+  return freeText ? out.replace(PERSON_ID_RE, "***").replace(LONG_TOKEN_RE, "…") : out;
 }
 /* 自由文字 = 已知的錯誤／原因鍵,或任何帶空白的字串(句子)。不只認鍵名:reporter 以後在允許清單底下新增
    detail / last_error 這類鍵,裡面的例外原文照樣會被遮。代號、策略名、時間這些不帶空白的值不動 */
@@ -102,6 +105,16 @@ function scrub(v, key, home) {
   if (Array.isArray(v)) return v.map((x) => scrub(x, key, home));   // 清單元素繼承父鍵
   if (v && typeof v === "object") { const o = {}; for (const k of Object.keys(v)) o[k] = scrub(v[k], k, home); return o; }
   return v;
+}
+/* App 不畫的不送,不然策略一多就超過 64 KB、整份送不出去:預覽兩塊沒有人讀;states 只查策略組合(config.amounts)裡的,
+   移出組合的策略還留著舊 state。api 的 ALLOWED_KEYS 照舊收(舊版電腦版還在送) */
+const UNREAD_KEYS = ["previews", "backtest_previews"];
+function dropUnread(out) {
+  for (const k of UNREAD_KEYS) delete out[k];
+  const st = out.states, amounts = out.config && out.config.amounts;
+  if (!st || typeof st !== "object" || Array.isArray(st)) return;
+  const has = (n) => !!amounts && typeof amounts === "object" && Object.prototype.hasOwnProperty.call(amounts, n);
+  out.states = Object.fromEntries(Object.entries(st).filter(([n]) => has(n)));
 }
 /* 狀態檔 → 要送的那一份(純函式):允許清單、daemon 只留監督者三個 bool 與版號、遮路徑／網址參數／錯誤裡的長亂碼 */
 function cleanReport(report, home) {
@@ -114,6 +127,7 @@ function cleanReport(report, home) {
     out.daemon = { version: out.daemon.version, reconciler: keep };
   } else if ("daemon" in out) out.daemon = null;
   if ("trade_accounts" in out) { const rows = tradeRows(out.trade_accounts); if (rows) out.trade_accounts = rows; else delete out.trade_accounts; }
+  dropUnread(out);
   return scrub(out, null, home);
 }
 /* report.strategy_names = { 資料夾名: DISPLAY_NAME }:只放策略組合(config.amounts)裡有、名稱又跟代號不同的;App 沒查到就顯示代號。
@@ -156,6 +170,8 @@ function createMobileView(opts) {
   let st = null, flag = false, lastSentAt = 0, lastSig = null, inflight = null, timer = null, kickTimer = null;
   // confirmed:這次啟動有一筆上傳拿到 200(決定結束時要不要送 closing);closed:closing 送出之後閂住,一般上傳一律不再送
   let confirmed = false, closed = false;
+  // 上一次沒送成:提早送停手,等下一個 2 分鐘那輪再試(不然同一份每 20 秒重送一次)
+  let failed = false;
   const settle = (ms) => (inflight ? withTimeout(inflight.catch(() => false), ms) : Promise.resolve());
   function load() {
     if (st) return st;
@@ -203,6 +219,7 @@ function createMobileView(opts) {
     const status = closing ? null : opts.status();
     let report = closing ? null : cleanReport(status && status.report, opts.home);
     if (!closing && !report) return false;
+    failed = true;
     if (report && Buffer.byteLength(JSON.stringify(report)) > REPORT_MAX_BYTES) report = shrinkTradeRows(report);
     if (report && Buffer.byteLength(JSON.stringify(report)) > REPORT_MAX_BYTES) { log("mobile view: report over 64 KB after cleaning, not sent"); return false; }
     const line = closing ? null : opts.line(status);
@@ -213,12 +230,12 @@ function createMobileView(opts) {
     if (!s.uploaded) { s.uploaded = true; save(); }
     let r = null;
     try { r = await withTimeout(opts.post(opts.apiBase + REPORT_ENDPOINT, body), closing ? CLOSING_TIMEOUT_MS : REQUEST_TIMEOUT_MS); } catch (_) { r = null; }
-    if (whoOf(opts.getCreds()) !== whoOf(c)) return false;   // 在途時登出 / 換了帳號
+    if (whoOf(opts.getCreds()) !== whoOf(c)) { failed = false; return false; }   // 在途時登出 / 換了帳號
     if (r && r.status === 403 && r.body && r.body.error_code === "MOBILE_VIEW_OFF") { flag = false; return false; }
     if (!r || r.status !== 200) { log("mobile view: upload failed (" + (r ? r.status : "offline") + ")"); return false; }
     // 在途時用戶關掉了開關:這一筆可能比刪除晚到、把快照寫回去 → 記待刪,下一輪重送刪除
     if (!s.on) { s.pending = true; save(); return false; }
-    lastSentAt = clock(); lastSig = closing ? null : signature(line, report); confirmed = true;
+    lastSentAt = clock(); lastSig = closing ? null : signature(line, report); confirmed = true; failed = false;
     return true;
   }
   // 一輪:先讀旗標,再刪待刪的,最後才上傳。同一時間只跑一輪
@@ -235,10 +252,10 @@ function createMobileView(opts) {
     })();
     return inflight;
   }
-  // 狀態有值得講的變動時提早送(每台最快 20 秒一次);旗標只靠 tick 刷新
+  // 狀態有值得講的變動時提早送(每台最快 20 秒一次;上一次沒送成就等 tick);旗標只靠 tick 刷新
   function kick() {
     const s = load();
-    if (closed || inflight || !flag || !s.on || s.pending || clock() - lastSentAt < EARLY_MIN_GAP_MS) return false;
+    if (closed || inflight || failed || !flag || !s.on || s.pending || clock() - lastSentAt < EARLY_MIN_GAP_MS) return false;
     const status = opts.status(), report = status && status.report;
     if (!report || signature(opts.line(status), cleanReport(report, opts.home)) === lastSig) return false;
     const q = upload(false).finally(() => { if (inflight === q) inflight = null; }); inflight = q;
@@ -270,7 +287,7 @@ function createMobileView(opts) {
     const s = load();
     await settle(DELETE_TIMEOUT_MS);
     if (s.uploaded || s.pending || flag) await sendDelete(DELETE_TIMEOUT_MS);
-    s.pending = false; s.uploaded = false; lastSig = null; lastSentAt = 0; save();
+    s.pending = false; s.uploaded = false; lastSig = null; lastSentAt = 0; failed = false; save();
   }
   /* app 正常結束:最後一筆 closing。旗標關、開關關、待刪中、沒傳過都不送;最多等 3 秒,不卡結束流程 */
   function wantsClosing() { const s = load(); return !closed && flag && s.on && !s.pending && confirmed && !!creds(); }
@@ -295,5 +312,5 @@ function createMobileView(opts) {
   return { start, stop, tick, kick, setOn, signOut, closing, wantsClosing, state, refreshFlag, isVisible: () => flag };
 }
 
-module.exports = { createMobileView, cleanReport, cleanReconcile, shrinkTradeRows, TRADE_ROW_MIN, HOME_RE, URL_QUERY_RE, PATH_QUERY_RE, LONG_TOKEN_RE, strategyNames, withStrategyNames, NAME_STRIP_RE, deviceOf, signature, ALLOWED_KEYS, NAME_MAX_CHARS, MAX_BYTES, REPORT_MAX_BYTES, TICK_MS, EARLY_MIN_GAP_MS,
+module.exports = { createMobileView, cleanReport, cleanReconcile, shrinkTradeRows, TRADE_ROW_MIN, HOME_RE, URL_QUERY_RE, PATH_QUERY_RE, LONG_TOKEN_RE, PERSON_ID_RE, strategyNames, withStrategyNames, NAME_STRIP_RE, deviceOf, signature, ALLOWED_KEYS, NAME_MAX_CHARS, MAX_BYTES, REPORT_MAX_BYTES, TICK_MS, EARLY_MIN_GAP_MS,
   FLAG_ENDPOINT, REPORT_ENDPOINT, DELETE_ENDPOINT, CLOSING_TIMEOUT_MS, CLOSING_SETTLE_MS, DELETE_TIMEOUT_MS, FREE_TEXT_KEYS };

@@ -267,12 +267,12 @@ function cmdLine(kind) {
 /* 連結畫面的 #cn-hint 與設定 › 模型接入 是兩個地方、同一句話:狀態記在這裡,兩邊各畫各的。
    h = null 或 { text, cmd?(kind:失敗時附上終端機指令) }。 */
 let HINT = null;
-/* 所有登入都走這裡:換 token 前手機對話是開著的(main.js startOAuth 照登出關掉了),登入完成那一刻講一句,不然他拿起手機才發現連不上 */
+/* 所有登入都走這裡:換 token 前手機對話是開著的(main.js startOAuth 照登出關掉了),登入完成那一刻講一句,不然他拿起手機才發現連不上。
+   那一刻還不知道新帳號有沒有方案(登入前讀到的是上一個帳號的),所以只講開關在哪,不叫人去打開:沒方案的人打不開 */
 async function oauthStart(lang, intent) {
-  const off = phNoPlan() ? "ph.offRelogin.plan" : "ph.offRelogin";   // 登入前讀:換 token 會把方案狀態清掉
   const r = await window.blave.startOAuth(lang, intent);
   if (typeof frAuthNew === "function") frAuthNew();   // 換了 token:首開的付款意圖作廢(可能換了帳號;renderer/firstrun.js)
-  if (r && r.phoneOff) { r.phoneOff = off; setHint({ text: t(off) }); }
+  if (r && r.phoneOff) { r.phoneOff = "ph.offRelogin"; setHint({ text: t(r.phoneOff) }); }
   return r;
 }
 function setHint(h) {
@@ -871,7 +871,7 @@ var UP = null;   // var:applyStatic 可能在這一行之前就被叫到(let 的
    開關的真值在主行程(telemetry.js 的狀態檔);這裡每次打開這一類就重讀,切換後以主行程回的為準。 */
 let PRIV = null;   // null = 還沒讀到(開關先鎖著,免得先畫成開、再跳成關)
 // 會收:組 → 組內幾句(0.1.39 設計稽核 §C)。key = priv.c.<組>.h 與 priv.c.<組>.<n>;組數與句數改了,tests/check_shell_settings.js 逐字對
-const PRIV_COLLECT = [["step", 7], ["strat", 5], ["feat", 23], ["stuck", 12], ["auth", 5], ["meta", 5], ["acct", 2]].map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1)).concat(g === "feat" ? ["priv.c.feat.27", "priv.c.feat.28", "priv.c.feat.29"] : [])]);   // 24–26 在別條分支:併齊後 feat 直接寫 29、拿掉 concat
+const PRIV_COLLECT = [["step", 8], ["strat", 5], ["feat", 30], ["stuck", 14], ["auth", 5], ["meta", 5], ["acct", 2]].map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1))]);
 /* 功能被使用(每個名字的語意在 api/openclaw/desktop_telemetry_registry.json):交白名單裡的名字給主行程,不帶內容、不計次(api 每安裝每 name 每日一列)。
    props 只有 chat_sent 帶 { src }(這句從哪送出,shell/telemetry.js FEATURE_EXTRA 驗;每個 src 各一列),其他名字不帶。
    送出點放在「功能被使用」那一層(分頁切換、主要動作的 handler),不放 render;名字的字面在 tests/check_shell_telemetry.js 對兩端白名單掃 */
@@ -1648,10 +1648,24 @@ async function upCloudDirect(c, cst, now, opener) {
   }
   upPaint();
 }
-async function upInstall(opts) {
+async function upInstall(opts, opener) {
   if (upLocalTurn()) return;   // 主行程也擋一次(update-install):回合在跑不重開(重開會把它斷掉)
   const r = await window.blave.updateInstall(opts).catch(() => null);   // 主行程那邊拋例外:當成沒裝成,重讀狀態(稽核 P2-3)
   if (!r || !r.ok) upRefresh();
+  if (r && UP_TRADE[r.error]) upTradeTell(opener, r.error);
+}
+/* 更新被還沒做完的交易擋下(主行程回 TRADE_BUSY,或平倉到一半背景程式掛掉的 TRADE_UNSURE):講一句,位置同「回覆中按更新」。opener = 按的那顆;沒有 = 選單列／系統匣,焦點不動 */
+var UP_TRADE = { TRADE_BUSY: "updateTrade", TRADE_UNSURE: "updateUnsure" };
+function upTradeTell(opener, code) {
+  const kind = UP_TRADE[code]; if (!kind) return;
+  if (opener && opener.id === "set-up-btn" && !$("set-scrim").hidden) { busyTell(busySlot("set-up-why", opener.parentNode), kind); return; }
+  upPillBusy(paneOff("side") ? $("up-rail") : $("up-pill"), kind, !opener);   // 看現在的側欄,不看按的那一刻
+}
+// 再按一次更新:先收掉上一句
+function upTradeQuiet() {
+  busyQuiet($("up-pill-why")); busyQuiet($("set-up-why"));
+  const rail = $("up-rail");
+  if (rail.dataset.why) { delete rail.dataset.why; rail.removeAttribute("aria-describedby"); $("up-rail-why").textContent = ""; upPillPaint(); }
 }
 // 「移到應用程式」(關於列、更新圓鈕):問與擋下的原因都由主行程的原生框講;只有回合剛好在這一刻開跑(回 "turn")由畫面講
 function upMove(turnTell) { return window.blave.updateMove().then((r) => { if (r === "turn") turnTell(); }).catch(() => {}); }
@@ -1659,8 +1673,9 @@ function upMove(turnTell) { return window.blave.updateMove().then((r) => { if (r
    下單中直接叫主行程,由它回頭叫畫面開 §4.2(它算交易所、雲端、草稿)。選單列入口全由主行程叫(upAskPull) */
 function upRestartAsk(opener, ask) {
   if (upLocalTurn()) return;
-  if (ask) { upInstall(); return; }
-  upModal("plain", { v: (UP && UP.version) || "" }, opener, (ok) => { if (ok) upInstall({ confirmed: true }); });
+  upTradeQuiet();
+  if (ask) { upInstall(undefined, opener); return; }
+  upModal("plain", { v: (UP && UP.version) || "" }, opener, (ok) => { if (ok) upInstall({ confirmed: true }, opener); });
 }
 /* 更新 modal 本體(一般確認框 440,焦點預設「取消」;主鈕中性實心、字一律 up.md.go)。kind:plain = §4.1、trading = §4.2。
    done(ok) 只會叫一次;Esc／✕／取消／框外記 upd_cf_cancel,程式收掉(update-ask-close、phase 變了)不記 */
@@ -1724,9 +1739,10 @@ async function upAskPull() {
 var UP_PILL_DAY_KEY = "ws_upd_pill_day", UP_MOVE_DAY_KEY = "ws_upd_move_day";   // var:upPaint 可能在這一行之前被叫到
 function upPillNow() { return upPillPlan({ up: UP, localTurn: upLocalTurn() }); }
 /* 提示與可及名稱:「重新啟動更新：{v}」,v = updater 暫存好、等著裝的那一版(UP.version)。拿不到或形狀不像版號就退回不帶版號那句,不出空冒號 */
+const upPillVer = (v) => typeof v === "string" && /^\d+(\.\d+){1,3}([-+][0-9A-Za-z.-]{1,20})?$/.test(v);
 function upPillLabel(p, v, tt) {
   if (p.kind === "restarting") return tt("up.restarting");
-  const ok = typeof v === "string" && /^\d+(\.\d+){1,3}([-+][0-9A-Za-z.-]{1,20})?$/.test(v);
+  const ok = upPillVer(v);
   const s = p.move ? (ok ? tt("up.pillMoveV", { v }) : tt("up.pillMove")) : ok ? tt("up.pillV", { v }) : tt("up.pill");
   return s + (p.ask ? "…" : "");
 }
@@ -1739,7 +1755,7 @@ function upPillPaint() {
     b.dataset.kind = p.kind || "";
     b.disabled = p.kind === "restarting";
     busyLock(b, p.kind === "busy");
-    b.title = !p.show ? "" : p.kind === "busy" ? t("busy.update") : label;
+    b.title = !p.show ? "" : p.kind === "busy" ? t("busy.update") : b.dataset.why || label;   // why:細軌展不開時的那句(upPillBusy)
     if (p.show) b.setAttribute("aria-label", label); else b.removeAttribute("aria-label");
   });
   if (!p.show) { const why = $("up-pill-why"); if (why) { why.hidden = true; why.textContent = ""; } }
@@ -1758,27 +1774,30 @@ function upPillClick(btn) {
   trackFeature("upd_go_pill");
   upRestartAsk(btn, p.ask);
 }
-// 回合中是鎖:講原因(lock_update),句子出在列的上方(插在列前面那個錨點後面,列本身不動)。細軌 44 寬寫不下一句:先把側欄展開,句子出在列上方
-function upPillBusy(btn) {
+// kind:"update" = 回合中是鎖(lock_update)、"updateTrade"／"updateUnsure" = 被還沒做完的交易擋下;still = 焦點不動。句子出在列的上方(插在列前面那個錨點後面,列本身不動)。細軌 44 寬寫不下一句:先把側欄展開,句子出在列上方
+function upPillBusy(btn, kind = "update", still = false) {
   const anchor = $("foot-why");
   // 雲端沒主機、系統代收的細軌展不開:原因走細軌既有的 tooltip(title)＋ aria-describedby 指到同一句,不寫進藏著的列(複稽 b)
   if (btn.id === "up-rail" && typeof paneSideAuto !== "undefined" && paneSideAuto) {
     let d = $("up-rail-why"); if (!d) { d = document.createElement("span"); d.id = "up-rail-why"; d.className = "sr-only"; btn.after(d); }
-    d.textContent = t("busy.update"); btn.title = t("busy.update"); btn.setAttribute("aria-describedby", "up-rail-why");
-    srSay(t("busy.update")); busyHit("update");
+    const why = t(BUSY[kind].key);
+    if (kind !== "update") btn.dataset.why = why;   // 鈕沒鎖,重畫會把 title 換回版號:記著
+    d.textContent = why; btn.title = why; btn.setAttribute("aria-describedby", "up-rail-why");
+    srSay(why); busyHit(kind);
     return;
   }
   const opened = btn.id === "up-rail" && typeof paneSt !== "undefined" && paneSt.side.off;
   if (opened) paneToggle("side", false);
   if (typeof sfWhy === "function") sfWhy("");   // 同一個位置只留新的一句(stratflags.js)
-  busyTell(busySlot("up-pill-why", anchor), "update");
-  if (opened) $("up-pill").focus();   // 圓鈕跟著細軌藏起來了:焦點接到列裡那顆,不掉到 BODY
+  busyTell(busySlot("up-pill-why", anchor), kind);
+  if (opened && !still) $("up-pill").focus();   // 圓鈕跟著細軌藏起來了:焦點接到列裡那顆,不掉到 BODY
 }
 /* 排程自動更新那一行:預設開(主行程 ui-prefs autoUpdate,缺 = 開);沒有更新來源(phase off,開發版)整行不出 */
 var UP_AUTO = true;
 async function upSchedLoad() { try { UP_AUTO = (await window.blave.updateAuto()) !== false; } catch (_) { UP_AUTO = true; } upSchedPaint(); }
 function upSchedPaint() {
   const row = $("set-upsch"), sw = $("set-upsch-sw"); if (!row || !sw) return;
+  if (window.blave.platform === "win32") { const tip = $("set-upsch-tip"); if (tip) { tip.dataset.i18n = "up.sch.lead.win"; tip.textContent = t("up.sch.lead.win"); } }   // 剛打開時也會裝只有 Windows
   row.hidden = !UP || !UP.phase || UP.phase === "off";
   sw.classList.toggle("off", !UP_AUTO); sw.setAttribute("aria-checked", UP_AUTO ? "true" : "false");
 }
@@ -1796,10 +1815,49 @@ function upIdleUi() {
   const mp = $("mp-panel"); if (mp && !mp.hidden) return false;
   return true;
 }
+/* 剛開 app 那一則「馬上更新」提示(Windows;設計 win-boot-update-2026-12-25 §1)。要不要裝、等多久都是主行程(main.js bootTell),這裡只畫、只送「取消」與「按住」。
+   回 false = 提示會被擋住或畫不出來,這次不自動更新:內建瀏覽器開著(原生畫面蓋在上面)、首開對話置中(中欄沒畫) */
+var UP_BOOT = null;   // 出著的那一則:{ held, over, mo }
+const upBootHid = () => (typeof BR !== "undefined" && !!BR.exp) || document.documentElement.classList.contains("fr-solo");
+function upBootShow(v) {
+  if (upBootHid()) return false;
+  upBootHide();
+  const el = $("up-boot"), main = document.querySelector(".pane-main"), host = $("view-ws").hidden || !main ? document.body : main;   // 連接 AI 的畫面沒有中欄:放視窗底部
+  if (el.parentNode !== host) host.appendChild(el);
+  const me = UP_BOOT = { held: false, over: false };
+  $("up-boot-say").textContent = ""; $("up-boot-later").hidden = false;
+  el.classList.add("on");
+  // 框搬好、畫過一格再寫句子:跟框同一格寫的話讀屏會漏念
+  requestAnimationFrame(() => requestAnimationFrame(() => { if (UP_BOOT === me) $("up-boot-say").textContent = upPillVer(v) ? t("up.boot.say", { v }) : t("up.boot.sayBare"); }));
+  // 開任何框、開始打字、開內建瀏覽器都算取消:屬性或節點一變就看一次
+  UP_BOOT.mo = new MutationObserver(() => { if (UP_BOOT && !UP_BOOT.over && (!upIdleUi() || upBootHid())) upBootCancel(); });
+  UP_BOOT.mo.observe(document.documentElement, { attributes: true, attributeFilter: ["hidden", "class", "aria-modal"], childList: true, subtree: true });
+  return true;
+}
+// 句子等淡出完再清:先清的話框會縮成一小塊才消失
+function upBootHide() {
+  if (!UP_BOOT) return;
+  UP_BOOT.mo.disconnect(); UP_BOOT = null;
+  $("up-boot").classList.remove("on"); $("up-boot-later").hidden = true;
+  setTimeout(() => { if (!UP_BOOT) $("up-boot-say").textContent = ""; }, 200);
+}
+function upBootCancel() { if (!UP_BOOT || UP_BOOT.over) return; window.blave.updateBootCancel(); upBootHide(); }
+function upBootHold(on) { if (!UP_BOOT || UP_BOOT.over || UP_BOOT.held === on) return; UP_BOOT.held = on; window.blave.updateBootHold(on); }
+// 開始收工了:〔稍後〕拿掉,句子留到視窗關掉;沒裝成由主行程叫 upBootHide
+function upBootOver() { if (!UP_BOOT || UP_BOOT.over) return; UP_BOOT.over = true; $("up-boot-later").hidden = true; }
+// 收工之後又不換版了(安裝程式沒起來,主行程隔一陣子才收回 restarting):句子不能留著
+function upBootState(st) { if (st.restarting) upBootOver(); else if (UP_BOOT && UP_BOOT.over) upBootHide(); }
+$("up-boot-later").addEventListener("click", upBootCancel);
+// 任何鍵都是取消(單按修飾鍵不算):5 秒內用鍵盤的人找不到〔稍後〕
+document.addEventListener("keydown", (e) => { if (["Shift", "Control", "Alt", "Meta"].indexOf(e.key) < 0) upBootCancel(); }, true);
+// 游標「移到」提示上才按住:提示剛好出在游標底下、手沒動,不算(瀏覽器那時也會發 pointerenter)
+$("up-boot").addEventListener("pointermove", (e) => { if (e.movementX || e.movementY) upBootHold(true); });
+$("up-boot").addEventListener("pointerleave", () => upBootHold(false));
 function upRefresh() { return window.blave.updateState().then((st) => { UP = st; upPaint(); }).catch(() => {}); }
 // §9:框開著時 phase 不再是已暫存(出錯、重新啟動中):框收掉,關於列照現有顯示
-window.blave.onUpdateState((st) => { UP = st; if (UP_BOX && (st.restarting || (st.phase !== "ready" && st.phase !== "blocked"))) upBoxClose(); upPaint(); });
-window.blave.onUpdateAsk(() => { upAskPull(); });
+window.blave.onUpdateState((st) => { UP = st; upBootState(st); if (UP_BOX && (st.restarting || (st.phase !== "ready" && st.phase !== "blocked"))) upBoxClose(); upPaint(); });
+window.blave.onUpdateAsk(() => { upTradeQuiet(); upAskPull(); });
+window.blave.onUpdateTradeBusy((code) => upTradeTell(null, code));
 window.blave.onUpdateAskClose((id) => { if (UP_BOX && UP_BOX.id === id) upBoxClose(); });
 upRefresh();
 upSchedLoad();
@@ -2097,7 +2155,7 @@ function attachKinds(list) { return list.map((a) => attachKind(a.file, a.from)).
 /* 重開 app 畫回逐字稿:主行程在使用者那句尾端補給引擎的那一行(shell/attach.js NOTE_OK / NOTE_FAIL,同 runtime/web_bridge.py)
    不是給人讀的——拆掉,改畫成跟送出當下一樣的「迴紋針 + 檔名」(雲端 /history 也是把檔名另存、前端補畫)。純函式,tests/check_shell_attach.js 從原文切出來跑。
    跳脫寫法:這行是資料格式不是畫面字 */
-const ATTACH_NOTE_RE = /\n?\[\u7528\u6236\u50b3\u4e86\u6a94\u6848\uff1atmp\/inbound\/([^\n\]]+)\uff0c\u8acb\u5148\u8b80\u53d6\u6a94\u6848\u5167\u5bb9\u518d\u56de\u61c9\]\s*$/;
+const ATTACH_NOTE_RE = /\n?\[\u7528\u6236\u50b3\u4e86\u6a94\u6848\uff1atmp\/inbound\/([^\n\]]+)\uff0c(?:\u8acb\u5148\u8b80\u53d6\u6a94\u6848\u5167\u5bb9\u518d\u56de\u61c9|\u8acb\u7528 python3 -m lib\.mc_import \u8b80\uff0c\u4e0d\u8981\u76f4\u63a5\u6253\u958b)\]\s*$/;
 const ATTACH_FAIL_RE = /\n?\[\u7528\u6236\u9644\u4e86\u4e00\u500b\u6a94\u6848\u4f46\u63a5\u6536\u5931\u6557\uff0c\u8acb\u544a\u77e5\u7528\u6236\u91cd\u50b3\]\s*$/;
 function splitAttachNote(content) {   // 多檔是一檔一行:從尾端連續拆到不是那兩種行為止;接收失敗那行不帶檔名、不進清單
   let s = typeof content === "string" ? content : "";
@@ -2546,7 +2604,7 @@ async function stratRefresh(turnEnd) {
     // 再點一次選中的那支 = 取消選取、回 welcome;展開層蓋著時先收展開層(trade.js sideReclick)。Enter / Space 在按鈕上就是 click;列不重建,焦點留在這一列
     b.addEventListener("click", () => {
       if (typeof SF !== "undefined" && SF.justDragged) return;   // 拖完放開那一下的 click 不是點選
-      if (x.name === RP.name) sideReclick(() => stratSelect(null)); else stratSelect(x.name);
+      if (x.name === RP.name) sideReclick(() => stratSelect(null)); else { brYield(); stratSelect(x.name); }
     });
     // 列尾是刪除鈕,不是 Sharpe(Wei):數字在報告裡就有,清單上要的是能整理。
     // 按鈕不能包按鈕,所以外面多一層 wrap,刪除鈕絕對定位在列尾(同對話清單)。
@@ -2559,7 +2617,7 @@ async function stratRefresh(turnEnd) {
       const opener = code === "NOT_FOUND" ? await stratRefreshAt(x.name) : b;
       const title = t("cdel.title", { name: (x.displayName || x.name).slice(0, 40) });
       confirmBox({ title, ...stratDelBody(code, x.name), ok: t("cdel.gotIt"), opener, single: true, onOk: () => {},
-        alt: code === "IN_PORTFOLIO" ? { label: t("cdel.goPos"), onOk: () => poOpen("cfg") } : null });
+        alt: code === "IN_PORTFOLIO" ? { label: t("cdel.goPos"), onOk: () => { brYield(); poOpen("cfg"); } } : null });
     }, false, window.blave.platform === "win32" ? "strat.delConfirm.win" : "strat.delConfirm");
     busyLock(del, csAnyTurn()); del.onBusy = () => busyHit("del");
     wrap.append(b);
@@ -3275,7 +3333,7 @@ function csPaintHistory(T, turns, imgs, brs, xps, ress) {
   const keep = running ? { busy, liveBubble, blocks: typeof BR !== "undefined" ? BR.blocks : null, cur: typeof BR !== "undefined" ? BR.cur : null } : null;
   csClearChat();
   if (keep) { busy = keep.busy; liveBubble = keep.liveBubble; if (typeof BR !== "undefined") { BR.blocks = keep.blocks || []; BR.cur = keep.cur; } }
-  { const first = splitAttachNote((turns.find((x) => x.role === "user") || {}).content || ""); csTitle = first.text || (first.attachments[0] && attachShown(first.attachments[0])) || ""; }   // 標題不帶給引擎看的附件那行;純附件開頭的只留檔名(標題是純文字,不放圖示)
+  csTitle = csTitleOf((turns.find((x) => x.role === "user") || {}).content);
   // 舊回合只有文字(工具收據與思考過程沒有存),照角色畫回去;圖另外存在
   // state/chat-images/,照時間插回去——它落在那一輪的提問與回覆之間,跟當時看到的順序一樣
   turns.map((x) => ({ ts: x.ts, turn: x })).concat(imgs.map((x) => ({ ts: x.ts, img: x })), brs, xps, ress)
@@ -3406,9 +3464,11 @@ function btnBusy(b, on) {
 // note:常駐說明縮成一行＋〔細節〕點開的小卡(mockup 03 A 版),小卡只放 details 裡帶 items 的那幾條;帶 text 的那一組(哪些部位算 Blave 的)
 // 留在收合的 <details>、summary 用它的 label(跟網頁同一份);沒有 note 才把全部塞進 <details>。
 // 小卡用點的不用 hover(裡面有連結);攤在那一行下面,流內、不用浮層 token;Esc 先收小卡再收框(escTop)
+// opener.armMs:不是人按鈕開的框(點系統通知開的啟動框,trade.js trBootCheck),呼叫端沒給 armMs 就用它、只用一次
 function confirmBox({ title, lines, ok, onOk, opener, alt, mark, markKind, extra, okDisabled, okWhy, env, footWhere, lead, single, cancel, choices, choicesLabel, keep, details, detailsOpen, onCancel, focus, link, stay, note, wrapTitle, sections, tail, armMs, dblGuard, owned }) {
   cfSupersede();
   delOkBusy(false);
+  if (opener && opener.armMs) { armMs = armMs || opener.armMs; opener.armMs = 0; }
   const mk = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   // wrapTitle:標題是要回答的問題(解除綁定框),長的換行不截成「…」(同配對確認框)
   // title 屬性是呼叫端開框後自己設的全文 tooltip:共用框先清掉,不留上一個框的(QA 0158 P2-3)
@@ -3477,7 +3537,7 @@ function confirmBox({ title, lines, ok, onOk, opener, alt, mark, markKind, extra
   if (alt && alt.disabled && alt.why) $("del-alt").setAttribute("aria-describedby", alt.why); else $("del-alt").removeAttribute("aria-describedby");
   $("del-modal").classList.toggle("has-alt", !!alt);
   $("del-modal").classList.toggle("has-choices", !!choices);
-  // armMs:開框(重畫)後這麼久內主鈕的點擊不算;dblGuard:雙擊的第二下(e.detail > 1)一律不算——啟動下單框「單變了」重畫用(稽核 0158 M1,同網頁 armAt)
+  // armMs:開框(重畫)後這麼久內主鈕、次鈕的點擊不算;dblGuard:雙擊的第二下(e.detail > 1)一律不算——啟動下單框「單變了」重畫用(稽核 0158 M1,同網頁 armAt)
   delCtx = { custom: true, armAt: armMs ? Date.now() + armMs : 0, dblGuard: !!dblGuard, stay, onOk: choices ? (pre ? pre.onOk : null) : onOk, onAlt: alt && alt.onOk, altStay: !!(alt && alt.stay), onLink: link && link.onClick, linkStay: !!(link && link.stay), opener, onCancel, owned };   // owned:這個框是誰的哪一台雲端主機(trade.js trOwned)
   delOkArm(!!armMs); if (armMs) { const c = delCtx; setTimeout(() => { if (delCtx === c) delOkArm(false); }, armMs); }
   $("view-ws").inert = true; $("set-scrim").inert = true; $("lai-scrim").inert = true;   // 疊在「用你自己的 AI」上面時(回合中按〔使用〕):底下那層也鎖
@@ -3514,8 +3574,11 @@ $("del-cancel").addEventListener("click", () => delClose(false));
 $("del-close").addEventListener("click", () => delClose(false));
 $("del-scrim").addEventListener("mousedown", (e) => { if (e.target === $("del-scrim")) delClose(false); });
 $("del-scrim").addEventListener("keydown", (e) => trapTab(e, $("del-modal")));
+// 主鈕與次鈕同一條:剛換內容那 armMs 之內、或連點的第二下(dblGuard)都不算,見 confirmBox 的 delCtx
+function delCtxEarly(e) { return !!delCtx && ((delCtx.dblGuard && !!e && e.detail > 1) || (!!delCtx.armAt && Date.now() < delCtx.armAt)); }
 // alt.stay:按次鈕不關框,由 onOk 原地換內容(解除綁定框 ②→④,不閃)
-$("del-alt").addEventListener("click", () => {
+$("del-alt").addEventListener("click", (e) => {
+  if (delCtxEarly(e)) return;
   const go = delCtx && delCtx.onAlt;
   if (delCtx && delCtx.altStay) { if (go) go(); return; }
   if (delCtx) delCtx.acted = true; delClose(false); if (go) go();
@@ -3524,7 +3587,7 @@ $("del-alt").addEventListener("click", () => {
 $("del-link").addEventListener("click", () => { const go = delCtx && delCtx.onLink; if (delCtx && delCtx.linkStay) { if (go) go(); return; } delClose(false); if (go) go(); });
 $("del-ok").addEventListener("click", async (e) => {
   if ($("del-ok").disabled) return;   // 停用中的鈕(啟動框單變了那一態)程式觸發的 click 也不算
-  if (delCtx && ((delCtx.dblGuard && e && e.detail > 1) || (delCtx.armAt && Date.now() < delCtx.armAt))) return;
+  if (delCtxEarly(e)) return;
   if (delCtx && delCtx.custom) { const go = delCtx.onOk; if (!go) return; if (delCtx.stay) { go(); return; } delCtx.acted = true; delClose(false); go(); return; }   // 沒選選項(choices):鈕本來就停用,這裡再守一次
   const m = delCtx && delCtx.m; if (!m) return;
   if (!(await window.blave.deleteSession(m.id))) { delClose(false); const w = csWhy(); w.textContent = t("cs.delFail"); w.hidden = false; return; }   // 沒刪成(回覆中那條 / 寫不進):不能無聲關框
@@ -3532,8 +3595,11 @@ $("del-ok").addEventListener("click", async (e) => {
   await csRenderList();
   delClose(true);
 });
+// 標題沒有存檔,每次從那條的第一句算:不帶給引擎看的附件那行;純附件開頭的只留檔名(標題是純文字,不放圖示)
+function csTitleOf(content) { const a = splitAttachNote(content); return a.text || (a.attachments[0] ? attachShown(a.attachments[0]) : ""); }
+async function csFetchItems() { csItems = (await window.blave.listSessions()).map((m) => ({ ...m, title: csTitleOf(m.title) })); }
 async function csRenderList() {
-  csItems = await window.blave.listSessions();
+  await csFetchItems();
   csFilter();
 }
 /* 今天／昨天／更早分組(同 web),組內照最後活動時間新的在上;狀態不改排序,列不跳組 */
@@ -3631,10 +3697,22 @@ const LIVE_TAIL_TAGS = ["<suggest>", "<await/>", "<await />", "</await>", "<form
    同 runtime _ANSWERS_BLOCK_RE / _ANSWERS_OPEN_TAIL_RE(tests/check_web_desktop_parity.js 比網頁那份) */
 const ANS_BLOCK = /[ \t]*<answers(?:\s+default="\d")?\s*>[\s\S]*?<\/answers>[ \t]*/g;
 const ANS_OPEN_TAIL = /[ \t]*<answers\b(?:(?!<\/answers>)[\s\S])*$/;
-/* 澄清表單標記 <form id="…" …/>(renderer/form.js):runtime finalize 剝掉、另送 form chunk。開、關、成對、隔行都吃(同 runtime _FORM_STRIP_RE 的 </?);
-   串流中帶屬性的長半截(`<form id="txf_backtest" prod="m`)超過 LIVE_TAIL_TAGS 那條的前綴判斷,另用 FORM_OPEN_TAIL 藏 */
+/* 設定表單標記(renderer/form.js;runtime/form_ask.py):runtime finalize 剝掉、另送 form chunk。定稿時只剝標記、內容留著(沒走到 finalize 的回合,
+   同 runtime strip_tags);串流中獨立成行的 <form> 到 </form>(還沒關就到尾)整塊先藏(formLiveMask),題目不會一行行閃出來。
+   開、關、行內、舊式 <form id=…/> 都吃;帶屬性的長半截超過 LIVE_TAIL_TAGS 那條的前綴判斷,另用 FORM_OPEN_TAIL 藏 */
 const FORM_TAG = /[ \t]*<\/?form\b[^<>]*>[ \t]*/g;
 const FORM_OPEN_TAIL = /[ \t]*<form\b[^<>]*$/;
+function formLiveMask(text) {
+  const out = [];
+  let inside = false;
+  for (const line of text.split("\n")) {
+    const s = line.trim();
+    if (inside) { if (s === "</form>") inside = false; continue; }
+    if (s === "<form>") { inside = true; continue; }
+    out.push(line);
+  }
+  return out.join("\n");
+}
 /* 純函式(tests/check_shell_paint.js 直接測它):原文 → { cards, blocks }。``` 圍欄裡的東西一個字都不動——
    `f(**a, **b)`、`2**3` 被當成粗體吃掉星號的話,用戶照畫面抄策略碼會抄錯。`live` = 還在串流:尾端半截的標記
    先藏起來;回合結束後用 live=false 重畫一次,真的以 `<` 結尾的回覆才不會被永久吃掉。 */
@@ -3646,6 +3724,7 @@ function aiParts(raw, live) {
   if (text.indexOf("<answers") >= 0) text = text.replace(ANS_BLOCK, "").replace(ANS_OPEN_TAIL, "").replace(/\s+$/, "");
   if (text.indexOf("<await") >= 0) text = text.replace(AWAIT_TAG, "").replace(/\s+$/, "");
   if (text.indexOf("<first-run-none/>") >= 0) text = text.split("<first-run-none/>").join("").replace(/\s+$/, "");   // 首開・上網找沒點子的記號(runtime 收尾才剝,串流中先藏)
+  if (live && text.indexOf("<form>") >= 0) text = formLiveMask(text);
   if (text.indexOf("<form") >= 0 || text.indexOf("</form") >= 0) text = text.replace(FORM_TAG, "").replace(/\s+$/, "");
   if (live) {
     text = text.replace(FORM_OPEN_TAIL, "");
@@ -4518,6 +4597,7 @@ function turnFresh(bubble) {
    opts.src:這句從哪送出,只給 chat_sent 埋點(值見 shell/telemetry.js FEATURE_EXTRA;沒帶記 other,tests/check_shell_telemetry.js 掃每個送出點都帶) */
 async function submitMessage(msg, opts) {
   rsArm();   // 每個送出入口都經過這裡:回覆音的 AudioContext 先建好
+  if (typeof upBootCancel === "function") upBootCancel();   // 剛開 app 那一則更新提示:送訊息就取消
   // 剛進工作頁、tabsRestore 還在讀分頁記憶:等它接回再送,這句才落在接回的那條分頁(沒有 CS.loaded 會在 tabsTrackParallel 炸成「引擎準備失敗」)。
   // csSendAway 的呼叫端裡會同步讀 CS.away 的(策略庫、報告、掃描、雲端更新)在分頁接回前沒有畫面可按,這裡不替它們回填
   if (typeof CS !== "undefined" && CS.boot && !CS.loaded && !CS_BOOTED) { CS.bootSend = true; return CS.boot.then(() => { CS.bootSend = false; return submitMessage(msg, opts); }); }
@@ -4591,7 +4671,7 @@ async function submitMessage(msg, opts) {
       if (turnStopped) { turnStopped = false; unlock(); unsend(); return false; }
       // 沒有型錄(選擇器沒畫)時 model / effort 都是 null,runTurn 就不帶旗標
       turnFresh(bubble);
-      turnRec = { ...recNew(), mine: true, text: msg, attachments, note: lastUserNote, typed: lastUserTyped, viewing, handoff: !!(opts && opts.handoff) };
+      turnRec = { ...recNew(), mine: true, text: msg, attachments, note: lastUserNote, typed: lastUserTyped, viewing, handoff: !!(opts && opts.handoff), firstChange: (opts && opts.firstChange) || null };
       turnEnv = viewing && viewing.env === "cloud" ? "cloud" : "local";
       turnFromKf = (opts && opts.fromKf) || null;
       // 主行程那邊這條對話有一輪還在跑、而這個分頁沒看到它開跑(重開視窗後建回來的分頁,畫面以為是閒的):這一句會被回 busy,
@@ -4607,14 +4687,14 @@ async function submitMessage(msg, opts) {
       try { att = await Promise.all(attachments.map(async (a) => ({ name: a.name, mime: a.file.type || "application/octet-stream", data: await readAttachment(a.file) }))); }
       catch (_) { return inT(() => { addMsg("sys", t("ws.attachReadFail")).dataset.i18n = "ws.attachReadFail"; unsend(); unlock(); return false; }); }
     }
-    const payload = inT(() => ({ sessionId, suggestMode: typeof sugMode === "function" ? sugMode() : "normal", message: msg, handoff: opts && opts.handoff, note: lastUserNote, model: MP.model, effort: mpEffort(), viewing, attachments: att }));
+    const payload = inT(() => ({ sessionId, suggestMode: typeof sugMode === "function" ? sugMode() : "normal", message: msg, handoff: opts && opts.handoff, note: lastUserNote, model: MP.model, effort: mpEffort(), viewing, attachments: att, ...(opts && opts.firstChange ? { firstChange: opts.firstChange } : {}) }));
     if (typeof tabsTrackParallel === "function") tabsTrackParallel(T);
     const r = await window.blave.sendMessage(payload);
     return inT(() => {
       // main.js 的回覆:started / queued(對著雲端主機、那台的名額滿了)/ busy,以及最低版本閘擋下的 blocked(沒有 spawn、沒有花 AI)
       if ((r.started || r.queued) && typeof formSettle === "function") formSettle(msg);   // 澄清表單:真的送出去才整張收掉,送不出去留著(renderer/form.js)
       if ((r.started || r.queued) && typeof ansSettle === "function") ansSettle(msg);   // 答案鈕:同上,任何入口送出都收掉(renderer/answers.js)
-      if ((r.started || r.queued) && typeof frSent === "function") frSent();   // 首開卡:別的一句送出去了,卡上的鈕收掉(renderer/firstrun.js)
+      if ((r.started || r.queued) && typeof frSent === "function") frSent(opts && opts.firstChange);   // 首開卡:別的一句送出去了,卡上的鈕收掉(renderer/firstrun.js)
       if ((r.started || r.queued) && typeof sugSettle === "function") sugSettle(msg);   // 用了建議 / 沒用建議,回合真的送出去才算(renderer/suggest.js)
       // 送出去了才清 chip(還掛著同一個檔才清:送出途中換掛的不動)。放在這裡不放 sendDraft:安裝失敗後按「重試」送出的那句不經 sendDraft,chip 留著的話下一句會再帶一次同一個檔
       if ((r.started || r.queued) && attachments.length) { if (T === CS.cur && attachedFiles === attachments) setAttachments([]); else if (T.composer.files === attachments) T.composer.files = []; }
@@ -4885,7 +4965,7 @@ function recGated(viewing) {
 function resendRec(rec, fromKf) {
   if (running) { busySendTell(); return Promise.resolve(false); }
   if (!recCan(rec) || recGated(rec.viewing)) return Promise.resolve(false);
-  return submitMessage(rec.text, { attachments: rec.attachments, typed: rec.typed, src: "resend", fromKf: fromKf || null, ...(typeof rec.note === "string" ? { note: rec.note } : {}), ...(rec.viewing ? { viewing: rec.viewing } : {}) });
+  return submitMessage(rec.text, { attachments: rec.attachments, typed: rec.typed, src: "resend", fromKf: fromKf || null, ...(typeof rec.note === "string" ? { note: rec.note } : {}), ...(rec.viewing ? { viewing: rec.viewing } : {}), ...(rec.firstChange ? { firstChange: rec.firstChange } : {}) });
 }
 // okText:字或回傳字的函式(函式才跟著換語言,見 sysRelang)
 function resendState(card, okText) {
@@ -5496,6 +5576,8 @@ function planSpec(own) {
 const planPriceOk = (v) => ((typeof p3Live === "function" && p3Live()) || (planMo() ? !!v.pr : !!(v.p && v.h)));
 // 方案扣款失敗中(api plan.failing)。停機不一定是沒付款:用戶也能在網頁自己停機,那時不能講「未付款」、不給付款鈕
 const planFailing = () => !!(acct && acct.plan && acct.plan.failing === true);
+// 方案照常會自動續扣:沒在寬限、沒取消、不是團隊代付、沒有不扣款的原因。五欄都要有、都對才算,少一欄(舊 api)或讀不到帳號就不算
+const planAutoRenew = () => { const p = acct && acct.plan; return !!p && p.active === true && p.failing === false && p.cancel_at_period_end === false && p.no_auto_payment === null && p.paid_by_team === null; };
 // 方案列的到期日還沒過(paid_until 在未來):期內刪機、到期停機都看它
 const planPaidAhead = () => { const u = acct && acct.plan && Date.parse(acct.plan.paid_until); return !!u && u > Date.now(); };
 // 方案已取消、而且到期了:不會續約,寬限期滿刪機
@@ -5698,7 +5780,7 @@ function planPaint() {
                 acts: [view === "starting" && !slow ? btn("btn-fill", t("plan.starting"), null, true) : btn("btn-out", t("plan.recheck"), () => { planSince = Date.now(); acctCheck(); planPaint(); })] },   // 字跟著主機真的在啟動中(狀態列那格搬到 planStateOf)
     running:  { h: "pv.h.running", lead: "", rule: mo ? planRunRule(v) : t("pv.f.running", v),
                 acts: [mo ? (tOn && trialBtn()) || btn("btn-quiet", t("plan.manageStopped"), ext(planPayUrl())) : btn("btn-quiet", t("plan.manage"), ext(planWebUrl())), btn("btn-out", t("plan.switchCloud"), planToCloud)] },
-    stopped:  planStopKind() === "fail" ? { h: typeof pbnRestarts === "function" && pbnRestarts() ? "pv.h.stopped.m" : "pbn.t.failStopped", lead: v.gu ? t("pv.d.stopped.m", v) : t("pv.d.stopped.mNoNum"),
+    stopped:  planStopKind() === "fail" ? { h: typeof pbnRestarts === "function" && pbnRestarts() ? "pv.h.stopped.m" : "pv.h.stopped.mKeep", lead: v.gu ? t("pv.d.stopped.m", v) : t("pv.d.stopped.mNoNum"),
                      acts: [btn("btn-quiet", t("plan.manageStopped"), ext(planPayUrl())), btn("btn-fill", t("plan.repay"), planRepay)] }
                  // 取消後到期被停:不會續約,寬限期滿刪機——講結束與刪機日,出口是網站恢復(api resume 會當場付一期)
                  : planStopKind() === "ended" ? { h: "pv.h.ended", lead: v.gu ? t("pv.d.ended", v) : t("pv.d.endedNoNum"),
@@ -5787,7 +5869,7 @@ function planRunRule(v, noServer) {
     if (tOn) return tv.u ? t(v.gu ? "pv.f.running.trialCancel" : "pv.f.running.trialCancelNoNum", tv) : "";
     return v.u ? t("pv.f.running.cancel" + ns, v) : "";
   }
-  // 到期日已過、cron 還沒扣(最長幾小時):「下次扣款 {過去的日期}」是錯話。扣不到(none)或不會扣(no_auto_payment)的人不講「處理中」,整行不印
+  // 到期日已過、cron 還沒扣(最長幾小時):「下次扣款 {過去的日期}」是錯話。扣不到(none)或不會扣(no_auto_payment)的人不講「確認中」,整行不印
   if (pl.paid_until && !planPaidAhead()) {
     if (pl.next_charge_source === "none" || pl.no_auto_payment) return "";
     if (pl.next_charge_source === "free") return t("pv.f.running.free");
@@ -6291,6 +6373,7 @@ function turnEventIn(c) {
   draft = d.draft;
   if (d.promote) draftPromote();
   if (c.type === "done") turnDone = true;   // runtime 收尾最後才送:有它才算講完(行程中途死掉時半段字也會被升成泡泡)
+  if (c.type === "done" && c.form_bad && typeof formBad === "function") formBad(c);   // 這一輪的表單哪裡不合 → clarify_bad(renderer/form.js)
   if (c.type === "form" || c.type === "answers" || c.type === "handoff") turnAsk = true;   // 回覆只有互動卡的回合沒有泡泡,但是正常回合
   if (c.type === "image") {
     // 下一段文字另起一個泡泡,順序才會是 文字 → 圖 → 文字,不是圖被擠到整段回覆的後面
@@ -6332,6 +6415,8 @@ function turnEventIn(c) {
     turnCap = true;
   } else if (c.type === "card") {
     if (c.id === "data-access" && DATA_CARD_CODES.includes(c.code)) turnDataCode = c.code;   // 回合結束才出卡(dataTurnEnd)
+  } else if (c.type === "first_change" || c.type === "first_compare") {
+    if (typeof frChangeChunk === "function") frChangeChunk(c);   // 首開第二段:回合結束畫改法鈕／兩版並排(renderer/firstrun.js)
   } else if (c.type === "first_run_none") {
     if (typeof frNoneChunk === "function") frNoneChunk();   // 首開・上網找一個點子都沒有:回合結束畫兩顆鈕(renderer/firstrun.js)
   } else if (c.type === "error") {
@@ -6470,7 +6555,7 @@ function turnEndPost(r, pre, d) {
   if (typeof sugTurnEnd === "function") sugTurnEnd(!stopped && !faulted);   // 建議灰字停一拍才畫,出錯與停止都不畫(renderer/suggest.js)
   if (typeof formTurnEnd === "function") formTurnEnd(!stopped && !faulted);   // 澄清表單畫在這一輪最後一則回覆下面,出錯與停止都不畫(renderer/form.js)
   if (typeof ansTurnEnd === "function") ansTurnEnd(!stopped && !faulted);   // 答案鈕,同表單的時機與落點(renderer/answers.js)
-  if (typeof frTurnEnd === "function") frTurnEnd(!stopped && !faulted);   // 首開・上網找沒有點子的兩顆鈕,同上(renderer/firstrun.js)
+  if (typeof frTurnEnd === "function") frTurnEnd(!stopped && !faulted, rt);   // 首開・上網找沒有點子的兩顆鈕,同上(renderer/firstrun.js)
   if (typeof hoCardTurnEnd === "function") hoCardTurnEnd(!stopped && !faulted);   // 搬策略動作卡,同表單卡的時機(renderer/handoff.js)
   if (rt) resTurnEnd(rt, cloudTurn);   // 最後一步:回覆泡泡已定稿(paintAi 會清空泡泡)、轉出卡已掛,結果卡才決定掛在哪一則
   chatSwitchFlush();   // 回合中切過視角:那一行排在這一輪之後(結果卡的落點已經在上一行定了)

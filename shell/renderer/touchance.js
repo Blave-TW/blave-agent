@@ -72,7 +72,7 @@ async function tcCheck() {
 // 回條 → 這一次有沒有送出去(spec §2.5 失敗對照):start／stop 的 SENT 當成已送出(兩者都可重複執行);BUSY 只有 check 會有,不出字
 function tcSentOk(act, code) { return code === "OK" || code === "SENT" || (act === "check" && code === "BUSY"); }
 // 沒送出去那一句:停機講停機;其餘 start 用自己的後備句,check／stop 借統一那句(意思都是「指令確定沒執行」,句子沒提到統一)
-function tcFailKey(act, code) { return code === "DAEMON_DOWN" ? "side.stopped" : act === "start" ? "tc.fail.start" : "pres.err.generic"; }
+function tcFailKey(act, code) { return code === "APP_UPDATING" ? "tr.updating" : code === "DAEMON_DOWN" ? "side.stopped" : act === "start" ? "tc.fail.start" : "pres.err.generic"; }
 
 /* 每次回報進來時叫(連接框開著、或剛按過連接):這一次的檢查結果出來就記一次結果類別;按了連接後第一次看到 worker ok → tc_connected */
 function tcSeen(report) {

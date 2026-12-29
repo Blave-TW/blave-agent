@@ -277,7 +277,7 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
     && /if \(page\) trackFeature\("plan_ud"\); else trackFeature\(ev \? "plan_event" : "plan_data"\);\n\s*if \(typeof p3Live === "function" && p3Live\(\)\) p3OpenAgent\(null, null, page \? "ud" : "data"\); else planOpen\(\);/.test(app)   // 0.1.70 資料頁那一列記 plan_ud、方案框 from=ud
     && /function cloudWebGo\(\) \{ trackFeature\("cloud_open_web"\); if \(typeof p3Live === "function" && p3Live\(\)\) \{ p3OpenAddon\(null, undefined, undefined, "cloud"\); return; \}/.test(app));
   ok("③ 30 TWD 卡:只有 v3 開著才換 C 版,關著照舊那張卡", (app.match(/else if \(free && typeof p3Live === "function" && p3Live\(\)\) p3FreeCardPaint\(/g) || []).length === 2);
-  ok("③ 30 TWD 卡的鈕記既有的綁卡漏斗(acct_card_click),〔看我的策略〕只導頁不代填不代啟動", /on: \(\) => \{ acctClicked\(where, s\); p3OpenAgent\(null, null, "free"\); \}/.test(src) && /on: \(\) => \{ trackEvent\("acct_card_alt_click", \{ card: where === "pre" \? "pre_free" : "turn_free" \}\); stratSelect\(bt\.name\); \}/.test(src));
+  ok("③ 30 TWD 卡的鈕記既有的綁卡漏斗(acct_card_click),〔看我的策略〕只導頁不代填不代啟動", /on: \(\) => \{ acctClicked\(where, s\); p3OpenAgent\(null, null, "free"\); \}/.test(src) && /on: \(\) => \{ trackEvent\("acct_card_alt_click", \{ card: where === "pre" \? "pre_free" : "turn_free" \}\); brYield\(\); stratSelect\(bt\.name\); \}/.test(src));
   ok("③ 設定頁自動儲值(收進「Blave 餘額」的 tooltip,spec host-card-relayout D1):auto_topup 是 false 才不出,缺或 null 照有卡判;p3PlanRows 不再另出一行;回合結束不再傳自動儲值的開關、門檻與金額(E3)",
     /if \(!acctNoCard\(acct\) && !\(acct && acct\.auto_topup === false\) && ac\.auto_topup_min && ac\.auto_topup_amount\) txt \+=/.test((src.match(/function p3BalLabel[\s\S]*?\n\}/) || [""])[0])
     && !/p3TopupLine|auto_topup/.test((src.match(/function p3PlanRows[\s\S]*?\n\}/) || [""])[0])
@@ -312,7 +312,7 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
       // delClose 同 app.js:沒按主鈕(stay 框)的關框照樣叫 onCancel
       confirmBox: (o) => boxes.push(o), delClose: () => { calls.push("close"); const b = boxes[boxes.length - 1]; if (b && b.onCancel && !b.done) { b.done = true; b.onCancel(); } }, delOkBusy: () => {}, srSay: () => {},
       faultCard: () => { const c = { el: mkEl("div"), b1: mkEl("button"), last: null, set(x) { this.last = x; } }; cards.push(c); return c; },
-      sysLz: (fn) => fn(), trackFeature: (n) => calls.push("t:" + n), trackEvent: (ev, pr) => evs.push(ev + ":" + J(pr || {})), acctCheck: () => calls.push("acctCheck"), planPaint: () => {}, sidePaint: () => {},
+      planAutoRenew: () => false, sysLz: (fn) => fn(), trackFeature: (n) => calls.push("t:" + n), trackEvent: (ev, pr) => evs.push(ev + ":" + J(pr || {})), acctCheck: () => calls.push("acctCheck"), planPaint: () => {}, sidePaint: () => {},
       planOpen: () => calls.push("planOpen"), pubLoad: async () => {}, planSignIn: async () => ({ ok: false }), acctUrl: () => "U", planPayUrl: () => "P", planWebUrl: () => "https://blave.org/agent/zh",
       // 加密付款的網址用 app.js 的真函式(Wei 實測:舊版開的是 planPayUrl,網頁把 from=desktop 換成綁卡頁)
       planCryptoUrl: new Function("LANG", "return " + (app.match(/^const planCryptoUrl = (\(o\) => [^;]*);/m) || [])[1] + ";")("zh"),
@@ -350,6 +350,31 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
     reset(); addonReply = { status: 502, body: { error_code: "LAUNCH_FAILED", charged_twd: 1440 } };
     await C.p3AddonGo(am, null);
     ok("④ 扣了錢、主機沒開成:講已扣與這期重開不另收費(灰字以外的錯誤句不出),附〔開主機〕", cards.length === 1 && /^p3\.err\.paidNoServer/.test(cards[0].last.text) && cards[0].last.label === "p3.h.okFree" && calls.includes("close"));
+
+    { // USDT 還在確認(409 ORDER_PENDING):開方案、加購主機都換成那一個框,不留付款鈕
+      const url = "https://pay.example.com/i?iid=1", body = (u, seen, kept) => M.errBody({ error: "x", error_code: "ORDER_PENDING", order_id: "o1", action: "start", invoice_url: u, ...(seen === undefined ? {} : { payment_seen: seen }), ...(kept === undefined ? {} : { abandoned: kept }) });
+      const go = async (which, u, seen, kept) => { reset(); const r = { status: 409, body: body(u, seen, kept) };
+        if (which === "agent") { startReply = r; await C.p3AgentGo(m, null, false); } else { addonReply = r; await C.p3AddonGo(am, null); }
+        const b = boxes[boxes.length - 1] || {}, paid = calls.filter((c) => /^(start|addon):/.test(c)).length; if (b.onOk) b.onOk();
+        return [boxes.length, b.title, J(b.lines), b.ok, b.single === true, b.cancel || "", paid, calls.filter((c) => /^(start|addon):/.test(c)).length, calls.filter((c) => c.startsWith("open:")).join()]; };
+      const want = (u) => J([1, "p3.usdt.title", '["p3.usdt.pending"]', u ? "p3.usdt.back" : "cdel.gotIt", !u, u ? "set.close" : "", 1, 1, u ? "open:" + url : ""]);
+      evs.length = 0; const got = [await go("agent", url), await go("agent", null), await go("addon", url), await go("addon", null)];
+      ok("④ USDT 還在確認:開方案、加購主機都講不用再付一次、沒有付款鈕;有連結給〔關閉〕〔回到付款頁〕,沒有只留〔知道了〕;不重送", J(got.map(J)) === J([want(url), want(null), want(url), want(null)]), J(got));
+      const was = evs.length, seen = [await go("agent", url, true), await go("addon", url, true), await go("agent", url, false), await go("agent", url, "true")]; evs.length = was;
+      ok("④ 鏈上已經看到轉帳(payment_seen: true):換句、收掉〔回到付款頁〕只留〔知道了〕;false、不是布林照舊", J(seen.map(J)) === J([want(null).replace("p3.usdt.pending", "p3.usdt.seen"), want(null).replace("p3.usdt.pending", "p3.usdt.seen"), want(url), want(url)]), J(seen));
+      { const n = evs.length, K = want(null).replace("p3.usdt.pending", "p3.usdt.seenKept"), S = want(null).replace("p3.usdt.pending", "p3.usdt.seen"), x = [await go("agent", url, true, true), await go("addon", url, true, true), await go("agent", url, true, false), await go("agent", url, true, "true"), await go("agent", url, false, true)]; evs.length = n;
+        ok("④ 他放棄過的那張單、錢已在路上(abandoned: true):換成「先進錢包、到帳後再回來付」;沒帶、false、不是布林照舊那句", J(x.map(J)) === J([K, K, S, S, want(url)]), J(x)); }
+      { // 放棄過的那張、方案照常會自動續扣:換一句,不叫他回來付。五欄都對才算,任何一欄反過來、少一欄、讀不到帳號都照舊那句(判斷是 app.js 真的那支)
+        const real = new Function("C", "with (C) { " + /^const planAutoRenew = .*$/m.exec(app)[0] + " return planAutoRenew; }")(C), P = { active: true, failing: false, cancel_at_period_end: false, no_auto_payment: null, paid_by_team: null }, n = evs.length, keep = [C.planAutoRenew, C.acct], K = "p3.usdt.seenKept", x = [];
+        const say = async (plan, seen, kept) => { C.acct = plan === undefined ? null : { plan }; C.planAutoRenew = real; const g = await go("agent", url, seen, kept); return JSON.parse(g[2])[0]; };
+        for (const p of [P, { ...P, active: false }, { ...P, failing: true }, { ...P, cancel_at_period_end: true }, { ...P, no_auto_payment: "off" }, { ...P, paid_by_team: { team_name: "x" } }, {}, null, undefined, ...Object.keys(P).map((k) => { const q = { ...P }; delete q[k]; return q; })]) x.push(await say(p, true, true));
+        const other = [await say(P, true, false), await say(P, false, true)]; [C.planAutoRenew, C.acct] = keep; evs.length = n;
+        ok("④ 放棄過、錢在路上,而且方案會自動續扣 → 換「續扣時先從錢包扣」;五個條件反一個、少一欄、沒有方案都照舊那句;沒放棄過、還沒看到轉帳不受影響", J(x) === J([K + "Auto", ...Array(13).fill(K)]) && J(other) === J(["p3.usdt.seen", "p3.usdt.pending"]), J([x, other])); }
+      const steps = evs.map((e) => e.replace(/,"cycle":"\w+"/, ""));
+      ok("④ USDT 還在確認的埋點:開方案記 busy,加購記 order_pending、不混進 charge_fail", steps.filter((e) => e === 'plan_box_res:{"step":"busy"}').length === 2 && steps.filter((e) => e === 'addon_res:{"step":"order_pending"}').length === 2 && !evs.some((e) => /charge_fail/.test(e)), J(evs));
+      ok("① 付款頁連結只收 https、不帶帳密,其他當沒有;別的錯誤碼不帶這一格", body(url).invoice_url === url && ["http://pay.example.com/", "javascript:alert(1)", "https://a:b@pay.example.com/", "", null, 5, {}].every((u) => body(u).invoice_url === null)
+        && !("invoice_url" in M.errBody({ error_code: "PLAN_BUSY", invoice_url: url })));
+      ok("④ 這六句兩語都有,zh 不用分號", ["p3.usdt.title", "p3.usdt.pending", "p3.usdt.seen", "p3.usdt.seenKept", "p3.usdt.seenKeptAuto", "p3.usdt.back"].every((k) => STR.zh[k] && STR.en[k] && !/；|;/.test(STR.zh[k] + STR.en[k])) && STR.zh["p3.usdt.pending"] === "已經轉帳的話，等鏈上確認就好，不用再付一次。" && STR.zh["p3.usdt.seen"] === "已經看到你的轉帳，等到帳就好，不用再付一次。" && STR.zh["p3.usdt.seenKept"] === "已經看到你的轉帳，不用再轉一次。錢會先進錢包，到帳後再回來，方案還沒付就用錢包付。" && STR.zh["p3.usdt.seenKeptAuto"] === "已經看到你的轉帳，不用再轉一次。錢會進錢包，續扣時先從錢包扣。"); }
 
     reset(); addonReply = { status: 200, body: { state: "starting" } };
     await C.p3AddonGo(am, null);

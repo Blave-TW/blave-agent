@@ -2,7 +2,7 @@
 // production code 沒有任何測試開關)。釘住 spec §3.2 分級真的做在工具裡:
 //   密碼欄 fill 被拒且 snapshot 讀不到值、POST 送出鈕 needs_user、「下一步」其實用 JS 送 POST 被網路層後盾取消(伺服器沒收到)、
 //   透明覆蓋層擋點擊、agent 點到交易所後台的連結被取消、直接開交易所後台被擋、下載被擋、
-//   上傳 needs_user、GET 搜尋框可以送出、接手期間工具回 user_in_control、read 的 meta / outline / section、8 頁上限第 9 頁排隊。
+//   點連結進文件清單被取消、私人頁的讀/快照/截圖都擋、上傳 needs_user、GET 搜尋框可以送出、接手期間工具回 user_in_control、read 的 meta / outline / section、8 頁上限第 9 頁排隊。
 // 跑法:node tests/check_shell_browser_e2e.js(找不到 shell/node_modules 的 Electron 就 SKIP)
 const path = require("path"), fs = require("fs"), os = require("os");
 const BT = require("./_browser_turn");
@@ -76,7 +76,10 @@ app.whenReady().then(async () => {
     if (u.host === "fa9.test" && u.pathname === "/page") return html('<title>chunked</title><link rel="icon" href="/huge.png"><p>x</p>');
     if (u.host === "fa9.test" && u.pathname === "/huge.png") { res.writeHead(200, { "content-type": "image/png" }); let n = 0; const iv = setInterval(() => { if (n++ > 400 || res.destroyed) { clearInterval(iv); try { res.end(); } catch (_) { /* 已斷 */ } return; } res.write(Buffer.alloc(16 * 1024, 7)); }, 5); req.on("close", () => { hits.push("CLOSED fa9 after " + n); clearInterval(iv); }); return; }
     if (u.host === "www.binance.com" && u.pathname === "/en/markets/spa") return html('<title>markets</title><button id="go" onclick="history.pushState({},\'\',\'/en/my/wallet\');document.body.insertAdjacentHTML(\'beforeend\',\'<p>BALANCE 123</p>\')">Wallet overview</button>');
+    if (u.host === "keep.google.com") return html("<title>NOTE-TITLE</title><article><h1>Notes</h1><p>" + "NOTE-TEXT ".repeat(60) + "</p></article>");
     if (!/^(fx\d?|fa\d{1,2})\.test$/.test(u.host)) return html("external");
+    if (u.pathname === "/docslink") return html('<title>docslink</title><p>text</p><a href="https://docs.google.com/document/u/0/">Docs home</a>');
+    if (u.pathname === "/tonotes") { res.writeHead(302, { location: "http://keep.google.com/" }); return res.end(); }
     if (u.pathname === "/form") return html(FORM);
     if (u.pathname === "/article") return html(ARTICLE);
     if (u.pathname === "/file.zip") { res.writeHead(200, { "content-type": "application/zip", "content-disposition": "attachment; filename=data.zip" }); return res.end("PK"); }
@@ -372,6 +375,25 @@ app.whenReady().then(async () => {
   const src = B.history("desktop-e2etest1")[0].sources[0];
   const sn = B.snapshot("desktop-e2etest1", src.snapshot_id);
   t("快照:全文必在;圖是 best-effort,有的話必須是 webp data URI(圖真機驗)", sn && sn.markdown.startsWith("# CPI day") && (sn.image === null || /^data:image\/webp;base64,/.test(sn.image)));
+  // ── 私人頁(信箱、文件清單、筆記…)agent 不開 ──
+  for (const x of B._tabs.all()) B._tabs.close(x.id);   // 上一段開滿了 8 頁,讓出名額
+  await BT.begin(B, win, "desktop-e2etest4");
+  // 前面剛開過很多頁:碰到每分鐘上限就等它說的秒數再開
+  const openSoon = async (url) => { for (;;) { const x = J(await call("browser_open", { url })); if (x.error !== "rate_limited" || !x.retry_in_s) return x; await new Promise((res) => setTimeout(res, x.retry_in_s * 1000 + 200)); } };
+  r = await openSoon("http://fx1.test/docslink"); const dl = r.tab; await call("browser_wait", { tab: dl });
+  r = J(await call("browser_snapshot", { tab: dl }));
+  const dlRef = ((r.untrusted_content || "").split("\n").find((l) => /link "Docs home"/.test(l)) || "").match(/\[(@e\d+)\]/);
+  r = J(await call("browser_click", { tab: dl, ref: dlRef && dlRef[1] }));
+  await new Promise((res) => setTimeout(res, 800));
+  t("agent 點連結進文件清單 → blocked_policy,請求沒出去、留在原頁", !!dlRef && !r.ok && r.error === "blocked_policy" && r.reason === "sensitive_domain" && !hits.some((h) => h.includes("docs.google.com")) && /\/docslink$/.test(B._tabs.byAlias(dl).url));
+  r = await openSoon("http://fx2.test/tonotes"); const tn = r.tab; await call("browser_wait", { tab: tn });
+  r = J(await call("browser_tabs")); const tnRow = (r.tabs || []).find((x) => x.tab === tn);
+  t("私人頁:分頁清單只回主機名", !!tnRow && tnRow.url === "keep.google.com" && tnRow.title === "");
+  for (const n of ["browser_read", "browser_snapshot", "browser_screenshot"]) {
+    const raw = await call(n, { tab: tn }); r = J(raw);
+    t("  " + n + " → 私人頁 blocked_policy", !r.ok && r.error === "blocked_policy" && r.reason === "sensitive_domain" && raw.content.length === 1 && !/NOTE-T/.test(JSON.stringify(raw)));
+  }
+  BT.end(B);
   srv.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* Windows:Electron 自己的 userData 還鎖著,留給系統清 */ }
   console.log(red ? `\n${red} FAILED` : "\nALL PASS");
   app.exit(red ? 1 : 0);

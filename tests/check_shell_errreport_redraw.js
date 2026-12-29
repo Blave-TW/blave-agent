@@ -85,7 +85,7 @@ const ctx = {
 vm.createContext(ctx);
 const app = read("app.js"), tabs = read("chattabs.js");
 vm.runInContext(["const SYS_RELANG = new WeakMap();", "let SYS_QUIET = false;", "function sysLz(fn) { const o = fn(); Object.defineProperty(o, \"__mk\", { value: fn }); return o; }",
-  cut(tabs, "function chatEl("), cut(app, "function faultCard("), cut(app, "function csClearChat("), cut(app, "async function csDraw("), cut(app, "function csPaintHistory(")].join("\n"), ctx);
+  cut(tabs, "function chatEl("), cut(app, "function faultCard("), cut(app, "function csClearChat("), cut(app, "async function csDraw("), cut(app, "function csPaintHistory("), cut(app, "function csTitleOf(")].join("\n"), ctx);
 vm.runInContext(read("errreport.js"), ctx);
 const flush = () => new Promise((r) => setImmediate(r));
 const errLive = () => vm.runInContext("errLive", ctx);

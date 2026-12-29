@@ -179,7 +179,7 @@ const src = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf
 t("main.js:選單列不為了雲端那一行去啟動輪詢(雲端宿主沒啟動過 = 沒有那一行)", /const cloudSt = \(\) => \(_cloud && _cloud\.isRunning\(\) \? _cloud\.status\(\) : null\);/.test(src) && !/cloudSt = [^\n]*cloudHost\(\)/.test(src));
 t("main.js:雲端那一行、提醒點進 trayKey(狀態變了才會重畫)", /const m = \{[^\n]*cloud: trayCloudLine\(\)[^\n]*\n\s*alert: TT\.localAlert\(st, TT\.localLine\(st, lastVenue\)\) \};\n[^\n]*\n\s*const key = JSON\.stringify\(\[show, m,/.test(src));
 t("main.js:暫停只給這台電腦——選單列、Dock、失敗框三處都用 pauseLabel(),而且都只送本機的 halt", (src.match(/pauseLabel\(\)/g) || []).length >= 4 && !/label: tmLabels\.pause,/.test(src) && (src.match(/click: pauseFromMenu/g) || []).length === 2);
-t("main.js:本機 P1 通知、暫停通知(選單列、手機)、內建瀏覽器要用戶回來的通知、0.1.70 開機提醒與重複提醒(有內文、只有標題兩種)、Hyperliquid 私鑰不見,標題都過前綴", (src.match(/TT\.notifTitle\(tmLabels\.notifPrefixLocal,/g) || []).length === 8 && !/new Notification\(\{ title: tmLabels\["ev_"/.test(src));
+t("main.js:本機 P1 通知、暫停通知(選單列、手機)、內建瀏覽器要用戶回來的通知、0.1.70 開機提醒與重複提醒(有內文、只有標題兩種)、Hyperliquid 私鑰不見、0.2.10 併成一則的那則,標題都過前綴", (src.match(/TT\.notifTitle\(tmLabels\.notifPrefixLocal,/g) || []).length === 9 && !/new Notification\(\{ title: tmLabels\["ev_"/.test(src));
 t("main.js:結束確認框多的那一句只在雲端確定在下單時加", /TT\.quitDetail\([^\n]*TT\.cloudTrading\(cloudSt\(\)\) \? tmLabels\.quitCloudNote : ""\)/.test(src));
 t("main.js:app 選單的兩個視角送 env-switch,只送自家頁面、只有兩個固定值", /click: \(\) => onEnv\("local"\)/.test(src) && /click: \(\) => onEnv\("cloud"\)/.test(src) && (src.match(/onEnv\(/g) || []).length === 2 && /appMenuTemplate\(tmLabels, dev, full, envSwitchFromMenu,/.test(src) && (src.match(/envSwitchFromMenu\(/g) || []).length === 1 && /isOurPageUrl\(w\.webContents\.getURL\(\)\)\) w\.webContents\.send\("env-switch", env\)/.test(src));
 t("main.js:官網入口是固定常數、語言段只有兩個值(renderer 交來的 lang 走白名單)", /const SITE_URL = \{ zh: "https:\/\/blave\.org\/zh", en: "https:\/\/blave\.org\/en" \};/.test(src) && /if \(labels\.lang === "zh" \|\| labels\.lang === "en"\) uiLang = labels\.lang;/.test(src) && /shell\.openExternal\(SITE_URL\[siteLang\(\)\]\)/.test(src));
@@ -235,11 +235,11 @@ t("preload:renderer 待接的三個入口都在", /minVersionState:/.test(pre) &
   const S = vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8") + ";STRINGS");
   const src = (a, b) => tr.slice(tr.indexOf(a), tr.indexOf(b, tr.indexOf(a)) + b.length);
   let got = null;
-  vm.runInNewContext(src("function trPushLabels()", "\n}\n") + src("const TR_MENU_KEYS = [", "];") + ";trPushLabels();",
+  vm.runInNewContext(src("function trPushLabels()", "\n}\n") + src("const TR_MENU_KEYS = [", "];") + src("const TR_WORD_KEYS = [", "\nconst trOrderWordLabels = ") + src(" () => TR_WORD_KEYS.reduce(", ";\n") + ";trPushLabels();",
     { window: { blave: { platform: "darwin", tradeLabels: (o) => { got = o; } } }, LANG: "zh", t: (k) => S.zh[k] || S.en[k] || k });
-  const i = mainSrc.indexOf("let tmLabels = {"), defs = [...mainSrc.slice(i, mainSrc.indexOf("};", i)).matchAll(/(ev_\w+): /g)].map((m) => m[1]);
+  const i = mainSrc.indexOf("let tmLabels = {"), defs = [...mainSrc.slice(i, mainSrc.indexOf("};", i)).matchAll(/((?:ev|xw)_\w+): /g)].map((m) => m[1]);
   const bad = defs.filter((k) => !got || typeof got[k] !== "string" || !/[\u4e00-\u9fff]/.test(got[k]));
-  t("T2 中文本機的 P1 通知:主行程每一個 ev_* 字 trPushLabels 都交了中文" + (bad.length ? ":缺 " + bad.join() : ""), defs.length >= 10 && bad.length === 0
+  t("T2 中文本機的 P1 通知:主行程每一個 ev_*、xw_* 字 trPushLabels 都交了中文" + (bad.length ? ":缺 " + bad.join() : ""), defs.length >= 10 && bad.length === 0
     && got.ev_order_error === "下單失敗" && got.ev_order_error_n === S.zh["tm.evOrderErrNote"]); }
 // ── 0.1.71 留存 P1 §5:選單列狀態行尾併上當日損益與成交筆數(本機、雲端都加;Wei 12-04)。當日損益 = 總覽同一份 today;成交 = 交易歷史同一份 orders,台北日、模擬也算
 { const TT = require("../shell/traytext.js"), D = TT.dayTail, LB = { stDayPnl: "當日損益 {v}", stFills: "成交 {n} 筆", stFill: "成交 1 筆" };
@@ -305,7 +305,7 @@ t("preload:renderer 待接的三個入口都在", /minVersionState:/.test(pre) &
     && localAlert(ST({}), L0("readFailing")) && !localAlert(ST({}), L0("readFailing", "paper")) && localAlert(ST({}), L0("loginStopped")) && localAlert(ST({}), L0("mayTrade"))
     && ["on", "onZ", "notStarted", "unknown", "none"].every((x) => !localAlert(ST({ halted: true, source: "reconciler" }), L0(x))) && !localAlert(null, null)
     && !localAlert(ST({ halted: false, source: "reconciler" }), L0("paused")));   // 主機重開停住(paused 但沒有 HALT)不算自動暫停
-  t("autoHalt:同 schedupdate.USER_HALT_SOURCES(web／user／flatten 以外、有 source 的都算)", autoHalt({ halted: true, source: "hang_watch" }) && !autoHalt({ halted: true, source: "" }) && !autoHalt({ halted: false, source: "reconciler" })
+  t("autoHalt:同 schedupdate.USER_HALT_SOURCES(web／user／flatten 以外、有 source 的都算)", autoHalt({ halted: true, source: "hang_watch" }) && !autoHalt({ halted: true, source: "" }) && !autoHalt({ halted: true, source: "account_added" }) && !autoHalt({ halted: false, source: "reconciler" })
     && [path.join("shell", "schedupdate.js"), path.join("shell", "traytext.js")].every((f) => /const USER_HALT_SOURCES = \["web", "user", "flatten", "close_then_unbind"\];/.test(fs.readFileSync(path.join(__dirname, "..", f), "utf8"))));
   t("venueTpl／venueFill:zh 拉丁名留空格、漢字名拿掉跟漢字之間那格;en 不動;句首名字也對", venueFill("讀不到 {venue} 帳戶，重試中", "Binance", true) === "讀不到 Binance 帳戶，重試中"
     && venueFill("讀不到 {venue} 帳戶，重試中", "統一", true) === "讀不到統一帳戶，重試中" && venueFill("{venue} 帳戶當時讀不到", "群益", true) === "群益帳戶當時讀不到"
@@ -318,6 +318,17 @@ t("preload:renderer 待接的三個入口都在", /minVersionState:/.test(pre) &
     && haltRead(RH({ halt: { halted: true, venue: "binance" } }), nowMs) === null && haltRead(RH({ reconciler: { stopped: { reason: "machine_restart" } } }), nowMs) === null
     && haltRead(RH({ config: { amounts: {} } }), nowMs) === null && haltRead(RH({ account: null }), nowMs) === null && haltRead(null, nowMs) === null
     && haltRead(RH({ account: { read_at: new Date(nowMs - 60000).toISOString(), venues: { binance: { ok: true } } } }), nowMs).up === true); }
+// 期貨商登入停了:四家都講,名字是停的那一家(連著好幾家時不是第一家);群益停了可能沒有原因也沒有時間
+{ const T = require("../shell/traytext.js"), ok1 = { status: "ok", ok_at: 1 }, bad = (e) => ({ status: "failed", error: e, ok_at: 1 }), stop = { reason: "UNKNOWN", at: null };
+  const rep = (vs, x) => ({ alive: true, running: true, report: { venues: Object.fromEntries(vs.map((v) => [v, V])), halt: { halted: false }, reconciler: { alive: true }, daemon: { reconciler: { running: true, wanted: true } }, config: { amounts: { a: 1 } }, account: { read_at: Date.now() / 1000, venues: Object.fromEntries(vs.map((v) => [v, { ok: true, equity: 1 }])) }, ...x } });
+  const L2 = { stTpl: "{env}:{money} · {state}", local: "這台電腦", cloud: "雲端", venueCapital: "群益期貨", venuePresident: "統一期貨", venueSinopac: "永豐期貨", venueFubon: "富邦期貨", stLoginStopped: "登入已停止", stOn: "執行中", stOnZ: "z", stPaused: "已暫停" };
+  const S = [["capital", { capital_local_connect: { worker: bad("LOGIN_FAILED:unknown") } }], ["capital", { capital_connect: { probe: { state: "ok" }, worker: ok1, login_stop: stop } }], ["president", { president_connect: { worker: ok1, login_stop: stop } }], ["sinopac", { sinopac_connect: { worker: ok1, login_stop: stop } }], ["sinopac", { sinopac_local: {}, sinopac_connect: { worker: bad("LOGIN_FAILED:x"), probe: { status: "failed" } } }], ["fubon", { fubon_connect: { worker: ok1, login_stop: stop } }]];
+  const got = S.map(([v, x]) => [["binance", v], [v]].map((vs) => { const l = T.localLine(rep(vs, x)); return l && l.state + "/" + l.venue + "/" + T.statusLine("{money}|{state}", l, L2); }));
+  t("登入停了:四家的系統匣都講、寫停的那一家", S.every(([v], i) => got[i].every((g) => g === "loginStopped/" + v + "/" + L2["venue" + v[0].toUpperCase() + v.slice(1)] + "|登入已停止")), JSON.stringify(got));
+  const multi = T.localLine(rep(["binance", "sinopac"], { ...S[3][1], daemon: { reconcilers: { binance: { running: true, wanted: true }, sinopac: { running: true, wanted: true } } } }));
+  t("多帳戶、別家還在跑:也寫停的那一家", multi.state === "loginStopped" && multi.venue === "sinopac", JSON.stringify(multi));
+  const none = [{ capital_connect: { probe: { state: "ok" }, worker: ok1 } }, { capital_connect: { probe: { state: "ok" }, worker: ok1, login_stop: null } }].map((x) => T.loginStopped(rep(["capital"], x).report));
+  t("主機沒帶 login_stop 或是 null:不說停了;那一家沒綁也不說", none.every((x) => x === null) && T.loginStopped(rep(["okx"], S[1][1]).report) === null && T.loginStopped(null) === null, JSON.stringify(none)); }
 { const T = require("../shell/traytext.js"), W = (w) => ({ venues: { president: V }, halt: { halted: false }, reconciler: { alive: true }, config: { amounts: { a: 1 } }, president_connect: { worker: { status: "ok", ok_at: 1 } }, account: { read_at: Date.now() / 1000, venues: { president: { ok: false, waiting: w, retry_at: 9e9, error: { msg: "x" } } } } });
   const good = W("closed"); good.account.venues.president = { ok: true, equity: 1 };
   const line = (r) => { const s0 = st({ report: r }), l = T.localLine(s0); return j([l, T.localAlert(s0, l), T.readFailing(r)]); };

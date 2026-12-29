@@ -22,10 +22,11 @@ const CAPL_WIN_NAMES = {
 };
 // 埋點(feature_used 白名單;api desktop_telemetry.EVENTS 同一份):每開一次框每個名字最多一次、失敗不埋、不帶任何內容
 const CAPL_FEATURE = { have: "capl_have_cert", wiz: "capl_wiz_open", anyway: "capl_wiz_anyway", fresh: "capl_cert_new",
-  form: "capl_form_saved", setup: "capl_setup_done", probe: "capl_probe_ok", sign: "capl_sign_open", ready: "capl_ready" };
+  form: "capl_form_saved", setup: "capl_setup_done", probe: "capl_probe_ok", sign: "capl_sign_open", unlock: "capl_unlock_open", ready: "capl_ready" };
 // 主行程／daemon 回的錯 → 框底那一句(這台電腦的版本;雲端那組寫的是「主機」)
-const CAPL_MSG = { BUSY: "capl.busyStep", DAEMON_DOWN: "side.stopped", TIMEOUT: "side.stopped", NO_SECRETS: "capl.noCreds", REBOUND: "capl.noCreds",
-  NO_SEAL: "pres.err.noSeal", LIB_OUTDATED: "capl.libOutdated", BAD_ID: "cap.err.idFormat", BAD_PW: "cap.err.pw" };
+const CAPL_MSG = { APP_UPDATING: "tr.updating", BUSY: "capl.busyStep", DAEMON_DOWN: "side.stopped", TIMEOUT: "side.stopped", NO_SECRETS: "capl.noCreds", REBOUND: "capl.noCreds",
+  NO_SEAL: "pres.err.noSeal", LIB_OUTDATED: "capl.libOutdated", BAD_ID: "cap.err.idFormat", BAD_PW: "cap.err.pw", ID_CHANGED: "capl.idChanged", ID_UNREADABLE: "capl.idUnreadable",
+  BOOK_NOT_RESET: "cap.err.notStopped" };
 // 主行程開精靈失敗的代號 → 畫面的 err
 const CAPL_WIZ_ERR = { DOWNLOAD: "dl", SIG: "sig", START: "launch", BUSY: "busy", LIST_FAILED: "list" };
 const CAPL_ERR_KEY = { dl: "capl.errDl", sig: "capl.errSig", launch: "capl.errLaunch", busy: "capl.busy", list: "capl.errList" };
@@ -42,9 +43,9 @@ const CAPL_PFX_ERR = { PFX_PASSWORD: "cap.pfx.errPw", PFX_INVALID: "cap.pfx.errF
    自動送過了;recheck = 重填交易密碼;unlockUsed = 307 解鎖後那一次已經用了;old = 刪舊證的計畫 {n, keep}(null = 還沒問) */
 const caplBlank = () => ({ started: false, scan: null, loc: null, cloud: false, choice: null, wiz: false, err: null, picked: false, ppw: "",
   pfxErr: null, done: null, nokey: false, broken: false, brokenBase: null, busy: false, seen: {}, sig: null, view: null,
-  flow: false, id: "", pw: "", msg: null, storeOpen: false, sent: null, setupSent: false, probeSent: false, startSent: false,
-  recheck: false, unlockUsed: false, signOpened: false, signChecked: false, verifyDl: false, verifyChecked: false, old: null, oldAsked: false, base: null, readyBurst: false,
-  pendStep: null, pendBtn: null });
+  flow: false, id: "", pw: "", msg: null, storeOpen: false, sent: null, setupSent: false, probeSent: false, startSent: false, startAt: null, failed: null,
+  recheck: false, unlockUsed: false, unlockOpened: false, signOpened: false, signChecked: false, verifyDl: false, verifyChecked: false, old: null, oldAsked: false, base: null, readyBurst: false,
+  rekey: false, pendStep: null, pendBtn: null });
 let CAPL = caplBlank();
 let caplTimer = null;
 
@@ -70,7 +71,7 @@ function caplView(ui, ctx) {
 const CAPL_APPLY = ["l-cert-new", "l-cloud-warn", "l-err-dl", "l-err-sig", "l-err-launch", "l-err-list", "l-cert-expired", "l-cert-expired-cloud"];
 const CAPL_LOCALE = ["l-locale", "l-cert-expired-locale"];
 // 開通清單的態(caplFlowView 回的):腳只有「關閉」;完成那一態是「完成」+ 鈕正上方那句「Blave 開著才下單」
-const CAPL_FLOW = ["l-setup", "l-setup-fail", "l-probe", "l-probe-idle", "l-pw", "l-pw-err", "l-pw-change", "l-pw-locked", "l-verify", "l-sign", "l-sign-wait",
+const CAPL_FLOW = ["l-setup", "l-setup-fail", "l-probe", "l-probe-idle", "l-pw", "l-pw-err", "l-pw-change", "l-pw-locked", "l-pw-unlock-wait", "l-verify", "l-sign", "l-sign-wait",
   "l-sign-none", "l-cert-bad", "l-cert-nokey", "l-old-row", "l-probe-fail", "l-start", "l-start-fail", "l-done"];
 function caplFootSpec(view, ui) {
   if (view === "l-done") return { msg: "local", anyway: false, go: "cap.finish", cancel: null };
@@ -88,7 +89,8 @@ function caplCloudOn(report) {
   return !!(v && v.credentials) || !!(w && w.status === "ok");
 }
 const CAPL_STUCK_MS = 25 * 60 * 1000;
-const CAPL_BUSY_STEP = { "capital_local:setup": "setup", "capital_local:probe": "probe", "capital_local:start": "start", "capital_local:bind": "bind" };
+const CAPL_BUSY_STEP = { "capital_local:setup": "setup", "capital_local:probe": "probe", "capital_local:start": "start", "capital_local:bind": "bind",
+  "capital_local:resume": "probe" };   // 換金鑰後機器自己確認帳密、接回下單程式(runtime capital_local.RESUME_STEP)
 const caplSec = (cc, k) => (cc && cc[k] && typeof cc[k] === "object" ? cc[k] : {});
 // 哪一步在跑:段落 running(25 分鐘內)> daemon 的 busy > 剛送出、回報還沒動的那一步
 function caplRunning(cc, sent, now) {
@@ -104,6 +106,18 @@ function caplRunning(cc, sent, now) {
 // runtime capital_connect.CODE_STATES / probe_state 的 state → 清單的態(憑證兩類要看能不能刪舊證)
 const CAPL_PROBE_VIEW = { pw_wrong: "l-pw-err", no_credentials: "l-pw-err", pw_locked: "l-pw-locked", verify_needed: "l-verify", no_accounts: "l-sign",
   cert_unusable: "l-cert-nokey", cert_old: "cert", cert_expired: "cert" };
+/* 確認帳密沒過、或下單程式自己登入被拒停下來(LOGIN_FAILED:<state>)的那一種;沒有這回事回 null。之後按了確認而且過了、比它新 = 不算。
+   下單程式停了但原因不明(unknown):之後的確認有了結果就照那個結果,還沒有就是 unknown——沒有證據說密碼不對(設計 capital-login-stopped §10.2) */
+function caplWhy(cc) {
+  const probe = caplSec(cc, "probe"), worker = caplSec(cc, "worker"), newer = (probe.at || 0) > (worker.at || 0), pst = probe.status === "failed" && typeof probe.state === "string" ? probe.state : null;
+  if (worker.status !== "failed" || (probe.status === "ok" && newer)) return pst;
+  const st = String(worker.error || "").slice(13) || "unknown";
+  return st === "unknown" && pst && newer ? pst : st;
+}
+// 停了、原因不明、還沒有新的確認結果:打開框先自己確認一次(每次開框一次,同第一次開通),有答案才講
+const caplUnsure = (cc) => { const p = caplSec(cc, "probe"), w = caplSec(cc, "worker"); return w.status === "failed" && caplWhy(cc) === "unknown" && !(p.status === "failed" && (p.at || 0) > (w.at || 0)); };
+/* 裝元件、起下單程式沒送成(failed = 哪一步與送出當下那一段的 at):自動只送一次,那一列要有〔再試一次〕,不能一直轉圈。那一段的 at 動了 = 有跑到,照回報 */
+const caplUnsent = (cc, ui, step) => !!ui.failed && ui.failed.step === step && (caplSec(cc, step === "start" ? "worker" : step).at || null) === ui.failed.at;
 /* (capital_local_connect, 畫面自己的狀態, now) → 開通清單的態。順序有意義:在跑的最先(鈕全鎖),再來是要用戶做事的,最後才往下一步 */
 function caplFlowView(cc, ui, now) {
   const setup = caplSec(cc, "setup"), probe = caplSec(cc, "probe"), worker = caplSec(cc, "worker");
@@ -112,22 +126,21 @@ function caplFlowView(cc, ui, now) {
   if (run === "probe" || run === "bind") return "l-probe";
   if (run === "setup") return "l-setup";
   if (setup.status === "failed") return "l-setup-fail";
-  if (setup.status !== "ok") return "l-setup";
+  if (setup.status !== "ok") return caplUnsent(cc, ui, "setup") ? "l-setup-fail" : "l-setup";
   if (ui.recheck) return ui.unlockUsed ? "l-pw-change" : "l-pw";
   if (worker.status === "ok") return "l-done";
   const werr = String(worker.error || "");
   if (worker.status === "failed" && werr.indexOf("LOGIN_FAILED:") !== 0) return "l-start-fail";
-  // 下單程式自己登入被拒停下來(LOGIN_FAILED:<state>)= 同一組畫面;之後按了確認、而且比它新 = 往下走
-  let st = probe.status === "failed" && typeof probe.state === "string" ? probe.state : null;
-  if (worker.status === "failed" && !(probe.status === "ok" && (probe.at || 0) > (worker.at || 0))) st = werr.slice(13) || "unknown";
+  if (!ui.probeSent && caplUnsure(cc)) return "l-probe-idle";
+  const st = caplWhy(cc);
   if (st) {
     const v = CAPL_PROBE_VIEW[st] || "l-probe-fail";
     if (v === "cert") return ui.old && ui.old.n > 0 ? "l-old-row" : "l-cert-bad";
-    if (v === "l-pw-locked" && ui.unlockUsed) return "l-pw-change";
+    if (v === "l-pw-locked") return ui.unlockUsed ? "l-pw-change" : ui.unlockOpened ? "l-pw-unlock-wait" : v;
     if (v === "l-sign") return ui.signChecked ? "l-sign-none" : ui.signOpened ? "l-sign-wait" : "l-sign";
     return v;
   }
-  if (probe.status === "ok" && probe.state === "ok") return "l-start";
+  if (probe.status === "ok" && probe.state === "ok") return caplUnsent(cc, ui, "start") ? "l-start-fail" : "l-start";
   return "l-probe-idle";
 }
 // setup.error(SETUP_FAILED:vcredist:<原因> / skcom:<原因>,…,runtime capital_local._ensure_vc / _ensure_skcom)→ 失敗那一句的 [key, vars];讀不懂 = 原本那句
@@ -173,8 +186,12 @@ async function caplSettle(me) {
   CAPL.busy = false; CAPL.pendStep = null; CAPL.pendBtn = null;
   return true;
 }
+/* 登入正常時的〔改交易密碼〕(設定 › 帳戶那一列):開框直接停在既有的帳密表單(l-form);送出走同一支 caplGo,沒送出就關框什麼都不變 */
+let caplAsk = false;
+function caplRekeyOpen(b) { caplAsk = true; cxModalOpen(b, CAPITAL); caplAsk = false; }
 async function caplStart() {
   CAPL.started = true;
+  const ask = caplAsk;   // 第一個 await 之前讀:caplRekeyOpen 開完框就收掉
   CAPL.cloud = caplCloudOn(TR_BAGS.cloud.st && TR_BAGS.cloud.st.report);
   let loc = null; try { loc = await window.blave.caplLocale(); } catch (_) { }
   CAPL.loc = loc && loc.code === "OK" ? { ok: loc.ok, names: loc.names === "zh" ? "zh" : "en" } : null;
@@ -183,7 +200,9 @@ async function caplStart() {
   if (info && info.saved && caplCC()) {
     let r = null; try { r = await window.blave.caplScan(); } catch (_) { }
     CAPL.scan = r && r.code === "OK" ? { usable: r.usable, expiry: r.expiry, expired: r.expired } : { usable: 0, expiry: null, expired: null };
-    CAPL.done = CAPL.scan.expiry || "—"; CAPL.flow = true; caplPaint(); return;
+    CAPL.done = CAPL.scan.expiry || "—"; CAPL.flow = !ask; CAPL.rekey = ask; caplPaint();
+    if (ask) { const f = $("capl-pw"); if (f) f.focus(); }   // 只有這一欄要填;表單比框晚出來,開框那一下還沒有它
+    return;
   }
   await caplScanNow();
 }
@@ -260,14 +279,20 @@ function caplRegion() { window.blave.caplRegion().catch(() => {}); }
 
 // ── 帳密之後 ─────────────────────────────────────────────────────────────────
 const CAPL_ID_RE = /^[A-Z][1289A-D]\d{8}$/;   // = shell/capital_local.js ID_RE
+// 改交易密碼(rekey)只收密碼:身分證用存著的那個(主行程有),跟重填密碼同一條
+const caplFormReady = () => (CAPL.rekey || CAPL_ID_RE.test(CAPL.id.trim())) && !!CAPL.pw;
 async function caplGo() {
-  if (CAPL.busy || caplDown() || !CAPL_ID_RE.test(CAPL.id.trim()) || !CAPL.pw) return;
-  const me = CAPL;
+  if (CAPL.busy || caplDown() || !caplFormReady()) return;
+  const me = CAPL, before = caplCC(), upd = before ? before.updated_at : null;
   caplBegin({ btn: "go" }); CAPL.msg = null; caplPaint();
-  let r = null; try { r = await window.blave.caplConnect(CAPL.id.trim(), CAPL.pw); } catch (_) { }
+  let r = null; try { r = await window.blave.caplConnect(CAPL.rekey ? null : CAPL.id.trim(), CAPL.pw); } catch (_) { }
+  if (r && (r.code === "OK" || r.code === "SENT") && typeof trOvDrop === "function") trOvDrop(TR_BAGS.local);   // 可能換了帳戶:總覽留著的上一份不是它的;框關了也要丟
   if (!(await caplSettle(me))) return;
   const code = r && r.code;
-  if (code === "OK" || code === "SENT") { CAPL.id = ""; CAPL.pw = ""; CAPL.flow = true; caplTrack("form"); const cc = caplCC(); if (code === "SENT") CAPL.sent = { step: "bind", at: Date.now(), upd: cc ? cc.updated_at : null }; }
+  if (code === "OK" || code === "SENT") { CAPL.id = ""; CAPL.pw = ""; CAPL.flow = true; caplTrack("form");
+    // 換金鑰:手上的回報還是換之前那份(下單程式 ok),照它畫會先閃完成頁、按了就關框,而下單程式剛停——等回報動了再畫
+    if (CAPL.rekey && code === "OK") CAPL.sent = { step: "bind", at: Date.now(), upd };
+    CAPL.rekey = false; const cc = caplCC(); if (code === "SENT") CAPL.sent = { step: "bind", at: Date.now(), upd: cc ? cc.updated_at : null }; }
   else CAPL.msg = { code: code || "FAILED" };
   caplBurst(); caplPaint();
 }
@@ -275,12 +300,16 @@ async function caplGo() {
 // 多段(存密碼 → 確認帳密):在途記號由這一層持有到最後一段回來,中間不收(spec §一.2;收了會閃回原列)
 async function caplRecheck() {
   if (CAPL.busy || caplDown() || !CAPL.pw) return;
-  const me = CAPL;
+  const me = CAPL, before = caplCC(), upd = before ? before.updated_at : null;
   caplBegin({ step: "probe" }); CAPL.msg = null; caplPaint();
   let r = null; try { r = await window.blave.caplConnect(null, CAPL.pw); } catch (_) { }
   if (CAPL !== me) return;
   if (!(r && (r.code === "OK" || r.code === "SENT"))) { if (!(await caplSettle(me))) return; CAPL.msg = { code: (r && r.code) || "FAILED" }; caplPaint(); return; }
-  CAPL.pw = ""; CAPL.recheck = false; CAPL.unlockUsed = false; CAPL.probeSent = true; CAPL.startSent = false;
+  CAPL.pw = ""; CAPL.recheck = false; CAPL.unlockUsed = false; CAPL.unlockOpened = false; CAPL.probeSent = true; CAPL.startSent = false; CAPL.failed = null;
+  // 回條沒來:綁上了沒有還不知道(開通過的機器會自己接著做),先不送確認帳密;回報動了照它畫,還要確認的由清單接著送
+  if (r.code === "SENT") { if (!(await caplSettle(me))) return; CAPL.probeSent = false; CAPL.sent = { step: "bind", at: Date.now(), upd }; caplBurst(); caplPaint(); return; }
+  // resume = 機器自己接著確認帳密、起下單程式(開通過的才有;舊 runtime 沒有):這裡不再送
+  if (r.resume) { if (!(await caplSettle(me))) return; CAPL.sent = { step: "probe", at: Date.now(), upd }; caplBurst(); caplPaint(); return; }
   await caplStepSend("probe", null, me);
 }
 async function caplStep(name, o) {
@@ -292,16 +321,21 @@ async function caplStep(name, o) {
 // 送一步、收回條(在途記號已由呼叫的那一層立好;這裡收)。settle = 環收了之後、寫結果之前要先做的(刪舊證的框:解鎖、關框)
 async function caplStepSend(name, o, me, settle) {
   const cc = caplCC();
+  if (name === "start") CAPL.startAt = caplSec(cc, "probe").at;
   let r = null; try { r = await window.blave.caplStep(name, o || {}); } catch (_) { }
   if (!(await caplSettle(me))) { if (settle) settle(); return; }   // 狀態被換掉也要收(刪舊證框的鎖不能留著)
   if (settle) settle();
   const code = r && r.code, unlock = !!(o && o.afterUnlock);
+  if (CAPL.failed && CAPL.failed.step === name) CAPL.failed = null;
   if (code === "OK" || code === "SENT") { CAPL.sent = { step: name, at: Date.now(), upd: cc ? cc.updated_at : null }; if (unlock) CAPL.unlockUsed = true; }
+  // 送的時候停的原因還不明:不說密碼不對、不叫被鎖的人重打。這一步沒成功,機器把原因寫進狀態檔(capital_local._name_stop)就換那一格
+  else if (code === "PW_RECHECK_NEEDED" && !unlock && caplSec(cc, "worker").status === "failed" && caplWhy(cc) === "unknown") CAPL.probeSent = true;
   else if (code === "PW_RECHECK_NEEDED") { CAPL.recheck = true; if (unlock) CAPL.unlockUsed = true; }
-  else CAPL.msg = { code: code || "FAILED" };
+  else { CAPL.msg = { code: code || "FAILED" }; if (name === "setup" || name === "start") CAPL.failed = { step: name, at: caplSec(cc, name === "start" ? "worker" : name).at || null }; }
   caplBurst(); caplPaint();
 }
 function caplBurst() { ENV.burst = trBurstBump(ENV.burst, Date.now(), TR_BURST_MS, TR_BURST_MAX_MS); trPollSoon(1500); }
+function caplUnlockOpen() { window.blave.openExternal(CAP_UNLOCK_URL); CAPL.unlockOpened = true; caplTrack("unlock"); caplPaint(); }
 function caplSign() { window.blave.openExternal(CAP_SIGN_URL); CAPL.signOpened = true; caplTrack("sign"); caplPaint(); }
 function caplVerifyDl() { window.blave.openExternal(CAP_VERIFY_URL); CAPL.verifyDl = true; caplPaint(); }
 // 憑證過期／被撤銷、也沒有舊的可以刪:回到找憑證那一段(申請新的或匯入)
@@ -387,6 +421,7 @@ function caplAdvance(view, cc) {
   if (CAPL.busy || CAPL.sent || caplDown() || (cc && cc.busy)) return;
   if (!CAPL.setupSent && setup.status !== "ok" && setup.status !== "running" && setup.status !== "failed") { CAPL.setupSent = true; caplStep("setup"); return; }
   if (view === "l-probe-idle" && !CAPL.probeSent) { CAPL.probeSent = true; caplStep("probe"); return; }
+  if (view === "l-start" && probe.at !== CAPL.startAt) CAPL.startSent = false;   // 登入又停、按了〔我已解鎖〕或〔再查一次〕又確認成功:可以再起一次(一次成功最多自動起一次)
   if (view === "l-start" && !CAPL.startSent && worker.status !== "running") { CAPL.startSent = true; caplStep("start"); }
 }
 
@@ -488,11 +523,10 @@ function caplStore() {
 }
 function caplFormBody() {
   const f = document.createDocumentFragment();
-  f.appendChild(caplWithMono("cap-lead", "capl.found", "date", CAPL.done));
   const idBad = CAPL.id.trim() && !CAPL_ID_RE.test(CAPL.id.trim());
-  f.appendChild(caplField("capl-id", t("cap.id"), "id", { plain: true, err: idBad || (CAPL.msg && CAPL.msg.code === "BAD_ID") ? t("cap.err.idFormat") : null, enter: caplPrimary }));
+  if (!CAPL.rekey) f.append(caplWithMono("cap-lead", "capl.found", "date", CAPL.done), caplField("capl-id", t("cap.id"), "id", { plain: true, err: idBad || (CAPL.msg && CAPL.msg.code === "BAD_ID") ? t("cap.err.idFormat") : null, enter: caplPrimary }));
   f.appendChild(caplField("capl-pw", t("cap.pw"), "pw", { enter: caplPrimary }));
-  f.appendChild(caplStore());
+  f.appendChild(CAPL.rekey ? caplP("cx-hint", t("tw.rekeyNotePw")) : caplStore());   // 「帳密存在哪?」第一次連接時講
   return f;
 }
 const caplMsgText = (m) => (m ? t(CAPL_MSG[m.code] || (m.code === "OLD_FAILED" ? "capl.oldFail" : "capl.generic")) : null);
@@ -507,6 +541,7 @@ function caplFlowRows(view, cc) {
   const add = (li) => ol.appendChild(li), retry = (fn, id, label) => capActs(capBtn("btn-fill", t(label || "cap.retry"), fn, id, off));
   // 1 安裝群益元件(第一次缺微軟的 VC++ 2010 會跳一次 Windows 的「使用者帳戶控制」,先講)
   if (setup.status === "ok") add(capRow("done", t("cap.s.setup")));
+  else if (view === "l-setup-fail" && caplUnsent(cc, CAPL, "setup")) add(capRow("bad", t("cap.s.setup"), "", capFrag(capDo(t("capl.stepFail")), retry(() => caplStep("setup"), "capl-retry", "cap.tryAgain"))));
   else if (view === "l-setup-fail") add(capRow("bad", t("cap.s.setup"), "", capFrag(capDo(t(...caplSetupFailMsg(setup.error))), retry(() => caplStep("setup"), "capl-retry", "cap.tryAgain"))));
   else add(capRow("run", t("cap.s.setup"), t("cap.s.setupRun"), capDo(t("capl.setupUac"), true)));
   // 2 群益憑證:這台電腦的憑證庫裡那張(到期日 mono)
@@ -523,10 +558,10 @@ function caplFlowRows(view, cc) {
   else add(capRow("done", t("capl.s.cert"), right));
   // 3 確認帳密(登入一次);3′ 連線檢核(321 才出現)
   if (view === "l-probe") add(capRow("run", t("cap.s.pw"), t("cap.s.probe")));
-  else if (view === "l-pw" || view === "l-pw-err") add(capRow("bad", t("cap.s.pw"), "", caplPwBody(t(probe.state === "no_credentials" && view === "l-pw-err" ? "capl.noCreds" : "cap.err.pw"))));
+  else if (view === "l-pw" || view === "l-pw-err") add(capRow("bad", t("cap.s.pw"), "", caplPwBody(t((view === "l-pw-err" ? caplWhy(cc) === "no_credentials" : caplUnsure(cc)) ? "capl.noCreds" : "cap.err.pw"))));
   else if (view === "l-pw-change") add(capRow("bad", t("cap.s.pw"), "", caplPwBody(t("cap.err.pwChange"))));
-  else if (view === "l-pw-locked") add(capRow("bad", t("cap.s.pw"), "", capFrag(capDo(t("cap.err.pwLocked")), capDo(t("cap.c.unlockDo"), true),
-    capActs(capBtn("btn-fill", t("cap.unlocked"), () => caplStep("probe", { afterUnlock: true }), "capl-unlock", off)))));
+  else if (view === "l-pw-locked" || view === "l-pw-unlock-wait") add(capRow("bad", t("cap.s.pw"), "", capFrag(capDo(t("cap.err.pwLocked")), capDo(t("cap.c.unlockDo"), true),
+    capUnlockActs(view === "l-pw-unlock-wait", () => caplStep("probe", { afterUnlock: true }), caplUnlockOpen, "capl-unlock", off))));
   else if (view === "l-probe-idle") add(capRow("cur", t("cap.s.pw"), "", retry(() => caplStep("probe"), "capl-probe", "cap.recheck")));
   else add(capRow(probe.status === "ok" && probe.state === "ok" || ["l-verify", "l-sign", "l-sign-wait", "l-sign-none", "l-start", "l-start-fail"].indexOf(view) >= 0 ? "done" : "todo", t("cap.s.pw")));
   if (view === "l-verify") {
@@ -538,14 +573,15 @@ function caplFlowRows(view, cc) {
   if (view === "l-sign") add(capRow("cur", t("cap.s.sign"), "", capFrag(signDo, capActs(capBtn("btn-fill", t("cap.s.signOpen"), caplSign, "capl-sign")))));
   else if (view === "l-sign-wait") add(capRow("cur", t("cap.s.sign"), "", capFrag(signDo, capActs(capBtn("btn-fill", t("cap.s.signDone"), () => caplStep("probe"), "capl-probe", off), capBtn("btn-quiet", t("cap.s.signOpen"), caplSign)))));
   else if (view === "l-sign-none") add(capRow("cur", t("cap.s.sign"), "", capFrag(capErr(t("cap.s.signNone"), true), capActs(capBtn("btn-fill", t("cap.retry"), () => caplStep("probe"), "capl-probe", off), capBtn("btn-quiet", t("cap.s.signOpen"), caplSign)))));
-  else add(capRow(["l-start", "l-start-fail"].indexOf(view) >= 0 || (probe.status === "ok" && probe.state === "ok") ? "done" : "todo", t("cap.s.sign")));
+  // 連好之後登入停了的早就簽過;錯誤落在讀取帳戶時不畫成還沒簽
+  else add(capRow(["l-start", "l-start-fail"].indexOf(view) >= 0 || (view === "l-probe-fail" && trCaplLoginStopped({ capital_local_connect: cc }, "capital")) || (probe.status === "ok" && probe.state === "ok") ? "done" : "todo", t("cap.s.sign")));
   // 5 讀取帳戶(下單程式起來、寫出第一份快照)
   if (view === "l-start") add(capRow("run", t("cap.s.read"), t("cap.s.readRun")));
-  else if (view === "l-start-fail") add(capRow("bad", t("cap.s.read"), "", capFrag(capDo(t(String(worker.error || "") === "SNAPSHOT_ERROR" ? "cap.err.snapshot" : "cap.err.worker")),
+  else if (view === "l-start-fail") add(capRow("bad", t("cap.s.read"), "", capFrag(capDo(t(caplUnsent(cc, CAPL, "start") ? "capl.stepFail" : String(worker.error || "") === "SNAPSHOT_ERROR" ? "cap.err.snapshot" : "cap.err.worker")),
     retry(() => { CAPL.startSent = true; caplStep("start"); }, "capl-retry", "cap.tryAgain"))));
   else if (view === "l-probe-fail") {
-    const st = probe.state, key = st === "timeout" ? "cap.err.timeout" : st === "vehicle_failed" ? "capl.vehicle" : st === "api_version" ? "capl.apiVersion" : null;
-    const txt = key ? t(key) : t("cap.err.unknownCode", { code: probe.code == null ? "—" : String(probe.code) });
+    const st = caplWhy(cc), key = st === "timeout" ? "cap.err.timeout" : st === "vehicle_failed" ? "capl.vehicle" : st === "api_version" ? "capl.apiVersion" : null;
+    const txt = key ? t(key) : caplUnsure(cc) || probe.status !== "failed" || probe.code == null ? t("capl.stepFail") : t("cap.err.unknownCode", { code: String(probe.code) });
     add(capRow("bad", t("cap.s.read"), "", capFrag(capDo(txt), st === "api_version" ? retry(() => caplStep("setup"), "capl-retry", "capl.reinstall") : retry(() => caplStep("probe"), "capl-probe"))));
   } else add(capRow("todo", t("cap.s.read")));
   return ol;
@@ -576,7 +612,7 @@ function caplFoot(view) {
   go.hidden = !s.go;
   // 主鈕出環:字不換,只有開始開通換「連接中…」(雲端那張表單同一顆已是這樣,spec CL3)
   const ring = !!s.go && caplRing("go");
-  if (s.go) capGoLabel(go, t(ring && s.go === "cap.go" ? "cx.connecting" : s.go), ring);
+  if (s.go) capGoLabel(go, t(ring && s.go === "cap.go" ? "cx.connecting" : CAPL.rekey && s.go === "cap.go" ? "tw.changePw" : s.go), ring);
   cancel.hidden = !s.cancel; if (s.cancel) cancel.textContent = t(s.cancel);
   go.classList.toggle("is-busy", ring);
   capFootLock(ring && s.go === "cap.go");   // CL3 bind 20 秒有總時限:出口一起鎖;CL1 精靈下載、CL2 匯入不鎖(D-2)
@@ -586,7 +622,7 @@ function caplSyncGo(view) {
   const v = view || CAPL.view, go = $("cx-go");
   let off = caplShown();
   if (v === "l-cert-picked" || v === "l-cert-picked-err") off = off || !CAPL.ppw;
-  if (v === "l-form") off = off || caplDown() || !CAPL_ID_RE.test(CAPL.id.trim()) || !CAPL.pw;
+  if (v === "l-form") off = off || caplDown() || !caplFormReady();
   go.setAttribute("aria-disabled", off ? "true" : "false");
   const rb = $("capl-recheck"); if (rb) rb.setAttribute("aria-disabled", !CAPL.pw || caplShown() || caplDown() ? "true" : "false");
 }
@@ -616,13 +652,13 @@ function caplPaint() {
   if (ctx.win && CAPL.flow) { view = caplFlowView(cc, ui(), Date.now()); caplAdvance(view, cc); view = caplFlowView(cc, ui(), Date.now()); }
   CAPL.view = view;
   const box = $("cx-body");
-  $("cx-title").textContent = t("cap.title");
+  $("cx-title").textContent = t(view === "l-form" && CAPL.rekey ? "tw.changePw" : "cap.title");
   $("cx-modal").querySelector(".modal-head").classList.remove("cloud");
   $("cx-env").hidden = false; $("cx-env").textContent = t("env.local");
   caplFoot(view);
   box.setAttribute("aria-busy", caplShown() || ["l-cert-load", "l-wiz", "l-setup", "l-probe", "l-start"].indexOf(view) >= 0 ? "true" : "false");
   const sig = LANG + "|" + JSON.stringify([view, CAPL.scan, CAPL.loc, CAPL.cloud, CAPL.choice, CAPL.err, CAPL.picked, CAPL.pfxErr, CAPL.done, caplShown(), CAPL.pendBtn,
-    CAPL.flow && cc, CAPL.msg, CAPL.old, CAPL.signOpened, CAPL.verifyDl, CAPL.verifyChecked, caplDown()]);
+    CAPL.flow && cc, CAPL.msg, CAPL.failed, CAPL.old, CAPL.signOpened, CAPL.verifyDl, CAPL.verifyChecked, caplDown()]);
   if (CAPL.sig === sig && box.firstChild) return;
   CAPL.sig = sig;
   const hadId = capFocusKey(box);

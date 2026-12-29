@@ -148,10 +148,10 @@ ok("沒暫停:null", trHeadSimple(rep({ halt: {} }), null) === null);
     && !/trZView|goCfgSet/.test(cutF("trHaltReasonText"))); }
 
 // ── 頁首接線(原文) ──
-const trDescSegsF = new Function(cutF("trDescSegs") + "; return trDescSegs;")(), trHeadAlertF = new Function(cutF("trHeadAlert") + cutF("trWholeMoved") + "; return trHeadAlert;")();
+const trDescSegsF = new Function(cutF("trDescSegs") + "; return trDescSegs;")(), trHeadAlertF = new Function(cutF("trHeadAlert") + cutF("trWholeMoved") + "function trWholeInParts() { return null; }; return trHeadAlert;")();
 const head = (cutF("trPaintHeadText") + cutF("trPaintHead"));
 ok("最多一顆主鈕:啟動停用、旁邊有導引鈕時,停用的啟動下單藏起來;焦點先交給標題;頁首沒有〔解除暫停〕(Wei 12-15 裁示 8,r2 稽核建議 3 刪死碼)",
-  /const lone = zv\.off && !!zg\.btn;\n  if \(lone && document\.activeElement === b\) \$\("tr-h"\)\.focus\(\);\n  b\.hidden = lone;/.test(head)
+  /const lone = \(zv\.off && !!zg\.btn\) \|\| contOnly \|\| hlOnly;\n  if \(lone && document\.activeElement === b\) \$\("tr-h"\)\.focus\(\);\n  b\.hidden = lone;/.test(head)
   && !/trPaintGoRel|tr-go-rel|trAskRelease|trReleaseKind|trReleaseLive|"released"|zv\.release|zv\.close/.test(src) && /b\.disabled = false; b\.hidden = false;/.test(head)
   && !/cfgB/.test(head));   // 〔到策略組合設定〕只跳頁,不送指令:不跟啟動鈕共用停用條件
 ok("〔到策略組合設定〕:trRefillGo 成立時頁首鈕換 tr.goCfgSet(實心)、按了走 trZGo('amt')(到策略組合、焦點在第一個金額格)、原因行收掉;本頁設定金額框與它的字拿掉",
@@ -159,8 +159,8 @@ ok("〔到策略組合設定〕:trRefillGo 成立時頁首鈕換 tr.goCfgSet(實
   && /if \(trRefillGo\(state, zv, pend\)\) \{ zg\.btn = "tr\.goCfgSet"; zg\.fill = true; zg\.zc = "amt"; zg\.reason = null; \}/.test(cutF("trHeadBtn"))
   && /if \(kind === "amt" \|\| kind === "draft"\) \{ trFocusFirstAmt\(\); return; \}/.test(cutF("trZGo")) && !/"setup"/.test(cutF("trZGo"))
   && !/trAskSaveStart\(from/.test(src) && !/tr\.setup\.ok|amt_inline_setup/.test(src.replace(/\/\/[^\n]*/g, "")) && !/"tr\.setup\.ok"/.test(S));
-ok("狀態句的 tooltip:title＋可聚焦(過場中不掛);頂列執行中掛上次對帳",
-  /if \(hp\.tip && !pendH && !quiet\) \{ const hw = t\("tr\.halted"\), f0 = tx\.firstChild;\n\s*if \(f0 && f0\.nodeType === 3 && f0\.nodeValue\.indexOf\(hw\) === 0\) \{ const s0 = trEl\("span", "has-tip", hw\); s0\.title = hp\.tip; s0\.tabIndex = 0;/.test(head) && /tbTip = trRecTip\(state, hr\)/.test(head)
+ok("狀態句的 tooltip:title＋可聚焦(過場中不掛);頂列那句不可聚焦、沒有虛線,上次對帳只接在切換器與帳戶觸發器的 title",
+  /if \(hp\.tip && !pendH && !quiet\) \{ const hw = t\("tr\.halted"\), f0 = tx\.firstChild;\n\s*if \(f0 && f0\.nodeType === 3 && f0\.nodeValue\.indexOf\(hw\) === 0\) \{ const s0 = trEl\("span", "has-tip", hw\); s0\.title = hp\.tip; s0\.tabIndex = 0;/.test(head) && !/trRecTip|tabindex|txt\.classList/.test(cutF("trPaintHeadText")) && /trRecTip\(/.test(cutF("envPaintCell")) && /trRecTip\(/.test(cutF("trPaintAcctTrig"))
   && /const sc = r\.__acct \? null : trScopeAcct\(r\), hs = trHeadSimple\(r, TR\.acctDone, sc\), why = hs \? "" : trHaltReasonText\(r, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\);\n(?:[^\n]*\n){4}\s*p = hs \? P\(w, null, trHeadLeft\(hs\.text, sc \? trAcctLens\(r, sc\.id\) : r\)\) : rd \? P\(w, null, [^\n]*\) : P\(w, w, why\); p\.tip = hs \? hs\.tip : null;/.test(cutF("trStateParts")));
 ok("啟動下單框:路由空著又有金額(trReroute)、這一輪還沒存過,或清過帳本還沒重新啟動(trBookReset)→ 開先存再啟動的框;一般的框也在框裡等 ack(trSaveStart)",
   /if \(!acct && \(\(trReroute\(r\) && !trRerouted\(TR\)\) \|\| trBookReset\(r\)\)\) \{ trAskSaveStart\(opener\); return; \}/.test(cutF("trAskStart"))
@@ -213,6 +213,6 @@ ok("{orders} en 寫「Buy SOL 500 USDT」:每筆句首大寫、逗號串;zh 照�
   ok("spec 與簡化稽核的句子逐字(zh),en 也都有;拿掉的字(本頁設定金額框、框內改金額、解除暫停那幾句)兩邊都不在", GONE.every((k) => src.indexOf('"' + k + '"') < 0 && S.indexOf('"' + k + '"') < 0) && g(en, "tr.goCfgSet") === "Set Up in Portfolio" && g(en, "tr.head.stopTipHl") === "Blave places no stop orders on Hyperliquid." && g(en, "tr.head.stopTipHlMix") === "Blave places no stop orders on Hyperliquid. Those on other exchanges stay active." && g(en, "tr.head.needAmt") === "Set amounts first" && g(en, "tr.reuse.toPo") === "Edit in Portfolio"
     && g(en, "tr.reuse.plan") === "Using your amounts from before you disconnected: {total} in total, on {venue}." && g(en, "tr.reuse.waitOnly") === "No orders now. Trading starts on the next signal."
     && g(en, "tr.opt.catchNow") === "Now: {orders}" && g(en, "tr.opt.waitNow") === "No orders until the signal flips"
-    && g(en, "tr.opt.catchNoneNow") === "Nothing to catch up on now" && g(en, "tr.head.pausedAll") === "Paused, stops won't run either"
-    && g(en, "tr.head.acct") === "Paused, stops won't run either · Can’t tell if this is the same account" && g(en, "tr.head.noVenue") === "Paused · No exchange connected" && Object.keys(ZH).every((k) => g(zh, k) === ZH[k] && !!g(en, k)), Object.keys(ZH).filter((k) => g(zh, k) !== ZH[k] || !g(en, k))); }
+    && g(en, "tr.opt.catchNoneNow") === "Nothing to catch up on now" && g(en, "tr.head.pausedAll") === "Paused, stops won’t run either"
+    && g(en, "tr.head.acct") === "Paused, stops won’t run either · Can’t tell if this is the same account" && g(en, "tr.head.noVenue") === "Paused · No exchange connected" && Object.keys(ZH).every((k) => g(zh, k) === ZH[k] && !!g(en, k)), Object.keys(ZH).filter((k) => g(zh, k) !== ZH[k] || !g(en, k))); }
 console.log(red ? `\n${red} FAILED` : "\nALL PASS"); process.exit(red ? 1 : 0);

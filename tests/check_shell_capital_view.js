@@ -57,6 +57,13 @@ ok("沒見過的 state 也有出口 → c-probe-fail", view(P("something_new")) 
 ok("no_accounts:開過簽署頁 → c-sign-wait;按過我簽好了、還是讀不到 → c-sign-none", view(P("no_accounts"), ui({ signOpened: true })) === "c-sign-wait" && view(P("no_accounts"), ui({ signOpened: true, signChecked: true })) === "c-sign-none");
 // 307 只試一次、300 重填
 ok("307 還沒按過我已解鎖 → c-pw-locked;按過 → c-pw-change(只剩改密碼)", view(P("pw_locked")) === "c-pw-locked" && view(P("pw_locked"), ui({ unlockUsed: true })) === "c-pw-change");
+ok("307 按過〔到群益解鎖〕→ c-pw-unlock-wait(兩顆鈕主次對調),按過我已解鎖還是 → c-pw-change", view(P("pw_locked"), ui({ unlockOpened: true })) === "c-pw-unlock-wait" && view(P("pw_locked"), ui({ unlockOpened: true, unlockUsed: true })) === "c-pw-change" && view(P("pw_wrong"), ui({ unlockOpened: true })) === "c-pw-err");
+{ const s = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "capital.js"), "utf8"), i = s.indexOf("function capUnlockActs("), out = [];   // 真的那一支:哪一顆實心、順序、按下去叫誰
+  const f = new Function("t", "capBtn", "capActs", s.slice(i, s.indexOf("\n}\n", i) + 3) + "\nreturn capUnlockActs;")((k) => k, (cls, text, on, id, off) => ({ cls, text, on, id, off: !!off }), (...b) => b);
+  const a = f(false, () => out.push("confirm"), () => out.push("open"), "x", true), b = f(true, () => out.push("confirm"), () => out.push("open"), "x", false); a[0].on(); b[0].on();
+  ok("〔到群益解鎖〕先是實心、按過換〔我已解鎖〕實心;只有〔我已解鎖〕會鎖", JSON.stringify(a) === JSON.stringify([{ cls: "btn-fill", text: "cap.unlockOpen", id: "x-open", off: false }, { cls: "btn-quiet", text: "cap.unlocked", id: "x", off: true }])
+    && JSON.stringify(b) === JSON.stringify([{ cls: "btn-fill", text: "cap.unlocked", id: "x", off: false }, { cls: "btn-quiet", text: "cap.unlockOpen", id: "x-open", off: false }]) && out.join() === "open,confirm");
+  ok("解鎖頁連到群益官網的密碼解鎖頁", s.includes('const CAP_UNLOCK_URL = "https://tradeweb.capital.com.tw/Password/UnLockPwd.aspx"')); }
 ok("主機當場回 PW_RECHECK_NEEDED(recheck)→ 重填帳密,蓋過其他態", view(P("no_accounts"), ui({ recheck: true })) === "c-pw-err" && view(P("pw_locked"), ui({ recheck: true, unlockUsed: true })) === "c-pw-change");
 ok("重填之後在跑的那一步優先(probe running 蓋過 recheck)", view(cc({ busy: "capital_probe" }), ui({ recheck: true })) === "c-probe");
 // 上傳失敗比確認帳密新 → 講上傳的錯;比較舊 → 看 probe
@@ -112,5 +119,19 @@ const doneRows = (fsrc, fname, extra, probe, arg) => {
     /code = view === "c-pfx" && capCertFailed\(cert, CAP\) \? cert\.error : null;/.test(body)
     && /CAP\.certDismissed = \{ cert: cert\.at, probe: capSec\(cc, "probe"\)\.at \};/.test(body) && /CAP\.file = null; CAP\.ppw = "";/.test(body) && /window\.blave\.capitalForget\(\)/.test(body)
     && /JSON\.stringify\(\[view, cc, CAP\.route, CAP\.certDismissed,/.test(src)); }
+{ // 主機拒收帳密的代號,各有自己的一句;機器端寫出來的那句(中英並列)跟這裡同字
+  const { interpret } = require("../shell/cloud_capital.js");
+  const i = src.indexOf("function capMsgText("), msg = new Function("t", "trSendError", src.slice(i, src.indexOf("\n}\n", i) + 3) + "\nreturn capMsgText;")((k) => k, () => "");
+  const py = fs.readFileSync(path.join(__dirname, "..", "runtime", "capital_connect.py"), "utf8"), j = py.indexOf("_BIND_REFUSED = {"), said = py.slice(j, py.indexOf("\n}\n", j)).replace(/"\s*\n\s*"/g, "");
+  const po = (lang, k) => { const s = fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", lang + ".po"), "utf8"), m = new RegExp('msgid "' + k.replace(/\./g, "\\.") + '"\nmsgstr "(.*)"').exec(s); return m && m[1]; };
+  for (const [code, key] of [["ID_CHANGED", "cap.err.idChanged"], ["ID_UNREADABLE", "cap.err.idUnreadable"], ["ID_NOT_CHECKED", "cap.err.idNotChecked"], ["WORKER_NOT_STOPPED", "cap.err.notStopped"]]) {
+    const r = interpret({ ok: false, kind: "rejected", error: `ValueError: ${code}: 中文。 (English.)` });
+    ok(`主機回 ${code} → ${key}`, r.code === code && msg(r) === key, [r, msg(r)]);
+    ok(`${code}:機器端那句跟畫面同字`, said.includes(`"${code}": "${po("zh", key)} (${po("en", key)})"`), [po("zh", key), po("en", key)]); }
+  { const r = interpret({ ok: false, kind: "rejected", error: "ValueError: BOOK_NOT_RESET: 中文。 (English.)" });
+    ok("主機回 BOOK_NOT_RESET(以前的帳本沒清掉,什麼都沒綁)→ 同「沒有存成」那一句,機器端也是同一句", r.code === "BOOK_NOT_RESET" && msg(r) === "cap.err.notStopped"
+      && py.includes('_BIND_REFUSED["BOOK_NOT_RESET"] = _BIND_REFUSED["WORKER_NOT_STOPPED"]'), [r, msg(r)]); }
+  ok("連過群益的主機沒回結果 → 還沒回報進度,不說不確定存進去了沒", msg({ code: "NO_ANSWER" }) === "cap.err.noMoveRetry" && msg({ code: "UNKNOWN_RESULT" }) === "cap.err.credsUnknown");
+}
 console.log(red ? `${red} FAIL` : "ALL PASS");
 process.exit(red ? 1 : 0);

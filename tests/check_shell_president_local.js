@@ -118,6 +118,44 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
   await pres.resync(rep(false, true));
   ok("5 30 秒內不重送", sent.length === n0 + 1);
 
+  // 5b. 換金鑰:兩組都留到確定為止——換不成還原成原本那組,回條沒來、app 中途關掉的由 daemon 說 .env 綁的是哪一組
+  { const O = { account: "70000011234", password: "old-pw" }, N = { account: "70000011234", password: "new-pw" }, OKR = { ok: true, result: { env: "live" } }, NO = (c) => ({ ok: false, error: "ValueError: " + c + ": x" });
+    let k = 0, clock = Date.now(), answer = OKR, out = [];
+    const h5 = { send: async (cmd, a) => { out.push(a); return typeof answer === "function" ? answer(a) : answer; }, sealPresident: (o) => P.sealFor(SECRET, o) };
+    const pwOf = (a) => open(a.sealed || a.expect, SECRET).password, caOf = (a) => open(a.sealed, SECRET).ca_password, held = (p) => { const d = p._load(); return [d.account, d.password, d.ca_password, d.live === true, !!d.prev, d.sealed_ca !== undefined]; };
+    const J = JSON.stringify, OLD = J(["70000011234", "old-pw", "ca-old", true, false, false]), NEW = J(["70000011234", "new-pw", "ca-old", true, false, false]);
+    const fresh = async () => { answer = OKR; const p = P.createPresident({ userData: path.join(tmp, "swap" + k++), home, platform: "win32", seal: fakeSeal, host: () => h5, pickFile: async () => null, now: () => clock });
+      p.saveCreds(O); await p.certUse({ caPassword: "ca-old", source: "found" }); out = []; return p; };
+    const report = (secrets) => ({ president_local: { secrets }, venues: { president: { credentials: true } } });
+    let p = await fresh();
+    ok("5b (前提)綁好的那一組", J(held(p)) === OLD, held(p));
+    p.saveCreds(N); await p.certUse({ caPassword: null, source: "found" });
+    ok("5b 換成了:留新的、舊的丟掉;交出去的封包請機器自己接著做(resume)", J(held(p)) === NEW && open(out[0].sealed, SECRET).resume === true, held(p));
+    for (const c of ["PFX_PASSWORD", "UPDATE_APP", "BUSY"]) { p = await fresh(); p.saveCreds(N); answer = NO(c); const r = await p.certUse({ caPassword: null, source: "found" });
+      ok(`5b 沒換成(${c}):存著的還原成原本那組,代號照回`, r.code === c && J(held(p)) === OLD, [r, held(p)]); }
+    p = await fresh(); p.saveCreds({ account: "70000099999", password: "p2" }); answer = NO("PFX_PASSWORD"); await p.certUse({ caPassword: "x", source: "found" });
+    ok("5b 連帳號一起換、沒換成:整組還原(帳號、憑證密碼、環境)", J(held(p)) === OLD, held(p));
+    p = await fresh(); answer = NO("PFX_PASSWORD"); await p.certUse({ caPassword: "ca-x", source: "found" });
+    ok("5b 只換憑證、沒換成:憑證密碼還是原本的", J(held(p)) === OLD, held(p));
+    const half = async () => { const q = await fresh(); q.saveCreds(N); answer = { ok: false, error: "UNKNOWN_RESULT" }; const r = await q.certUse({ caPassword: null, source: "found" }); clock += 60000; out = []; return [q, r]; };
+    { const [q, r] = await half(); ok("5b 回條沒來(SENT):兩組都留著", r.code === "SENT" && q._load().password === "new-pw" && q._load().prev.password === "old-pw", q._load() && Object.keys(q._load()));
+      answer = OKR; await q.resync(report(true)); ok("5b …daemon 收了新的那組 → 留新的(它手上已經有帳密也要問)", out.map(pwOf).join() === "new-pw" && J(held(q)) === NEW, [out.length, held(q)]); }
+    { const [q] = await half(); answer = (a) => (pwOf(a) === "new-pw" ? NO("REBOUND") : OKR); await q.resync(report(false));
+      ok("5b …daemon 說 .env 綁的不是新的 → 交原本那組,收了就還原", out.map(pwOf).join() === "new-pw,old-pw" && J(held(q)) === OLD, [out.map(pwOf), held(q)]); }
+    { const [q] = await half(); answer = NO("BUSY"); await q.resync(report(true)); const n = out.length; clock += 60000; answer = OKR; await q.resync(report(true));
+      ok("5b …daemon 還在做那一步(BUSY):不定案,下一輪再問", n === 1 && out.length === 2 && J(held(q)) === NEW, [n, out.length, held(q)]); }
+    { const [q] = await half(); answer = NO("SECRETS_STALE"); const r = await q.step("probe");
+      ok("5b …登入時 daemon 說手上不是這組 → 還原成原本那組", r.code === "SECRETS_STALE" && J(held(q)) === OLD, [r, held(q)]); }
+    { const [q] = await half(); q.saveCreds({ account: "70000011234", password: "third-pw" }); answer = NO("PFX_PASSWORD"); await q.certUse({ caPassword: null, source: "found" }); clock += 60000; out = [];
+      answer = (a) => (pwOf(a) === "new-pw" ? OKR : NO("REBOUND")); await q.resync(report(true));
+      ok("5b …沒確定時又換一次、那次沒換成:第一次那組還是沒確定,照樣問得到、留得住", out.map(pwOf).join() === "new-pw" && J(held(q)) === NEW, [out.map(pwOf), held(q)]); }
+    { const [q] = await half(); out = []; await q.resync({ president_local: { secrets: true }, president_connect: { busy: "president_local:cert" }, venues: { president: { credentials: true } } });
+      ok("5b …回報還寫著在做那一步:不問(舊的 runtime 不會回 BUSY)", out.length === 0 && !!q._load().prev, out.length); }
+    { const q = await fresh(); answer = { ok: false, error: "UNKNOWN_RESULT" }; await q.certUse({ caPassword: "ca-new", source: "found" }); clock += 60000; out = [];
+      answer = (a) => (caOf(a) === "ca-new" ? NO("REBOUND") : OKR); await q.resync(report(false));
+      ok("5b 只換憑證、回條沒來:憑證密碼也問兩組,收了哪一組就留哪一組", out.map(caOf).join() === "ca-new,ca-old" && J(held(q)) === OLD, [out.map(caOf), held(q)]); }
+  }
+
   // 6. 憑證e總管
   { const https = require("https"), { EventEmitter } = require("events"), realGet = https.get;
     const H = (x) => crypto.createHash("sha256").update(x).digest("hex").toUpperCase(), exe = path.join(ud, "president", "TCEM.exe");

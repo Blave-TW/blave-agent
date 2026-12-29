@@ -259,9 +259,17 @@ const EQ_TOP = 12, EQ_H = 320 - 12 - 22 - 4 - Math.round((320 - 12 - 22 - 4) / 3
   ok("舊台股 / 加密 Type C(只有隨機帶):基準報酬 + 隨機投組句、照畫帶",
     rowO && rowO.children[0].children[0].textContent === "基準報酬" && rowO.children[1].textContent === "贏過 95% 隨機投組"
     && rowO.children[0].children[1].textContent === STR.zh["bt.tip.benchmarkRank"] && scan(ro.h.calls).some((e) => e.op === "fill" && e.fill === BAND_FILL));
-  const ra = render({ "Benchmark Return [%]": 12.3, "Total Return [%]": 50, daily_dates: dates, daily_returns: rets });
-  const rowA = mrow(ra.box);
-  ok("Type A 照舊:基準報酬 +12.30%、Type A 的 tooltip", rowA && rowA.children[1].textContent === "+12.30%" && rowA.children[0].children[1].textContent === STR.zh["bt.tip.benchmark"]);
+  // Type A 有多有空,不跟單純持有比:兩個鍵(benchmark_bh、benchmark_strategy_ret_pct)都沒有就整列不出(designer typea-benchmark-tab-spec-2026-12-24 §1)
+  const colOf = (box) => byCls(box, "bt-col")[0], labels = (box) => byCls(colOf(box), "bt-mrow").map((r) => r.children[0].children[0].textContent);
+  const RETS = ["總報酬", "年化報酬", "年化波動率"];
+  const ra = render({ "Benchmark Return [%]": 12.3, "Benchmark Sharpe Ratio": 0.7, "Total Return [%]": 50, daily_dates: dates, daily_returns: rets });
+  ok("Type A:沒有基準報酬那列,報酬那組剛好三列", !mrow(ra.box) && JSON.stringify(labels(ra.box)) === JSON.stringify(RETS), JSON.stringify(labels(ra.box)));
+  const rv = render({ "Total Return [%]": 50, daily_dates: dates, daily_returns: rets });
+  ok("舊檔、舊版本(什麼基準都沒存):一樣不出,不畫「—」", !mrow(rv.box) && JSON.stringify(labels(rv.box)) === JSON.stringify(RETS), JSON.stringify(labels(rv.box)));
+  ok("Type C 照出四列(benchmark_bh 是 null 也算)", [r, rn, ro].every((x) => labels(x.box).length === 4 && !!mrow(x.box)));
+  const rx = mrow(render({ ...base, benchmark_strategy_ret_pct: null, "Benchmark Return [%]": 12.3 }).box);
+  ok("隨機投組比的百分位不是數字:照出「—」、說明是隨機投組那句", rx && rx.children[0].children[0].textContent === "基準報酬" && rx.children[1].textContent === "—"
+    && rx.children[0].children[1].textContent === STR.zh["bt.tip.benchmarkRank"]);
   // 加密 Type C:BTCUSDT 顯示 BTC、tooltip 是未調整那句(不寫含配息);美股 SPY 是還原價那句
   const rb = render(tw(bhOf({ kind: "BTC_bh", symbol: "BTCUSDT", adjusted: false })));
   const rowB = mrow(rb.box), btnB = rowB && rowB.children[0].children[0];

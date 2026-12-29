@@ -287,15 +287,19 @@
     // 費率:讀 fee [%];舊的投資組合(Type C)stats.json 只有小數的 fee(runner 後來才補 fee [%],舊檔不會重跑)——
     // 讀不到就畫「交易成本 —」,旁邊又寫著總交易成本,兩個數字互相打臉(設計稽核 005 第 1 條)
     const fee = fmtFixed(isNum(stats["fee [%]"]) ? stats["fee [%]"] : isNum(stats.fee) ? stats.fee * 100 : null);
-    let feeTip = null, feeLab = null;
-    if (fee !== null) {
-      // 用戶看到「0.01%」會以為只是券商手續費:標籤掛說明,講這個比例含手續費、稅、滑價、每邊扣一次(lib/costs.py)
-      const id = "bt-tip-" + ++tipSeq, lab = el("button", "mp-tip", t("bt.fee")), bubble = el("span", "tip", t("bt.tip.fee", { fee: fee }));
+    // 帶說明的標籤:.mp-tip 按鈕緊接著泡泡 .tip(相鄰才會出)
+    const tips = [];
+    const tipped = function (label, text) {
+      const id = "bt-tip-" + ++tipSeq, lab = el("button", "mp-tip", label), bubble = el("span", "tip", text);
       lab.type = "button"; lab.setAttribute("aria-describedby", id);
       bubble.id = id; bubble.setAttribute("role", "tooltip");
-      parts.push([lab, bubble, mono(fee + "%")]);
-      feeTip = bubble; feeLab = lab;
-    }
+      tips.push([lab, bubble]);
+      return [lab, bubble];
+    };
+    // 用戶看到「0.01%」會以為只是券商手續費:標籤掛說明,講這個比例含手續費、稅、滑價、每邊扣一次(lib/costs.py)
+    if (fee !== null) parts.push(tipped(t("bt.fee"), t("bt.tip.fee", { fee: fee })).concat(mono(fee + "%")));
+    // 這份回測用的是隔天早上才到的免費台指期日線(lib/runner.py 寫的):看當時用的,不看現在有沒有 Blave 資料
+    if (stats.txf_daily_free === true) parts.push(tipped(t("bt.late"), t("bt.tip.late")));
     if (!parts.length) return null;
     // 每個直接子節點都是一組(.mgrp):標籤跟值綁在一起,折行只在組與組之間;組間的「·」由 CSS 畫(report-backtest.css),
     // 折到行首時被裁掉,行尾不留孤點(同 web IOS1)——不要再插獨立的分隔節點
@@ -307,16 +311,17 @@
     });
     // 泡泡的定位基準是 .bt-meta 本身(report-backtest.css:那一組不定位),預設貼容器左緣,永遠在 overflow-x: clip 的範圍內。
     // 要出現的那一刻(滑過／focus)才挪到標籤上方,左右夾在容器裡;不靠排版時機
-    if (feeTip) {
+    tips.forEach(function (x) {
+      const lab = x[0], tip = x[1];
       const place = function () {
-        const m = meta.getBoundingClientRect(), b = feeLab.getBoundingClientRect();
+        const m = meta.getBoundingClientRect(), b = lab.getBoundingClientRect();
         if (!m.width) return;
-        feeTip.style.left = Math.max(0, Math.min(b.left - m.left, m.width - Math.min(260, m.width))) + "px";
-        feeTip.style.bottom = (m.bottom - b.top + 6) + "px";
+        tip.style.left = Math.max(0, Math.min(b.left - m.left, m.width - Math.min(260, m.width))) + "px";
+        tip.style.bottom = (m.bottom - b.top + 6) + "px";
       };
-      feeLab.addEventListener("mouseenter", place);
-      feeLab.addEventListener("focus", place);
-    }
+      lab.addEventListener("mouseenter", place);
+      lab.addEventListener("focus", place);
+    });
     return meta;
   }
 
@@ -336,8 +341,8 @@
     const plain = (text) => ({ text: text, tone: "" });
 
     /* 基準報酬是比較對象、不是這支策略的損益,所以不上紅綠——上了會讀成
-     * 「策略也賺了這麼多」。Type C 沒有單一標的可比,改用隨機投組的百分位。 */
-    const br = stats["Benchmark Return [%]"];
+     * 「策略也賺了這麼多」。只有 Type C 有這一列:買進持有,或隨機投組的百分位。
+     * 兩個鍵都沒有(Type A 有多有空,跟單純持有比不出高下;舊檔;舊版本)就整列不出。 */
     const rank = stats["benchmark_strategy_ret_pct"];
     const bhRet = hasBh(stats) && stats.benchmark_bh && typeof stats.benchmark_bh === "object" ? stats.benchmark_bh.ret_pct : null;
     const sym = bhSym(stats);
@@ -349,9 +354,9 @@
     const sep = typeof LANG === "string" && LANG === "zh" ? "" : " ";
     const bhTipText = t(bhTip, { sym: sym || "" }) + (asOf ? sep + t("bt.tip.benchmarkBhAsOf", { date: asOf }) : "");
     const bench = hasBh(stats) ? Object.assign(plain(fmtSignedPct(bhRet)), { tip: bhTipText })
-      : !isNum(br) && isNum(rank)
-        ? tip({ text: t("bt.benchmarkRank", { n: String(Math.round(rank)) }), tone: "", prose: true }, "bt.tip.benchmarkRank")
-        : tip(plain(fmtSignedPct(br)), "bt.tip.benchmark");
+      : "benchmark_strategy_ret_pct" in stats
+        ? tip(isNum(rank) ? { text: t("bt.benchmarkRank", { n: String(Math.round(rank)) }), tone: "", prose: true } : plain(null), "bt.tip.benchmarkRank")
+        : null;
     // 投組的 meta 列沒有單一標的,比較對象直接寫在標籤上;代號包 .mono(canon › Type)
     const benchLabel = sym ? monoToken(t("bt.benchmarkBh", { sym: sym }), sym) : t("bt.benchmark");
 
@@ -361,7 +366,7 @@
       [t("bt.grpReturns"), [
         [t("bt.totalReturn"), tip(Object.assign(signed(stats["Total Return [%]"]), { hero: true }), "bt.tip.totalReturn")],
         [t("bt.annReturn"), tip(signed(annualReturn(stats)), "bt.tip.annReturn")],
-        [benchLabel, bench],
+        ...(bench ? [[benchLabel, bench]] : []),
         [t("bt.annVol"), tip(plain(pct1(annualVol(rets))), "bt.tip.annVol")],
       ]],
       [t("bt.grpRisk"), [

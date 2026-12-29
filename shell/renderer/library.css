@@ -29,6 +29,9 @@
 .lib-rows, #lib-grps, .lib-det { max-width: 1200px; }
 .lib-rows:empty { border-top: 0; }
 .lib-row { width: 100%; height: 56px; display: grid; grid-template-columns: minmax(0, 1fr) 88px var(--lib-num-w) var(--lib-num-w) 12px; gap: var(--space-12); align-items: center; padding: var(--space-8); border-bottom: 1px solid var(--border-hairline); text-align: left; border-radius: 0; transition: background var(--motion-fast) var(--ease-standard); }
+/* 「已下架」組:只有名稱與 ›;這一塊只有這組時,標題上面不加線 */
+.lib-row.is-off { grid-template-columns: minmax(0, 1fr) 12px; }
+.lib-rows.off-only { border-top: 0; }
 .lib-row:hover { background: var(--surface-card); }
 .lib-row:focus-visible { outline-offset: -2px; }
 .lib-row-l { min-width: 0; }

@@ -16,6 +16,7 @@
 //  11. 手機回合的 fault code(mobile-chat-shell-fault-code):主行程分類、暫扣、代碼放回合的 error;沒有視窗也一樣;跟 renderer 的 regex 同一份
 // 跑法:node tests/check_shell_relay.js
 const fs = require("fs"), os = require("os"), path = require("path");
+require("./_own_tmp.js")();
 const SHELL = path.join(__dirname, "..", "shell");
 const RL = require(path.join(SHELL, "relay.js"));
 const main = fs.readFileSync(path.join(SHELL, "main.js"), "utf8");
@@ -862,7 +863,15 @@ const row = (id, role, content, sec) => ({ id, role, content, created_at: sec ||
   { const app2 = fs.readFileSync(path.join(SHELL, "renderer", "app.js"), "utf8");
     ok("12 畫面:四個登入入口都走 oauthStart,原本開著才出 ph.offRelogin;登出框開著時多 acct.out.6", (app2.match(/await oauthStart\(/g) || []).length === 4 && !/window\.blave\.startOAuth\(/.test(app2.replace(/async function oauthStart[\s\S]*?\n\}/, ""))
       && /const okText = \(\) => \{ const a = t\("fault\.authOk"\); return lr && lr\.phoneOff \? a \+ \(\/\[。！？\]\$\/\.test\(a\) \? "" : " "\) \+ t\(lr\.phoneOff\) : a; \};\n      card\.set\(sysLz\(\(\) => \(resendState\(card, okText\)\)\)\);/.test(app2)
-      && /const off = phNoPlan\(\) \? "ph\.offRelogin\.plan" : "ph\.offRelogin";[^\n]*\n  const r = await window\.blave\.startOAuth\(/.test(app2) && /if \(r && r\.phoneOff\) \{ r\.phoneOff = off; setHint\(\{ text: t\(off\) \}\); \}/.test(app2) && /mvOn \? \[t\("acct\.out\.5"\)\] : \[\], phShown\(\) && PH\.signedIn && PH\.on \? \[t\("acct\.out\.6"\)\] : \[\]/.test(app2)); }
+      && /if \(r && r\.phoneOff\) \{ r\.phoneOff = "ph\.offRelogin"; setHint\(\{ text: t\(r\.phoneOff\) \}\); \}/.test(app2) && /mvOn \? \[t\("acct\.out\.5"\)\] : \[\], phShown\(\) && PH\.signedIn && PH\.on \? \[t\("acct\.out\.6"\)\] : \[\]/.test(app2)); }
+  // 登入完成那一刻不知道新帳號有沒有方案(PH 還沒讀到、沒登入、沒帶 plan,或讀到的是上一個帳號的):不管哪一種都不叫人去打開
+  { const app3 = fs.readFileSync(path.join(SHELL, "renderer", "app.js"), "utf8"), i = app3.indexOf("async function oauthStart("), fn = app3.slice(i, app3.indexOf("\n}\n", i) + 2);
+    const S = new Function(fs.readFileSync(path.join(SHELL, "renderer", "strings.js"), "utf8") + "\nreturn STRINGS;")();
+    const said = async (lang, PH, phoneOff) => { const hints = [], r = await new Function("window", "PH", "t", "setHint", "phNoPlan", fn + "\nreturn oauthStart('zh');")(
+      { blave: { startOAuth: async () => ({ ok: true, phoneOff }) } }, PH, (k) => S[lang][k] || k, (h) => hints.push(h.text), () => !!PH && PH.signedIn === true && PH.plan === false); return [hints.join("|"), r.phoneOff ? S[lang][r.phoneOff] : ""]; };
+    const PHS = [null, { signedIn: false }, { signedIn: true }, { signedIn: true, plan: true }, { signedIn: true, plan: false }], got = [];
+    for (const [lang, bad] of [["zh", /重新打開|請到/], ["en", /[Tt]urn it (back )?on/]]) for (const p of PHS) { const [hint, card] = await said(lang, p, true); got.push(!!hint && hint === card && !bad.test(hint) && /設定 › 連接|Settings › Connections/.test(hint)); }
+    ok("12 重新登入後那句:方案還不知道、有、沒有,五種都只講開關在哪(提示與失效卡同一句);原本沒開不講", got.length === 10 && got.every(Boolean) && (await said("zh", null, false))[0] === "", got); }
 
   // ── 14 ── 手機對話的方案閘(spec phone-chat-plan-gate-2026-12-21 §2.4、§4.1):/relay/enabled 的 plan、/relay/enable 的 403 PLAN_REQUIRED
   await guard("14", async () => {

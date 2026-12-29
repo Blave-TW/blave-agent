@@ -102,6 +102,32 @@ try { trPaintAssets(); } catch (e) { paintErr = e; }
 ok("模擬帳戶:淨值 = equity,沒有錢包分佈、沒有持倉表", !paintErr && BOX.all("pf-acct")[0].textContent.includes("9,876.50")
   && BOX.all("pf-wallets-cap").length === 0 && BOX.tags("table").length === 0 && Math.abs(trEquity() - 9876.5) < 1e-9);
 
+// ── 連上了但帳戶是空的:錢包分佈下面一句 ──
+{ const CW = { ok: true, equity: 0, currency: "USDT", error: null, accounts: { futures: 0, spot: 0 }, positions: {}, holdings: [] };
+  const key = (id, over, r) => trEmptyKey(r || {}, id, { ...CW, ...(over || {}) });
+  ok("空帳戶:合約錢包的講合約(CoinW、Binance、BingX、Bitunix、StockCoin、Bitget 經典),交易帳戶的講交易(OKX、Bybit、Bitget 統一帳戶)",
+    ["coinw", "bitunix", "binance", "stockcoin", "bitget"].every((v) => key(v) === "tr.acctEmpty.futures") && key("bingx", { accounts: { swap: 0, spot: 0, fund: 0, std_futures: 0 } }) === "tr.acctEmpty.futures"
+    && key("okx", { accounts: { trading: 0, funding: 0 } }) === "tr.acctEmpty.trading" && key("bybit", { accounts: { unified: 0, fund: 0 } }) === "tr.acctEmpty.trading" && key("bitget", { accounts: { unified: 0 } }) === "tr.acctEmpty.trading");
+  ok("空帳戶:畫出來是 0.00 就算(0.004),0.01 不算", key("coinw", { equity: 0.004, accounts: { futures: 0.004, spot: 0 } }) === "tr.acctEmpty.futures" && key("coinw", { equity: 0.01, accounts: { futures: 0.01, spot: 0 } }) === null);
+  const none = { "這一輪讀失敗": key("coinw", { ok: false }), "equity 是 null": key("coinw", { equity: null }), "equity 沒有這一欄": trEmptyKey({}, "coinw", { ok: true, accounts: CW.accounts, positions: {} }),
+    accounts_partial: key("coinw", { accounts_partial: true }), "少了現貨那一列(沒讀到、也沒標)": key("coinw", { accounts: { futures: 0 } }), "OKX 少了資金錢包": key("okx", { accounts: { trading: 0 } }),
+    "BingX 少了資金錢包": key("bingx", { accounts: { swap: 0, spot: 0, std_futures: 0 } }), "錢包是壞值": key("coinw", { accounts: { futures: 0, spot: null } }), "沒有 accounts": key("coinw", { accounts: null }),
+    "合約 0、現貨 100": key("coinw", { accounts: { futures: 0, spot: 100 } }), "交易所上有部位": key("coinw", { positions: { BTCUSDT: { side: "long", size: 6 } } }), "部位沒讀到": key("coinw", { positions: null }),
+    "帳本上有部位": key("coinw", null, { last_reconcile: { ledger: { BTCUSDT: { side: "long", size: 6 } } } }), "模擬帳戶": key("paper"), "台灣券商": key("president"), Hyperliquid: key("hyperliquid"), "Gate.io(分不出 0 和沒讀到)": key("gateio", { accounts: { futures: 0 } }), "還沒讀過": trEmptyKey({}, "coinw", null) };
+  ok("空帳戶:其他情況都不出", Object.values(none).every((v) => v === null), J(none));
+  ok("帳本上的部位已經是 0:照出", key("coinw", null, { last_reconcile: { ledger: { BTCUSDT: { side: "long", size: 0, qty: 0 } } } }) === "tr.acctEmpty.futures");
+  const V = { credentials: true, pair: true, order: true, account: true }, say = () => BOX.all("is-ink2").map((n) => n.textContent), sigs = [];
+  const real = trShould; trShould = (k, b, d) => { sigs.push(J(d)); return true; };
+  const draw = (venues, last) => { TR.st.report = { venues: Object.fromEntries(Object.keys(venues).map((k) => [k, V])), account: { venues }, last_reconcile: last || null }; trPaintAssets(); };
+  draw({ coinw: CW }); const kids = BOX.children.map((n) => n.className), one = say();
+  ok("畫面:出一次,緊接在錢包分佈後面", J(one) === J(["tr.acctEmpty.futures"]) && kids[kids.indexOf("pf-wallets") + 1] === "pf-foot is-ink2", J([one, kids]));
+  draw({ coinw: { ...CW, equity: 100, accounts: { futures: 100, spot: 0 } } }); ok("0 變 100:下一次讀數就消失", say().length === 0);
+  draw({ stockcoin: { ...CW, accounts: { futures: 0 } } }); ok("只有一個錢包、不列分佈的:接在淨值那一列下面", say().length === 1 && BOX.children[BOX.children.length - 1].className === "pf-foot is-ink2" && BOX.children[BOX.children.length - 2].className === "pf-acct");
+  draw({ coinw: CW, okx: { ...CW, equity: 5, accounts: { trading: 5, funding: 0 } } }); ok("兩個帳戶一個空、一個有錢:只有空的那個出", J(say()) === J(["tr.acctEmpty.futures"]));
+  sigs.length = 0; draw({ coinw: CW }); draw({ coinw: CW }, { ledger: { BTCUSDT: { side: "long", size: 6 } } });
+  ok("只有帳本變了(讀帳沒變):也重畫,那句消失", sigs[0] !== sigs[1] && say().length === 0);
+  trShould = real; }
+
 // ── 權益曲線(shell/daemon.js):曲線與當日損益記的也要是整個帳戶,否則總權益跟曲線對不起來 ──
 // 每個點帶 basis("wallets" 各錢包加總 / "equity" 只有下單錢包;0.0.4 的點沒有 basis = "equity")。
 // 當日損益只在同一個口徑裡算;錢包分佈讀失敗(accounts_partial)那一輪不記點、不算當日損益
@@ -174,6 +200,28 @@ ok("換綁後還沒有這次綁定的點:曲線照畫沒帶 bound 的舊點、ba
   setup(BN, [{ ts: now - 3600, venue: "binance", equity: 55, basis: "wallets", currency: "USDT" }]); const rebound = host2.equity({ days: 1 });
   ok("now 是 null:帳戶超過 6 分鐘沒讀到、沒有讀取時間、下單機沒在跑、錢包分佈沒讀全、帳戶讀不到、口徑跟最後一筆不同、還沒有這次綁定的點;total 照給",
     [stale, noAt, dead, part, bad, basis, rebound].every((x) => x.now === null) && [stale, noAt, dead, part, bad, basis].every((x) => x.total === 2) && rebound.total === 1, J([stale.now, noAt.now, dead.now, part.now, bad.now, basis.now, rebound.now])); }
+// venue:這份是哪個帳戶的(接了兩個以上帳戶時畫面照它放,不自己推)。讀不到的那一輪也是同一個、歷史照它篩
+{ const ok1 = (v, currency) => ({ ok: true, equity: v, currency }), row = (venue, equity, currency, ago) => ({ ts: now - ago, venue, equity, currency }), on = { credentials: true, account: true };
+  const go = (accts, hist, o) => { const x = o || {}; fs.writeFileSync(STATUS, J({ venues: x.venues || Object.fromEntries(Object.keys(accts).map((id) => [id, on])), ...(x.ta ? { trade_accounts: x.ta.map((id) => ({ id })) } : {}), daemon: { heartbeat_at: Math.floor(Date.now() / 1000) }, account: { read_at: now, venues: accts } }));
+    fs.writeFileSync(HIST, hist.map((r) => J(r) + "\n").join("")); return host2.equity({ days: "all" }); };
+  const H = [row("paper", 10000, "USDT", 9000), row("okx", 300, "USDT", 7200), row("okx", 301, "USDT", 3600)], pts = (e) => e.curve.map((r) => r.equity);
+  const a = go({ okx: ok1(302, "USDT") }, H), b = go({ okx: { ok: false } }, H);
+  ok("讀得到、讀不到:都說是 okx、歷史與起算點一樣(以前別家的點不混進來)、幣別也一樣;讀不到時沒有當日損益與現在", J([a, b].map((e) => [e.venue, pts(e), e.baseline_ts, e.currency])) === J([1, 2].map(() => ["okx", [300, 301], now - 7200, "USDT"])) && !!a.now && b.now === null && b.today === null, J([a, b]));
+  const c = go({ okx: ok1(302, "USDT"), capital__a2: ok1(9, "TWD") }, H, { venues: { capital: on, okx: on, capital__a2: { credentials: true, account: false } }, ta: ["okx", "capital__a2"] }); host2._eqTick();
+  ok("旁邊加了期貨商(venues 裡是交易所名、清單上是 capital__a2):照舊記 okx,那個名字不當帳戶", c.venue === "okx" && !!c.now && J(pts(c)) === J([300, 301]) && rowsOf().filter((r) => r.venue !== "okx" && r.venue !== "paper").length === 0, J([c, rowsOf()]));
+  const d = go({ capital: ok1(5, "TWD") }, [], { ta: ["capital"] }), e = go({}, H, { venues: {} }), f = go({ okx: ok1(5, null) }, []);
+  ok("期貨商自己就是帳戶:照記它;說不出記哪一個 → venue 是 null、只看最後一筆那一家;幣別不明就是 null,不當成 USDT", d.venue === "capital" && d.currency === "TWD" && e.venue === null && J(pts(e)) === J([300, 301]) && f.venue === "okx" && f.currency === null, J([d, e, f]));
+  // 原本的帳戶解除了、只剩後來加開的:記最早加開、還綁著的那一個;已經解除的那一個的歷史不掛上去
+  const half = { credentials: true, account: false }, ta = (o) => ({ trade_accounts: Object.entries(o).map(([id, bound]) => ({ id, bound })) }), left = (accts, venues, list, hist) => { go(accts, hist || H, { venues }); const r = JSON.parse(fs.readFileSync(STATUS, "utf8")); fs.writeFileSync(STATUS, J({ ...r, ...ta(list) })); return host2.equity({ days: "all" }); };
+  const h1 = left({ binance__a2: ok1(50, "USDT") }, { binance__a2: half }, { binance__a2: true }), h2 = left({ capital__a2: ok1(90000, "TWD") }, { capital: on }, { capital__a2: true });
+  ok("只剩 binance__a2、只剩 capital__a2:說的是它、它的幣,一點舊帳戶的歷史都沒有,也沒有當日損益與起算點", J([h1, h2].map((x) => [x.venue, x.currency, x.curve, x.total, x.baseline_ts, x.today])) === J([["binance__a2", "USDT", [], 0, null, null], ["capital__a2", "TWD", [], 0, null, null]]) && h1.now.equity === 50 && h2.now.equity === 90000, J([h1, h2]));
+  host2._eqTick(); const h3 = left({ capital__a2: ok1(90100, "TWD") }, { capital: on }, { capital__a2: true }, rowsOf());
+  ok("…之後從它自己的第一筆開始記:只有它的點", J(rowsOf().map((r) => r.venue)) === J(["paper", "okx", "okx", "capital__a2"]) && J(pts(h3)) === J([90000]) && h3.today.pnl === 100, J([rowsOf(), h3]));
+  const none = [{ binance__a2: false }, { capital__a2: false }].map((l) => left({}, {}, l)), kept = left({}, {}, { okx: false, binance__a2: false });
+  ok("一個綁著的都沒有:最後一筆那一家不在清單上就給空的;還在清單上照舊看得到", none.every((x) => x.venue === null && !x.curve.length && x.total === 0 && x.currency === null) && J(pts(kept)) === J([300, 301]), J([none, kept]));
+  const V3 = { binance__a3: half, okx__a2: half, bybit__a10: half }, A3 = { okx__a2: ok1(1, "USDT"), binance__a3: ok1(2, "USDT"), bybit__a10: ok1(3, "USDT") };
+  const m = [left(A3, V3, { binance__a3: true, bybit__a10: true, okx__a2: true }), left(A3, V3, { binance__a3: true, bybit__a10: true, okx__a2: false }), left({ okx: ok1(302, "USDT"), capital__a2: ok1(9, "TWD") }, { capital: on, okx: on }, { capital__a2: true, okx: true })].map((x) => x.venue);
+  ok("好幾個加開的:最早加開的那一個(不照名字排,之後再加開也不換人)、沒綁著的不算;原本的帳戶還在就還是它", J(m) === J(["okx__a2", "binance__a3", "okx"]), J(m)); }
 host2.stop();
 fs.rmSync(BASE, { recursive: true, force: true });
 

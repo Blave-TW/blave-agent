@@ -304,8 +304,10 @@ function createCapitalLocal({ userData, platform = process.platform, pickFile, f
 
   /* 身分證字號與交易密碼:safeStorage(Windows = DPAPI)存在 userData 的 capital.bin,只有這個行程解得開;要用時用 daemon 的
      secret 封裝成 capital_local 指令。renderer 送進來一次、拿不回去(info 只講存了沒有;身分證不出這個行程)。不 log、不進埋點 */
+  /* 存:{kind, id, pw, sent?, prev?}。sent = 交出去、還沒確定綁上;prev = 交出去之前存著的那一整組(它自己也可能還沒確定,一路接下去)。
+     綁上了丟掉 prev、沒綁上還原成 prev、回條沒來(SENT)或 app 中途關掉 → 兩組都留,由 daemon 說 .env 綁的是哪一組(resync) */
   const storePath = path.join(userData, "capital.bin");
-  let lastResend = 0;
+  let lastResend = 0, binding = false, bound = false;   // bound = 最近一份回報說這台電腦綁著群益
   function load() {
     try {
       if (!seal || !seal.available()) return null;
@@ -316,10 +318,13 @@ function createCapitalLocal({ userData, platform = process.platform, pickFile, f
   function write(d) {
     fs.mkdirSync(userData, { recursive: true });
     const tmp = storePath + "." + crypto.randomBytes(6).toString("hex") + ".tmp";
-    fs.writeFileSync(tmp, seal.encrypt(JSON.stringify({ kind: "capital", id: d.id, pw: d.pw })), { mode: 0o600 });
+    fs.writeFileSync(tmp, seal.encrypt(JSON.stringify({ kind: "capital", id: d.id, pw: d.pw, sent: d.sent, prev: d.prev })), { mode: 0o600 });
     fs.renameSync(tmp, storePath);
   }
+  const stepOn = (c) => !!(c && typeof c === "object" && c.busy);   // 舊的 runtime 綁到一半不會回 BUSY:看回報的 busy,別在那時問
   function info() { return { saved: !!load(), windows: win() }; }
+  // 存檔的時間(毫秒),沒存過 = null。正在綁、連接框裡選了檔或申請憑證到一半也回 null:這時不清(main.js forgetReplaced)
+  function savedAt() { if (binding || picked || snapshot || child || opening) return null; try { return fs.statSync(storePath).mtimeMs; } catch (_) { return null; } }
   function forgetCreds() { try { fs.unlinkSync(storePath); } catch (_) { } return true; }
   // 解除綁定:帳密檔、留在 userData 的精靈(spec §2.2:沒有敏感資料,收乾淨)、這次開框選的檔與快照
   function unbound() { forgetCreds(); forget(); sigOk = null; try { fs.unlinkSync(wizPath); } catch (_) { } return true; }
@@ -332,22 +337,53 @@ function createCapitalLocal({ userData, platform = process.platform, pickFile, f
     if (r && r.error === "UNKNOWN_RESULT") return { code: "SENT" };   // 長步驟:daemon 收走了,結果看狀態檔
     return { code: codeOf(r && r.error) };
   }
-  function sealed(d) { const h = host(); return h && typeof h.sealCapital === "function" ? h.sealCapital({ id: d.id, pw: d.pw }) : null; }
+  function sealed(d, more) { const h = host(); return h && typeof h.sealCapital === "function" ? h.sealCapital(Object.assign({ id: d.id, pw: d.pw }, more || {})) : null; }
   /* 表單「開始開通」/ 改交易密碼:存起來 → bind(.env 只寫 sentinel,真的值留在 daemon 記憶體)。格式不對不存 */
   async function connect(a) {
     if (!win()) return { code: "NOT_WINDOWS" };
     // id null = 改交易密碼:身分證用存著的那個(畫面沒有,也拿不回去)
     const keep = a && a.id === null ? load() : null;
+    if (a && a.id === null && !keep && bound) return { code: seal && seal.available() ? "ID_UNREADABLE" : "NO_SEAL" };   // 存著的那組讀不出來:先解除連接
     const id = keep ? keep.id : a && typeof a.id === "string" ? a.id.trim().toUpperCase() : "", pw = a && typeof a.pw === "string" ? a.pw : "";
     if (!ID_RE.test(id)) return { code: "BAD_ID" };
     if (!PW_RE.test(pw)) return { code: "BAD_PW" };
+    const have = bound && load();
+    if (have && have.id !== id) return { code: "ID_CHANGED" };   // 綁著的時候只換密碼;換帳號先解除連接(runtime 同一條)
     if (!seal || !seal.available()) return { code: "NO_SEAL" };
-    const blob = sealed({ id, pw });
+    // resume:開通過、同一個身分證,機器綁好之後自己確認帳密、接回下單程式(runtime capital_local._resume_job);舊 runtime 不認得、照舊由畫面送
+    const blob = sealed({ id, pw }, { resume: true });
     if (!blob) return { code: "DAEMON_DOWN" };
     const h = host(), own = h && typeof h.brokerAccount === "function" ? h.brokerAccount("capital") : null;   // 多帳戶才有:它自己的帳戶 id
-    const r = await send("bind", own ? { sealed: blob, account: own } : { sealed: blob }, 20000);
-    if (r.code === "OK" || r.code === "SENT") { write({ id, pw }); lastResend = now(); }
-    return { code: r.code };
+    if (binding) return { code: "BUSY" };
+    binding = true;
+    let r = { code: "FAILED" };
+    const old = load(), bind = () => send("bind", own ? { sealed: blob, account: own } : { sealed: blob }, 20000);
+    try {
+      write({ id, pw, sent: true, prev: old || undefined });
+      r = await bind();
+      if (r.code === "ID_UNREADABLE" && old) {   // daemon 剛起來、還沒拿到存著的那組:先交,再綁一次
+        const h = (await handOver(old)).r || { code: "DAEMON_DOWN" };
+        if (h.code === "OK") r = await bind();
+        else if (h.code !== "REBOUND") r = { code: h.code === "SENT" ? "BUSY" : h.code };
+      }
+    } finally {
+      binding = false;
+      if (r.code === "OK") write({ id, pw });
+      else if (r.code !== "SENT") { if (old) write(old); else forgetCreds(); }
+    }
+    if (r.code === "OK" || r.code === "SENT") lastResend = now();
+    return Object.assign({ code: r.code }, r.result && r.result.resume ? { resume: true } : {});
+  }
+  // 把存著的交給 daemon:從新的往舊的交,REBOUND 才換下一組。回最後一次的結果與那一組
+  async function handOver(d) {
+    let r = null;
+    for (let x = d; x; x = x.prev) {
+      const blob = sealed(x); if (!blob) return { r, x };
+      lastResend = now();
+      r = await send("secrets", { sealed: blob }, 10000);
+      if (r.code !== "REBOUND") return { r, x };
+    }
+    return { r, x: null };
   }
   async function step(name, opts) {
     if (!win()) return { code: "NOT_WINDOWS" };
@@ -355,17 +391,19 @@ function createCapitalLocal({ userData, platform = process.platform, pickFile, f
     const extra = name === "probe" && opts && opts.afterUnlock === true ? { after_unlock: true } : {};
     return send(name, extra, name === "stop" ? 10000 : 4000);
   }
-  /* daemon 每次起來都是空手:.env 綁著群益、daemon 說還沒拿到 → 存著的那組再交一次(主行程 5 秒那一輪叫) */
+  /* daemon 每次起來都是空手:.env 綁著群益、daemon 說還沒拿到 → 存著的那組再交一次(主行程 5 秒那一輪叫)。
+     還沒確定的(sent)也在這裡定案:從新的往舊的交,REBOUND 才換下一組,收了哪一組就留哪一組。daemon 還在綁(BUSY)下一輪再問 */
   async function resync(report) {
     const cl = report && report.capital_local, v = report && report.venues && report.venues.capital;
-    if (!cl || cl.secrets || !(v && v.credentials)) return null;
+    if (report && report.venues) bound = !!(v && v.credentials);
+    if (!cl || binding || !(v && v.credentials)) return null;
     if (now() - lastResend < RESEND_EVERY_MS) return null;
-    const d = load(); if (!d) return null;
-    const blob = sealed(d); if (!blob) return null;
-    lastResend = now();
-    return send("secrets", { sealed: blob }, 10000);
+    const d = load(); if (!d || (cl.secrets && !(d.sent && !stepOn(report.capital_local_connect)))) return null;
+    const { r, x } = await handOver(d);
+    if (r && r.code === "OK" && d.sent) write({ id: x.id, pw: x.pw });
+    return r;
   }
-  return { scan, openWizard, locale, openRegion, pickPfx, importPfx, forget, oldCerts, info, connect, step, resync, forgetCreds, unbound, _load: load };
+  return { scan, openWizard, locale, openRegion, pickPfx, importPfx, forget, oldCerts, info, savedAt, connect, step, resync, forgetCreds, unbound, _load: load };
 }
 module.exports = { createCapitalLocal, sys32, sealFor, parseList, parseAcp, winNames, ymd, PS_LIST, PS_KEYSIGN, PS_SIG, PS_IMPORT, PS_OLD, ID_RE, PW_RE,
   WIZ_URL, WIZ_HEADERS, WIZ_SHA256, WIZ_SIGNER, CERT_ZONE_URL };

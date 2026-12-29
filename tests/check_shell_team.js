@@ -237,6 +237,18 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
     t("換帳號時在途的讀取回來不畫上去", T0.data === null); }
   t("每個作廢策略庫快取的地方(登入、登出、換帳號)都一起 teamReset", (() => { const a = read(path.join(R, "app.js")); return (a.match(/libInvalidate\(\); if \(typeof teamReset === "function"\) teamReset\(\);/g) || []).length === (a.match(/libInvalidate\(\)/g) || []).length; })());
 
+  // ── 扣款日過了、還沒扣到:帳戶頁寫「扣款確認中」,移除框不出「用到 {d}」;兩處都不印過去的日期 ──
+  { const mk = (tag) => { const e = { tag, kids: [], textContent: "", className: "", dataset: {}, setAttribute() {}, addEventListener() {}, appendChild(c) { e.kids.push(c); return c; }, append(...c) { e.kids.push(...c); } }; return e; };
+    const cx = { acct: { payer: "team", payer_name: "阿哲", plan: {} }, document: { createElement: mk, documentElement: {}, querySelector: () => null }, window: { blave: { featureFlags: async () => ({ team: true }), team: async () => ({ ok: false, code: "OFFLINE" }) } }, localStorage: { getItem: () => null }, trackEvent() {}, console, Promise, setTimeout: stU, Date };
+    vm.createContext(cx); vm.runInContext(read(path.join(R, "strings.js")) + "\n" + read(path.join(R, "i18n.js")) + "\n" + read(path.join(R, "team.js")), cx);
+    vm.runInContext("setLang('zh'); teamPayer = () => true; teamEnsure = () => {}; TEAM.data = { role: 'owner', team: { name: '甲隊' }, team_host_detail: { enabled_at: '2026-12-01T00:00:00Z' } }; var asked; teamSimpleAsk = (o) => { asked = o; };", cx);
+    const at = (h) => new Date(Date.now() + h * 3600e3).toISOString();
+    const sub = (plan) => { cx.acct.plan = plan; const box = mk("div"); cx.teamPlanRows(box); const s = box.kids[0].kids[1].kids[0]; return s ? s.textContent : null; };
+    const ahead = at(48), rm = (iso) => { cx.teamRemoveAsk({ name: "乙", member_key: "m", billing: { paid_by_owner: true, next_charge_at: iso } }, null); return cx.asked.more.filter((x) => typeof x === "string").length; };
+    t("由團隊付款:還沒到照寫續扣日;過了寫「扣款確認中」;過了又是扣款失敗、已取消就不出小字", sub({ paid_until: ahead }) === cx.teamMD(ahead) + " 續扣" && sub({ paid_until: at(-1) }) === "扣款確認中"
+      && sub({ paid_until: at(-1), failing: true }) === null && sub({ paid_until: at(-1), cancel_at_period_end: true }) === null && sub({}) === null, JSON.stringify([sub({ paid_until: ahead }), sub({ paid_until: at(-1) })]));
+    t("移除成員框:還沒到講他用到哪天;過了那句不出(跟扣款失敗時一樣)", rm(ahead) === 3 && rm(at(-1)) === 2 && rm(null) === 2, JSON.stringify([rm(ahead), rm(at(-1)), rm(null)])); }
+
   // ── 稽核 P2-4:同意框的金額在外語面寫 TWD 附換算(pricing 外語面幣別第 4 點),zh 不變;鈕字只寫 TWD ──
   { const mk = (tag) => { const e = { tag, kids: [], textContent: "", className: "", dataset: {}, setAttribute() {}, addEventListener() {}, appendChild(c) { e.kids.push(c); return c; }, append(...c) { e.kids.push(...c); } }; return e; };
     const cx = { document: { createElement: mk, documentElement: {}, querySelector: () => null }, window: { blave: { featureFlags: async () => ({ team: true }) } }, localStorage: { getItem: () => null }, console, Promise, setTimeout: stU };

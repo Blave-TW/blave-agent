@@ -99,6 +99,8 @@
 </div>
 
 <!-- ============ 三欄工作頁(v1:全空) ============ -->
+<!-- 剛開 app 的自動更新提示(app.js upBootShow):句子的 role="status" 載入時就在、空的 -->
+<div class="up-boot" id="up-boot"><span id="up-boot-say" role="status"></span><button class="btn-quiet hit44sq" id="up-boot-later" type="button" data-i18n="up.boot.later" hidden></button></div>
 <div id="view-ws" class="app" hidden>
   <!-- 滿版 38px 拖曳條。原本 drag 只掛在側欄的字標上(236px),其餘一千多 px 的
        標題列帶拖不動;而且字標擠在紅綠燈那一帶,產品名被燈號蓋成「olave」。
@@ -148,14 +150,14 @@
         <!-- 首頁鈕(spec home-button-0160):回到這個視角的歡迎頁,不換視角;已在歡迎頁只標 aria-current、外觀不變。不加 tooltip -->
         <button type="button" class="tb-home" id="tr-home" data-i18n-aria="nav.home"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
         <div class="envsw" id="envsw" role="group" data-i18n-aria="env.aria"><button type="button" id="env-local" data-env="local" aria-pressed="true"></button><button type="button" id="env-cloud" data-env="cloud" aria-pressed="false"></button></div>
-        <span class="mode" id="tr-tb-mode" hidden></span><span class="tb-txt" id="tr-tb-txt"></span>
+        <span class="tb-say" id="tr-tb-say"><span class="mode" id="tr-tb-mode" hidden></span><span class="tb-txt" id="tr-tb-txt"></span></span>
       </div>
       <!-- 自動下單頁:骨架照雲端工作頁(標題列 + 五分頁),內容由 trade.js 畫,一律 DOM 節點 + textContent -->
       <div class="trv" id="tr" hidden>
         <div class="main-head">
           <div class="txt">
             <h5 class="main-head-name" id="tr-h" tabindex="-1" data-i18n="tr.nav"></h5>
-            <div class="main-head-desc" id="tr-desc"></div>
+            <div class="main-head-desc wrap" id="tr-desc"></div>
             <!-- 全頁唯一的紅字槽:只剩「讀不到雲端」這類自己一行的提示;指令的失敗畫在 #tr-desc 的原因那一段(trDescSegs) -->
             <p class="pf-alert" id="tr-alert" hidden></p>
             <!-- Bitget 換帳戶類型後對不上的倉位(halt.mismatch;trade.js trPaintMismatch) -->
@@ -193,7 +195,7 @@
       <!-- 策略組合頁(配置／優化;同網頁 #mg_panel 的兩個分頁)。跟自動下單頁同一份狀態(TR 那一袋的 view 決定哪一頁看得見);
            配置由 trade.js 畫(金額表 + 各商品的總訊號部位),優化由 portfolio.js 畫 -->
       <div class="trv" id="po" hidden>
-        <div class="main-head"><div class="txt"><div class="po-title"><h5 class="main-head-name" id="po-h" tabindex="-1" data-i18n="po.nav"></h5><span class="mode" id="po-live" hidden></span><button class="btn-quiet hit44sq sp-idle" type="button" id="po-idle" data-i18n="tr.s.notTrading" hidden></button></div></div></div>
+        <div class="main-head"><div class="txt"><div class="po-title"><h5 class="main-head-name" id="po-h" tabindex="-1" data-i18n="po.nav"></h5><span class="mode" id="po-live" hidden></span><button class="btn-quiet hit44sq sp-idle" type="button" id="po-idle" data-i18n="tr.s.notTrading" hidden></button></div><div class="main-head-desc wrap" id="po-desc" hidden></div></div></div>
         <div class="main-tabs" role="tablist" id="po-tabs" data-i18n-aria="po.nav" hidden>
           <div class="main-tabs-scroll">
             <button class="main-tab" type="button" role="tab" id="po-tab-cfg" data-tab="cfg" aria-controls="po-cfg" data-i18n="po.tab.cfg"></button>
@@ -373,6 +375,7 @@
             <div class="wc-fin-acts">
               <button class="btn-fill" id="wf-po" type="button" data-i18n="po.add" hidden></button>
               <button class="wc-chip" id="wf-idea" type="button" data-i18n="idea.chip" hidden></button>
+              <button class="wc-chip" id="wf-draw" type="button" data-i18n="wf.draw" hidden></button>
               <button class="wc-chip" id="wf-lib" type="button" data-i18n="lib.nav"></button>
               <button class="wc-chip" id="wf-ns" type="button" data-i18n="ns.chip"></button>
             </div>
@@ -932,6 +935,7 @@
 <script src="president.js"></script>
 <script src="capital_local.js"></script>
 <script src="sinopac.js"></script>
+<script src="fubon.js"></script>
 <script src="datasrc.js"></script>
 <script src="apikey.js"></script>
 <script src="busy.js"></script>

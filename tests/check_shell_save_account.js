@@ -90,8 +90,8 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
   { const p = page("cloud"); p.type("700"); p.leave(); p.w.st.cloud.epoch = 1; await p.poll(); p.w.st.cloud.epoch = 2; p.drop(A2); await p.poll();
     ok("雲端換了帳號 → 不拿上一個人的帳戶名講話", !p.S.poGone, p.S.poGone); }
   // ── 會不會送單看的是選到的那個帳戶,不是整台:標題旁「自動下單中」、草稿列「存了就會下單」、存金額框的標題 ──
-  { const fs = require("fs"), po = fs.readFileSync(require("path").join(__dirname, "../shell/renderer/portfolio.js"), "utf8"), i = po.indexOf("function poPaint() {"), fn = po.slice(i, po.indexOf("\n}\n", i) + 2);
-    const PAUSED = { halted: true, source: "web" }, live = (p) => { p.w.run("(s) => { PO = { wired: true }; (0, eval); poPaintNow = eval('(' + s + ')'); }")(fn); p.w.run("poPaintNow()"); return !p.w.$("po-live").hidden; };
+  { const fs = require("fs"), po = fs.readFileSync(require("path").join(__dirname, "../shell/renderer/portfolio.js"), "utf8"), i = po.indexOf("function poPaint() {"), fn = po.slice(i, po.indexOf("\n}\n", i) + 2); const k = po.indexOf("function trPoIdleAmt(id) {"), idleFn = po.slice(k, po.indexOf("\n}\n", k) + 2);
+    const PAUSED = { halted: true, source: "web" }, live = (p) => { p.w.run("(s) => { PO = { wired: true }; (0, eval); poPaintNow = eval('(' + s + ')'); }")(fn); p.w.run("(s) => { trPoIdleAmt = eval('(' + s + ')'); }")(idleFn); p.w.run("poPaintNow()"); return !p.w.$("po-live").hidden; };
     const see = (env, o, prep) => { const p = page(env, o); if (prep) prep(p); const l = live(p), will = p.w.run('trCfWillOrder("btc", null, {})'); p.type("700"); p.leave(); p.save().click(); const ti = p.w.$("del-title").textContent; return [l, will, /titleFire/.test(ti), /saveWarnHalted/.test(p.w.$("del-body").textContent)]; };
     for (const env of ["cloud", "local"]) {
       const halt = (id, h) => (p) => { p.w.raw(id).halt = h || PAUSED; };
@@ -107,6 +107,11 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
         const mode = (at) => { const p = page(env, { at }), r = p.w.report; r.venues.paper = r.venues.binance; delete r.venues.binance; r.trade_accounts[0].id = "paper"; Object.values(r.config.allocations).forEach((c) => { c.paper = c.binance; delete c.binance; }); r.account.venues.paper = r.account.venues.binance;
           r.venues[A2] = { credentials: true, pair: true, order: false, account: false }; r.config.exchanges = { btc: "paper", tw: "paper" }; live(p); p.S.sig.cfg = null; p.paint(); p.type("700"); p.leave(); p.save().click(); return [p.w.$("po-live").className, p.box().markKind]; };
         const got = [mode(A2), mode("paper")]; ok(env + ":模擬帳戶和加開的真錢帳戶並存 → 標題旁與存金額框的記號都照選到的那個帳戶寫(整份回報有一個真錢,雲端的框也不把模擬帳戶標成真錢)", J(got) === J([["mode real", "real"], ["mode paper", "paper"]]), got); }
+      { // 沒有金額、帳上也沒有 Blave 的部位:沒有在下單,記號只寫「真錢」;有金額或帳上還有部位照寫整句。多帳戶只看選到的那個
+        const say = (o, prep) => { const p = page(env, o); if (prep) prep(p); return [live(p), p.w.$("po-live").textContent, p.w.$("po-live").className]; }, FULL = [true, 'po.live{"mode":"tr.mode.real"}', "mode real"], ONLY = [true, "tr.mode.real", "mode real"], LED = { ts: T0 / 1000 - 60, ledger: { BTCUSDT: { size: 1, side: "long" } } };
+        const zero = (p) => { Object.values(p.w.report.config.allocations || {}).forEach((c) => { c[A2] = 0; }); }, zeroOne = (p) => { Object.keys(p.w.report.config.amounts).forEach((n) => { p.w.report.config.amounts[n] = 0; }); };
+        const got = [say({ at: A2 }), say({ at: A2 }, zero), say({ at: "binance" }, zero), say({ at: A2 }, (p) => { zero(p); p.w.raw(A2).last_reconcile = LED; }), say({ single: true, at: null }), say({ single: true, at: null }, zeroOne), say({ single: true, at: null }, (p) => { zeroOne(p); p.w.report.last_reconcile = LED; })];
+        ok(env + ":沒設金額、帳上沒有部位 → 標題旁只寫「真錢」;別的帳戶沒設金額、帳上還有部位照寫整句(單帳戶同)", J(got) === J([FULL, ONLY, FULL, FULL, FULL, ONLY, FULL]), got); }
       { const p = page(env), had = () => p.S.sig.cfg, a = had(); p.w.raw(A2).halt = PAUSED; p.paint(); ok(env + ":帳戶暫停後金額表會重畫(草稿列那一句跟著換)", had() !== a); }
     } }
   // ── 回報沒帶帳戶清單(P2-1),從已存的金額也推不出正在看的 okx__a2 ──

@@ -20,7 +20,8 @@ const MAX_BYTES = 5 * 1024 * 1024;           // = lib/userdata.py MAX_BYTES = at
 const META_MAX = 64 * 1024, ROWS_MAX = 64 * 1024 * 1024, CODE_MAX = 512 * 1024, MAX_SETS = 200;
 const NAME_MAX = 40, LABEL_MAX = 40, MAX_FIELDS = 8;
 const FREQS = ["daily", "tdays", "weekly", "none"];   // tdays = 每個交易日(收集腳本;n > 3 才算過期,Wei 12-03)
-const LOCAL_DATA_RE = /\b(?:fetch_userdata|align_userdata|lib\.userdata|lib\.collect|ud_[a-z0-9]{8})\b|\bfrom\s+lib\s+import\s+[^\n]*\b(?:userdata|collect)\b/;
+// fetch_mc_bars、lib.mc_data、mcdata = 用戶這台 MultiCharts 的歷史資料(lib/mc_data.py),同樣搬不走
+const LOCAL_DATA_RE = /\b(?:fetch_userdata|align_userdata|fetch_mc_bars|lib\.userdata|lib\.collect|lib\.mc_data|mcdata|ud_[a-z0-9]{8})\b|\bfrom\s+lib\s+import\s+[^\n]*\b(?:userdata|collect|mc_data)\b/;
 const LAGS = [0, 7, 14, 30, 60];              // 發布延遲的選項(當天／1 週內／2 週內／1 個月內／2 個月內,取上限天數;設計補件 §9)
 const CALL_MS = 60 * 1000;
 const PY_CALL = "import sys; sys.path.insert(0, sys.argv[1]); from lib.userdata import main; sys.exit(main(sys.argv[2:]))";

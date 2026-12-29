@@ -150,6 +150,12 @@ const shown = (w) => !w.ids["del-scrim"].hidden;
       && b.text.includes(s.title) && b.text.includes("價格70 TWD") && b.text.includes("付款錢包") && b.text.endsWith(STR.zh["lib.buy.inProgress"]) && b.cls.includes("plan-err lib-pb-err is-calm"), JSON.stringify(b));
     w.ok(); await tick();
     ok("按〔知道了〕:關框、不再送購買", !shown(w) && w.log.buys.length === 1); }
+  // ── USDT 還在確認(api 409 ORDER_PENDING,沒扣):換成那一個框,不留〔付 N〕、不重送 ──
+  for (const [url, seen, kept] of [["https://pay.example.com/i", false, false], [null, false, false], ["https://pay.example.com/i", true, false], ["https://pay.example.com/i", true, true]]) { const w = world({ LIB: { bal: 1250 } }); const s = S(), got = [];
+    w.sb.p3UsdtBox = (u, _o, see, kp) => { got.push(u, see, kp, w.ids["del-scrim"].dataset.lock || "", w.sb.LIB.buying); w.sb.confirmBox({ title: "usdt", ok: "x", onOk: () => {} }); };
+    w.sb.libBuyBox(s, "confirm", null, {}); await tick(); w.ok(); await tick();
+    w.log.release({ status: 409, body: { error_code: "ORDER_PENDING", invoice_url: url, payment_seen: seen, ...(kept ? { abandoned: true } : {}) } }); await tick();
+    ok("ORDER_PENDING(" + (url ? "有" : "沒") + "連結" + (seen ? "、已經看到轉帳" : "") + (kept ? "、放棄過" : "") + "):付款中的鎖先解開,換成 USDT 那個框、只送過一次、沒當成已購買", JSON.stringify(got) === JSON.stringify([url, seen, kept, "", null]) && w.cur().title === "usdt" && w.log.buys.length === 1 && s.purchased !== true, JSON.stringify(got)); }
   // ── 錢包是負的(api 409 BALANCE_NEGATIVE,沒扣):同一框、紅記號句、只留〔知道了〕、不重送 ──
   { const w = world({ LIB: { bal: 10, last4: "4242" } }); const s = S();
     w.sb.libBuyBox(s, "confirm", null, {}); await tick(); w.ok(); await tick();

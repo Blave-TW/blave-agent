@@ -263,6 +263,7 @@ async function xpSave(ref, st) {
 // 卡上的「在「程式碼」分頁看」:回這台電腦、選那支、停在那一份
 async function xpGoCode(name, target) {
   if (!xpLocal() && !envSwitchGuarded("local")) return;
+  brYield();
   await stratSelect(name, true);
   if (RP.name !== name || !RP.data) return;
   XP.sel = target; rpShowTab("code"); xpCodePaint();

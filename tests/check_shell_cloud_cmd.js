@@ -344,25 +344,40 @@ const ackCalls = (w) => w.posts.filter((p) => p.u.indexOf("/ack") >= 0).length;
   { const rd = (f) => fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", f), "utf8");
     const fn = (src, name) => { const i = src.indexOf((src.indexOf("async function " + name + "(") >= 0 ? "async " : "") + "function " + name + "("); return src.slice(i, src.indexOf("\n}", i) + 2); };
     const cst = (src, name) => { const m = new RegExp("^const " + name + " = [^\\n]*;$", "m").exec(src); return m ? m[0] : ""; };
-    const T = { "cx.kc.expired": "驗證碼過期了。", "cx.kc.cooldown": "剛寄過驗證碼，請先收信。", "cx.kc.sent": "已寄。", "cx.kc.limited": "達上限。" };
+    const T = { "cx.kc.until": "還沒有儲存。{t} 之後不用驗證碼。" };
     const tr = rd("trade.js");
     const ev = [];
     const K = new Function("ev", "T", "const t = (k) => T[k] || k; const trStamp = (x) => x; const kcTrack = (step) => ev.push(step);\n"
-      + ["KC_GATE", "KC_REASON", "KC_TEXT", "kcReady"].map((n) => cst(tr, n)).join("\n") + "\n" + ["kcView", "kcStatusText", "kcNext"].map((n) => fn(tr, n)).join("\n")
-      + "\nreturn { kcView, kcStatusText, kcNext, kcReady };")(ev, T);
+      + ["KC_GATE", "KC_REASON", "KC_TEXT", "kcStatusText", "kcUntil", "kcTitle", "kcSay", "kcReady"].map((n) => cst(tr, n)).join("\n") + "\n" + ["kcView", "kcNext", "kcStep"].map((n) => fn(tr, n)).join("\n") + "\n" + (/^function kcGo\([^\n]*$/m.exec(tr) || [""])[0]
+      + "\nconst trEl = (tag, cls, txt) => { const n = { tag, cls: cls || \"\", kids: txt ? [txt] : [], attrs: {}, on: {}, classList: { add: (c) => { n.cls += \" \" + c; } }, appendChild(c) { n.kids.push(c); return c; }, append(...c) { n.kids.push(...c); }, setAttribute(k, x) { n.attrs[k] = x; }, addEventListener(k, f) { n.on[k] = f; } }; return n; };\nreturn { kcView, kcStatusText, kcNext, kcReady, kcTitle, kcSay, kcGo, kcStep };")(ev, T);
     const V = (code, detail, expired) => K.kcView({ code, detail: detail || {}, expired });
     const sent = V("KEY_CHANGE_VERIFY", { sent: true }), inv = K.kcView({ code: "KEY_CHANGE_CODE_INVALID" }, V("KEY_CHANGE_VERIFY", { sent: false, reason: "limited", until: "U" }));
     const lock = V("VERIFY_LOCKED", { until: "U" }), noMail = V("KEY_CHANGE_VERIFY", { sent: false, until: "U" });
-    const failExp = V("KEY_CHANGE_VERIFY", { sent: false, reason: "send_failed", until: "U" }, true), coolExp = V("KEY_CHANGE_VERIFY", { sent: false, reason: "cooldown", until: "U" }, true);
+    const failExp = V("KEY_CHANGE_VERIFY", { sent: false, reason: "send_failed", until: "U" }, true), spent = V("KEY_CHANGE_VERIFY", { sent: false, reason: "cooldown", until: "U" }, true), cool = V("KEY_CHANGE_VERIFY", { sent: false, reason: "cooldown", until: "U" });
     const limExp = V("KEY_CHANGE_VERIFY", { sent: false, reason: "limited", until: "U" }, true), resent = V("KEY_CHANGE_VERIFY", { sent: true }, true);
-    t("kcView:寄出可輸、碼錯沿用上一句與時間句、鎖住與沒有 email 停用輸入且帶時間句、紅字只有碼錯與鎖住",
+    t("kcView:寄出可輸、碼錯沿用上一句、鎖住與沒有 email 沒有碼可輸且帶時間句、紅短劃只有碼錯與鎖住",
       sent.status === "sent" && !sent.err && !sent.dead && !sent.until && inv.status === "limited" && inv.err === "invalid" && inv.until === "U"
       && lock.dead && lock.err === "locked" && lock.until === "U" && !lock.status && noMail.status === "noemail" && noMail.dead && noMail.until === "U" && !noMail.err
-      && [V("KEY_CHANGE_VERIFY", { sent: false, reason: "limited" }), V("KEY_CHANGE_VERIFY", { sent: false, reason: "send_failed" }), noMail, coolExp, resent].every((v) => !v.err));
-    t("kcView／kcStatusText:過期重寄成功只講 resent;冷卻接在過期後;寄不出不接過期;過期＋達上限停用輸入、只講過期＋時間句",
-      resent.status === "resent" && !resent.expired && K.kcStatusText(coolExp) === "驗證碼過期了。剛寄過驗證碼，請先收信。" && !coolExp.dead && !coolExp.until
-      && !failExp.expired && K.kcStatusText(failExp) === "cx.kc.failed" && failExp.until === "U"
-      && limExp.dead && K.kcStatusText(limExp) === "驗證碼過期了。" && limExp.until === "U" && K.kcStatusText(lock) === "");
+      && [V("KEY_CHANGE_VERIFY", { sent: false, reason: "limited" }), V("KEY_CHANGE_VERIFY", { sent: false, reason: "send_failed" }), noMail, cool, spent, resent].every((v) => !v.err));
+    t("kcView:過期重寄成功是 resent;第一次開框就撞到冷卻是 cooldown、還能輸;過期後重寄才撞到是 spent、沒有碼可輸、不帶時間句;沒寄出、過期又達上限沒有碼可輸,帶時間句",
+      resent.status === "resent" && !resent.dead && cool.status === "cooldown" && !cool.dead && !cool.until && spent.status === "spent" && spent.dead && !spent.until
+      && failExp.status === "failed" && failExp.dead && failExp.until === "U" && limExp.status === "expired" && limExp.dead && limExp.until === "U" && K.kcStatusText(lock) === "");
+    // 畫面:一句 → 欄位 → 最多一行;沒有碼可輸的四種不畫欄位、〔確認〕藏起來、標題換「無法驗證」
+    const draw = (v) => K.kcStep({ code: "", view: v }, false, () => {}, () => {}), txt = (n) => (typeof n === "string" ? n : n.kids.map(txt).join("")), box = (w) => w.kids.find((n) => n.tag === "input");
+    const lim = V("KEY_CHANGE_VERIFY", { sent: false, reason: "limited", until: "U" }), at = "還沒有儲存。U 之後不用驗證碼。";
+    t("kcStep:能輸的五種都有欄位、最多兩行字;碼錯時下面那行是錯誤,不再疊時間句",
+      [[sent, "cx.kc.sent"], [resent, "cx.kc.resent"], [cool, "cx.kc.cooldown"], [lim, "cx.kc.limited|" + at], [inv, "cx.kc.limited|cx.kc.invalid"]].every(([v, want]) => { const w = draw(v); return !!box(w) && w.kids.filter((n) => n.tag === "p").map(txt).join("|") === want && w.kids.indexOf(box(w)) === 1; }));
+    t("kcStep:沒有碼可輸的四種不畫欄位,一句加時間句;只有鎖住那句帶紅短劃",
+      [[failExp, "cx.kc.failed"], [noMail, "cx.kc.noemail"], [limExp, "cx.kc.expired"], [lock, "cx.kc.locked"]].every(([v, want]) => { const w = draw(v); return !box(w) && w.kids.map(txt).join("|") === want + "|" + at && /plan-err/.test(w.kids[0].cls) === (v === lock); }));
+    { const w = draw(spent); t("kcStep:剛失效還要等 30 秒 → 只有那一句,沒有欄位、時間句、紅短劃", !box(w) && w.kids.map(txt).join("|") === "cx.kc.spent" && !/plan-err/.test(w.kids[0].cls)); }
+    { const i = box(draw(sent)), e = box(draw(inv)); t("欄位名不印:名稱用框標題、說明用上面那句與下面那行;碼錯標 aria-invalid;一格、收單次驗證碼的自動填入",
+      i.attrs["aria-labelledby"] === "cx-title" && i.attrs["aria-describedby"] === "cx-kc-say cx-kc-note" && !i.attrs["aria-invalid"] && e.attrs["aria-invalid"] === "true" && i.maxLength === 6 && i.autocomplete === "one-time-code" && !/cx\.kc\.(why|label)/.test(tr)); }
+    { const go = () => { const g = { hidden: false, cls: {}, setAttribute() {}, classList: { toggle: (c, on) => { g.cls[c] = on; } } }; return g; }, a = go(), b = go(), c = go(); c.hidden = true;
+      K.kcGo(a, { code: "", view: sent }, false); K.kcGo(b, { code: "", view: spent }, false); K.kcGo(c, null, false);
+      t("〔確認〕:沒有碼可輸就藏起來;標題換「無法驗證」;不在這一步不動它", a.hidden === false && a.cls["is-lock"] === true && b.hidden === true && c.hidden === true && K.kcTitle({ view: sent }) === "cx.kc.title" && [failExp, noMail, limExp, lock, spent].every((v) => K.kcTitle({ view: v }) === "cx.kc.dead_title")
+        && /go\.hidden = kc \? kc\.view\.dead : !picked;/.test(tr) && /\$\("cx-title"\)\.textContent = kc \? kcTitle\(kc\) :/.test(tr) && /\$\("cx-title"\)\.textContent = CAP\.kc \? kcTitle\(CAP\.kc\) :/.test(rd("capital.js"))); }
+    { const css = rd("trade.css"); t("框:只有這一步縮到 360,目的地那行收掉;欄位一格 44 高、mono 20",
+      /\.cx-modal:has\(\.cx-kc-step\) \{ width: min\(360px, 92vw\); \}/.test(css) && /\.cx-modal:has\(\.cx-kc-step\) \.del-where \{ display: none; \}/.test(css) && /\.f-input\.cx-kc-in \{ height: 44px;[^}]*font-family: var\(--font-mono\); font-size: 20px; letter-spacing: \.4em; text-align: center; border-radius: var\(--radius-md\); \}/.test(css)); }
     let kc = K.kcNext(null, { code: "KEY_CHANGE_VERIFY", detail: { sent: true } }); const shown = !!kc && kc.code === "" && ev.join() === "shown";
     kc.code = "111111"; kc = K.kcNext(kc, { code: "KEY_CHANGE_CODE_INVALID" });
     const und = K.kcNext({ code: "123456", view: sent }, { code: "UNDELIVERED" }), passed = K.kcNext({ code: "123456", view: sent }, { code: "REJECTED" }), none = K.kcNext(null, { code: "OK" });
@@ -384,7 +399,7 @@ const ackCalls = (w) => w.posts.filter((p) => p.u.indexOf("/ack") >= 0).length;
     const afterInvalid = CAP.kc && CAP.kc.code === "" && CAP.kc.view.err === "invalid" && CAP.kc.then === then && CAP.msg === null;
     q.push({ code: "KEY_CHANGE_CODE_EXPIRED", detail: {} }, { code: "KEY_CHANGE_VERIFY", detail: { sent: true } }); CAP.kc.code = "222222"; await capSaveCreds(then);
     const afterExpired = !!CAP.kc && CAP.kc.view.status === "resent";
-    q.push({ code: "OK" }); CAP.kc.code = "333333"; const ok = await capSaveCreds(then);
+    q.push({ code: "OK" }); CAP.kc.code = "333333"; CAP.unlockUsed = CAP.unlockOpened = true; const ok = await capSaveCreds(then); t("重存帳密:解鎖那兩個記號一起清,再被鎖時主鈕先是〔到群益解鎖〕", CAP.unlockUsed === false && CAP.unlockOpened === false);
     t("capSaveCreds:碼沒滿 6 位不送、錯碼留在這一步、過期自動不帶碼再送、通過收起並送 ok",
       r0 === false && CAP.kc === null && ok === true && afterInvalid && afterExpired && JSON.stringify(calls) === JSON.stringify(["111111", "222222", null, "333333"]) && ev.join() === "ok");
     // 送碼途中按了取消(CAP.kc 被清掉):沒過的結果不上畫面、不重開這一步
@@ -447,5 +462,16 @@ const ackCalls = (w) => w.posts.filter((p) => p.u.indexOf("/ack") >= 0).length;
     !/require\("electron"\)|require\("fs"\)/.test(code) && !/console\.|writeFile|appendFile/.test(code));
   t("打包清單帶 cloudcmd.js(S2 接線後沒有它,發佈版一 require 就整個當掉)",
     /"cloudcmd\.js"/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "electron-builder.config.js"), "utf8")));
+  // ── 窗過了之後再問一次(暫停、平倉一直沒有回條) ──
+  { const ask = async (ackRes, o = {}) => { const w = world({ ackRes, ...o }); return [await w.cmd.ackOf(o.id || QID), w]; };
+    const pend = (b) => ({ status: 200, body: { status: "pending", ...b } });
+    const got = []; for (const r of [pend(), pend({ gave_up: true }), pend({ gave_up: "yes" }), ackDone(), ackDone({ ok: false, error: "no" }), { status: 401, body: {} }, { status: 500, body: {} }, "throw"]) got.push((await ask(r))[0]);
+    t("ackOf:還在等、放棄了、回條到了(收下與沒收下);問不到、憑證不認、gave_up 不是 true 都不當成放棄", JSON.stringify(got) === JSON.stringify([{ state: "pending" }, { state: "gave_up" }, { state: "pending" },
+      { state: "done", ok: true, result: { halted: true } }, { state: "done", ok: false, error: "no" }, null, null, null]), JSON.stringify(got));
+    const [r1, w1] = await ask(ackDone()), [r2, w2] = await ask(ackDone(), { id: "../x" }), [r3, w3] = await ask(ackDone(), { creds: null });
+    t("ackOf:只 POST 回條那一支、只問一次、body 恰為 token / app_secret / id;id 形狀不對、沒登入不打網路", !!r1 && w1.posts.length === 1 && w1.posts[0].u === "https://x" + "/oauth/desktop/cloud/command/ack"
+      && JSON.stringify(Object.keys(w1.posts[0].b).sort()) === '["app_secret","id","token"]' && r2 === null && !w2.posts.length && r3 === null && !w3.posts.length);
+    const w4 = world({ ackRes: ackDone() }); w4.onPost = async () => { w4.cmd.reset(); };
+    t("ackOf:問的時候登出了,回來的不算數", (await w4.cmd.ackOf(QID)) === null); }
   console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0);
 })();

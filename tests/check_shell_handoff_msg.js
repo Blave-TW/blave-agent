@@ -365,9 +365,9 @@ t("確認框那句依方向拆:up 講「在雲端重跑一次回測」、down �
       const m = /^\[data-k="(\w+)"\]$/.exec(q); return m ? all(n).find((k) => k.dataset && k.dataset.k === m[1]) || null : null; } };
     Object.defineProperty(n, "className", { value: "", writable: true }); return n; };
   const btns = (n) => n.kids.filter((k) => typeof k === "object" && k.tag === "button").map((k) => k.textContent);
-  const flow = async ({ dir = "up", ack, polls = [], typeB = false, src = null, goSwitch = false, refreshThrows = false, typing = false, focusInput = false, moved = false }) => {
+  const flow = async ({ dir = "up", ack, polls = [], typeB = false, src = null, goSwitch = false, refreshThrows = false, typing = false, focusInput = false, web = false, moved = false }) => {
     const note = el("p"), acts = el("div"), cmp = el("div"), feats = [], polled = [], went = [], reloaded = [];
-    const sent = [], c = { TR_BAGS: { cloud: {} }, trSameOwner: () => !(moved && polled.length), HO: { on: true, pending: null, jobs: new Map(), cards: new Map() }, HO_ID_RE: ctx.HO_ID_RE, ENV: { cur: dir === "up" ? "local" : "cloud" }, RP: { name: "momo", list: [] }, RPC: { name: "momo" },
+    const sent = [], c = { TR_BAGS: { cloud: {} }, trSameOwner: () => !(moved && polled.length), BR: { exp: web ? { mode: "one" } : null }, HO: { on: true, pending: null, jobs: new Map(), cards: new Map() }, HO_ID_RE: ctx.HO_ID_RE, ENV: { cur: dir === "up" ? "local" : "cloud" }, RP: { name: "momo", list: [] }, RPC: { name: "momo" },
       $: (id) => ({ "rp-ho-note": note, "rp-ho-acts": acts, "rp-ho-cmp": cmp, ta: { value: typing ? "還沒送出的字" : "  " } })[id] || null, document: { createElement: el, activeElement: focusInput ? { tagName: "INPUT" } : { tagName: "BUTTON" } }, t: (k, v) => k + (v ? JSON.stringify(v) : ""), LANG: "zh", trackFeature: (f) => feats.push(f),
       stratRefresh: async () => { if (refreshThrows) throw new Error("x"); }, fmtDur: new Function("return " + /function fmtDur\(sec\) \{[\s\S]*?\n\}/.exec(appSrc)[0])(), setTimeout: (fn) => setImmediate(fn), trSendError: () => "SEND", hasData: () => false, hasToken: false, acct: null, rpGoDataSrc: () => {}, hoGoDest: (j) => { went.push(j.dest); if (goSwitch) { c.ENV.cur = "local"; c.RP.name = j.dest; c.RP.tab = "code"; } }, stratReload: (n) => reloaded.push([n, c.RP.tab]),
       window: { blave: { transferUp: async (...a) => { sent.push(a); return ack; }, transferDown: async (...a) => { sent.push(a); return ack; },
@@ -458,7 +458,7 @@ t("確認框那句依方向拆:up 講「在雲端重跑一次回測」、down �
     t("字串:ho.prog 只有「回測中」、ho.prog.step 講這份資料抓完約剩、ho.prog.at 不帶段數",
       /"ho\.prog": "回測中"/.test(strings) && /"ho\.prog\.step": "抓 \{data\} 第 \{i\}\/\{n\} 段，抓完約剩 \{left\}"/.test(strings) && /"ho\.prog\.at": "已存成這台電腦的 \{dest\}，回測中"/.test(strings)
       && /"ho\.prog": "Backtesting"/.test(strings) && /"ho\.prog\.at": "Saved on this computer as \{dest\}\. Backtesting"/.test(strings));
-    for (const [name, o] of [["對話輸入框有沒送出的字", { typing: true }], ["焦點在輸入欄", { focusInput: true }]]) {
+    for (const [name, o] of [["對話輸入框有沒送出的字", { typing: true }], ["焦點在輸入欄", { focusInput: true }], ["中欄開著圖表", { web: true }]]) {
       g = await flow(Object.assign({ dir: "down", ack: okAck, polls: [run({ data: "BTCUSDT", i: 1, n: 4, left: 9 })] }, o));
       t("拉回成功但" + name + " → 不自動切(不換送出對象、不搶焦點),跑的期間就給〔到這台電腦看〕", !g.went.length && g.job.phase === "run" && g.btns.includes("ho.goDest.down"), J({ went: g.went, btns: g.btns })); }
     g = await flow({ dir: "down", ack: okAck, polls: [run({ data: "BTCUSDT", i: 1, n: 4, left: 9 })] });

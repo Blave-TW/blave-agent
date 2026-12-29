@@ -253,7 +253,7 @@ function box(extra) {
     // 當場按才發現不在:卡原地換成已刪除態 + 唸一句;埋點名在白名單、≤16 字
     const live = El("div"); live.className = "msg ai"; CHAT.appendChild(live);
     const x = { kind: "strategy", env: "local", ref: "just_deleted", ver: "1|0|1", sub: "backtest", title: "剛刪的", facts: { has_bt: true }, at: 1 };
-    S.resPaint(live, [x], null, [x], 5); S.RP.list = []; S.ENV = { cur: "local" }; S.BR = { exp: { mode: "one" } }; S.brCollapse = () => { S.BR.exp = null; S.calls.push("collapse"); };
+    S.resPaint(live, [x], null, [x], 5); S.RP.list = []; S.ENV = { cur: "local" }; S.BR = { exp: { mode: "one" } }; S.brCollapse = () => { S.BR.exp = null; S.calls.push("collapse"); }; S.setTimeout = () => {}; vm.runInContext(cutFn(read("browser.js"), "brYield"), S);
     await S.resGo(x, live.querySelector(".res"));
     const now = live.querySelector(".res");
     const { EVENTS } = require(path.join(SHELL, "telemetry.js"));

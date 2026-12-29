@@ -90,7 +90,7 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
         J(schedHeld({ halt: { halted: true, source: "reconciler" } })) === J({ autoHalt: true, readFailing: false })
         && J(schedHeld({ halt: { halted: true, source: "portfolio" }, ...RO(true) })) === J({ autoHalt: true, readFailing: true })
         && ["hang_watch", "execute", "close_symbol"].every((x) => schedHeld({ halt: { halted: true, source: x } }).autoHalt)
-        && ["web", "user", "flatten", "close_then_unbind"].every((x) => !schedHeld({ halt: { halted: true, source: x } }).autoHalt)
+        && ["web", "user", "flatten", "close_then_unbind"].every((x) => !schedHeld({ halt: { halted: true, source: x } }).autoHalt) && !schedHeld({ halt: {}, trade_accounts: [{ id: "okx__a2", bound: true, halt: { halted: true, source: "account_added" } }] }).autoHalt
         && !schedHeld({ halt: { halted: true } }).autoHalt && !schedHeld({ halt: { halted: false, source: "reconciler" } }).autoHalt
         && J(schedHeld(RO(true))) === J({ autoHalt: false, readFailing: true }) && !schedHeld(RO(false)).readFailing
         && J(schedHeld({ error: "build failed", halt: { halted: true, source: "reconciler" } })) === J({ autoHalt: false, readFailing: false })
@@ -104,7 +104,7 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
       ["4 最近 10 分鐘有人操作(idle < 600)", [{ idleSec: 599 }, { idleSec: 0 }, { idleSec: NaN }, { idleSec: undefined }]],
       ["5 策略組合有草稿,逾時或出錯(null)一律當有", [{ dirty: true }, { dirty: null }, { dirty: undefined }]],
       ["6 輸入框不空或有框開著,逾時(null)當有", [{ uiBusy: true }, { uiBusy: null }]],
-      ["7 統一／群益有部位或讀不到(twLots().held)", [{ twHeld: true }]],
+      ["7 台灣四家券商有部位或讀不到(twLots().updHeld)", [{ twHeld: true }]],
       ["8 有框開著或正在收工(quitAsking／moveAsking／restarting／quitConfirmed／quitting)", [{ asking: true }]],
       ["9 引擎在安裝(engineSetup().busy()／_engineRun)", [{ engineBusy: true }]],
       ["D1 自動急停(spec desktop-halt-silent)", [{ autoHalt: true }]],
@@ -147,18 +147,18 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
       const con = { log() {}, error: (m) => lines.push({ m, at: log.length }) };
       require(path.join(SHELL, "mainlog")).createMainLog({ dir: logDir }).hook(con);
       const at6 = new Date(2026, 9, 29, 6, 5).getTime();
-      const ctx = { _schedRunning: false, draftOk: false, quitAsking: false, moveAsking: false, restarting: null, setRestarting: (v) => { ctx.restarting = v; }, installWatch: () => {}, bgEligible: () => !!o.bg, bgAuto: false, lastTurnAt: 0, quitConfirmed: false, quitting: false, anyTurn() { return !!(this.activeTurn || this.turnStarting); }, anyTurnOrQueued() { return !!(this.activeTurn || this.turnStarting); }, turnQueue: [], liveTurnCount() { return this.activeTurn || this.turnStarting ? 1 : 0; }, activeTurn: null, turnStarting: false, _engineRun: null,
+      const ctx = { _schedRunning: false, _schedStuck: false, draftOk: false, quitAsking: false, moveAsking: false, restarting: null, setRestarting: (v) => { ctx.restarting = v; }, installWatch: () => {}, tradePending: () => !!o.pending, bootLog: () => ({ add() {}, ungo() {} }), _notice: null, heldClose: false, installCalled: false, bgEligible: () => !!o.bg, bgAuto: false, lastTurnAt: 0, quitConfirmed: false, quitting: false, anyTurn() { return !!(this.activeTurn || this.turnStarting); }, anyTurnOrQueued() { return !!(this.activeTurn || this.turnStarting); }, turnQueue: [], liveTurnCount() { return this.activeTurn || this.turnStarting ? 1 : 0; }, activeTurn: null, turnStarting: false, _engineRun: null,
         updater: () => ({ state: () => { log.push("collect"); return { phase: o.phase || "ready", version: "0.1.36" }; }, install: () => { log.push("install"); return o.installRes || { ok: true }; } }),
         _tradeHost: o.noHost ? null : { status: () => ({ running: o.daemonRunning !== false, alive: o.alive !== false, lockRetry: o.lockRetry || null,
           report: { daemon: { pid: 4242, ...(o.flattening !== undefined ? { flattening: o.flattening } : {}), ...(o.optimizing !== undefined ? { optimizing: o.optimizing } : {}), ...(o.reports === "absent" ? {} : { reports: o.reports === undefined ? { running: false, next_due_at: null } : o.reports }) }, ...(o.manager ? { manager: o.manager } : {}), ...(o.halt ? { halt: o.halt } : {}), ...(o.reconciler ? { reconciler: o.reconciler } : {}) } }) },
         STRAT_DIR: () => "/S", path, fs: { readdirSync: (d) => { log.push("collect"); if (d !== "/S") throw new Error("dir"); return [...new Set([...Object.keys(o.perf || {}), ...Object.keys(o.rerun || {})])]; },
           readFileSync: (f) => { const g = f.replace(/\\/g, "/"), m = /^\/S\/([^/]+)\/perf_refresh\.json$/.exec(g), v = /^\/S\/([^/]+)\/versions\/rerun\.json$/.exec(g);
             const doc = m ? (o.perf || {})[m[1]] : v ? (o.rerun || {})[v[1]] : null; if (!doc) throw new Error("ENOENT"); return JSON.stringify(doc); } },
-        updAutoGet: () => o.on !== false, updSchedRec: () => ({ target: null, failed: o.failed || null }), tradeMaybeLive: () => (o.trading ? { venue: "x" } : null), twLots: () => { log.push("collect"); return { held: !!o.twHeld, ...(o.tw || {}) }; },
+        updAutoGet: () => o.on !== false, updSchedRec: () => ({ target: prefs.updSchedTarget || null, failed: o.failed || null }), tradeMaybeLive: () => (o.trading ? { venue: "x" } : null), twLots: () => { log.push("collect"); return { updHeld: !!o.twHeld, ...(o.tw || {}) }; },
         engineSetup: () => ({ busy: () => false }), require: (m) => (m === "electron" ? { powerMonitor: { getSystemIdleTime: () => { log.push("collect"); return o.idle === undefined ? 900 : o.idle; } } } : require(path.join(SHELL, m))),
         pageAsk: async (expr) => { log.push(/trUnsavedAny/.test(expr) ? "ask:draft" : "ask:ui"); if (o.onAsk) o.onAsk(ctx); return /trUnsavedAny/.test(expr) ? (o.dirty === undefined ? false : o.dirty) : o.idleUi === undefined ? true : o.idleUi; },
         tm: () => ({ track: (ev, p) => log.push("track:" + ev + ":" + (p.name || p.stage)) }), engineAbort: async () => { log.push("engineAbort"); if (o.onAbort) o.onAbort(ctx); },
-        uiPrefsPatch: (p) => { Object.assign(prefs, p); log.push("prefs:" + JSON.stringify(p)); }, Date: { now: () => at6 }, console: con };
+        uiPrefsPatch: (p) => { if (o.diskFull) throw new Error("ENOSPC"); if (!o.lostWrite) Object.assign(prefs, p); log.push("prefs:" + JSON.stringify(p)); }, Date: { now: () => at6 }, console: con };
       const fn = new Function("ctx", "with (ctx) { " + cut(src, "function updSchedReports(") + "\n" + cut(src, "function updSchedJobs(") + "\n" + SCHED + "\n return scheduledInstall; }")(ctx);
       const fileLines = () => { try { return fs.readFileSync(path.join(logDir, "main.log"), "utf8").split("\n").filter(Boolean); } catch (_) { return []; } };
       return { run: () => fn(o.now || at6), log, prefs, ctx, lines, fileLines };
@@ -166,13 +166,28 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
     for (const [why, o, code] of [["開關關掉", { on: false }, "off"], ["窗外 05:59", { now: new Date(2026, 9, 29, 5, 59).getTime() }, "window"], ["窗外 06:30", { now: new Date(2026, 9, 29, 6, 30).getTime() }, "window"]]) {
       const r = rig(o), res = await r.run();
       t("先判開關與時間窗:" + why + " → 不讀狀態檔、twLots、powerMonitor", res.go === false && res.why === code && r.log.length === 0 && r.ctx._schedRunning === false, [res, r.log]); }
+    for (const [why, o] of [["磁碟滿", { diskFull: true }], ["收引擎那段丟例外", { onAbort: () => { throw new Error("abort"); } }]]) {
+      const r = rig(o); await r.run().catch(() => {}); const back = r.ctx.restarting === null && r.ctx.draftOk === false; r.log.length = 0; const again = await r.run();
+      t(why + ":這次啟動不再試——下一分鐘不走到「重新啟動中」、不收引擎", back && again.why === "target" && r.log.length === 0 && r.ctx.restarting === null, [again, r.log]); }
     { const r = rig({ onAbort: (c) => { c.turnStarting = true; } }), res = await r.run();
       t("收引擎那段開始回合:不 install、不送 upd_sched_run、收回 draftOk、不寫目標版號", res.go === false && res.why === "turn" && !r.log.includes("install") && !r.log.some((x) => /upd_sched_run/.test(x)) && r.ctx.draftOk === false && !("updSchedTarget" in r.prefs), [res, r.log]); }
     { const r = rig({}), res = await r.run();
-      t("全部成立:先問畫面(草稿、輸入框與框)→ 收引擎 → 確定要裝才送 upd_sched_run → install → 才寫目標版號", res.go === true && r.log.filter((x) => x !== "collect").join() === 'ask:draft,ask:ui,engineAbort,track:feature_used:upd_sched_run,install,prefs:{"updSchedTarget":"0.1.36"}', r.log);
+      t("全部成立:先問畫面(草稿、輸入框與框)→ 收引擎 → 再問一次 → 寫目標版號 → 確定要裝才送 upd_sched_run → install", res.go === true && r.log.filter((x) => x !== "collect").join() === 'ask:draft,ask:ui,engineAbort,ask:draft,ask:ui,prefs:{"updSchedTarget":"0.1.36"},track:feature_used:upd_sched_run,install', r.log);
       t("…不送 update_restart、設 draftOk(quitAndInstall 關窗時不再問草稿)", !r.log.some((x) => /update_restart/.test(x)) && r.ctx.draftOk === true); }
     { const r = rig({ installRes: { ok: false, error: "TRADING" } }), res = await r.run();
-      t("install 回 TRADING／失敗:不寫目標版號(已寫的刪掉)、收回 draftOk", res.go === false && r.prefs.updSchedTarget === null && r.ctx.draftOk === false && !r.log.some((x) => /0\.1\.36"\}$/.test(x)), r.log); }
+      t("install 回 TRADING／失敗:已寫的目標版號刪掉、收回 draftOk", res.go === false && r.prefs.updSchedTarget === null && r.ctx.draftOk === false && r.log.lastIndexOf("install") < r.log.length - 1 && /^prefs:\{"updSchedTarget":null/.test(r.log[r.log.length - 1]), r.log); }
+    for (const [why, o] of [["磁碟滿、寫入丟例外", { diskFull: true }], ["寫了但讀回來不是", { lostWrite: true }]]) {
+      const r = rig(o), res = await r.run();
+      t("目標版號記不下來(" + why + "):不 install、不送埋點、restarting 與 draftOk 收回", res.go === false && res.why === "target" && !r.log.includes("install") && !r.log.some((x) => /^track/.test(x)) && r.ctx.restarting === null && r.ctx.draftOk === false, [res, r.log]); }
+    { const r = rig({ pending: true }), res = await r.run();
+      t("有交易指令還沒做完:不重開、不問畫面", res.go === false && res.why === "commands" && !r.log.some((x) => /^ask:|install/.test(x)), [res, r.log]); }
+    { const o = {}; o.onAsk = () => { o.pending = true; }; const r = rig(o), res = await r.run();
+      t("…問畫面那段時間才送的:重判擋下", res.why === "commands" && !r.log.includes("install"), [res, r.log]); }
+    { const r = rig({ onAbort: (c) => { c.heldClose = true; } }), res = await r.run();
+      t("收引擎那段收到平倉:這次不換版,旗標收回", res.go === false && res.why === "close" && !r.log.includes("install") && r.ctx.restarting === null && r.ctx.draftOk === false && !("updSchedTarget" in r.prefs), [res, r.log]); }
+    for (const [why, x, code] of [["開關被關掉", { on: false }, "off"], ["統一剛讀到部位", { twHeld: true }, "tw_held"], ["開始下單", { trading: true }, "trading"], ["畫面有草稿了", { dirty: true }, "draft"], ["開了框", { idleUi: false }, "ui"]]) {
+      const o = {}; o.onAbort = () => Object.assign(o, x); const r = rig(o), res = await r.run();
+      t("收引擎那段" + why + ":每一條都重讀,不 install", res.go === false && res.why === code && !r.log.includes("install") && r.ctx.restarting === null, [res, r.log]); }
     for (const [why, o] of [["畫面草稿逾時／出錯(null)", { dirty: null }], ["有草稿", { dirty: true }], ["輸入框或框逾時(null)", { idleUi: null }], ["輸入框不空", { idleUi: false }]]) {
       const r = rig(o), res = await r.run();
       t("畫面那兩問:" + why + " → 不重開、不送 upd_sched_run、不寫記號", res.go === false && !r.log.includes("install") && !r.log.some((x) => /upd_sched_run|prefs/.test(x)), r.log); }
@@ -232,17 +247,27 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
       const o = {}; o.onAsk = () => Object.assign(o, x);
       const r = rig(o), res = await r.run();
       t("D1 問畫面那段時間變成" + why + ":第二次判斷重讀狀態檔,不重開", res.go === false && res.why === code && !r.log.includes("install"), [res, r.log]); }
-    // spec desktop-halt-silent D2:放行那一刻一行 log(假時鐘 06:05),在 engineAbort／install 之前,帶每一道閘的值與統一、群益的口數 known
-    { const r = rig({ tw: { pres: { lots: 0, known: true }, cap: { lots: 2, known: false } }, idle: 901 }), res = await r.run();
+    // spec desktop-halt-silent D2:放行那一刻一行 log(假時鐘 06:05),在 engineAbort／install 之前,帶每一道閘的值與四家的口數 known
+    { const r = rig({ tw: { pres: { lots: 0, known: true }, cap: { lots: 2, known: false }, sino: { lots: 0, known: true }, fubon: { lots: 1, known: true } }, idle: 901 }), res = await r.run();
       const line = r.lines.length ? r.lines[0].m : "";
       t("D2 放行:寫一行(只一行),排在 engineAbort 與 install 前面、問完畫面之後", res.go === true && r.lines.length === 1 && r.lines[0].at <= r.log.indexOf("engineAbort") && r.lines[0].at > r.log.indexOf("ask:ui"), [r.lines, r.log]);
-      t("D2 那一行:版號、背景、閒置秒數、trading／auto_halt／read_failing／tw_held、統一 0 口確定、群益 2 口不確定、報告、長工作、草稿與畫面",
-        line === "[update] scheduled install go: v=0.1.36 bg=0 idle=901 trading=0 auto_halt=0 read_failing=0 tw_held=0 pres=0/known cap=2/unknown turn=0 asking=0 engine=0 reports=idle jobs= dirty=false ui=false", line);
+      t("D2 那一行:版號、背景、閒置秒數、trading／auto_halt／read_failing／tw_held、統一 0 口確定、群益 2 口不確定、永豐 0 口確定、富邦 1 口確定、報告、長工作、草稿與畫面",
+        line === "[update] scheduled install go: v=0.1.36 bg=0 idle=901 trading=0 auto_halt=0 read_failing=0 tw_held=0 pres=0/known cap=2/unknown sino=0/known fubon=1/known turn=0 asking=0 engine=0 reports=idle jobs= dirty=false ui=false", line);
       const fl = r.fileLines();
       t("D2 那一行真的進 main.log(經 mainLog.hook,時間戳開頭、內容同一行)", fl.length === 1 && / \[update\] scheduled install go: v=0\.1\.36 .* pres=0\/known cap=2\/unknown /.test(fl[0]) && fl[0].endsWith(line), fl); }
     for (const [why, o] of [["自動急停", { halt: { halted: true, source: "reconciler" } }], ["在下單", { trading: true }], ["統一有部位", { twHeld: true }]]) {
       const r = rig(o); await r.run();
       t("D2 沒放行(" + why + "):不寫那一行", !r.lines.length, r.lines); }
+    // 台灣四家券商各一格:從回報一路接到「裝不裝」(真的 daemon.js twHeld、main.js twLots)。有部位或讀不到 → 不裝;讀到 0 口、解除綁定 → 照裝
+    const DSRC = fs.readFileSync(path.join(SHELL, "daemon.js"), "utf8"), BOUND = { credentials: true, pair: true, order: true, account: true };
+    for (const [id, who] of [["president", "統一"], ["capital", "群益"], ["sinopac", "永豐"], ["fubon", "富邦"]]) {
+      const go = async (acc, bound = BOUND) => {
+        const report = { venues: bound ? { [id]: bound } : {}, account: { read_at: Date.now() / 1000, venues: acc ? { [id]: acc } : {} } };
+        const host = { twHeld: new Function("require", "status", /^ *const twMemo = .*$/m.exec(DSRC)[0] + "\n" + cut(DSRC, "  function twHeld(") + "\nreturn twHeld;")((m) => require(path.join(SHELL, m)), () => ({ report })) };
+        const tw = new Function("_tradeHost", cut(src, "function twLots(") + "\nreturn twLots();")(host), r = rig({ tw }), res = await r.run();
+        return [res.go, res.why, r.log.includes("install")]; };
+      const got = [await go({ ok: true, positions: { TMF: { side: "long", size: 2 } } }), await go({ ok: false, positions: null, ever_ok: true }), await go({ ok: true, positions: {} }), await go(null, null)];
+      t("台灣券商的部位擋自動更新:" + who + " 2 口、讀不到 → 不裝;0 口、沒綁 → 照裝", JSON.stringify(got) === JSON.stringify([[false, "tw_held", false], [false, "tw_held", false], [true, "go", true], [true, "go", true]]), got); }
     // pageAsk:逾時或出錯回 null;沒有我們的頁 = false(沒有草稿、沒有框)
     const paRig = (w) => new Function("ctx", "with (ctx) { " + PA + "\n return pageAsk; }")({ draftMainWin: () => w, setTimeout, Promise });
     const W = (fn) => ({ webContents: { executeJavaScript: fn } });
@@ -487,8 +512,8 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
     t("圓鈕出現或消失時重算放不放得下:ResizeObserver 看 up-pill(不分是哪一種)", /new ResizeObserver\([\s\S]{0,120}\["foot-row", "side-cv", "side-note", "up-pill"\]\.forEach/.test(slot)); }
   // ── 稽核 P3-2:更新說明的第二次抓取不被 ready↔blocked 用掉(實際跑 onState + upNotesKick)──
   { const ON = cut(src, "const onState = (st) =>").replace(/^const onState = /, ""), KICK = cut(src, "function upNotesKick("), GET = cut(src, "async function upNotesGet(");
-    let fetches = 0, answer = null;
-    const ctx = { BrowserWindow: { getAllWindows: () => [] }, _officialBackup: null, restarting: null, draftOk: true, app: { quit: () => {} }, _upStaged: null, _upNotes: { v: null, res: null, tries: 0, inflight: null },
+    let fetches = 0, answer = null; const noted = [];
+    const ctx = { BrowserWindow: { getAllWindows: () => [] }, _officialBackup: null, restarting: null, draftOk: true, updReadyNote: (v) => { noted.push(v); }, app: { quit: () => {} }, _upStaged: null, _upNotes: { v: null, res: null, tries: 0, inflight: null },
       require: () => ({ fetchNotes: () => { fetches++; return Promise.resolve(answer); } }), updater: () => ({ state: () => ({ version: "0.1.36" }) }) };
     const fns = new Function("ctx", "with (ctx) { " + KICK + "\n" + GET + "\n return { onState: (" + ON + "), upNotesGet }; }")(ctx);
     fns.onState({ phase: "ready", version: "0.1.36" }); await sleep(1);
@@ -498,6 +523,8 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
     t("…第一次 404(正式軌 Release 還沒建):開 §4.1 那一刻還有第二次,拿到就給", fetches === 2 && got && got.zh[0] === "a");
     await fns.upNotesGet();
     t("…拿到之後不再抓", fetches === 2);
+    fns.onState({ phase: "error", version: "0.1.36" }); fns.onState({ phase: "idle", version: null, checkedAt: null }); const before = noted.length; fns.onState({ phase: "idle", version: null, checkedAt: 5 });
+    t("等著裝的那一版:進 ready 記一次(ready↔blocked 來回不重記),查過沒有新版才清;出錯、還沒查過不清", before === 1 && noted.join() === "0.1.36,", noted);
     fns.onState({ phase: "error" }); fns.onState({ phase: "ready", version: "0.1.37" }); await sleep(1);
     t("新的一版暫存好:重新算(再抓)", fetches === 3, fetches); }
   t("bidi 另擋 U+061C(Arabic Letter Mark)", parseNotes("- a\u061cb\n---\n- c\u061cd").zh[0] === "ab" && parseNotes("- a\u061cb\n---\n- c\u061cd").en[0] === "cd");

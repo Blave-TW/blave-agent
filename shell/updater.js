@@ -45,7 +45,8 @@ function createUpdater(opts) {
   const push = () => { const ps = publicState(); pushed = pushKey(ps); try { opts.onState(ps); } catch (_) { /* 畫面壞掉不該影響更新 */ } };
   const set = (patch) => { state = { ...state, ...patch }; push(); };
   // 失敗在哪一步(埋點 update_failed):階段取自出錯那一刻的 phase,不是錯誤訊息
-  const fail = (stage, info) => { try { if (opts.onFail) opts.onFail(stage, info || { loc: location(), err: "none" }); } catch (_) { /* 追蹤不該影響更新 */ } };
+  let failErr = null;   // 最後一次失敗是哪一種(updateErrKind 的值)
+  const fail = (stage, info) => { failErr = (info && info.err) || "none"; try { if (opts.onFail) opts.onFail(stage, info || { loc: location(), err: "none" }); } catch (_) { /* 追蹤不該影響更新 */ } };
   // 已下載的狀態每次讀都重新看一次「現在有沒有在下單」:下載完成當下在跑、之後暫停了,鈕要跟著解鎖
   // MOVE_NEEDED 的 phase 是 error、不會變 blocked:下單中另外帶 trading,更新圓鈕的「…」看它
   const publicState = () => ({ ...state, current: opts.currentVersion, phase: state.phase === "ready" || state.phase === "blocked" ? (opts.isTrading() ? "blocked" : "ready") : state.phase,
@@ -186,7 +187,7 @@ function createUpdater(opts) {
     setImmediate(() => au.quitAndInstall(!!(o && o.silent), true));
     return { ok: true };
   }
-  return { start, check, install, poll, state: publicState };
+  return { start, check, install, poll, state: publicState, failErr: () => failErr };
 }
 
 /* 按「重新啟動以完成更新」(聊天那一格 / 關於列 / 選單列)之後怎麼走(spec-desktop-update-prompt-0.1.10 §0)。

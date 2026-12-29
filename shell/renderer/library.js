@@ -176,8 +176,8 @@ function libCta(s, c) {
   if (local && c.signedIn === false && !c.installedName) return st("signedOut");
   /* 一步開通(spec library-free-data-one-step §3):方案制、沒方案(no_plan = 沒試用資格,或有卡)、這支要資料 → 主鈕〔開通 每 30 天 N〕／〔開通並購買 N〕。
      卡、錢包、Starter 月價任一查不到就不猜,照舊資料牆〔看方案〕。報價回了開不了方案的原因(帳號層級,c.planBlock):名下有主機 → 恢復方案;
-     上一筆方案扣款還在確認 → 不出主鈕;其他退回資料牆 */
-  if (local && g === "no_plan" && !none && c.planMo === true && c.bbOk !== s.id && typeof c.noCard === "boolean" && typeof c.bal === "number" && typeof c.planTwd === "number" && c.planTwd > 0) {
+     上一筆方案扣款還在確認 → 不出主鈕;其他退回資料牆。已下架的不走這條(api 不替它報價),照資料牆〔看方案〕 */
+  if (local && g === "no_plan" && !none && !s.delisted && c.planMo === true && c.bbOk !== s.id && typeof c.noCard === "boolean" && typeof c.bal === "number" && typeof c.planTwd === "number" && c.planTwd > 0) {
     if (c.planBlock === "HAS_SERVER") return st("planResume");
     if (c.planBlock === "PLAN_CHARGE_UNCONFIRMED") return st("planWait");
     if (!c.planBlock) return c.going === s.id ? st("going") : c.buying === s.id ? st("buying") : c.quoting === s.id ? Object.assign(st("quoting"), { from: "planBuy" }) : st("planBuy");
@@ -235,6 +235,7 @@ function libBuyBranch(status, body) {
   if (status === 409 && body && (body.error_code === "PRICE_CONFIRM_REQUIRED" || body.error_code === "SOURCE_CHANGED")) return "changed";
   // 錢包是負的:api 不刷卡(刷了也補不完欠款加策略價,每次重按都再刷一次);也要排在一般 409 前面,不然會講成處理中
   if (status === 409 && body && body.error_code === "BALANCE_NEGATIVE") return "negative";
+  if (status === 409 && body && body.error_code === "ORDER_PENDING") return "usdt";   // USDT 還在確認:沒扣款
   if (status === 409) return "inProgress";
   if (status === 402 && body && body.needs_topup) return body.has_card ? "topup" : "noCard";
   if (status === 402 && /no card bound/i.test(err)) return "noCard";
@@ -246,7 +247,7 @@ function libBuyResult(branch, status, body) {
   if (branch === "ok") return status === 200 ? "success" : "already_owned";
   if (branch === "charged") return (b.reason_code || b.reason) === "already_purchased" ? "already_owned" : "failed";
   if (branch === "changed") return b.price_source === "none" ? "no_card" : b.price_source === "wallet" || b.price_source === "card" ? "changed" : "failed";
-  return { noCard: "no_card", topup: "needs_topup", inProgress: "in_progress", negative: "balance_negative" }[branch] || "failed";
+  return { noCard: "no_card", topup: "needs_topup", inProgress: "in_progress", usdt: "in_progress", negative: "balance_negative" }[branch] || "failed";
 }
 /* 綁卡即購買(spec library-buy-with-bind-2026-11-06 §3,同網頁 bind_buy.js quoteOf):不帶 confirm 的報價回應 → 出哪一種框。
    trial = 框 1(順便開試用)、plain = 框 2(只買)、plan = 框 3(要方案、不給買);has_card = 報價前剛綁好卡(回一般購買)、
@@ -263,6 +264,7 @@ function libBbBox(status, body) {
   if (LIB_PLAN_BLOCKS.includes(code)) return { kind: "block", block: code };
   if (code === "PLAN_ALREADY_ACTIVE" || code === "USE_TRIAL" || code === "NOTHING_TO_PAY") return { kind: "refresh" };
   if (code === "HAS_CARD") return { kind: "has_card" };
+  if (code === "ORDER_PENDING") return { kind: "usdt", url: b.invoice_url || null, seen: b.payment_seen === true, kept: b.abandoned === true };
   if (code === "BIND_PLAN_IN_PROGRESS") return { kind: "open" };
   if (status === 400 && /already purchased/i.test(typeof b.error === "string" ? b.error : "")) return { kind: "owned" };
   return { kind: "fallback" };
@@ -408,6 +410,7 @@ function libCardOut(status, b) {
   if (status === 429) return { kind: "rate" };
   const code = b ? b.error_code : null;
   if (code === "CHECKOUT_IN_PROGRESS") return { kind: "inProgress" };
+  if (code === "ORDER_PENDING") return { kind: "usdt", url: b.invoice_url || null, seen: b.payment_seen === true, kept: b.abandoned === true };
   if (code === "PLAN_ALREADY_ACTIVE" || code === "NOTHING_TO_PAY") return { kind: "refresh" };
   // PLAN_CONFIRM_REQUIRED = 方案那段漲價(api 的 PlanError 原樣回):一樣重報價重出框
   if (["PRICE_CONFIRM_REQUIRED", "SOURCE_CHANGED", "NO_CARD", "PLAN_CONFIRM_REQUIRED"].includes(code)) return { kind: "requote", changed: code === "SOURCE_CHANGED" };
@@ -474,7 +477,8 @@ function libP(tpl, p, alpha) {
   return window.blaveVersions.fillP(tpl, p, alpha);
 }
 
-const LIB = { bags: { local: libNewBag(), cloud: libNewBag() }, data: null, loading: false, skel: false, failed: false, stale: false, seq: 0,
+const LIB = { bags: { local: libNewBag(), cloud: libNewBag() }, data: null, off: [], offOld: false,   // off:付過錢、已下架、還能下載的(libOffLoad;形狀同清單列,delisted: true);offOld:換帳號之後還沒重讀到
+  loading: false, skel: false, failed: false, stale: false, seq: 0,
   pending: new Map(), noNew: null, buying: null, quoting: null, going: null, installed: {}, chart: null, paintedEnv: null, reports: new Map(),   // reports: id → { p: Promise<report|null>, at, rep }(詳情的 400 點曲線 + 回測期間);at / rep 成功回來才填,見 libReportLoad
   dlFail: null,   // 本機代下載沒成:{ id, kind: blocked | gone | signin | fail | unsent | signinFailed,relogin }(§4.2);再按一次、離開詳情、libInvalidate 清掉
   gone: false, ctaFocus: null,   // gone:開著的詳情那支從清單消失,清單頂端講一句;ctaFocus:這支剛登入回來,清單畫好後焦點給主鈕
@@ -520,7 +524,7 @@ function libRich(key, vars) {
   return f;
 }
 const libMono = (text) => libEl("span", "mono", text);
-function libFind(id) { return LIB.data ? LIB.data.strategies.find((x) => x.id === id) || null : null; }
+function libFind(id) { return LIB.data ? LIB.data.strategies.find((x) => x.id === id) || LIB.off.find((x) => x.id === id) || null : null; }
 // 雲端那一邊:running 且 1 小時內同步過才算活著(同 handoff.js 的 hoCloudLive);停機 / 逾時各自講各自的那一句
 function libCloud() {
   const st = TR_BAGS.cloud.st, kind = envCloudKind(st);
@@ -669,11 +673,28 @@ async function libLoad(force) {
   else LIB.failed = true;   // 手上有舊清單就照畫舊的;沒有才畫「讀不到」
   if (!$("lib").hidden && (prev === null || prev !== JSON.stringify(LIB.data) || LIB.paintedEnv !== libEnv())) libPaint();   // 沒變就不重畫(捲動、焦點、曲線都留著)
   if (typeof wcPaint === "function") wcPaint();   // 首開卡與首頁(renderer/welcome.js → firstrun.js frSync)
+  if (r) libOffLoad(seq);
   libCtaFocusNow();
   libOwnedTry();
 }
+/* 「已下架」組(spec delisted-purchases-2026-12-24):清單到了才問,不擋清單。跟 LIB.data 分開放:推薦、支數、排序、登入後自動開都不算它。
+   讀不到:沒換帳號就留著手上那份(只是斷線,不能把人從詳情趕回清單),換過就清掉 */
+async function libOffLoad(seq) {
+  let v = null;
+  try { v = await window.blave.libraryDelisted(LANG); } catch (_) { v = null; }
+  if (LIB.seq !== seq) return;
+  if (!Array.isArray(v)) { if (!LIB.offOld) return; v = []; }
+  LIB.offOld = false;
+  if (JSON.stringify(v) === JSON.stringify(LIB.off)) return;
+  const was = LIB.off, out = !(LIB.data && LIB.data.signedIn);
+  LIB.off = v;
+  if (out) for (const B of Object.values(LIB.bags)) if (was.some((s) => s.id === B.detail)) B.detail = null;   // 登出了:回清單,不講「不在策略庫了」
+  if ($("lib").hidden) return;
+  const d = libBag().detail;
+  if ($("lib-det").hidden && !d) libPaintListKeep(); else if (!d || !libFind(d) || libFind(d).delisted) libPaint();
+}
 // 登入 / 登出 / 換帳號 / 買了(app.js 在 hasToken 翻轉的地方叫;購買成功自己叫):手上那份作廢,開著就立刻重問
-function libInvalidate() { libOwnedTok(); LIB.stale = true; LIB.dlFail = null; LIB.bbWait = null; LIB.bbRes.clear(); LIB.bbRestart.clear(); LIB.bbTop = null; LIB.bal = null; LIB.bbOk = null; LIB.planBlock = null; LIB.cloudInstalled = {}; LIB.cloudWait = null; LIB.cloudNames = null; libRefresh(); }   // 雲端「已安裝」是這個帳號的記憶:換人就丟
+function libInvalidate() { libOwnedTok(); LIB.stale = true; LIB.dlFail = null; LIB.bbWait = null; LIB.bbRes.clear(); LIB.bbRestart.clear(); LIB.bbTop = null; LIB.bal = null; LIB.bbOk = null; LIB.planBlock = null; LIB.cloudInstalled = {}; LIB.cloudWait = null; LIB.cloudNames = null; LIB.offOld = true; libRefresh(); }   // 雲端「已安裝」是這個帳號的記憶:換人就丟
 // 視圖開著時重問一次(設定關掉、視窗回前景:綁卡 / 儲值後閘門要解)
 function libRefresh() { LIB.planBlock = null; if (!$("lib").hidden) libLoad(false); }   // 回前景:開不了方案的原因也重問(同 libOpen)
 // 送出「用這支」那一輪結束(app.js onTurnEnd,stratRefresh(true) 之後):本機多了一支就記下對照表;沒有就出灰字。雲端只重問一次狀態
@@ -854,6 +875,18 @@ function libSymbolNodes(s, noIv) {
   if (k) parts.push(" · " + t(LIB_IV_KEYS[k])); else if (typeof r.interval === "string" && r.interval) parts.push(" · ", libMono(r.interval));
   return parts;
 }
+// 已下架的列:只有名稱、標籤、市場。曲線與績效不放:下架後不再更新,放著會被當成現在的
+const LIB_MKT_KEYS = { crypto: "lib.mkt.crypto", txf: "lib.mkt.txf", twstock: "lib.mkt.tw", usstock: "lib.mkt.us" };
+const libMktText = (s) => { const k = LIB_MKT_KEYS[libMarket(s)]; return k ? t(k) : ""; };
+function libOffRow(s) {
+  const b = libEl("button", "lib-row is-off"); b.type = "button"; b.dataset.id = String(s.id);
+  const l = libEl("div", "lib-row-l"), l1 = libEl("div", "l1"), tt = libEl("span", "t", s.title), go = libEl("span", "go", "›");
+  tt.title = s.title; l1.appendChild(tt); libTags(s).forEach((x) => l1.append(" ", x));
+  l.append(l1, libEl("div", "l2", libMktText(s))); go.setAttribute("aria-hidden", "true");
+  b.append(l, go);
+  b.addEventListener("click", () => libShowDetail(s.id));
+  return b;
+}
 /* 列(§4.1):標題＋tag / 副標只留標的 → 迷你曲線 → 第一格(樣本未滿 1 年講總報酬,同 wcFirstKv)→ 第二格(照 Sharpe 排時換 Sharpe,否則最大回撤)→ ›。
    副標只在「安裝最多」「最新上架」時接排序依據:那兩個數列上別處看不到 */
 function libRow(s, sort) {
@@ -898,7 +931,7 @@ function libSparkAll() { document.querySelectorAll("#lib .lib-row .spark canvas"
 function libPaintList() {
   const B = libBag(), rows = $("lib-rows"), state = $("lib-state"), grps = $("lib-grps");
   libPaintMkt(); libPaintSort();
-  rows.textContent = ""; state.hidden = true; state.textContent = ""; grps.textContent = "";
+  rows.textContent = ""; state.hidden = true; state.textContent = ""; grps.textContent = ""; rows.classList.remove("off-only");
   if (!LIB.data) {
     if (LIB.skel) {
       [94, 82, 90, 76, 87].forEach((w) => {
@@ -914,6 +947,14 @@ function libPaintList() {
     return;
   }
   const v = libVisible(LIB.data.strategies, B.mkt, B.sort);
+  // 「已下架」組永遠在最後,只照市場篩、不照排序;沒有就整組不出。only = 這一塊(#lib-rows)裡只有這組
+  const off = libCtx().signedIn ? LIB.off.filter((s) => B.mkt === "all" || libMarket(s) === B.mkt) : [];
+  const putOff = (only) => {
+    if (!off.length) return;
+    rows.classList.toggle("off-only", only);
+    rows.append(libEl("h6", "lib-grp-h" + (v.length ? " lib-sink-h" : ""), t("lib.grp.delisted")), ...off.map(libOffRow));
+  };
+  if (!v.length && off.length) { putOff(true); return; }
   // 市場分段整個空(§2.5):一行字;找點子開著時頁首說明句已有那個連結,這裡不再給一次(稽核 W4),關著才接〔新增策略〕
   if (!v.length) {
     state.hidden = false; state.append(t(LIB.data.strategies.length ? "lib.emptyMkt" : "lib.empty"));
@@ -927,7 +968,7 @@ function libPaintList() {
     const at = libSinkAt(arr, B.sort);
     arr.forEach((s, i) => { if (i === at) host.appendChild(libEl("h6", "lib-grp-h lib-sink-h", t("lib.sinkHead"))); host.appendChild(libRow(s, B.sort)); });
   };
-  if (!sp || !sp.later.length) { fill(rows, v); libSparkAll(); return; }
+  if (!sp || !sp.later.length) { fill(rows, v); putOff(false); libSparkAll(); return; }
   const grp = (id, label, n) => {
     const sec = libEl("section", "lib-grp"), h = libEl("h6", "lib-grp-h"); sec.setAttribute("aria-labelledby", id); h.id = id;
     h.append(label, libMono(String(n))); sec.appendChild(h); return sec;
@@ -949,7 +990,7 @@ function libPaintList() {
     act.append(libGateBtn(g), more); gate.appendChild(act);
   } else gate.append(libEl("p", "", t(LIB_GRP_KEYS[g][1])), libGateBtn(g));
   g2.append(gate, listOf(sp.later));
-  grps.append(g1, g2);
+  grps.append(g1, g2); putOff(true);
   libSparkAll();
 }
 // 第二組的組名與閘門卡那一句(§2.2 表)
@@ -1173,9 +1214,21 @@ function libKv(rows) {
   rows.forEach(([k, v]) => { kv.appendChild(libEl("div", "k", k)); const d = libEl("div", "v mono" + (v === "—" ? " na" : "")); if (v instanceof Node) d.appendChild(v); else d.textContent = v; kv.appendChild(d); });
   return kv;
 }
+// 已下架的詳情:標籤、標題、市場、同一顆主鈕、「它怎麼交易」。回測、上架以來、關卡、安裝人數都不出,也不問 /report(下架的回 404)
+function libPaintOffDetail(s, det) {
+  const head = libEl("div", "lib-dhead"), hl = libEl("div", "lib-dhead-l"), badges = libEl("div", "lib-badges"), cta = libEl("div", "lib-cta");
+  const [owned, ...rest] = libTags(s);
+  badges.append(owned, libEl("span", "tag", t("lib.delisted")), ...rest);
+  hl.append(badges, libEl("h5", "", s.title), libEl("div", "lib-meta", libMktText(s)));
+  cta.id = "lib-cta"; head.append(hl, cta); det.appendChild(head);
+  libPaintCta(s);
+  if (!s.description || !s.description.trim()) return;
+  const c = libEl("div", "lib-card"); c.append(libEl("h6", "", t("lib.how")), libEl("p", "lib-p", s.description.trim())); det.appendChild(c);
+}
 function libPaintDetail(s) {
   libChartDrop();
   const det = $("lib-det"); det.hidden = false; det.textContent = "";
+  if (s.delisted) { libPaintOffDetail(s, det); return; }
   const r = s.report || null, now = Date.now();
   // 頭部
   const head = libEl("div", "lib-dhead"), hl = libEl("div", "lib-dhead-l"), badges = libEl("div", "lib-badges");
@@ -1517,6 +1570,7 @@ async function libPurchase(s, confirmTopup) {
   if (branch === "topup") libBuyBox(s, "topup", opener, { balance: r.body.balance });
   else if (branch === "noCard") libBindBuy(s, opener);
   else if (branch === "inProgress") libBuyBox(s, "inProgress", opener, {});
+  else if (branch === "usdt") p3UsdtBox(r.body.invoice_url || null, opener, r.body.payment_seen === true, r.body.abandoned === true);
   else if (branch === "negative") libBuyOneBox(s, { price: s.price, source: "card", msg: "negative" }, opener);   // 舊兩段框的第二段(帶 confirm_topup)也會撞到
   else libBuyBox(s, "confirm", opener, { failed: true, confirmTopup });
 }
@@ -1607,6 +1661,7 @@ async function libBuyOneGo(s, q, opener) {
   }
   if (branch === "noCard") { shut(); libSync(); libBindBuy(s, main()); return; }
   libSync();
+  if (branch === "usdt") { if (mine) p3UsdtBox(body.invoice_url || null, main(), body.payment_seen === true, body.abandoned === true); else libBbNote(s.id, p3UsdtKey(body.payment_seen === true, body.abandoned === true)); return; }
   if (branch === "changed") {
     // 收到的是現在的條件:價格、餘額、有沒有卡都跟上,清單與詳情的價格一起換(同 web)
     const np = typeof body.price_twd === "number" && body.price_twd > 0 ? body.price_twd : null;
@@ -1684,6 +1739,7 @@ async function libBindBuy(s, opener, o) {
 function libBindBuyBox(s, q, opener) {
   const title = t("lib.buy.title", { title: s.title });
   if (q.kind === "planpay" || q.kind === "block" || q.kind === "refresh") { libPlanNext(s, q, opener); return; }   // 一步開通的單(帶 accept_plan 才會拿到)
+  if (q.kind === "usdt") { p3UsdtBox(q.url, opener, q.seen, q.kept); return; }
   if (q.kind === "has_card") { libBuyBox(s, "confirm", opener, {}); return; }
   if (q.kind === "owned") { s.purchased = true; LIB.stale = true; libSync(); libRefresh(); return; }
   if (q.kind === "rate" || q.kind === "open") { libBbNote(s.id, q.kind === "rate" ? "lib.bb.rate" : "lib.bb.open"); return; }
@@ -1740,7 +1796,7 @@ async function libBindBuyGo(s, q, restart) {
   // 方案單在報價之後剛好綁了卡:回框 ②(重報價);金額變了、開不了方案、已經有資料:照新條件走
   if (plan && q2.kind === "has_card") { libSync(); libPlanBuy(s, libCtaMain()); return; }
   if (["planpay", "block", "refresh"].includes(q2.kind)) { libSync(); libPlanNext(s, q2, libCtaMain()); return; }
-  if (["trial", "plain", "plan", "has_card", "owned"].includes(q2.kind)) { libSync(); libBindBuyBox(s, q2, libCtaMain()); return; }   // 改價、剛變成要方案:用新條件重問,不自動再送
+  if (["trial", "plain", "plan", "has_card", "owned", "usdt"].includes(q2.kind)) { libSync(); libBindBuyBox(s, q2, libCtaMain()); return; }   // 改價、剛變成要方案:用新條件重問,不自動再送
   libBbNote(s.id, q2.kind === "rate" ? "lib.bb.rate" : q2.kind === "open" ? "lib.bb.open" : "lib.buy.failed");
   const m = libCtaMain(); if (m && libFocusFree()) m.focus();
 }
@@ -1918,6 +1974,7 @@ async function libCardGo(s, q) {
   if (o.kind === "block" || o.kind === "refresh") { libPlanNext(s, o, libCtaMain()); return; }
   libSync();
   if (o.kind === "inProgress") { libBuyBox(s, "inProgress", libCtaMain(), {}); return; }
+  if (o.kind === "usdt") { p3UsdtBox(o.url, libCtaMain(), o.seen, o.kept); return; }
   // 打不到或認不得:不寫「沒有扣款」(網路類失敗無法確定);重按時 api 跳過已開的方案、已買的策略
   libBbNote(s.id, o.kind === "rate" ? "lib.bb.rate" : "lib.buy.failed"); focus();
 }
@@ -2049,7 +2106,7 @@ function libChartDraw(host, r) {
 /* ── 接線(這支比 app.js 先載:只用 getElementById,不碰 app.js 的全域;handler 裡的才在點擊時取)── */
 (function libWire() {
   const g = (id) => document.getElementById(id);
-  g("lib-nav").addEventListener("click", () => { if (!libBag().open) libOpen(); else sideReclick(null, libBag().detail ? libBack : null); });   // 詳情先回列表;已在列表什麼都不做(R5-11,trade.js sideReclick)
+  g("lib-nav").addEventListener("click", () => { if (!libBag().open) { brYield(); libOpen(); } else sideReclick(null, libBag().detail ? libBack : null); });   // 詳情先回列表;已在列表什麼都不做(R5-11,trade.js sideReclick)
   g("lib-back").addEventListener("click", libBack);
   g("lib-mkt-trig").addEventListener("click", () => { if (g("lib-mkt-menu").hidden) libMktOpen(); else libMktClose(false); });
   g("lib-mkt-menu").addEventListener("click", (e) => { const b = e.target.closest(".ct-mi[data-mkt]"); if (b) libMktPick(b.dataset.mkt); });

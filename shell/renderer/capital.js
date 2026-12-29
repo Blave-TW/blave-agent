@@ -9,6 +9,7 @@
    用到 trade.js 的 CAPITAL / $ / t / trEl / CXF / TR_BAGS / envCloudKind / trSendError / cxModalClose / cxVenueField / trBurstBump、
    app.js 的 submitMessage / running / paneSt / paneToggle / trackFeature / srSay——都在呼叫時才取。 */
 const CAP_SIGN_URL = "https://tradeweb.capital.com.tw/TSWEB/agreeList.aspx";   // references/capital-broker.md Step 3
+const CAP_UNLOCK_URL = "https://tradeweb.capital.com.tw/Password/UnLockPwd.aspx";   // 群益官網「密碼解鎖」(同網頁)
 // 憑證精靈沒有固定下載網址(每次由憑證專區動態產生,references/capital-broker.md Step 2):只能帶到群益期貨官網
 const CAP_CERT_URL = "https://www.capitalfutures.com.tw/";
 const CAP_VERIFY_URL = "https://www.capital.com.tw/Service2/download/api_zip/CapitalAPI_v5.0_SKCOMVerifyDJ.zip";   // references/capital-broker.md Step 1
@@ -22,7 +23,7 @@ const CAP_PROBE_ERR = { cert_old: "cap.err.certOld", cert_unusable: "cap.err.cer
 /* busy = 在途旗標(擋重入、擋自動推進)。清單的畫面不看它,看 waitShown("cap")(spec loader-2026-12-11 §一.2:200ms 才出環);
    表單與驗證碼那一步(開始開通、確認)照舊看 busy(這批不動)。pendStep = 清單上按的那一步,出環後那一列畫成進行中 */
 const capBlank = () => ({ credsUpd: undefined, base: null, phase: "form", id: "", pw: "", ppw: "", file: null, fileErr: null, route: null, certDismissed: null, sent: null, busy: false, msg: null, notCapable: false,
-  setupSent: false, finishSent: false, signOpened: false, signChecked: false, unlockUsed: false, recheck: false, storeOpen: false, seen: {}, sig: null, kc: null, pendStep: null });
+  setupSent: false, finishSent: false, finishAt: null, signOpened: false, signChecked: false, unlockUsed: false, unlockOpened: false, recheck: false, refused: null, failed: null, storeOpen: false, seen: {}, sig: null, kc: null, pendStep: null });
 let CAP = capBlank();
 
 /* ── 純邏輯(tests/check_shell_capital_view.js 從原文切出來跑;這一段不准碰 DOM)── */
@@ -58,6 +59,22 @@ function capProbeRow(cc) {
    at 換了(新的回報)照樣算(同 web capital_connect.js) */
 const capCertFailed = (cert, ui) => cert.status === "failed" && !(ui.certDismissed && cert.at === ui.certDismissed.cert);
 const capProbeDismissed = (probe, ui) => !!ui.certDismissed && probe.at === ui.certDismissed.probe;
+/* 連好之後登入停了的原因(回報的 login_stop):"LOCKED" / "PASSWORD" / "UNKNOWN"(不知道是不是密碼;PASSWORD 沒帶時間的也算) / null(沒停、舊主機沒回報) */
+function capStopWhy(cc) {
+  const s = cc && cc.login_stop;
+  return !s || typeof s !== "object" ? null : s.reason === "LOCKED" || (s.reason === "PASSWORD" && typeof s.at === "number") ? s.reason : "UNKNOWN";
+}
+/* 原因不明時確認帳密被主機當場拒絕(refused = 當下那份 probe 的 at):還沒有新的確認結果就照停的原因畫,原因換了跟著換(設計 capital-login-stopped §10.4-6) */
+const capRefused = (cc, ui) => (ui.refused && capSec(cc, "probe").at === ui.refused.at ? capStopWhy(cc) : null);
+/* 裝元件、起下單程式沒送成(斷線、被拒、主機在忙;failed = 哪一步與送出當下那一段的 at):自動只送一次,那一列要有〔再試一次〕,不能一直轉圈。
+   主機那一段的 at 動了 = 有跑到,照回報 */
+const capUnsent = (cc, ui, step) => !!ui.failed && ui.failed.step === step && (capSec(cc, step === "finish" ? "worker" : step).at || null) === ui.failed.at;
+// 讀取帳戶那一列失敗的那一句 [key, vars];wasOn = 連好之後才停的(trade.js trCapCloudStop):沒有代碼可講時是「這一步沒成功」
+function capFailSay(cc, ui, wasOn) {
+  const p = capSec(cc, "probe");
+  if (capRefused(cc, ui)) return ["capl.stepFail"];
+  return CAP_PROBE_ERR[p.state] ? [CAP_PROBE_ERR[p.state]] : wasOn && p.code == null ? ["capl.stepFail"] : ["cap.err.unknownCode", { code: p.code == null ? "—" : String(p.code) }];
+}
 /* (capital_connect, 畫面自己的狀態, { win, now }) → 態的名字(spec 的 c-* 家族 + 這版補的幾個)。順序有意義:
    在跑的最先(按鈕全鎖)、再來是要用戶做事的、最後是選做法 */
 function capView(cc, ui, ctx) {
@@ -70,7 +87,9 @@ function capView(cc, ui, ctx) {
   if (run === "probe") return "c-probe";
   if (run === "pfx") return "c-importing";
   if (ui.recheck) return ui.unlockUsed ? "c-pw-change" : "c-pw-err";
-  if (run !== "setup" && setup.status === "failed") return "c-setup-fail";
+  const locked = () => (ui.unlockUsed ? "c-pw-change" : ui.unlockOpened ? "c-pw-unlock-wait" : "c-pw-locked"), refused = capRefused(cc, ui);
+  if (refused) return refused === "LOCKED" ? locked() : refused === "PASSWORD" ? "c-pw-err" : "c-probe-fail";
+  if (run !== "setup" && (setup.status === "failed" || (setup.status !== "ok" && capUnsent(cc, ui, "setup")))) return "c-setup-fail";
   /* 這次開框重存過帳密(credsUpd = 送出前主機那份的 updated_at,主機時鐘):之前那次確認帳密與下單程式都是舊帳密的結果,
      不算數——解綁再重綁不能直接講「已連接」,也不能拿舊的 probe ok 去送 finish */
   const since = ui.credsUpd, fresh = (sec) => since === undefined || (typeof sec.at === "number" && sec.at > (since || 0));
@@ -81,10 +100,10 @@ function capView(cc, ui, ctx) {
   const pfxNewer = certFailed && (typeof probe.at !== "number" || (typeof cert.at === "number" && cert.at >= probe.at));
   if (!pfxNewer && fresh(probe) && (probe.status === "ok" || probe.status === "failed") && typeof probe.state === "string") {
     switch (probe.state) {
-      case "ok": return "c-finish";
+      case "ok": return capUnsent(cc, ui, "finish") ? "c-finish-fail" : "c-finish";
       case "no_accounts": return ui.signChecked ? "c-sign-none" : ui.signOpened ? "c-sign-wait" : "c-sign";
       case "pw_wrong": case "no_credentials": return "c-pw-err";
-      case "pw_locked": return ui.unlockUsed ? "c-pw-change" : "c-pw-locked";
+      case "pw_locked": return locked();
       case "verify_needed": return "c-verify";
       case "cert_old": case "cert_unusable": case "cert_expired":
         if (!capProbeDismissed(probe, ui)) return "c-cert-bad";
@@ -108,11 +127,12 @@ function capDate(iso) {
 
 const capCC = () => { const r = TR_BAGS.cloud.st && TR_BAGS.cloud.st.report; const c = r && r.capital_connect; return c && typeof c === "object" ? c : null; };
 const capCtx = () => ({ win: capIsWindows(TR_BAGS.cloud.st && TR_BAGS.cloud.st.report, TR_BAGS.cloud.st && TR_BAGS.cloud.st.cloud), now: Date.now() });
+const capWasOn = () => trCapCloudStop(TR_BAGS.cloud.st && TR_BAGS.cloud.st.report);   // 連好之後登入才停的(第一次開通不算)
 const capDown = () => envCloudKind(TR_BAGS.cloud.st) !== "running";
 const capShown = () => waitShown("cap");
 const capPend = () => (capShown() && CAP.pendStep ? { step: CAP.pendStep } : null);
 // 埋點(feature_used 白名單,api 與 shell/telemetry.js 同一份):每開一次框每個名字最多一次;失敗不埋、不帶任何內容
-const CAP_FEATURE = { form: "cap_form_saved", setup: "cap_setup_done", pfx: "cap_pfx_upload", sign: "cap_sign_open", ready: "cap_ready", rdp: "cap_rdp_open" };
+const CAP_FEATURE = { form: "cap_form_saved", setup: "cap_setup_done", pfx: "cap_pfx_upload", sign: "cap_sign_open", unlock: "cap_unlock_open", ready: "cap_ready", rdp: "cap_rdp_open" };
 function capTrack(k) { if (CAP_FEATURE[k] && !CAP.seen[k]) { CAP.seen[k] = true; trackFeature(CAP_FEATURE[k]); } }
 
 // 開框 / 換交易所 / 關框:欄位與流程狀態全丟,主行程那份 pfx 也歸零。重開時從主機回報的 capital_connect 接回來
@@ -133,17 +153,21 @@ async function capStep(name, held) {
   if ((CAP.busy && !held) || capDown()) { if (held) { waitDrop("cap"); CAP.pendStep = null; capPaint(); } return; }   // 外層立的記號這裡收,不留著轉
   const cc = capCC(), me = CAP, own = CXF.own;
   if (!held || !waitBusy("cap")) { CAP.pendStep = name; waitBegin("cap", capPaint); }
+  if (name === "finish") CAP.finishAt = capSec(cc, "probe").at;
   CAP.busy = true; CAP.msg = null; capPaint();
   let r = null; try { r = await window.blave.capitalStep(name, own); } catch (_) { }
   if (cxLost(r, own)) return;
   if (CAP !== me) return;
   await waitEnd("cap"); if (CAP !== me) return;
   CAP.busy = false; CAP.pendStep = null;
+  if (CAP.failed && CAP.failed.step === name) CAP.failed = null;
   const code = r && r.code;
   if (code === "OK" || code === "SENT") CAP.sent = { step: name, at: Date.now(), upd: cc ? cc.updated_at : null };
   else if (code === "NOT_CAPABLE") CAP.notCapable = true;
+  // 停的原因還不明:主機知道是密碼不對還是被鎖,回報還沒到。不說密碼不對、不叫被鎖的人重打,等回報換那一格
+  else if (code === "PW_RECHECK_NEEDED" && name !== "unlock" && capWasOn() && capStopWhy(cc) === "UNKNOWN") CAP.refused = { at: capSec(capCC(), "probe").at };
   else if (code === "PW_RECHECK_NEEDED") { CAP.recheck = true; if (name === "unlock") CAP.unlockUsed = true; }
-  else CAP.msg = r || { code: "UNDELIVERED" };
+  else { CAP.msg = r || { code: "UNDELIVERED" }; if (name === "setup" || name === "finish") CAP.failed = { step: name, at: capSec(cc, name === "finish" ? "worker" : name).at || null }; }
   if (name === "unlock" && (code === "OK" || code === "SENT")) CAP.unlockUsed = true;
   capBurst(); capPaint();
 }
@@ -162,7 +186,7 @@ async function capSaveCreds(then, held) {
   const before = capCC(), upd = before ? before.updated_at || 0 : null;
   // 改金鑰驗證碼(同連接框,trade.js kcNext):關卡擋下 → 框換成驗證碼那一步,主鈕「確認」用同一個 then 再送。
   // 每次送都是新的 request_id;碼過期 = 不帶碼再送一次,讓 api 寄新的一組
-  const kc0 = CAP.kc, own = CXF.own;
+  const kc0 = CAP.kc, own = CXF.own, box = CAP;
   if (kc0 && !kcReady(kc0)) return false;
   CAP.busy = true; CAP.msg = null; capPaint();
   const send = (code) => window.blave.capitalCreds(CAP.id, CAP.pw, { keyChangeCode: code || undefined, lang: LANG }, own);
@@ -172,6 +196,8 @@ async function capSaveCreds(then, held) {
     if (r && r.code === "KEY_CHANGE_CODE_EXPIRED") { expired = true; r = await send(null); }
   } catch (_) { }
   if (cxLost(r, own) || !trSameOwner(TR_BAGS.cloud, own)) return false;   // 等的時候換了人或換了主機:下一步不接著送到新的那一台
+  if (r && r.code === "OK" && typeof trOvDrop === "function") trOvDrop(TR_BAGS.cloud);   // 可能換了帳戶:總覽留著的上一份不是它的
+  if (CAP !== box && !(r && r.code === "OK")) return false;   // 等的時候關了框:沒存成的結果不寫進後來開的那一個
   // 重新確認那一列(held):沒存成就在這裡收環再寫結果;存成了環留著,接著確認帳密(capStep held)回來才收
   if (held && !(r && r.code === "OK")) { const me = CAP; await waitEnd("cap"); if (CAP !== me) return false; CAP.pendStep = null; }
   CAP.busy = false;
@@ -185,7 +211,7 @@ async function capSaveCreds(then, held) {
     return false;
   }
   kcNext(kc0, { code: "OK" }); CAP.kc = null;
-  CAP.id = ""; CAP.pw = ""; CAP.recheck = false; CAP.unlockUsed = false; CAP.credsUpd = upd; CAP.finishSent = false;
+  CAP.id = ""; CAP.pw = ""; CAP.recheck = false; CAP.refused = null; CAP.failed = null; CAP.unlockUsed = false; CAP.unlockOpened = false; CAP.credsUpd = upd; CAP.finishSent = false;
   capTrack("form");
   if (then) await then();
   return true;
@@ -241,11 +267,17 @@ async function capHandoff(which) {
   const ok = await csSendAway(t(which === "rdp" ? "cap.ho.promptRdp" : which === "verify" ? "cap.ho.promptVerify" : which === "read" ? "cap.ho.promptRead" : "cap.ho.prompt"), { viewing: { env: "cloud" }, src: "button" });
   if (ok) { capTrack("rdp"); cxModalClose("handoff"); }   // 什麼都沒綁:策略頁不進「連接中」
 }
+function capUnlockOpen() { window.blave.openExternal(CAP_UNLOCK_URL); CAP.unlockOpened = true; capTrack("unlock"); capPaint(); }
+// 「被群益鎖住」那兩顆:按過連結之後主次對調(同簽署那一列;這台電腦的框也用)
+function capUnlockActs(opened, confirm, open, id, off) {
+  const link = capBtn(opened ? "btn-quiet" : "btn-fill", t("cap.unlockOpen"), open, id + "-open"), done = capBtn(opened ? "btn-fill" : "btn-quiet", t("cap.unlocked"), confirm, id, off);
+  return opened ? capActs(done, link) : capActs(link, done);
+}
 function capSign() { window.blave.openExternal(CAP_SIGN_URL); CAP.signOpened = true; capTrack("sign"); capPaint(); }
 
 /* 看回報推進:sent 在回報動了就收;逾時不收(改講「主機還沒回報」)。自動的兩步:
    ① 進了清單、元件沒裝好也沒在裝 → 送 setup(每開一次框一次)
-   ② 帳密確認過(probe ok)→ 送 finish 起下單程式(每開一次框一次;失敗就停下來給「再試一次」) */
+   ② 帳密確認過(probe ok)→ 送 finish 起下單程式(每次確認成功一次;失敗就停下來給「再試一次」) */
 function capAdvance(view, cc) {
   if (CAP.sent && cc && cc.updated_at !== CAP.sent.upd) {
     if (CAP.sent.step === "probe" && (CAP.signOpened || view === "c-sign-wait")) CAP.signChecked = true;
@@ -257,6 +289,7 @@ function capAdvance(view, cc) {
   if (setup.status === "ok" && CAP.base.setup !== "ok") capTrack("setup");
   if (CAP.busy || CAP.sent || capDown() || CAP.phase !== "flow" || CAP.notCapable || (cc && cc.busy)) return;
   if (!CAP.setupSent && setup.status !== "ok" && setup.status !== "running" && setup.status !== "failed") { CAP.setupSent = true; capStep("setup"); return; }
+  if (view === "c-finish" && capSec(cc, "probe").at !== CAP.finishAt) CAP.finishSent = false;   // 之後又確認成功一次:可以再起一次(一次成功最多自動起一次)
   if (view === "c-finish" && !CAP.finishSent && worker.status !== "running") { CAP.finishSent = true; capStep("finish"); }
 }
 
@@ -350,6 +383,11 @@ function capMsgText(m) {
   if (c === "TURN_BUSY") return t("turn.busy");
   if (c === "UNKNOWN_RESULT") return t("cap.err.credsUnknown");
   if (c === "BAD_FORMAT") return t("cap.err.idFormat");
+  if (c === "ID_CHANGED") return t("cap.err.idChanged");
+  if (c === "ID_UNREADABLE") return t("cap.err.idUnreadable");
+  if (c === "ID_NOT_CHECKED") return t("cap.err.idNotChecked");
+  if (c === "WORKER_NOT_STOPPED" || c === "BOOK_NOT_RESET") return t("cap.err.notStopped");
+  if (c === "NO_ANSWER") return t("cap.err.noMoveRetry");
   if (c === "KEY_TIMEOUT" || c === "KEY_EXPIRED" || c === "KEY_INVALID") return t("cap.pfx.errKey");
   if (c === "CRYPTO_MISSING") return t("cap.err.notReady");
   if (c === "UNDELIVERED") return trSendError({ error: m.error, kind: m.kind || "undelivered", machineState: m.machineState, team: m.team }, "connect", "cloud") || t("side.stopped");
@@ -417,14 +455,15 @@ function capRows(view, cc) {
   if (setup.status === "ok") rows.push(capRow("done", t("cap.s.setup")));
   else if (view === "c-setup-fail") {
     const api = probe.state === "api_version" && setup.status !== "failed";
-    rows.push(capRow("bad", t("cap.s.setup"), "", capFrag(capDo(t(api ? "cap.err.apiVersion" : "cap.s.setupFail")), capActs(capBtn("btn-out", t("cap.tryAgain"), () => capStep("setup"), "cap-retry", off)))));
+    rows.push(capRow("bad", t("cap.s.setup"), "", capFrag(capDo(t(capUnsent(cc, CAP, "setup") ? "capl.stepFail" : api ? "cap.err.apiVersion" : "cap.s.setupFail")), capActs(capBtn("btn-out", t("cap.tryAgain"), () => capStep("setup"), "cap-retry", off)))));
   } else rows.push(run === "setup" ? runRow(t("cap.s.setup"), t("cap.s.setupRun")) : capRow("run", t("cap.s.setup"), t("cap.s.setupRun")));
   // 2 憑證
   const certName = view === "c-rdp" ? t("cap.c.rdp") : view === "c-pfx" || view === "c-cert-bad" || view === "c-importing" ? t("cap.c.pfx") : t("cap.c.pick");
   const probeRow = capProbeRow(cc);
   // 確認帳密失敗(載具、逾時、未知碼)掛哪一列:憑證已匯入 = 失敗在讀帳戶那一步;還沒有憑證紀錄 = 憑證列
-  const failRow = cert.status === "ok" ? "read" : "cert";
-  const certDone = cert.status === "ok" || (probe.state && ["cert_old", "cert_unusable", "cert_expired", "api_version"].indexOf(probe.state) < 0 && view !== "c-pfx" && view !== "c-importing");
+  // 連好之後登入停了:失敗一律在讀帳戶那一步,憑證與簽署早就做過
+  const wasOn = view === "c-probe-fail" && capWasOn(), failRow = cert.status === "ok" || wasOn ? "read" : "cert";
+  const certDone = cert.status === "ok" || wasOn || (probe.state && ["cert_old", "cert_unusable", "cert_expired", "api_version"].indexOf(probe.state) < 0 && view !== "c-pfx" && view !== "c-importing");
   if (view === "c-setup-fail") rows.push(capRow("todo", certName));
   else if (view === "c-importing") rows.push(runRow(certName, t("cap.pfx.importing")));
   else if (view === "c-probe" && probeRow === "cert") rows.push(runRow(certName, t("cap.s.probe")));
@@ -439,15 +478,15 @@ function capRows(view, cc) {
   // 2′ 確認帳密(300 / 307 / 讀不到帳密 才出現)
   if (view === "c-pw-err" || view === "c-pw-change") {
     // 列已經掛紅短劃:原因句不再加第二個記號(spec §1.2)——密碼的錯寫在密碼欄下,讀不到帳密是一句說明
-    const noCreds = view === "c-pw-err" && probe.state === "no_credentials" && !CAP.recheck;
+    const noCreds = view === "c-pw-err" && probe.state === "no_credentials" && !CAP.recheck && !capRefused(cc, CAP);
     const pwErr = noCreds ? null : view === "c-pw-change" ? t("cap.err.pwChange") : t("cap.err.pw");
     const ready = CAP.id.trim() && CAP.pw && !off;
     const go = capBtn("btn-fill", t("cap.recheck"), capRecheck, "cap-recheck", !ready); go.dataset.need = "id,pw";
     rows.push(capRow("bad", t("cap.s.pw"), "", capFrag(noCreds ? capDo(t("cap.err.noCreds")) : null, capField("cap-id", t("cap.id"), "id", { plain: true, ro: capShown() }),
       capField("cap-pw", t("cap.pw"), "pw", { ro: capShown(), err: pwErr, enter: () => { if (CAP.id.trim() && CAP.pw) capRecheck(); } }),
       capActs(go), capStore(cc))));   // 揭露句在鈕之後:不把欄位和它的鈕拆開
-  } else if (view === "c-pw-locked") {
-    rows.push(capRow("bad", t("cap.s.pw"), "", capFrag(capDo(t("cap.err.pwLocked")), capDo(t("cap.c.unlockDo"), true), capActs(capBtn("btn-fill", t("cap.unlocked"), () => capStep("unlock"), "cap-unlock", off)))));
+  } else if (view === "c-pw-locked" || view === "c-pw-unlock-wait") {
+    rows.push(capRow("bad", t("cap.s.pw"), "", capFrag(capDo(t("cap.err.pwLocked")), capDo(t("cap.c.unlockDo"), true), capUnlockActs(view === "c-pw-unlock-wait", () => capStep("unlock"), capUnlockOpen, "cap-unlock", off))));
   } else if (view === "c-probe" && probeRow === "pw") rows.push(runRow(t("cap.s.pw"), t("cap.s.probe")));
   // 2″ 連線檢核(321 才出現)
   if (view === "c-verify") {
@@ -466,16 +505,15 @@ function capRows(view, cc) {
   else if (view === "c-sign-wait") rows.push(capRow("cur", t("cap.s.sign"), "", capFrag(signDo, capActs(capBtn("btn-fill", t("cap.s.signDone"), () => capStep("probe"), "cap-probe", off), capBtn("btn-quiet", t("cap.s.signOpen"), capSign)))));
   else if (view === "c-sign-none") rows.push(capRow("cur", t("cap.s.sign"), "", capFrag(capErr(t("cap.s.signNone"), true), capActs(capBtn("btn-fill", t("cap.retry"), () => capStep("probe"), "cap-probe", off), capBtn("btn-quiet", t("cap.s.signOpen"), capSign)))));
   else if (view === "c-probe" && probeRow === "sign") rows.push(runRow(t("cap.s.sign"), t("cap.s.querying")));
-  else rows.push(capRow(view === "c-finish" || view === "c-finish-fail" ? "done" : "todo", t("cap.s.sign")));
+  else rows.push(capRow(view === "c-finish" || view === "c-finish-fail" || wasOn ? "done" : "todo", t("cap.s.sign")));
   // 4 讀取帳戶(起下單程式、等第一份快照)
   if (view === "c-finish") rows.push(runRow(t("cap.s.read"), t("cap.s.readRun")));
   // 讀取失敗掛在「讀取帳戶」列(失敗發生的那一步,同 web);載具起不來、未知碼、快照錯誤按重試解不掉 → 另給交給 agent
   else if (view === "c-probe-fail" && failRow === "read") {
-    const st = probe.state, txt = CAP_PROBE_ERR[st] ? t(CAP_PROBE_ERR[st]) : t("cap.err.unknownCode", { code: probe.code == null ? "—" : String(probe.code) });
-    rows.push(capRow("bad", t("cap.s.read"), "", capFrag(capDo(txt), capActs(capBtn("btn-fill", t("cap.retry"), () => capStep("probe"), "cap-probe", off), capReadHo()))));
+    rows.push(capRow("bad", t("cap.s.read"), "", capFrag(capDo(t(...capFailSay(cc, CAP, wasOn))), capActs(capBtn("btn-fill", t("cap.retry"), () => capStep("probe"), "cap-probe", off), capReadHo()))));
   } else if (view === "c-finish-fail") {
     const code = String(capSec(cc, "worker").error || "");
-    const txt = code === "SNAPSHOT_ERROR" ? t("cap.err.snapshot") : code === "PROBE_NOT_OK" ? t("cap.err.probeNotOk") : t("cap.err.worker");
+    const txt = capUnsent(cc, CAP, "finish") ? t("capl.stepFail") : code === "SNAPSHOT_ERROR" ? t("cap.err.snapshot") : code === "PROBE_NOT_OK" ? t("cap.err.probeNotOk") : t("cap.err.worker");
     rows.push(capRow("bad", t("cap.s.read"), "", capFrag(capDo(txt), capActs(capBtn("btn-out", t("cap.tryAgain"), () => { CAP.finishSent = true; capStep("finish"); }, "cap-retry", off), capReadHo()))));
   } else rows.push(capRow("todo", t("cap.s.read")));
   const ol = trEl("ol", "cap-steps"); rows.forEach((r) => ol.appendChild(r));
@@ -566,11 +604,11 @@ function capPaint() {
   CAP.view = view;
   if ((view === "c-done" || view === "c-done-ts") && CAP.base && (CAP.base.worker !== "ok" || CAP.finishSent)) capTrack("ready");
   const box = $("cx-body"), down = capDown();
-  $("cx-title").textContent = CAP.kc ? t("cx.kc.title") : view === "c-form" || view === "c-win" ? t("cx.title") : t("cap.title");
+  $("cx-title").textContent = CAP.kc ? kcTitle(CAP.kc) : view === "c-form" || view === "c-win" ? t("cx.title") : t("cap.title");
   capFoot(view);
   const formBusy = view === "c-form" || !!CAP.kc ? CAP.busy : capShown();   // 表單與驗證碼照舊看 busy;清單看已出環
   box.setAttribute("aria-busy", formBusy || view === "c-finish" || view === "c-probe" || view === "c-importing" ? "true" : "false");
-  const sig = LANG + "|" + JSON.stringify([view, cc, CAP.route, CAP.certDismissed, formBusy, CAP.msg, CAP.kc && CAP.kc.view, CAP.file, CAP.fileErr, CAP.signOpened, CAP.unlockUsed, CAP.verifyDl, CAP.verifyChecked, down,
+  const sig = LANG + "|" + JSON.stringify([view, cc, CAP.route, CAP.certDismissed, formBusy, CAP.msg, CAP.kc && CAP.kc.view, CAP.file, CAP.fileErr, CAP.signOpened, CAP.unlockUsed, CAP.refused, CAP.failed, capWasOn(), CAP.verifyDl, CAP.verifyChecked, down,
     CAP.sent && Date.now() - CAP.sent.at >= CAP_NO_MOVE_MS, false]);
   if (CAP.sig === sig && box.firstChild) return;
   CAP.sig = sig;

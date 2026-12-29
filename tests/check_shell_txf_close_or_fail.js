@@ -33,7 +33,7 @@ const line = (re) => { const m = re.exec(trade); if (!m) throw new Error("找不
 // token market_closed → tr.err.marketClosed(同其他拒單 token)
 ok("拒單 token market_closed 換 tr.err.marketClosed", /market_closed: "tr\.err\.marketClosed"/.test(line(/^const TR_REJECT_TEXT = [\s\S]*?};$/m)));
 // 真的一列走 trOrderErrText:token 要認得到;列上 halt_lifted(平倉並解除被休市拒、這次的暫停撤回了)換不講「沒有停損」那句
-{ const T = new Function("t", [line(/^const BITGET_VERIFIED_MODES = .*$/m), line(/^const BITUNIX_VERIFIED_MODES = .*$/m), line(/^const TR_HL_HALT = .*$/m), line(/^const TR_REJECT_TEXT = [\s\S]*?};$/m),
+{ const T = new Function("t", [line(/^const BITGET_VERIFIED_MODES = .*$/m), line(/^const BITUNIX_VERIFIED_MODES = .*$/m), line(/^const COINW_VERIFIED_MODES = .*$/m), line(/^const TR_HL_HALT = .*$/m), line(/^const TR_REJECT_TEXT = [\s\S]*?};$/m),
     line(/^const PAPER = .*$/m), line(/^const SINOPAC_LOCAL_ON = .*$/m), line(/^const CX_VENUES = [\s\S]*?} };$/m),
     ...["trHlTag", "trErrToken", "trPaperTwCashRow", "trPaperSellRow", "trOrderErrParse", "trTwBroker", "trVenueKind", "trVenueLabel", "trLevContractSym", "trLevMarginRow", "trOrderErrText"].map(fn), "return trOrderErrText;"].join("\n"))((k) => k);
   const err = "[order_reject:market_closed] close-all: 休市中沒有平倉，部位還在、沒有停損，開盤後要自己平";
@@ -41,13 +41,18 @@ ok("拒單 token market_closed 換 tr.err.marketClosed", /market_closed: "tr\.er
   ok("休市拒單列帶 halt_lifted → tr.err.marketClosedRun(群益也是)", ["president", "capital"].every((ex) =>
     T("TXF", err, { symbol: "TXF", exchange: ex, error: err, halt_lifted: true }) === "tr.err.marketClosedRun"));
   ok("halt_lifted 不是 true(舊列、亂值)→ 照舊暫停那句", T("TXF", err, { symbol: "TXF", exchange: "capital", halt_lifted: "yes" }) === "tr.err.marketClosed"
-    && T("TXF", err) === "tr.err.marketClosed"); }
+    && T("TXF", err) === "tr.err.marketClosed");
+  // 股票等永續要先簽協議或接受聲明:三家做法不同,照那一列的交易所選句;認不出是哪一家照原文
+  const ag = "[order_reject:stock_agreement] 要先簽…（Binance error -4411: x）";
+  ok("stock_agreement:三家各一句(第二個帳戶也認),其他家與沒有交易所的列照原文",
+    ["binance", "bybit", "okx", "okx__a2"].map((ex) => T("NVDAUSDT", ag, { symbol: "NVDAUSDT", exchange: ex, error: ag, leg: "entry" })).join() === "tr.err.agreeBinance,tr.err.agreeBybit,tr.err.agreeOkx,tr.err.agreeOkx"
+    && [{ exchange: "bingx" }, { exchange: "okxx" }, {}, null].every((row) => T("NVDAUSDT", ag, row) === "tr.orderFailed")); }
 
 // 部位表掛不掛(trLiveOrderErrs)與原文退路(trOrderErrRaw):列照 lib/portfolio._record_order_error 實際存進 order_errors.json 的樣子
 // (flatten 傳「close-all: [order_reject:market_closed] …」,存檔時 token 搬到最前面;rel-0155 跑一次 _record_order_error 取得)
 { const L = new Function([line(/^const TR_CAPITAL_PREFIX = .*$/m), line(/^const TR_CLOSE_ALL_RE = .*$/m),
-    /^const trCloseResumed = .*$/m.exec(trade)[0],
-    ...["trCanonSym", "trCanonKey", "trCapitalCanon", "trTwFutCanon", "trTwFutVenue", "trMs", "trIsCloseAll", "trRowAcct", "trLiveOrderErrs", "trOrderErrRaw"].map(fn),
+    /^const trCloseResumed = .*$/m.exec(trade)[0], line(/^const TR_SHORT_HEAD = .*$/m), line(/^const trTaipeiDay = .*$/m), line(/^const TR_ROUTE_HELD = .*$/m),
+    ...["trRouteHeld", "trQuotaRow", "trQuotaOut", "trSamePark", "trCanonSym", "trCanonKey", "trCapitalCanon", "trTwFutCanon", "trTwFutVenue", "trMs", "trIsCloseAll", "trRowAcct", "trLiveOrderErrs", "trOrderErrRaw"].map(fn),
     "return { trLiveOrderErrs, trOrderErrRaw, trIsCloseAll };"].join("\n"))();
   const STORED = [
     { ts: "2026-11-16T06:38:49.443015", symbol: "TXF", exchange: "president", error: "[order_reject:market_closed] close-all: 休市中沒有平倉，部位還在、沒有停損，開盤後要自己平" },
@@ -66,19 +71,19 @@ ok("拒單 token market_closed 換 tr.err.marketClosed", /market_closed: "tr\.er
 // 停止框:沒有台指期那一句;解除連接:新 lib 休市照樣給平倉鈕,舊 lib 照舊畫休市框
 { const stop = fn("trAskStop");
   ok("停止框的句子:選句、凍結第二行、後果句,沒有台指期休市句", /lines: trStopAllLines\(r, choice, freeze\)\n\s*\.concat\(\[trRestartUnconfirmed\(r\)/.test(stop) && /return freeze \? \[trFreezeLead\(r, choice\), t\(choice \+ "2"\)\] : \[t\(choice\)\];/.test(fn("trStopAllLines")) && !/txf|台指/.test(fn("trStopAllLines")));
-  const U = new Function("trUbPositions", "trTwBroker", "PAPER", "trHlNoSign", fn("trUbKind") + "\nreturn trUbKind;")(() => ({ n: 1 }), (id) => id === "president" || id === "capital", "paper", () => null);
+  const U = new Function("trUbPositions", "trAcctVenue", "trTwBroker", "PAPER", "trHlNoSign", fn("trUbKind") + "\nreturn trUbKind;")(() => ({ n: 1 }), (id) => id, (id) => id === "president" || id === "capital", "paper", () => null);
   const base = { can_close_unbind: true, txf_session: { open: false, next_open: 1800000000 } };
   ok("解除連接:新 lib(txf_close_refuses)休市 → 一般平倉框(有平倉鈕)", U(Object.assign({ txf_close_refuses: true }, base), "president").kind === "ask");
   ok("解除連接:舊 lib 休市 → 休市框(機器會回 market_closed)", U(base, "president").kind === "closed" && U(Object.assign({ txf_close_refuses: "yes" }, base), "capital").kind === "closed"); }
 
 // 解除連接失敗框:機器撤回了這次的暫停就不講「下單維持暫停」(Wei 11-16);照回報的停止狀態選句
 { const restart = { v: null };
-  const F = new Function("trRestartKind", fn("trUbFailStateKey") + "\nreturn trUbFailStateKey;")(() => restart.v);
+  const F = new Function("trRestartKind", "trUbView", fn("trUbFailStateKey") + "\nreturn trUbFailStateKey;")(() => restart.v, (r) => r);
   ok("失敗框:還暫停著 → 下單維持暫停", F({ halt: { halted: true } }) === "tr.ub.failState");
   ok("失敗框:暫停撤回了(沒有 HALT)→ 下單沒有暫停", F({ halt: { halted: false } }) === "tr.ub.failStateRun" && F({}) === "tr.ub.failStateRun");
   restart.v = "machine";
   ok("失敗框:重開停住(沒有 HALT 也停著)→ 下單維持暫停", F({}) === "tr.ub.failState");
-  ok("trUbShow 用這一條選句", /lines\.push\(t\(trUbFailStateKey\(trReport\(\) \|\| \{\}\)\)\)/.test(fn("trUbShow"))); }
+  ok("trUbShow 用這一條選句", /const stop = trUbFailStateKey\(trReport\(\) \|\| \{\}, u\.id\); if \(stop\) lines\.push\(t\(stop\)\);/.test(fn("trUbShow"))); }
 
 // main.js:統一回休市是 P3;全部平倉休市平不了是一般拒單 → P1
 { const a = main.indexOf("const P1_TYPES"), b = main.indexOf("function p1Sync()");

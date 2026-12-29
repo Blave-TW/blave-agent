@@ -165,7 +165,7 @@ row("改表優先於等第一次讀帳", START, Object.assign({}, T0, { draft: t
       cxModalClose: (ok) => { log.push("close:" + ok); if (ok === true && armed) L.cfgAuto = { phase: "save" }; } });
     vm.runInContext(setup + "\n" + cutF(po, "cfgAutoStay") + cutF(read(file), fn), c5);
     vm.runInContext(fn + "()", c5); return log; };
-  const cases = [["sinopac.js", "spPrimary", "var SP = { view: 'done', kc: null };"],
+  const cases = [["sinopac.js", "spPrimary", "var SP = { view: 'done', kc: null };"], ["fubon.js", "fbPrimary", "var FB = { view: 'done' };"],
     ["capital_local.js", "caplPrimary", "var CAPL = { view: 'x' }; function caplFootSpec() { return { go: 'cap.finish' }; }"],
     ["president.js", "presPrimary", "var PRES = { view: 'd-done' };"]];
   for (const [f, fn, setup] of cases) {

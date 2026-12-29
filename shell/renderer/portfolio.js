@@ -82,7 +82,8 @@ function mgWeightPct(w) {
   return Math.abs(p - Math.round(p)) < 0.05 ? String(Math.round(p)) : p.toFixed(1);
 }
 /* 部位大小只放用戶填的值(Wei 11-01):沒填就是 null(method 也是),不用算出來的數字代填;填過之後成員、報告、幣別怎麼變都原樣。
-   fundCcy = 本金填下去時的幣別,之後一律照這個幣別顯示,算各區金額才換匯。null = 舊存檔,第一次畫出來時定成當下幣別(mgPaint) */
+   fundCcy = 本金填下去時的幣別,之後一律照這個幣別顯示,算各區金額才換匯。沒記幣別的舊數字當成沒填:猜成顯示幣別的話,換個顯示幣建議金額就差約 32 倍。
+   fundAsk = 這份存檔有過沒記幣別的本金:表上兩種幣以上時不替他選單位(mgFundAskCcy)。只有這種人才有這一欄,重填後也留著 */
 function mpsSizingClean(v) {
   const out = { fund: null, fundCcy: null, method: null, target: { vol: null, mdd: null, lev: null } };
   if (!v || typeof v !== "object") return out;
@@ -92,6 +93,8 @@ function mpsSizingClean(v) {
   if (MPS_METHODS.indexOf(v.method) >= 0) out.method = v.method;
   const tg = v.target && typeof v.target === "object" ? v.target : {};
   MPS_METHODS.forEach((m) => { out.target[m] = pos(tg[m]); });
+  if ((out.fund !== null && !out.fundCcy) || v.fundAsk === true) out.fundAsk = true;
+  if (!out.fundCcy) out.fund = null;
   return out;
 }
 // proposal.port_returns.r:按目前權重的組合日報酬(小數、沒乘槓桿);不完整 = null(最大回撤算不出來)
@@ -223,13 +226,16 @@ function spView(cloud) {
     const r0 = trReport(), id = trPoAcct(r0);
     if (!id) return spViewAt(S, B, cloud, null);
     const a = trAcctList(r0).find((x) => x.id === id && !x.derived) || null;
-    const act0 = a && trScopeLayer(r0) ? trAcctActNow(a, true) : null, act = act0 === "start" && trUbGateAcct(a) ? "none" : act0;   // 正在平倉後解除的帳戶不給啟動(同帳戶表那顆); 進視圖之前算:視圖裡 trScopeLayer 一律 false
+    // 那一列還說「還在交易」(trAcctStill):原本要先修連線的照舊,其餘跟頁首一樣給〔暫停下單〕
+    const rv = a && trScopeLayer(r0) && !trAcctPend(a.id) ? trAcctRowView(S.st, a) : null, exit = !!rv && !!rv.still && rv.act !== "pause";
+    const act0 = exit ? rv.act : a && trScopeLayer(r0) ? trAcctActNow(a, true) : null, act = act0 === "start" && trUbGateAcct(a) ? "none" : act0;   // 正在平倉後解除的帳戶不給啟動(同帳戶表那顆); 進視圖之前算:視圖裡 trScopeLayer 一律 false
     const whole = act ? null : trGoView(envHeadState(S.st, Date.now()), r0, S.pending, Date.now());   // 走整台時,鈕字與鎖照整台那顆(trGoClick 看的是整機回報)
+    const still = act ? !exit && !!rv && !!rv.still : trHeadStill(envHeadState(S.st, Date.now()));
     // 別的帳戶正在用這支下單(判準同「自動下單中」記號,換到那個帳戶的視圖裡算):選到的帳戶沒在跑時講,免得看起來沒在跑又加一次(designer sp-head-account §2)
     const list = trAcctList(r0, (v) => trVenueLabel(v, true)).filter((x) => !x.derived);
     const others = a ? list.filter((x) => x.id !== id && x.bound !== false && !trAcctIdle(S.st, x) && trLensRun({ id: x.id }, () => trCfFiring(TR.st, trPendHere(trReport())) && trHasAccount(trReport()) && Number((trStored() || {})[B.name]) > 0, () => false)).map((x) => x.name) : [];
     const nm = list.length > 1 ? (list.find((x) => x.id === id) || {}).name || null : null;
-    return trLensRun({ id }, () => spViewAt(S, B, cloud, { id, a, act, whole, back: !!a && trWholeGo(r0)(a), dead: trAcctIdle(S.st, a), nm, others }), () => spViewAt(S, B, cloud, { id, a: null, act: null }));
+    return trLensRun({ id }, () => spViewAt(S, B, cloud, { id, a, act, whole, back: !!a && trWholeGo(r0)(a), dead: trAcctIdle(S.st, a), nm, others, still }), () => spViewAt(S, B, cloud, { id, a: null, act: null }));
   });
 }
 // 帳戶表那一列寫「沒有在下單」(讀持倉滿 30 分讀不到、心跳停了)
@@ -249,7 +255,10 @@ function spViewAt(S, B, cloud, ax) {
   // 讀不到:不知道現況、設定讀不到、存檔在途、雲端存完等回報、雲端停機、啟動／暫停在途與過場鎖、綁兩家(UI 綁不到,runtime 存了路由也是空的)
   const unread = state === "loading" || state === "unknown" || (cloud && !(S.st && S.st.alive)) || trCfgUnread(r) || trStored() === null
     || S.save === "saving" || (cloud && S.save === "sent") || (cloud && envCloudKind(S.st) === "stopped") || gv.locked || !!(ax && ax.whole && ax.whole.locked) || ids.length > 1 || (!!ax && !ax.a);
-  const idle = configured && !fires && (act === "none" || act === "pause" || (ax && ax.back && ax.whole && ax.whole.key === "tr.stop"));   // 那個帳戶沒在下單、也沒有〔啟動下單〕可按(等它自己接回;整台那顆是〔暫停下單〕時也不拿來用)
+  const still = ax ? !!ax.still : trHeadStill(state);   // 頁首還說「還在交易」:主鈕是〔暫停下單〕(designer topbar-running §20.2)
+  // 停著、期貨商登入又停了(同自動下單頁的主鈕):不放可按的〔啟動下單〕。能在這裡重新登入的走 fail 態指到「設定」;只能到網站的(看雲端的統一、群益)指到自動下單頁,原因在頁首那句
+  const held = ax ? null : trHaltHeld(state, r), web = held ? !held.btn : act === "none" && !fires && S.env === "cloud" && (ax.id === "president" || trTwLoginHeld(r, ax.id));
+  const idle = configured && !fires && !still && (web || act === "none" || act === "pause" || (ax && ax.back && ax.whole && ax.whole.key === "tr.stop"));   // 那個帳戶沒在下單、也沒有〔啟動下單〕可按(等它自己接回;整台那顆是〔暫停下單〕時也不拿來用)
   const row = configured ? null : trPickRows(Array.isArray(S.list) ? S.list : [], trNames(), !!r && r.can_trade_portfolio === true, trPoVenue() === PAPER && !trPaperTwOk(), trTwBroker(trPoVenue()), {}, trTwdVenueLock(trPoVenue())).find((y) => y.name === name);
   const setup = state === "setup" || act === "cont", routeDirty = !ax && hasAcct && !setup && ids.length === 1 && trRouteDirty(r);   // 多帳戶的路由由機器從分欄推,沒有要用戶存的
   /* 串接失敗、下單程式沒在跑(trFailStopped:讀帳失敗或金鑰被拒,同自動下單頁那一句的判準):fail 態,主鈕停用、說明行講自動下單頁那句,
@@ -260,28 +269,38 @@ function spViewAt(S, B, cloud, ax) {
   const failStop = hasAcct && (!ax ? trFailStopped(state, r) : !!ax.a && ax.a.bound === false ? true : act ? SP_ACCT_FAIL.includes(act) && !fires
     : !!ax.a && (keyBad || trFailedIds(r).length > 0) && (state === "dead" || (state === "halted" && !trRecRunning(TR.st))));
   const usable = state === "unknown" ? !!(S.st && S.st.alive) : cloud ? envCloudKind(S.st) === "running" : trChannelUp(S.st);
-  const x = { noBt: !d.stats, typeB: typeof xpIsTypeB === "function" && xpIsTypeB(d), market, unread, idle, dead: !!ax && ax.dead, locked: !!(row && row.locked), configured,
+  const x = { noBt: !d.stats, typeB: typeof xpIsTypeB === "function" && xpIsTypeB(d), market, unread, idle, dead: web || (!!ax && ax.dead), locked: !!(row && row.locked), configured,
     setup, presContinue: act === "cont" || setup && S.env === "local" && (ids[0] === "president" || CAPL_LOCAL_ON), connecting: spCxOn(S, now), hasAcct, routeDirty,
-    failKey: failStop && keyBad, failRead: failStop, failNote: failStop ? { key: prog ? "sp.fail" : "cx.failStopped", go: "set" } : null,
-    unsaved: routeDirty && trUnsaved(), zvOff: !!gv.zv.off, firing: fires, toAuto: !!ax && !act && !ax.back, goKey: act ? (act === "confirm" ? "tr.acct.btn" : "tr.start") : ax && ax.whole ? ax.whole.key : gv.key, goOff: !usable,
-    offNote: gv.zv.off ? spOffNote(S, name, r || {}) : null, goNote: !gv.zv.off && gv.zv.reason ? { key: gv.zv.reason, vars: gv.zv.book ? { n: trBookQty(gv.zv.book) } : null } : null };
+    failKey: failStop && keyBad, failRead: failStop || (!!held && !web), failNote: failStop || held ? { key: prog || held ? "sp.fail" : "cx.failStopped", go: "set" } : null,
+    unsaved: routeDirty && trUnsaved(), zvOff: !still && !!gv.zv.off, firing: fires, toAuto: !!ax && !act && !ax.back, goKey: still ? "tr.stop" : act ? (act === "confirm" ? "tr.acct.btn" : "tr.start") : ax && ax.whole ? ax.whole.key : gv.key, goOff: !usable || (cloud && trDeaf(S.st) && (act ? act === "start" : (ax && ax.whole ? ax.whole.key : gv.key) === "tr.start")),   // 雲端通道斷線:排著的啟動會在恢復後執行,同自動下單頁停用
+    offNote: gv.zv.off ? spOffNote(S, name, r || {}) : null, goNote: !still && !gv.zv.off && gv.zv.reason ? { key: gv.zv.reason, vars: gv.zv.book ? { n: trBookQty(gv.zv.book) } : null } : null };
   const v = spHead(x);
   /* 金額框主鈕寫不寫「加入並啟動下單」(spec add-then-start-0160 A-1):假設這支已經配了,頁頭會落在可按的〔啟動下單〕、而且不是暫停中。
      同一張表判,不另寫一套;存完接不接啟動框只看這個(spAfterSave) */
   if (v.st === "add") { const h = spHead(Object.assign({}, x, { configured: true }));
-    v.addStart = h.st === "start" && !!h.btn && !h.btn.off && h.btn.key === "tr.start" && trExecState(S.st) !== "halted"; }
+    v.addStart = h.st === "start" && !!h.btn && !h.btn.off && h.btn.key === "tr.start" && (trExecState(S.st) !== "halted" || trHaltUnbound(r)); }
   if (v.st === "route" && S.spErr) v.note = { text: S.spErr, err: true };   // 〔儲存〕直送失敗:沒有框可重開,原因換在這一行(錯誤色,同框裡那句)
   if (S.spSaved && S.spSaved.name === name && now - S.spSaved.at < SP_SAVED_MS) v.saved = true;   // spSavedPaint:另一段畫,不蓋掉說明句
   /* 這次從金額框加進來、還沒開始下單(A-3):頁頭在〔啟動下單〕那一態才講;原因句(goNote)優先、啟動框開著時不講(框關掉才是給錯過的人看的)。
      換到別支或開始下單就收(離開策略頁在 poAddSync 收) */
   const ad = S.spAdded;
   if (ad && (ad.name !== name || v.st === "running")) S.spAdded = null;
-  else if (ad && ad.show && !v.note && v.st === "start" && $("del-scrim").hidden) v.note = { key: trExecState(S.st) === "halted" ? "sp.addedHalted" : "sp.addedIdle", ink: true };
+  else if (ad && ad.show && !v.note && v.st === "start" && !still && $("del-scrim").hidden) v.note = { key: trExecState(S.st) === "halted" ? "sp.addedHalted" : "sp.addedIdle", ink: true };
+  /* 按了啟動、關掉框之後才失敗(designer topbar-running §20.4 第 3 件):自動下單頁頁首那一句,原句照搬。先看這個帳戶自己的,沒有才看會帶到它的整台那次;
+     還在等結果的、框開著的(框裡已經講了)不出。讀的就是頁首那一份,再按一次、啟動成功就一起收掉。主機連不上時鈕讀不到,那句照寫 */
+  const sf = still || !$("del-scrim").hidden || S.pending || (ax && trSlot(S, ax.id)) ? "" : spStartFail(S, ax, v.st);
+  if (sf) v.note = { text: sf, err: true, plain: true };
   // 動作槽最左邊的帳戶名:鈕動的是整台時寫「全部帳戶」;不能下單、讀不到的不寫。說明下一行的另一句見 spView
   const whole = !act && (v.st === "start" || v.st === "acct"), oth = ax && ax.others && !["none", "us", "fx", "running"].includes(v.st) ? ax.others : [];
   v.acctName = ax && ax.nm && SP_ACCT_ON.includes(v.st) ? (whole ? t("macct.all") : ax.nm) : null;
   v.other = !oth.length ? null : oth.length === 1 ? t("sp.otherOne", { name: oth[0] }) : t("sp.otherMany", { n: oth.length });
   return Object.assign(v, { name, env: S.env, market, paper: v.mark ? trCfPaperOnly() : null }, ax ? { acct: ax.id, acctAct: act, halted: trExecState(S.st) === "halted" } : null);
+}
+function spStartFail(S, ax, st) {
+  if (["start", "acct", "unread"].indexOf(st) < 0) return "";
+  const a = ax ? trWholeAcct(S, ax.id) : null, e = ax ? trAcctSay(S, ax.id) : null, own = e && e.want === "running" ? trStopText(e, e.text, a) : "";
+  const whole = S.alertSrc !== "cmd" || S.alertWant !== "running" ? "" : S.alertPress ? trStopText(S.alertPress, S.alertText, a) : S.alertText;   // 取字同頁首 trHeadAlert
+  return own || (!ax || trWholeStartIn(ax.a) ? whole : "");   // 帳戶沒有自己的句子:整台那次啟動會帶到它才寫整台那句
 }
 // 說明下一行(#rp-ho-note,同送上雲端回報那一格):整句原因;句子裡的「策略組合」做成文字鈕(同自動下單頁的原因行)
 function spPaintNote(note) {
@@ -297,7 +316,7 @@ function spPaintNote(note) {
     return; }
   // 團隊主機的拒收(讀不到存檔版本、版本衝突):句子講「重新載入後再改」,旁邊就要有〔重新載入〕(同儲存列與確認框,renderer/team.js teamErrBtn)。
   // 這裡沒有框可重開,不給〔強制放開〕(again = null)
-  if (note.err && note.text != null && typeof teamErrBtn === "function") {
+  if (note.err && !note.plain && note.text != null && typeof teamErrBtn === "function") {
     const rb = teamErrBtn(note.text, null, () => { TR_BAGS.cloud.spErr = null; trTeamReload(); if (typeof hoPaint === "function") hoPaint(); });
     if (rb) { n.append(text, " ", rb); return; }
   }
@@ -567,11 +586,13 @@ function spGoCheck(S) {
   if (v.st === "running") { drop(); return; }
   // 暫停中(HALT)不自動開:暫停是用戶自己的決定,不替他再問一次要不要恢復;〔啟動下單〕就在原位(設計稽核 sp-autotrade §4-2,Wei 照建議)。
   // 首綁不會觸發 HALT(runtime 只有換綁才 trip_halt),正常的模擬首綁照開
-  if (v.acct ? v.halted : trWith(S, () => trExecState(S.st)) === "halted") { drop(); return; }
+  // 解除連接那筆是機器自己掛的,不算用戶的決定:照樣接(用戶還要在框裡選、再按一次)
+  const unbound = trHaltUnbound((S.st || {}).report);
+  if (!unbound && (v.acct ? v.halted : trWith(S, () => trExecState(S.st)) === "halted")) { drop(); return; }
   if (v.st !== "start" || !v.btn || v.btn.off || v.btn.key !== "tr.start") return;
   drop();
   // 從金額框接著開的另記 sp_start_chained;sp_start_opened 只記按頁首鈕開的(spec add-then-start-0160 埋點)
-  if (trWith(S, () => spStart(v, $("rp-go"))) === "start") trackFeature(g.chain ? "sp_start_chained" : "sp_start_opened");
+  if (trWith(S, () => spStart(v, $("rp-go"))) === "start") { trackFeature(g.chain ? "sp_start_chained" : "sp_start_opened"); }
 }
 /* 按「加到策略組合」:只建草稿(同選擇策略框按確定,psApply)——這支勾進表、金額空著、游標在金額格,**不送任何指令寫設定**;
    不存就離開 = 組合沒變。唯一副作用:這支沒有最新那一根的預覽就請機器背景重算(stats_refresh,F2;同碼不定版),儲存框要它換算股數。
@@ -651,6 +672,11 @@ function poWire() {
   window.addEventListener("resize", mgRedraw);
   window.addEventListener("blave:theme", mgRedraw);
 }
+// 這一頁看的帳戶沒有金額、帳上也沒有 Blave 的部位:沒有在下單,頁首的記號只寫「真錢」／「模擬」(這時存金額就會送單,所以不收掉)
+function trPoIdleAmt(id) {
+  const r = trReport(); if (!id) return trNoAmounts(r) && !trAcctHeld(r);
+  const a = trAcctList(r).find((x) => x.id === id); return !!a && trAcctRowView(TR.st, a).word === "noamt";
+}
 // trade.js trPaint 在 TR.view === "po" 時叫:分頁列等報告到了才出(載入態沒有分頁可看);兩個分頁各自畫
 function poPaint() {
   if (!PO.wired) { PO.wired = true; poWire(); }
@@ -659,7 +685,7 @@ function poPaint() {
   const lv = $("po-live"), pid = trPoAcctHere(), dead = !!pid && trAcctIdle(TR.st, trAcctList(trReport()).find((x) => x.id === pid)), fire = trPoFires() && !dead;
   $("po-idle").hidden = !dead;
   lv.hidden = !fire;
-  if (fire) { const paper = trCfPaperOnly(); lv.className = "mode " + (paper ? "paper" : "real"); lv.textContent = t("po.live", { mode: t(paper ? "tr.mode.paper" : "tr.mode.real") }); }
+  if (fire) { const paper = trCfPaperOnly(); lv.className = "mode " + (paper ? "paper" : "real"); const mode = t(paper ? "tr.mode.paper" : "tr.mode.real"); lv.textContent = trPoIdleAmt(pid) ? mode : t("po.live", { mode }); }
   if (!TR.poTab) TR.poTab = "cfg";
   const loaded = !!trReport() && TR.listLoaded;
   $("po-tabs").hidden = !loaded;
@@ -872,7 +898,7 @@ function mgBag(S) {
   if (!B.mg) {
     B.mg = { inited: false, alloc: null, params: null, err: null, shortDays: null, shortDismissed: false, optBusy: false,
       btSending: false, btSentAt: 0, btBaseJob: null, sel: null, dropped: null, sizing: mpsSizingClean(null), sizingSet: false, optSaved: null, optSet: false, selSet: false, prefs: "loading", ctEdits: {}, chartSig: null, refreshing: { opt: false, bt: false }, wait: { opt: null, bt: null },
-      optErr: null, optTried: null, optDoneAt: 0, optFlash: false, optCells: {}, segWhy: null, sz: null, unitPick: null };
+      optErr: null, optTried: null, optDoneAt: 0, optFlash: false, optCells: {}, segWhy: null, sz: null, unitPick: null, fundDraft: null };
     mgPrefsLoad(B);
   }
   return B.mg;
@@ -1051,7 +1077,7 @@ function mpsRows() {
     }
     return r;
   });
-  return { amount, lev, eff, rows, ccy: ccyF, gap: mpsSizeGap(G.sizing, mpsProp(), mpsNoSeriesKey()) };
+  return { amount, lev, eff, rows, ccy: ccyF, gap: mgFundAskCcy() && G.fundDraft !== null ? "mg.needFundCcy" : mpsSizeGap(G.sizing, mpsProp(), mpsNoSeriesKey()) };   // 數字打了、單位還空著:講單位,不講「先填投入資金」
 }
 // canonical 同金額表:台指期 = 整數口數、其他 = 這一列自己計價的金額(取整)
 function mpsAmountsPayload(d) { const out = {}; d.rows.forEach((r) => { out[r.name] = r.spec ? (r.lots || 0) : Math.round(r.native || 0); }); return out; }
@@ -1096,7 +1122,6 @@ function mgPaint() {
   if (G.optWaiting && G.optTried !== mgOptSig()) mgOptDrop(S, G);   // 等更新績效時換了這一組:舊那一組不送,下面照新那一組自動重算
   mgOptForget(G);
   if (mgOptAuto(S)) return;   // 送出優化時已經重畫過
-  mgFundCcyFreeze(S, G);
   const sigM = m && m.backtest ? Object.assign({}, m, { backtest: Object.assign({}, m.backtest, { weights_history: m.backtest.weights_history ? Object.keys(m.backtest.weights_history).sort() : null }) }) : m;
   // 部位大小那三格不進簽名:改了只走 mgSzRecalc,不整區重建(焦點留在輸入框)
   const sig = JSON.stringify([LANG, S.env, sigM, (trReport() || {}).config || null, mgMembers(), G.alloc, G.params, G.err, G.shortDays, G.shortDismissed, G.optBusy, !!G.optWaiting, G.btSending, !!G.btWaiting, G.refreshing.opt, G.wait.opt && G.wait.opt.left, G.refreshing.bt, G.wait.bt && G.wait.bt.left,
@@ -1130,12 +1155,6 @@ function mgPrefsBox() {
   no.addEventListener("click", () => { trackFeature("mg_prefs_reset"); G.prefs = "ok"; S.sig.opt = null; mgPaint(); });
   acts.append(go, no); box.appendChild(acts);
   return box;
-}
-/* 舊存檔的本金沒記幣別:第一次有提案時照舊判法(mgLegacyCcy)定幣並存回,不出原因句——不能換成新預設:
-   顯示幣別是 TWD、表上 USDT＋TWD 的人,同一個數字會從 TWD 改讀成 USDT(spec display-ccy §5.1、稽核 M3)。定完不在表上就照改讀走 */
-function mgFundCcyFreeze(S, G) {
-  if (G.sizing.fund === null || G.sizing.fundCcy || !mpsProp()) return;
-  G.sizing = Object.assign({}, G.sizing, { fundCcy: mgLegacyCcy() }); mgSave(S, MG_SIZE_KEY, G.sizing);
 }
 // 機器落後:同頁警示條;出口是設定 › 一般的「檢查更新」(雲端 = 更新雲端主機)
 function mgOutdatedBox() {
@@ -1250,17 +1269,17 @@ function mgFundDefault(cs) {
   const g = trMultZone(trPoVenue(), trPoUnit(), cs), a = g === TR_ZONE_LOTS ? TR_TXF_CCY : g;
   return cs.indexOf(a) >= 0 ? a : cs[0];
 }
-/* 舊判法:成員只有一區用那一區的幣(台指期區 = TWD),兩區以上或幣別未定用狀態信封的 currency(trFxView 的 base)。
-   只給沒記幣別的舊存檔定幣(mgFundCcyFreeze)與改讀的判準 */
-function mgLegacyCcy() {
-  const zs = [...new Set((mpsProp() ? mpsMembers() : mgMembers()).map((n) => trZoneOf(n)))];
-  if (zs.length !== 1 || zs[0] === TR_ZONE_UNKNOWN) return trFxView().base;
-  return zs[0] === TR_ZONE_LOTS ? TR_TXF_CCY : zs[0];
+/* 要他自己選單位(Wei 12-28):存檔有過沒記幣別的本金、表上兩種幣以上、還沒選過。選之前單位空著,打的數字只記在 G.fundDraft,
+   不進 sizing 也不存,所以算不出金額、套用不了;選了才連同單位一起存 */
+function mgFundAskCcy() {
+  const G = mgBag(), cs = mgTableCcys();
+  return !!G.sizing.fundAsk && G.sizing.fund === null && cs.length > 1 && cs.indexOf(G.unitPick) < 0;
 }
-/* 畫面上的單位與 mpsRows 算金額用的幣是同一支(稽核 M5):存檔的幣(沒記幣別的舊存檔用 mgLegacyCcy)或還沒填數字時先選的單位(G.unitPick,
-   只記在這一袋、撐過輪詢重畫)在表上就用它,否則是預設(改讀;不等值時 mgUnitReread 擋套用) */
+/* 畫面上的單位與 mpsRows 算金額用的幣是同一支(稽核 M5):存檔的幣或還沒填數字時先選的單位(G.unitPick,
+   只記在這一袋、撐過輪詢重畫)在表上就用它,否則是預設(改讀;不等值時 mgUnitReread 擋套用)。null = 等他自己選(mgFundAskCcy) */
 function mgSzFundCcy() {
-  const G = mgBag(), s = G.sizing, cs = mgTableCcys(), want = s.fund !== null ? s.fundCcy || mgLegacyCcy() : G.unitPick;
+  if (mgFundAskCcy()) return null;
+  const G = mgBag(), s = G.sizing, cs = mgTableCcys(), want = s.fund !== null ? s.fundCcy : G.unitPick;
   return want && cs.indexOf(want) >= 0 ? want : mgFundDefault(cs);
 }
 /* 存檔的幣不在表上、改讀成不等值的幣:回 { a: 存的, b: 讀成的 },〔套用金額〕停用到用戶動過數字或單位(那一下就把新的幣存進去)。
@@ -1268,7 +1287,7 @@ function mgSzFundCcy() {
 const MG_USDISH = ["USD", "USDT", "USDC"];
 function mgUnitReread() {
   const s = mgBag().sizing; if (s.fund === null) return null;
-  const a = s.fundCcy || mgLegacyCcy(), b = mgSzFundCcy();
+  const a = s.fundCcy, b = mgSzFundCcy();
   return a === b || (MG_USDISH.indexOf(a) >= 0 && MG_USDISH.indexOf(b) >= 0) ? null : { a, b };
 }
 // 這份建議有沒有真的經過匯率(spec display-ccy §5.6):有一列金額不是 0、那一列的幣不等於投入資金的幣
@@ -1300,7 +1319,7 @@ function mgSzField(cls, id, mode, label, unit) {
 }
 // 投入資金那一格的單位設成算金額的幣(下拉設值、純文字改字;值一樣就不動,展開中的下拉不受影響)
 function mgSzUnitSync() {
-  const E = mgBag().sz, c = mgSzFundCcy(); if (!E || !E.fu) return;
+  const E = mgBag().sz, c = mgSzFundCcy() || ""; if (!E || !E.fu) return;
   if (E.fu.tagName === "SELECT") { if (E.fu.value !== c) E.fu.value = c; } else if (E.fu.textContent !== c) E.fu.textContent = c;
 }
 // 輪詢重畫會換掉輸入框:記下焦點與游標,畫完放回去
@@ -1311,7 +1330,7 @@ function mgFocusKeep(box) {
 /* 單位下拉不寫回重畫前的值:重畫後表上的幣可能變了,寫回舊值會讓畫面單位≠算金額的幣(網頁稽核 12-12 必改 1),設成 mgSzFundCcy() */
 function mgFocusBack(k) {
   const b = k ? $(k.id) : null; if (!b || !b.getClientRects().length) return;
-  if (b.tagName === "SELECT") { b.value = mgSzFundCcy(); b.focus({ preventScroll: true }); return; }
+  if (b.tagName === "SELECT") { b.value = mgSzFundCcy() || ""; b.focus({ preventScroll: true }); return; }
   b.value = k.value; b.focus({ preventScroll: true }); try { b.setSelectionRange(k.start, k.end); } catch (_) { }
 }
 /* 部位大小攤在頁面上(spec portfolio-optimize-lite §3,同網頁 mgBuildPage):投入資金、口徑三選一、目標值、〔套用金額〕一列,預覽與原因句一列,
@@ -1321,8 +1340,9 @@ function mgBuildPage(box, blocked) {
   if (G.err && !blocked) box.appendChild(trEl("p", "mg-err", G.err));
   box.appendChild(mgWarns());
   const szw = trEl("div", "mg-szw"), sz = trEl("div", "mg-sz");
-  const fund = mgSzField("mg-fund", "mg-fund", "decimal", t("mg.fund"), mgSzFundCcy());
-  fund.input.value = G.sizing.fund === null ? "" : mgFundText(G.sizing.fund);
+  const fund = mgSzField("mg-fund", "mg-fund", "decimal", t("mg.fund"), mgSzFundCcy() || "");
+  const shown = mgFundAskCcy() ? G.fundDraft : G.sizing.fund;
+  fund.input.value = shown === null ? "" : mgFundText(shown);
   const save = (patch) => { G.sizing = Object.assign({}, G.sizing, patch); G.sizingSet = true; mgSave(S, MG_SIZE_KEY, G.sizing); G.segWhy = null; };
   const sized = () => trackFeature("mg_sizing_set");   // 填完一格(change)或換了單位才送;沒有框可開了,mg_sizing_open 不再送
   /* 表上兩種幣以上(台幣與加密混做)單位可選;一種就是純文字(不是停用的下拉,spec display-ccy §5.1／§5.2)。改單位時數字不換算;
@@ -1331,13 +1351,22 @@ function mgBuildPage(box, blocked) {
   if (units.length > 1) {
     const uw = trEl("span", "mg-unit"); unitSel = uw.appendChild(trEl("select")); unitSel.id = "mg-fund-unit"; unitSel.dataset.fk = "mg-fund-unit"; unitSel.setAttribute("aria-label", t("mg.fundUnit"));
     units.forEach((c) => { const o = unitSel.appendChild(trEl("option", "", c)); o.value = c; });
-    unitSel.value = mgSzFundCcy();
-    unitSel.addEventListener("change", () => { if (G.sizing.fund === null) G.unitPick = unitSel.value; else save({ fundCcy: unitSel.value }); G.segWhy = null; G.szCcy = mgSzFundCcy(); mgSzRecalc(); sized(); });
+    let ask = null;   // 不代選:「選幣別」只在還沒選時有,選了就拿掉(select 的寬照最寬的選項,留著會一直佔數字的位子)
+    if (mgFundAskCcy()) { ask = trEl("option", "", t("mg.pickCcy")); ask.value = ""; ask.disabled = true; ask.hidden = true; unitSel.insertBefore(ask, unitSel.firstChild); sz.classList.add("mg-pick-ccy"); }
+    unitSel.value = mgSzFundCcy() || "";
+    unitSel.addEventListener("change", () => {
+      if (ask) { ask.remove(); ask = null; sz.classList.remove("mg-pick-ccy"); }
+      if (mgFundAskCcy() && G.fundDraft !== null) { save({ fund: G.fundDraft, fundCcy: unitSel.value }); G.fundDraft = null; }
+      else if (G.sizing.fund === null) G.unitPick = unitSel.value; else save({ fundCcy: unitSel.value });
+      G.segWhy = null; G.szCcy = mgSzFundCcy(); mgSzRecalc(); sized();
+    });
     fund.wrap.replaceChild(uw, fund.unit);
   }
   fund.input.addEventListener("input", () => {
     const n = mgSizeNum(mgFundFormat(fund.input), /\s*[A-Za-z]+$/);
-    if (n === null) G.unitPick = null;   // 清空:回到沒填,單位回到預設
+    if (mgFundAskCcy()) { G.fundDraft = n; G.segWhy = null; mgSzRecalc(); return; }
+    // 清空:回到沒填,單位回到預設;自己選過單位的那種人留著他選的(不然刪掉重打就跳回預設的幣)
+    if (n === null) G.unitPick = G.sizing.fundAsk && units.length > 1 ? mgSzFundCcy() : null;
     save(n === null ? { fund: null, fundCcy: null } : { fund: n, fundCcy: mgSzFundCcy() });   // 沒填就是 null,不代填;幣別在填下去那一刻定(改讀的那一下就存成讀成的幣)
     G.szCcy = mgSzFundCcy(); mgSzUnitSync(); mgSzRecalc();
   });
@@ -1869,7 +1898,7 @@ async function mgSendOptimize(S, via) {
     if (via !== "auto") trackFeature("mg_opt_run");   // 自動重算不算:它會把這個數灌大(0156 稽核 T-1)
     if (G.dropped) G.dropped.prop = null;
     if (!late) { const at = G.optDoneAt = Date.now(); setTimeout(() => mgOptReportDue(S, at), MG_OPT_REPORT_MS + 50); }   // 權重經下一份報告回來
-  } else if (!late) { const e = r && r.error ? r.error : ""; if (!trWith(S, () => mgShortFromError(G, e))) G.optErr = e === "TIMEOUT" || e === "UNKNOWN_RESULT" ? t("mg.optError", { e: t("mg.timeout") }) : /no backtest stats/i.test(e) ? t("mg.errNoStats") : t("mg.optError", { e: mgErrLine(trRejectText(e)) || t("tr.cmdFailed") }); }
+  } else if (!late) { const e = r && r.error ? r.error : ""; if (!trWith(S, () => mgShortFromError(G, e))) G.optErr = e === "TIMEOUT" || e === "UNKNOWN_RESULT" ? t("mg.optError", { e: t("mg.timeout") }) : /no backtest stats/i.test(e) ? t("mg.errNoStats") : e === "APP_UPDATING" ? t("tr.updating") : t("mg.optError", { e: mgErrLine(trRejectText(e)) || t("tr.cmdFailed") }); }
   S.sig.opt = null;
   try { S.st = await S.api.tradeStatus(); } catch (_) { }
   if (TR === S && S.view === "po") { if (S.poTab === "opt") mgPaint(); else if (r && r.ok) srSay(t("mg.optDoneToast")); }   // 人已經切去配置分頁:講一聲結果在哪

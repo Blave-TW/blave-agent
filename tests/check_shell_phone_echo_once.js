@@ -43,7 +43,7 @@ async function titles() {
       document: { getElementById: () => null }, requestAnimationFrame: () => {}, trackFeature() {}, t: (k) => k, tabsTitle: () => "",
       tabMake: (sid) => { const T = { sid, dead: false, st: { csTitle: "" }, title: "" }; env.CS.tabs.set(sid, T); return T; }, tabsAdd() {}, tabShow(T) { const C = env.CS; C.loaded.st.csTitle = env.csTitle; C.cur = C.loaded = T; env.csTitle = T.st.csTitle; }, tabsQueued() {},
       csRenderHead: () => head.push(env.csTitle), tabsSave: () => saved.push("save"), tabsPaint() {}, csFilter: () => saved.push("filter"),
-      addHistoryYou() {}, csPaintHistory: (T, turns) => { const f = env.splitAttachNote((turns.find((x) => x.role === "user") || {}).content || ""); env.csTitle = f.text || f.attachments[0] || ""; },
+      addHistoryYou() {}, csPaintHistory: (T, turns) => { env.csTitle = env.csTitleOf((turns.find((x) => x.role === "user") || {}).content); },
       $: (id) => (id === "cs-list" ? { hidden: !o.listOpen } : null),
       withTab(T, fn) { const C = env.CS; if (T === C.loaded) return fn(); const prev = C.loaded, bg = C.bg; prev.st.csTitle = env.csTitle;
         C.loaded = T; env.csTitle = T.st.csTitle; C.bg = T !== C.cur;
@@ -51,9 +51,9 @@ async function titles() {
       csTitle: o.curTitle || "",
     };
     if (o.existing) { const T = env.tabMake("phone-1"); T.st.csTitle = T.title = o.existing; T.drawn = true; env.CS.tabs.set("phone-1", T); }
-    const fns = ["csOpen", "csDraw", "tabsPhoneTitle"].map((n) => fnOf(n === "tabsPhoneTitle" ? ct : app, n)).join("\n") + "\n" + fnOf(app, "splitAttachNote");
+    const fns = ["csOpen", "csDraw", "tabsPhoneTitle"].map((n) => fnOf(n === "tabsPhoneTitle" ? ct : app, n)).join("\n") + "\n" + fnOf(app, "splitAttachNote") + "\n" + fnOf(app, "csTitleOf") + "\n" + app.match(/const attachShown = [^\n]+/)[0];
     const res = app.match(/const ATTACH_NOTE_RE = [^\n]+\nconst ATTACH_FAIL_RE = [^\n]+/)[0];
-    const h = new Function("env", "with (env) { var running = false, turnSeq = 0, turnSeqMine = 0;\n" + res + "\n" + fns + "\nenv.splitAttachNote = splitAttachNote;\nreturn " + cutReg(ct) + "; }")(env);
+    const h = new Function("env", "with (env) { var running = false, turnSeq = 0, turnSeqMine = 0;\n" + res + "\n" + fns + "\nenv.csTitleOf = csTitleOf;\nreturn " + cutReg(ct) + "; }")(env);
     h({ sid: "phone-1", origin: "mobile", focus: o.focus === true, echo: o.echo, since: 1000 });
     for (let i = 0; i < 6; i++) await tick();
     const T = env.CS.tabs.get("phone-1");

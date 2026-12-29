@@ -267,6 +267,7 @@ ok("rp.noBt:在 #rp-tabs 正下方、跟分頁 disabled 用同一個 has;0.1.54 
   eval("var stratRefresh = async " + fnOf(appSrc, "stratRefresh").replace(/^async /, ""));
   eval("var stratSelect = async " + fnOf(appSrc, "stratSelect").replace(/^async /, ""));
   const envCanSwitch = () => true;   // 再點選中那支走 sideReclick(展開層 / 守門那幾態在 check_shell_side_reclick)
+  const brYield = () => {};   // 展開層那一態在 check_shell_side_reclick ④
   eval(fnOf(trSrc, "sideReclick").replace(/^function sideReclick/, "var sideReclick = function"));
   ["rp", "main-empty", "tr"].forEach((id) => { $(id).hidden = id !== "main-empty"; });
   await stratRefresh(false);

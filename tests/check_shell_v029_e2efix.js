@@ -25,7 +25,7 @@ const trCss = read("trade.css"), appCss = read("app.css"), sf = read("stratflags
 // ── 建議 1 ──
 { const b = block(trCss, "@container (max-width: 520px)");
   ok("建議 1:520 那一階兩顆以上鈕各佔一半,但 .tr-go-stop 是 flex: none(權重高過 .act > button 的 flex: 1)",
-    /\.main-head:has\(\.act button \+ button\) \.act > button \{ flex: 1; \}/.test(b) && /\.main-head:has\(\.act button \+ button\) \.act > \.tr-go-stop \{ flex: none; \}/.test(b)); }
+    /\.main-head:has\(\.act button \+ button\) \.act > button \{ flex: 1 1 0; min-width: max-content; \}/.test(b) && /\.main-head:has\(\.act button \+ button\) \.act > \.tr-go-stop \{ flex: none; \}/.test(b)); }
 
 // ── 建議 3 ──
 { const C = {}; vm.runInNewContext(cutFn(sf, "sfPopPlace") + "\nthis.f = sfPopPlace;", C);

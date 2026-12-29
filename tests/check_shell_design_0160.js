@@ -94,7 +94,9 @@ class N {
   const items = ctx.lbItems();
   ok("④ 放大檢視的序列 = 整條對話的 agent 圖、照聊天順序", items.length === 4 && items.map((b) => b.children[0].src).join() === "a.png,b.png,c.png,d.png");
   items[2].on.click();
-  ok("④ 點第三張:左上 3 / 4、上一張下一張都能按、說明字出、記 chat_img_zoom", E["lb-n"].textContent === "3 / 4" && !E["lb-n"].hidden && !E["lb-prev"].disabled && !E["lb-next"].disabled && E["lb-cap"].textContent === "熱圖" && tracked.includes("chat_img_zoom"));
+  ok("④ 點第三張:3 / 4、上一張下一張都能按、說明字出、記 chat_img_zoom", E["lb-n"].textContent === "3 / 4" && !E["lb-n"].hidden && !E["lb-prev"].disabled && !E["lb-next"].disabled && E["lb-cap"].textContent === "熱圖" && tracked.includes("chat_img_zoom"));
+  { const css = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "app.css"), "utf8"), room = css.indexOf(".lb-scrim { cursor: zoom-out; padding-block: var(--space-48); }");
+    ok("④ 張數在底部置中、各平台同一套,圖上下各讓 48(排在 .scrim 的 padding 後面才有效)", /\n\.lb-n \{ position: absolute; bottom: var\(--space-12\); left: 50%; transform: translateX\(-50%\);/.test(css) && !/data-platform[^\n{]*\.lb-n/.test(css) && room > css.indexOf("\n.scrim {\n") && css.indexOf("\n.scrim {\n") > 0); }
   ok("④ 鍵盤與關閉:← → 切換、Tab 只在三顆鈕間轉、關掉後焦點回當下那張並捲進可視範圍", /e\.key === "ArrowLeft" \|\| e\.key === "ArrowRight"/.test(app) && /\["lb-close", "lb-prev", "lb-next"\]\.map\(\$\)\.filter\(\(b\) => !b\.hidden && !b\.disabled\)/.test(app)
     && /cur\.focus\(\); cur\.scrollIntoView\(\{ block: "nearest", inline: "nearest" \}\);/.test(cutFn(app, "lbClose")));
   ok("④ 膠捲第一次被用戶橫捲記 chat_img_scroll(每條一次;只認手勢,行為測試在 check_shell_img_strip_follow.js)", /if \(!told && el\.blaveGesture\) \{ told = true; trackFeature\("chat_img_scroll"\); \}/.test(cutFn(app, "chatImgStrip"))); }
@@ -152,7 +154,7 @@ class N {
     && /d\.tabIndex = locked \? -1 : 0;/.test(cutFn(app, "panesRender")));
   // 複稽 b:代收時按細軌更新圓鈕(回合中被鎖):原因走 title + aria-describedby,不去展開、不寫進藏著的列
   { const btn = { id: "up-rail", title: "", attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, after(n) { this.next = n; } }, said = [], hit = [], toggled = [];
-    const c2 = { upPillNow: () => ({ show: true, kind: "ready" }), busyLocked: () => true, paneSideAuto: true, $: (id) => (id === "up-rail-why" ? btn.next || null : { focus() {} }), document: { createElement: () => ({}) },
+    const c2 = { BUSY: { update: { key: "busy.update" } }, upPillNow: () => ({ show: true, kind: "ready" }), busyLocked: () => true, paneSideAuto: true, $: (id) => (id === "up-rail-why" ? btn.next || null : { focus() {} }), document: { createElement: () => ({}) },
       t: (k) => k, srSay: (s) => said.push(s), busyHit: (k) => hit.push(k), paneToggle: (...a) => toggled.push(a), paneSt: { side: { off: false } }, busyTell: () => toggled.push("tell"), busySlot: () => ({}), trackFeature() {}, upRestartAsk() {} };
     vm.runInNewContext(cutFn(app, "upPillClick") + "\n" + cutFn(app, "upPillBusy") + "\nupPillClick(btn);", Object.assign(c2, { btn }));
     ok("⑥ 代收時細軌更新圓鈕被鎖:title 與 aria-describedby 都指到 busy.update、念一次、記 lock;不展開側欄、不寫藏著的列", btn.title === "busy.update" && btn.attrs["aria-describedby"] === "up-rail-why"

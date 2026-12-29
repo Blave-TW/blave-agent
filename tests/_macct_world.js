@@ -1,4 +1,4 @@
-// 多帳戶測試共用的假環境:整支 trade.js 真的跑起來,只換掉送指令、讀狀態、確認框與時鐘。給 check_shell_macct_pending.js、check_shell_macct_view.js、check_shell_save_account.js(o.po:策略組合那張表也真的畫)。
+// 多帳戶測試共用的假環境:整支 trade.js 真的跑起來,只換掉送指令、讀狀態、確認框與時鐘。給 check_shell_macct_pending.js、check_shell_macct_view.js、check_shell_save_account.js(o.po:策略組合那張表也真的畫;o.pf:連 portfolio.js 一起跑)。
 const fs = require("fs"), path = require("path");
 const src = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
 const J = JSON.stringify, T0 = 1_800_000_000_000;
@@ -26,7 +26,7 @@ function world(o) {
     all() { return this.kids.flatMap((k) => (typeof k === "string" ? [] : [k, ...k.all()])); }
     querySelectorAll(q) { return /^\.[\w-]+$/.test(q) ? this.all().filter((x) => x.cls.has(q.slice(1))) : []; } querySelector(q) { return this.querySelectorAll(q)[0] || null; } closest() { return null; } contains() { return false; } focus() {}
   }
-  const $ = (id) => ids[id] || (["tr-go", "tr-go-stop", "tr-go-hint", "tr-pres-continue"].includes(id) ? null : Object.assign(new El("div"), { id }));
+  const $ = (id) => ids[id] || (["tr-go", "tr-go-stop", "tr-go-hint", "tr-pres-continue", "tr-acct-exit", "tr-hl-go", "tr-ov-ccy"].includes(id) ? null : Object.assign(new El("div"), { id }));
   const boxes = [], sent = [], held = [];
   const acct = (id, x) => Object.assign({ id, name: id, bound: true, halt: {}, alive: true, heartbeat_at: T0 / 1000, account: { ok: true } }, x || {});
   const report = Object.assign({ reported_at: T0 / 1000, can_wait_account: true, can_flatten: true, halt: {}, reconciler: { alive: true, heartbeat_at: T0 / 1000 }, venues: { binance: { credentials: true, pair: true, order: true, account: true }, okx__a2: { credentials: true, pair: true, order: false, account: false }, okx__a3: { credentials: true, pair: true, order: false, account: false } },   // 加開帳戶真的回報就是 order / account false(runtime portfolio_reporter.venues 找 lib/order_okx__a2.py)
@@ -41,7 +41,8 @@ function world(o) {
     window: { blave: { platform: "darwin" }, addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }) }, Date: Clock, t: (k, v) => k + (v ? J(v) : ""), LANG: "zh", module: undefined, exports: undefined,
     setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, requestAnimationFrame() {}, localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, confirmBox: (b) => boxes.push(b), delCtx: null, delClose: () => { $("del-scrim").hidden = true; }, srSay() {}, trackEvent() {}, trackFeature() {} };
   const env = new Proxy(base, { has: (x, k) => typeof k === "string" && (k in x || !(k in globalThis)), get: (x, k) => (k === Symbol.unscopables ? undefined : k in x ? x[k] : stub), set: (x, k, v) => { x[k] = v; return true; } });
-  const run = new Function("env", "with (env) { " + src + "\n; return (c) => eval(c); }")(env);
+  if (o.pf) { base.document.getElementById = $; base.MutationObserver = base.ResizeObserver = class { observe() {} }; }
+  const run = new Function("env", "with (env) { " + (o.fubon ? src.replace("const FUBON_LOCAL_ON = false;", "const FUBON_LOCAL_ON = true;") : src) + (o.pf ? "\n" + fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "portfolio.js"), "utf8") : "") + "\n; return (c) => eval(c); }")(env);
   const cloud = o.env === "cloud"; ids.__ = null; $("del-scrim").hidden = true;
   env.__api = api; env.__st = st;
   run(`__S = TR_BAGS.${cloud ? "cloud" : "local"}; TR = __S; ENV.cur = "${cloud ? "cloud" : "local"}"; __S.api = __api; __S.st = __st; __S.open = true; __S.view = "tr"; __S.tab = "over";
@@ -57,4 +58,25 @@ function world(o) {
     start: (id) => run("trSaveStart")(S, { sending: null, cmd: "resume", how: "h", acct: id, redraw: (x) => { S.__redraw = x.err; } }) };
 }
 
-module.exports = { world, src, T0 };
+/* 共用樣本 fixtures/macct_whole_fail.json:整台暫停沒送到。格式寫在 check_shell_macct_pending.js;那支看句子與鈕,check_shell_sp_acct.js 看策略頁頁頭 */
+function wholeFails() {
+  const raw = fs.readFileSync(path.join(__dirname, "fixtures", "macct_whole_fail.json"), "utf8");
+  return JSON.parse(raw, (k, v) => { const m = typeof v === "string" && /^(now|ca)([+-]\d+)$/.exec(v); return !m ? v : m[1] === "ca" ? "ca" + (T0 + Number(m[2]) * 1000) : T0 / 1000 + Number(m[2]); });
+}
+const wholeFailOpt = (c, env) => ({ env, hold: ["resume", "halt", "close_all"], report: c.press.solo ? { trade_accounts: null, config: { amounts: { a: 5 }, exchanges: { a: "binance" } }, daemon: {} } : {} });
+// 照樣本按一遍,停在要看畫面的那一刻;回「還在交易」那句原文
+async function playWholeFail(w, c, env, rp) {
+  const H = { halted: true, source: "web", at: T0 / 1000 - 600 }, chk = () => w.run("trPendingCheck")(), NO = { ok: false, error: "x", kind: "undelivered" };
+  if (c.press.whole) w.report.halt = H; (w.report.trade_accounts || []).forEach((a) => { if (c.press.halted.includes(a.id)) a.halt = H; });
+  w.start(c.press.start_acct || null); await w.tick(); w.run("trRun")("halted", [(S) => w.run("trSend")(S, c.press.cmd, {})], c.press.cmd); await w.tick(); w.held.find((x) => x.cmd === c.press.cmd).go(rp === undefined ? NO : { ok: true, result: rp }); await w.tick();
+  const text = rp === undefined ? w.S.alertText : env === "cloud" ? "tr.cloud.cmdNotDelivered" : "tr.cmdNotDelivered"; chk();
+  w.held.find((x) => x.cmd === "resume").go(c.press.start === "ok" ? { ok: true, result: {} } : c.press.start === "never" ? NO : { ok: false, error: "UNKNOWN_RESULT", kind: "unknown" }); await w.tick();
+  w.adv(c.press.at ? c.press.at * 1000 : rp === undefined ? 60000 : rp.startsWith("close_all=") && !/started$/.test(rp) ? 60001 : 240001);
+  Object.keys(w.report).forEach((k) => delete w.report[k]); Object.assign(w.report, JSON.parse(JSON.stringify(c.report))); w.st.cloud.reported_at = w.report.reported_at; if (!c.sent.length && !c.started.length && !c.failed) chk();
+  for (const id of c.sent) { w.run("trAcctDo")(w.A(id), "halt", { account: id }); await w.tick(); w.run("trSlotSet")(w.S, id, null); }
+  for (const id of c.failed || []) { w.run("trAcctDo")(w.A(id), "halt", { account: id }); await w.tick(); w.held.find((x) => x.cmd === "halt" && x.args.account === id).go(NO); await w.tick(); }
+  for (const id of c.started) { w.start(id); await w.tick(); w.run("trSlotSet")(w.S, id, null); }
+  chk(); return text;
+}
+
+module.exports = { world, src, T0, wholeFails, wholeFailOpt, playWholeFail };

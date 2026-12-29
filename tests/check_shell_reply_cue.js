@@ -45,7 +45,7 @@ const at = require(path.join(S, "attach.js"));
 ok("標題 = 第一句用戶的話", M.replyTitleOf("ETH 突破回測") === "ETH 突破回測");
 ok("換行與連續空白收成一格", M.replyTitleOf("幫我\n\n回測   ETH") === "幫我 回測 ETH");
 ok("附件那幾行拿掉(不洩出 tmp/inbound 路徑)", M.replyTitleOf("看這張圖\n" + at.NOTE_OK.replace("{name}", "a.png") + "\n" + at.NOTE_FAIL) === "看這張圖");
-ok("只有附件:Blave", M.replyTitleOf(at.NOTE_OK.replace("{name}", "a.png")) === "Blave");
+ok("只有附件:Blave", M.replyTitleOf(at.NOTE_OK.replace("{name}", "a.png")) === "Blave" && M.replyTitleOf(at.NOTE_WSP.replace("{name}", "a.wsp")) === "Blave");
 ok("空／不是字串:Blave", M.replyTitleOf("") === "Blave" && M.replyTitleOf(null) === "Blave" && M.replyTitleOf(undefined) === "Blave");
 ok("超過 60 字:截 60 接「…」", M.replyTitleOf("字".repeat(70)) === "字".repeat(60) + "…" && M.replyTitleOf("字".repeat(60)) === "字".repeat(60));
 

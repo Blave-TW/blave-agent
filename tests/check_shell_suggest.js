@@ -311,7 +311,7 @@ const send = (msg, started = true) => { ctx.sugSnap(msg); W.ta.value = ""; ctx.s
   const sa = new Function((main.match(/function suggestArgs\(mode\) \{[^\n]*\}/) || ["function suggestArgs() { return null; }"])[0] + "\nreturn suggestArgs;")();
   ok("main.js suggestArgs:只送 reduced / off,normal 與怪值不帶", JSON.stringify(sa("reduced")) === '["--suggest-mode=reduced"]' && JSON.stringify(sa("off")) === '["--suggest-mode=off"]'
     && [undefined, "normal", "off --x", 3, null].every((m) => JSON.stringify(sa(m)) === "[]"));
-  ok("main.js runTurn 收 suggestMode、接在 viewingArgs 後面", /attachments, suggestMode \}\) \{/.test(main) && /\.\.\.viewingArgs\(viewing\),\n\s*\.\.\.suggestArgs\(suggestMode\),/.test(main));
+  ok("main.js runTurn 收 suggestMode、接在 viewingArgs 後面", /attachments, suggestMode, firstChange: rawChange \}\) \{/.test(main) && /\.\.\.viewingArgs\(viewing\),\n\s*\.\.\.suggestArgs\(suggestMode\),/.test(main));
   console.log(red ? "\n" + red + " 紅" : "\nALL PASS");
   process.exit(red ? 1 : 0);
 })();

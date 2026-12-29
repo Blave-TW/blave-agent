@@ -9,8 +9,9 @@
 /* ── 純邏輯(tests/check_shell_newstrategy.js 從原文切出來跑;這一段不准碰 DOM / i18n)── */
 const NS_FIELDS = ["name", "symbol", "timeframe", "indicators", "logic"];
 /* 五格 → 送到對話的那句:zh 全形「」：。、en 半形;空格跳過;全空 → "";邏輯尾端的 。！？ / .!? 先去掉再補。
+   指標與邏輯都空 → 句尾補 s.rest「其餘由你決定」(spec clarify-form-v2 C1:agent 照「用戶已授權」直接做,不出表單)。
    句型照 web nsCompose,但不附 web 那句「加密貨幣標的未註明市場時預設永續」:不從代號猜市場,哪個市場交給 agent 問或判斷。
-   f = { name, symbol, timeframe, indicators, logic },s = { lead, symbol, timeframe, indicators, logic }(字串表的字,由呼叫端代) */
+   f = { name, symbol, timeframe, indicators, logic },s = { lead, symbol, timeframe, indicators, logic, rest }(字串表的字,由呼叫端代) */
 function nsCompose(f, lang, s) {
   const v = (k) => String(f && f[k] != null ? f[k] : "").trim();
   const name = v("name"), sym = v("symbol"), tf = v("timeframe"), ind = v("indicators"), logic = v("logic");
@@ -29,6 +30,7 @@ function nsCompose(f, lang, s) {
     if (ind) msg += " " + s.indicators + ": " + ind + ".";
     if (logic) msg += " " + s.logic + ": " + logic.replace(/[.!?]+$/, "") + ".";
   }
+  if (!ind && !logic) msg += (lang === "zh" ? "" : " ") + s.rest;
   return msg;
 }
 /* 上網找點子要送出的那句(spec-0.1.13 §1.5)。mkt = crypto / tw / txf / any;s = { msg, topicTpl, mkt: { crypto, tw, txf, any } }(字串表的字,any 是空字串)。
@@ -58,7 +60,7 @@ function nsExFields(mkt, i, tr) {
 /* ── 純邏輯到此 ── */
 
 const NS = { sending: false, opener: null, fail: false, exKey: "" };   // fail = 上一次送出失敗:腳那一句留到下次送出 / 關框(讓人原樣重送)
-function nsStrings() { return { lead: t("ns.msgLead"), symbol: t("ns.msgSymbol"), timeframe: t("ns.msgTimeframe"), indicators: t("ns.msgIndicators"), logic: t("ns.msgLogic") }; }
+function nsStrings() { return { lead: t("ns.msgLead"), symbol: t("ns.msgSymbol"), timeframe: t("ns.msgTimeframe"), indicators: t("ns.msgIndicators"), logic: t("ns.msgLogic"), rest: t("ns.msgRest") }; }
 function nsFields() { const f = $("ns-modal"), o = {}; NS_FIELDS.forEach((k) => { const el = f.elements[k]; o[k] = el ? el.value : ""; }); return o; }
 // 閘門同「新增報告」的鈕(停機 / 逾時 / 回合中);這個框沒有 pending 態
 function nsGate() { const env = libEnv(); return rptAskState({ running: false, env,   // 回合中不再擋:另開分頁送(csSendAway)
@@ -230,7 +232,7 @@ async function ideaSend() {
   g("ns-modal").addEventListener("submit", (e) => { e.preventDefault(); nsSend(); });   // CSP form-action 'none':原生送出一律擋;Enter 與點鈕都走這裡
   g("ns-cancel").addEventListener("click", () => nsClose());
   g("ns-close").addEventListener("click", () => nsClose());
-  g("ns-lib").addEventListener("click", () => { if (NS.sending) return; nsClose(); libOpen(); });   // 關框、開同視角的策略庫
+  g("ns-lib").addEventListener("click", () => { if (NS.sending) return; nsClose(); brYield(); libOpen(); });   // 關框、開同視角的策略庫
   g("ns-scrim").addEventListener("mousedown", (e) => { if (e.target === g("ns-scrim")) nsClose(); });
   g("ns-scrim").addEventListener("keydown", (e) => trapTab(e, g("ns-modal")));
   g("idea-modal").addEventListener("input", ideaRefresh);

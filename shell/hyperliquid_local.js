@@ -194,6 +194,9 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, appVers
       const can = account === "new" ? await canAdd().catch(() => null) : null;
       const args = account === "new" ? { account, purpose: "bind", can_add: can === true } : { account, purpose: "bind" };
       if (mine !== seq) return { code: "REPLACED", detail: {} };
+      // 名單沒問到、又連著模擬:連上是加在旁邊還是取代它,這時講不準,不往下走
+      const venues = (report() || {}).venues || {};
+      if (account === "new" && can === null && venues.paper && venues.paper.credentials) return { code: "OFFLINE", detail: {} };
       const r = await send("keygen", args);
       if (mine !== seq) return { code: "REPLACED", detail: {} };
       if (!r || !r.ok) { const c = codeOf(r); return { code: c === "SINGLE_ONLY" && can === null ? "OFFLINE" : c, detail: {} }; }   // 名單沒問到:原因是連不上,不是只能連一個
@@ -206,6 +209,7 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, appVers
       expires_in: Math.max(1, left), lang };
     if (typeof a.short === "string") body.short = a.short;
     if (hl && typeof hl === "object") body.hl_addresses = hl;
+    if (a.renew_any_mode === true) body.renew_any_mode = true;   // 續期:哪一種帳戶模式都收(runtime hyperliquid_connect),簽章頁照它放行
     if (code) body.key_change_code = code;
     const r = await api(LOCAL_ENDPOINT, body), got = answer(r);
     if (f !== flow) return { code: "REPLACED", detail: {} };

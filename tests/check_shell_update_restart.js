@@ -6,6 +6,7 @@
 // 從 shell/main.js 原文切出來,配假的 dialog / tradeHost / updater / app 跑。不開 Electron、不碰真的收工路徑。
 // 跑法:node tests/check_shell_update_restart.js
 const fs = require("fs"), os = require("os"), path = require("path");
+require("./_own_tmp.js")();
 const SHELL = path.join(__dirname, "..", "shell");
 const src = fs.readFileSync(path.join(SHELL, "main.js"), "utf8"), upSrc = fs.readFileSync(path.join(SHELL, "updater.js"), "utf8");
 const cut = (s, head) => { const i = s.indexOf(head); if (i < 0) throw new Error("找不到 " + head); let d = 0; for (let k = s.indexOf("{", s.indexOf(")", i)); k < s.length; k++) { if (s[k] === "{") d++; else if (s[k] === "}" && --d === 0) return s.slice(i, k + 1); } throw new Error("切不出 " + head); };
@@ -35,26 +36,27 @@ function rig(o) {
     draftOk: o.draft === undefined, draftNote: false,
     draftDirty: async () => { log.push("draftDirty"); if (o.stopDuringDraft) child = false; return o.draft === "dirty"; },
     draftGate: async () => { log.push("draftGate"); return true; },
-    quitAsking: !!o.asking, moveAsking: !!o.moveAsking, quitting: false, restarting: null, setRestarting: (v) => { ctx.restarting = v; }, noteManualTarget: () => { log.push("noteManual"); }, installWatch: () => { log.push("installWatch"); }, anyTurn() { return !!(this.activeTurn || this.turnStarting); }, anyTurnOrQueued() { return !!(this.activeTurn || this.turnStarting); }, turnQueue: [], liveTurnCount() { return this.activeTurn || this.turnStarting ? 1 : 0; }, activeTurn: o.turn ? {} : null, turnStarting: false, tmLabels: { ...L }, TT: { quitDetail: TT.quitDetail, cloudTrading: (s) => !!(s && s.trading), stayGo: TT.stayGo }, process: { platform: o.platform || "darwin" },
+    quitAsking: !!o.asking, moveAsking: !!o.moveAsking, quitting: false, restarting: null, setRestarting: (v) => { ctx.restarting = v; }, noteManualTarget: () => { log.push("noteManual"); }, installWatch: () => { log.push("installWatch"); }, tradeBusyCode: () => "TRADE_BUSY", tradePending: () => (typeof o.pending === "function" ? o.pending(log) : !!o.pending), heldClose: false, installCalled: false, anyTurn() { return !!(this.activeTurn || this.turnStarting); }, anyTurnOrQueued() { return !!(this.activeTurn || this.turnStarting); }, turnQueue: [], liveTurnCount() { return this.activeTurn || this.turnStarting ? 1 : 0; }, activeTurn: o.turn ? {} : null, turnStarting: false, tmLabels: { ...L }, TT: { ...TT, quitDetail: TT.quitDetail, cloudTrading: (s) => !!(s && s.trading), stayGo: TT.stayGo }, process: { platform: o.platform || "darwin" },
     planRestart, cloudSt: () => (o.cloud ? { trading: true } : null), BrowserWindow: { getAllWindows: () => [] },
-    tradeMaybeLive: () => (child ? { venue: "binance" } : null), venueName: (id) => (id === "binance" ? "Binance" : ""),
+    tradeMaybeLive: () => (child ? { venue: "binance" } : null), venueName: (id) => (id === "binance" ? "Binance" : ""), siteLang: () => "zh", tmLabels: {},
     showMain: () => { log.push("showMain"); },
     tm: () => ({ track: (ev, p) => { tracked.push(ev + ":" + p.name); log.push("used"); } }),
     dialog: { showMessageBox: () => { log.push("NATIVE DIALOG"); return Promise.resolve({ response: 0 }); } },
     updAsk: (kind, data) => { boxes.push({ kind, data }); log.push("ask:" + kind); nAsk++; if (o.onAsk) o.onAsk(nAsk, kind); const go = typeof o.go === "function" ? o.go(nAsk, kind) : !!o.go; return Promise.resolve(go); },
     updater: () => ({ state: () => ({ phase, version: "0.1.36" }), install: () => { const res = o.installRes || (phase !== "ready" && phase !== "blocked" ? { ok: false, error: "NOT_READY" } : child ? { ok: false, error: "TRADING" } : { ok: true }); log.push("install:" + (res.ok ? "ok" : res.error)); if (o.installThrows) throw new Error("boom"); return res; } }),
     app: { quit: () => log.push("app.quit") },
-    _tradeHost: { status: () => ({ report: { venues: o.venues || { binance: READY } } }), noteQuit: () => { log.push("noteQuit"); if (o.noteQuitThrows) throw new Error("note"); },
+    _tradeHost: { status: () => ({ report: o.report || { venues: o.venues || { binance: READY } } }), noteQuit: () => { log.push("noteQuit"); if (o.noteQuitThrows) throw new Error("note"); },
       stop: () => { log.push("stop:start"); if (o.stopThrows) return Promise.reject(new Error("stop")); return new Promise((ok) => setTimeout(() => { child = false; log.push("stop:done"); ok(); }, 30)); } },
     console: { error: () => {} },
     // 0.2.3 trade_stopped:收工前判類(tests/check_shell_telemetry.js 測判法);記下在 log 的第幾步叫的
     startStep: (_w, fn) => fn(), tradeStopQuit: (c) => { stops.push({ c, at: log.length }); return null; },
     // 0.1.12:背景安裝的 pip 在跑時要先收掉(稽核 0.1.12 P1-1);沒在裝時是立刻回來的 no-op,不進 log
-    engineAbort: () => (o.installing ? new Promise((ok) => setTimeout(() => { log.push("engineAbort"); ok(true); }, 10)) : Promise.resolve(false)),
+    engineAbort: () => (o.installing ? new Promise((ok) => setTimeout(() => { log.push("engineAbort"); if (o.closeInAbort) ctx.heldClose = true; ok(true); }, 10)) : Promise.resolve(false)),
   };
   Object.defineProperty(ctx, "quitConfirmed", { get: () => quitConfirmed, set: (v) => { quitConfirmed = v; log.push("quitConfirmed=" + v); } });
   ctx.venueReady = (v) => !!(v && v.credentials && v.pair && v.order && v.account);
   ctx.tradePaperOnly = new Function("ctx", "with (ctx) { " + cut(src, "function tradePaperOnly(") + "\n return tradePaperOnly; }")(ctx);
+  ctx.quitVenue = new Function("ctx", "with (ctx) { " + src.match(/\nconst venueName = [^\n]+/)[0] + "\n" + cut(src, "function quitVenue(") + "\n return quitVenue; }")(ctx);
   const fn = new Function("ctx", "with (ctx) { " + RESTART + "\n return restartToUpdate; }")(ctx);
   return { run: (opts) => fn(opts), log, boxes, tracked, stops, ctx, confirmed: () => quitConfirmed, setPhase: (p) => { phase = p; } };
 }
@@ -95,7 +97,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     t("§4.1 開著時開始下單:按重新啟動後主行程改問 §4.2(由主行程回畫面開),不直接裝", r.log.join() === "ask:plain,ask:trading" && res.error === "CANCELED", r.log); }
   // 稽核 P3-1:直接裝送出之後 Squirrel／NSIS 才失敗(onState phase error、restarting 不是 installing):收回 draftOk
   { const ON = cut(src, "const onState = (st) =>").replace(/^const onState = /, ""), log = [];
-    const ctx = { BrowserWindow: { getAllWindows: () => [] }, _officialBackup: null, restarting: null, draftOk: true, app: { quit: () => log.push("app.quit") }, installFailed: () => log.push("installFailed"), upNotesKick: (v) => log.push("notes:" + v), _upStaged: null };
+    const ctx = { BrowserWindow: { getAllWindows: () => [] }, _officialBackup: null, restarting: null, draftOk: true, app: { quit: () => log.push("app.quit") }, installFailed: () => log.push("installFailed"), updReadyNote: () => {}, upNotesKick: (v) => log.push("notes:" + v), _upStaged: null };
     const on = new Function("ctx", "with (ctx) { return (" + ON + "); }")(ctx);
     on({ phase: "ready", version: "0.1.36" }); const kept = ctx.draftOk;
     on({ phase: "error" }); const dropped = ctx.draftOk === false && log.join() === "notes:0.1.36";
@@ -104,7 +106,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   { const r = rig({ trading: false, phase: "ready", installing: true }), res = await r.run({ confirmed: true });
     t("0.1.12 背景安裝的 pip 在跑:先收掉 pip(等它結束)再 install", res.ok === true && r.log.join() === "engineAbort,install:ok,noteManual,used,installWatch", r.log); }
   { const r = rig({ trading: true, go: true, installing: true }), res = await r.run();
-    t("0.1.12 下單中、按確認、pip 也在跑:停單收完 → 收 pip → install", res.ok === true && r.log.join() === "ask:trading,used,quitConfirmed=true,noteQuit,stop:start,stop:done,engineAbort,install:ok,noteManual", r.log); }
+    t("0.1.12 下單中、按確認、pip 也在跑:停單收完 → 收 pip → install", res.ok === true && r.log.join() === "ask:trading,used,quitConfirmed=true,noteQuit,stop:start,stop:done,engineAbort,install:ok,noteManual,installWatch", r.log); }
   { const r = rig({ trading: true, go: false }), res = await r.run();
     t("下單中、按取消:沒 noteQuit、沒 stop、沒 install;回 CANCELED", res.error === "CANCELED" && r.log.join() === "ask:trading", r.log);
     t("…取消後旗標都還原:quitConfirmed 沒設、restarting 沒設(下次結束 / 再按照樣會問)", r.confirmed() === false && r.ctx.restarting === null);
@@ -120,7 +122,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     t("雲端也確定在下單:§4.2 帶 cloud: true(畫面加 tm.quitCloudNote)", r.boxes[0].data.cloud === true); }
   t("系統原生框退役:restartToUpdate 裡沒有 dialog.showMessageBox、沒有 stayGo、沒有 updateBody", !/showMessageBox|stayGo|updateBody/.test(RESTART));
   { const r = rig({ trading: true, go: true }), res = await r.run();
-    t("按確認:順序 quitConfirmed=true → noteQuit → stop 收完 → install(收工走結束 app 同一條)", r.log.join() === "ask:trading,used,quitConfirmed=true,noteQuit,stop:start,stop:done,install:ok,noteManual" && res.ok === true, r.log);
+    t("按確認:順序 quitConfirmed=true → noteQuit → stop 收完 → install(收工走結束 app 同一條)", r.log.join() === "ask:trading,used,quitConfirmed=true,noteQuit,stop:start,stop:done,install:ok,noteManual,installWatch" && res.ok === true, r.log);
     t("…trade_stopped:按確認之後、noteQuit 之前判成 update,只一次", JSON.stringify(r.stops) === JSON.stringify([{ c: "update", at: r.log.indexOf("noteQuit") }]), r.stops);
     t("…交給 quitAndInstall 之後 restarting = installing(紅燈、Cmd+Q 放行,它要關視窗才能重開)", r.ctx.restarting === "installing");
     t("…沒有另外接回下單(重開後對帳器照規矩停著)", !/_tradeHost\.(start|send)\(|tradeHost\(\)\.(start|send)\(|tradeStartIfReady|"resume"/.test(RESTART));
@@ -131,7 +133,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     t("收工中 restarting = stopping(send-message 回忙碌、選單列那一行停用、紅燈只收視窗都看它)", r.ctx.restarting === "stopping");
     const p2 = r.run(); const res = await Promise.all([p1, p2]);
     t("A 收工中再按一次:不開第二個框、noteQuit / stop / install 各一次,第二次回 ASKING", r.boxes.length === 1 && r.log.filter((x) => x === "noteQuit").length === 1 && r.log.filter((x) => x === "stop:start").length === 1
-      && r.log.filter((x) => /^install/.test(x)).length === 1 && res[1].error === "ASKING", [r.log, res]); }
+      && r.log.filter((x) => /^install:/.test(x)).length === 1 && res[1].error === "ASKING", [r.log, res]); }
   { const r = rig({ trading: true, go: true }); const p1 = r.run(); await sleep(10);
     const src2 = cut(src, "async function startTurn(");
     t("B 收工中送聊天:startTurn 把 restarting 算進忙碌(回合開不起來,不會被無聲砍掉)", /if \(restarting \|\| turns\.has\(sid\)\) return \{ busy: true \};/.test(src2) && !!r.ctx.restarting); await p1; }
@@ -201,7 +203,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       quitting: false, quitConfirmed: false, quitAsking: false, restarting: null, draftOk: false, draftNote: false, lastVenue: "paper", venueReady: (v) => !!(v && v.credentials && v.pair && v.order && v.account), twHeld: !!o.held, moved: false,
       turns: o.turn ? 1 : 0, turnQueue: [], anyTurn: () => ctx.turns > 0, anyTurnOrQueued: () => ctx.turns > 0 || ctx.turnQueue.length > 0, liveTurnCount: () => ctx.turns, quitTurnBody: () => "", draftNoted: (x) => x, twLots: () => ({ held: ctx.twHeld, pres: { lots: 1, known: true }, cap: { lots: 0, known: true } }),
       process: { platform: o.platform || "darwin" }, BrowserWindow: { getAllWindows: () => (o.noMain ? [] : [win]) }, isOurPageUrl: () => true, get _tradeHost() { return { status: () => ctx.st, isRunning: () => !!ctx.daemon, noteQuit() {}, stop: async () => { log.push("stop"); ctx.daemon = false; } }; },
-      TT: { stayGo: TT.stayGo, quitDetail: () => "", cloudTrading: () => false, recAny: TT.recAny, addedBound: TT.addedBound }, cloudSt: () => null, venueName: () => "", showMain: () => log.push("showMain"), setRestarting: (v) => { ctx.restarting = v; }, engineAbort: async () => {}, _codexPkg: null,
+      TT: { stayGo: TT.stayGo, quitDetail: () => "", cloudTrading: () => false, recAny: TT.recAny, addedBound: TT.addedBound, paused: TT.paused, recsOff: TT.recsOff }, cloudSt: () => null, venueName: () => "", showMain: () => log.push("showMain"), setRestarting: (v) => { ctx.restarting = v; }, engineAbort: async () => {}, _codexPkg: null,
       tm: () => ({ track: (ev, p) => tracked.push(ev + ":" + p.name) }), console: { error: (e) => errs.push(String(e)) }, updater: () => ({ state: () => ({ error: ctx.stuck ? "MOVE_NEEDED" : null }) }),
       engineBusy: !!o.engineBusy, engineSetup: () => ({ busy: () => ctx.engineBusy, compiling: () => false }), _engineSetup: null, _engineRun: null, needsAuth: o.needsAuth || null, moveNeedsAuth: () => !!ctx.needsAuth, moveAuthReason: () => ctx.needsAuth || null,
       app: { isPackaged: o.packaged !== false, getPath: () => dir, isInApplicationsFolder: () => { log.push("inApps?"); return !!o.inApps; }, on: (ev, f) => { on[ev] = f; },
@@ -401,17 +403,77 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // ── 0.1.12 結束 app:背景安裝的 pip 在跑就先收掉(稽核 0.1.12 P1-1);沒在裝、常駐程式也沒在跑就直接放行 ──
   { const BQ = cut(src, 'app.on("before-quit", (e) => {');
+    const NAME = (tmLabels) => new Function("TT", "tmLabels", src.match(/\nconst venueName = [^\n]+/)[0] + "; return venueName;")(TT, tmLabels);
     const quitRig = (o) => {
       const log = [], ctx = { restarting: null, quitting: false, quitConfirmed: false, quitAsking: false, draftOk: true, draftNote: false, draftNoted: (d) => d, moveAsking: !!o.moveAsking, anyTurn() { return !!(this.activeTurn || this.turnStarting); }, anyTurnOrQueued() { return !!(this.activeTurn || this.turnStarting); }, turnQueue: [], liveTurnCount() { return this.activeTurn || this.turnStarting ? 1 : 0; }, activeTurn: o.turn ? {} : null, turnStarting: false,
-        tradeMaybeLive: () => (o.live ? { venue: "binance" } : null), showMain: () => log.push("showMain"), BrowserWindow: { getAllWindows: () => [] }, tmLabels: { ...L, quitBody: "q {venue}", quitTitle: "t", quitTurnTitle: "tt", quitTurnBody: "tb" }, venueName: () => "Binance", cloudSt: () => null, twLots: () => ({ pres: { lots: 0, known: true }, cap: { lots: 0, known: true }, held: false }),
-        TT: { quitDetail: TT.quitDetail, cloudTrading: () => false, stayGo: TT.stayGo }, process: { platform: "darwin" }, dialog: { showMessageBox: () => { log.push("dialog"); return new Promise(() => {}); } },
-        _tradeHost: o.daemon ? { isRunning: () => true, stop: () => new Promise((ok) => setTimeout(() => { log.push("daemon:stopped"); ok(); }, 10)) } : null,
+        tradeMaybeLive: () => (o.live ? { venue: "binance" } : null), showMain: () => log.push("showMain"), BrowserWindow: { getAllWindows: () => [] }, tmLabels: { ...L, quitBody: o.body || "q {venue}", quitTitle: "t", quitTurnTitle: "tt", quitTurnBody: "tb" }, venueName: () => o.venue || "Binance", siteLang: () => o.lang || "zh", quitVenue: (...a) => ctx.qv(...a), cloudSt: () => null, twLots: () => { const z = { lots: 0, known: true }, w = { pres: z, cap: z, ...o.tw }; return { ...w, held: [w.pres, w.cap].some((x) => !x.known || x.lots > 0) }; },
+        TT: { ...TT, cloudTrading: () => !!o.cloudOn }, process: { platform: "darwin" }, dialog: { showMessageBox: (_w, b) => { log.push("dialog"); ctx.detail = b && b.detail; return new Promise(() => {}); } },
+        _tradeHost: o.report ? { isRunning: () => true, status: () => ({ report: o.report }), stop: async () => {} } : o.daemon ? { isRunning: () => true, status: () => null, stop: () => new Promise((ok) => setTimeout(() => { log.push("daemon:stopped"); ok(); }, 10)) } : null,
         _codexPkg: o.codex ? { busy: () => true, abort: () => new Promise((ok) => setTimeout(() => { log.push("codexAbort"); ok(true); }, 5)) } : null,   // 0.1.39 Codex 引擎套件下載中
         _engineSetup: { busy: () => !!o.installing, compiling: () => !!o.compiling }, engineAbort: () => new Promise((ok) => setTimeout(() => { log.push("engineAbort"); ok(true); }, 5)),
         app: { on: (ev, fn) => { ctx.handler = fn; }, quit: () => log.push("app.quit") } };
-      new Function("ctx", "with (ctx) { " + BQ + "); }")(ctx);
+      if (o.names) ctx.venueName = NAME(ctx.tmLabels);
+      if (o.real) ctx.tradeMaybeLive = new Function("TT", "venueReady", "_tradeHost", "lastVenue", cut(src, "function tradeLive(") + "\n" + cut(src, "function tradeMaybeLive(") + "; return tradeMaybeLive;")(TT, () => true, { status: () => ({ alive: true, running: true, report: o.report }) }, "binance");
+      new Function("ctx", "with (ctx) { ctx.qv = " + cut(src, "function quitVenue(") + ";\n" + BQ + "); }")(ctx);
       return { fire: async () => { const e = { prevented: false, preventDefault() { this.prevented = true; } }; ctx.handler(e); await sleep(40); return e.prevented; }, log, ctx };
     };
+    { const T = new Function(fs.readFileSync(path.join(SHELL, "renderer", "strings.js"), "utf8") + "; return STRINGS;")(), say = async (lang, venue) => { const q = quitRig({ live: true, lang, venue, body: T[lang]["tm.quitBody"] }); await q.fire(); return q.ctx.detail; };
+      const zh = [await say("zh", "Binance"), await say("zh", "模擬交易"), await say("zh", "群益")], en = await say("en", "Binance");
+      t("結束確認框:中文裡英文交易所名前面空一格、中文名不空,英文照原句", zh[0].includes("部位留在 Binance。") && zh[1].includes("部位留在模擬交易。") && zh[2].includes("部位留在群益。") && en.includes("stay at Binance. "), [zh, en]); }
+    { const T = new Function(fs.readFileSync(path.join(SHELL, "renderer", "strings.js"), "utf8") + "; return STRINGS;")(), NAMES = (S) => ({ venueCapital: S["cap.venue"], venuePresident: S["pres.venue"], venueSinopac: S["sp.venue"], venueFubon: S["fb.venue"], paperVenue: S["cx.paperShort"] });
+      // on = 對帳器在跑的帳戶;o.off 停著、o.back 當掉了正要自己再起來、o.paused 那個帳戶自己暫停、o.unbound 沒綁著、o.held Blave 在那裡還有部位、o.row 換掉那幾列的欄位
+      const ago = (min) => new Date(Date.now() - min * 60000).toISOString().slice(0, -1);   // 快照的時間:UTC、不帶時區
+      const rep = (on, o = {}) => { const all = on.concat(o.off || [], o.back || []); return { venues: { binance: {} }, halt: {}, self_ledger: true, close_state: o.cs, daemon: { reconciler: { running: false, wanted: false }, reconcilers: Object.fromEntries(all.map((id) => [id, { running: on.includes(id), wanted: !(o.off || []).includes(id) }])) },
+        trade_accounts: all.map((id) => ({ id, bound: !(o.unbound || []).includes(id), halt: (o.paused || []).includes(id) ? { halted: true, at: ago(6) + "Z" } : { halted: false }, order_unconfirmed: [], last_reconcile: { ts: ago(1), orders: [], ledger: (o.held || []).includes(id) ? { BTCUSDT: { side: "long", size: 5, qty: 1 } } : { ETHUSDT: { size: 0 } } }, ...(o.row || {})[id] })) }; };
+      const at = async (lang, report) => { const q = quitRig({ live: true, lang, report, names: true, body: T[lang]["tm.quitBody"] }); Object.assign(q.ctx.tmLabels, NAMES(T[lang])); await q.fire(); const m = /(?:部位留在|positions stay at )(.*?)(?:。| ?\. When)/.exec(q.ctx.detail); return m ? m[1] : q.ctx.detail; };
+      const same = async (name, report, zh, en) => { const got = [await at("zh", report), await at("en", report)]; t("結束確認框,多帳戶:" + name, got[0] === zh && got[1] === en, got); };
+      await same("兩家都在下單 → 都寫", rep(["binance__a2", "okx"]), " OKX、Binance", "OKX and Binance");
+      await same("三家以上照帳戶順序(不照字母、不照兩位數的字面),券商寫中文名", rep(["sinopac__a10", "binance__a2", "okx", "president__a3"]), " OKX、Binance、統一期貨、永豐期貨", "OKX, Binance, President Futures, and SinoPac Futures");
+      await same("第一家是中文名 → 前面不空格", rep(["capital", "okx__a2", "fubon__a3"]), "群益期貨、OKX、富邦期貨", "Capital Futures, OKX, and Fubon Futures");
+      await same("同一家兩個帳戶 → 只寫一次", rep(["okx", "okx__a2", "binance__a3"]), " OKX、Binance", "OKX and Binance");
+      await same("暫停、停著而且沒有部位的,沒綁著的:不寫", rep(["binance", "okx__a2", "bybit__a3", "coinw__a4"], { paused: ["binance"], unbound: ["bybit__a3"], off: ["bingx__a5"] }), " OKX、CoinW", "OKX and CoinW");
+      { const P = (o) => rep(["binance", "okx__a2", "bybit__a3"], { paused: ["okx__a2"], ...o }), R = (row) => P({ row: { okx__a2: row } }), BOTH = [" Binance、OKX、Bybit", "Binance, OKX, and Bybit"], LESS = [" Binance、Bybit", "Binance and Bybit"], L = (x) => ({ last_reconcile: { ts: ago(1), orders: [], ledger: {}, ...x } }), NOW = Date.now() / 1000;
+        await same("暫停著、Blave 還有部位的也寫", P({ held: ["okx__a2"] }), ...BOTH);
+        await same("…只剩現貨也算", R(L({ ledger: { "ETHUSDT@spot": { qty: 0.5 } } })), ...BOTH);
+        await same("停著、還有部位的也寫", rep(["binance", "bybit__a3"], { off: ["okx__a2"], held: ["okx__a2"] }), ...BOTH);
+        for (const [why, row] of [["還沒有快照", { last_reconcile: null }], ["快照沒有帳本", L({ ledger: undefined })], ["有結果不明的單", { order_unconfirmed: [{ key: "BTCUSDT" }] }], ["結果不明的單讀不到", { order_unconfirmed: null }], ["暫停前那一輪有單", L({ ts: ago(7), orders: [{}] })], ["快照沒有時間", L({ ts: null })], ["有單、不知道暫停是什麼時候", { halt: { halted: true }, ...L({ orders: [{}] }) }]])
+          await same("暫停著、看不出有沒有部位(" + why + ")→ 寫", R(row), ...BOTH);
+        // 休市讀不到帳戶的那幾輪不寫快照:對帳器在跑,收盤前那一份照算。沒在跑的,舊快照不算數
+        await same("暫停著、對帳器在跑,9 小時前的快照沒有部位(休市)→ 不寫", R({ ...L({ ts: ago(540) }), halt: { halted: true, at: ago(600) + "Z" } }), ...LESS);
+        await same("…對帳器沒在跑 → 寫", rep(["binance", "bybit__a3"], { off: ["okx__a2"], row: { okx__a2: L({ ts: ago(540) }) } }), ...BOTH);
+        await same("…對帳器沒在跑,剛寫的快照沒有部位 → 不寫", rep(["binance", "bybit__a3"], { off: ["okx__a2"], row: { okx__a2: L({ ts: ago(9) }) } }), ...LESS);
+        await same("…機器說帳本可能漏了一筆成交 → 寫", P({ cs: { okx__a2: "check" } }), ...BOTH);
+        await same("暫停後才算出來的單沒有送(關閉部位後訊號還在)→ 不寫", R(L({ orders: [{}] })), ...LESS);
+        await same("Blave 從沒在那裡下過單 → 不寫", P({ cs: { okx__a2: "nothing" }, row: { okx__a2: { last_reconcile: null } } }), ...LESS);
+        const whole = (account) => ({ ...R({ account }), self_ledger: false });
+        await same("不看自己帳本的機器:讀到帳戶有部位 → 寫", whole({ ok: true, read_at: NOW, positions: { BTCUSDT: { size: 3 } } }), ...BOTH);
+        await same("…剛讀到、沒有部位 → 不寫", whole({ ok: true, read_at: NOW, positions: {} }), ...LESS);
+        await same("…讀不到或讀數舊了 → 寫", whole({ ok: true, read_at: NOW - 600, positions: {} }), ...BOTH);
+        await same("…這一輪沒讀到(ok 不是 true)→ 寫", whole({ ok: false, read_at: NOW, positions: {} }), ...BOTH);
+        await same("這一輪讀不到 .env(每一列都寫沒綁)→ 不當成解除了", { ...P({ held: ["okx__a2"], unbound: ["binance", "okx__a2", "bybit__a3"] }), venues: {}, venues_unread: true }, ...BOTH);
+        // 統一、群益有自己那一句時,別家與雲端那兩句接在後面
+        const S = T.zh, box = async (o) => { const q = quitRig({ real: true, lang: "zh", names: true, body: S["tm.quitBody"], ...o }); Object.assign(q.ctx.tmLabels, NAMES(S), { presQuitTitle: S["pres.quit.title"], presQuitBody: S["pres.quit.body"], presQuitUnknown: S["pres.quit.unknown"], caplQuitBody: S["capl.quit.body"], caplQuitUnknown: S["capl.quit.unknown"], quitCloudNote: S["tm.quitCloudNote"] }); await q.fire(); return q.ctx.detail; };
+        const pres = { pres: { lots: 2, known: true } }, P2 = S["pres.quit.body"].replace("{lots}", "2"), Q = (v) => S["tm.quitBody"].replace("{venue}", v), N = S["tm.quitCloudNote"], TWO = rep(["president", "okx__a2"], { held: ["president"] });
+        const got = [await box({ tw: pres, report: TWO }), await box({ tw: pres, report: TWO, cloudOn: true }), await box({ tw: pres, report: rep(["president"], { held: ["president"] }), cloudOn: true }),
+          await box({ tw: pres, report: rep(["president", "okx__a2"], { held: ["president", "okx__a2"], paused: ["president", "okx__a2"] }) }), await box({ tw: pres, report: rep(["president", "okx__a2"], { held: ["president"], paused: ["president", "okx__a2"] }), cloudOn: true }),
+          await box({ tw: pres, report: rep(["president", "capital"], { held: ["president"] }) }), await box({ tw: { pres: { lots: 0, known: false } }, report: { ...rep(["president", "okx__a2"], { held: ["president", "okx__a2"] }), halt: { halted: true } } }), await box({ tw: pres, report: { ...TWO, halt: { halted: true } } })];
+        const want = [P2 + "\n\n" + Q(" OKX"), P2 + "\n\n" + Q(" OKX") + "\n\n" + N, P2 + "\n\n" + N, P2 + "\n\n" + Q(" OKX"), P2, P2 + "\n\n" + Q("群益期貨"), S["pres.quit.unknown"] + "\n\n" + Q(" OKX"), P2];
+        t("結束確認框,統一有部位:別家在下單或還有部位時那一句接在後面,不重複寫統一;雲端在下單的那一句也在", JSON.stringify(got) === JSON.stringify(want), got); }
+      await same("只剩一家在下單 → 寫那一家,不是第一家", rep(["binance", "okx__a2"], { paused: ["binance"] }), " OKX", "OKX");
+      await same("各帳戶那一塊沒有(單帳戶、舊 daemon)或都對不上 → 照舊那一家", { venues: {} }, " Binance", "Binance");
+      await same("當掉了正要自己再起來的也寫", rep(["binance"], { back: ["okx__a2"] }), " Binance、OKX", "Binance and OKX");
+      // 問不問用 main.js 原文判:每個帳戶都各自暫停 = 沒有在下單,跟整台暫停一樣不跳框
+      const asks = async (report) => { const q = quitRig({ real: true, lang: "zh", report, names: true, body: T.zh["tm.quitBody"] }); await q.fire(); return q.log.includes("dialog") ? (/部位留在 ?(.*?)。/.exec(q.ctx.detail) || [])[1] : null; };
+      const got = [await asks(rep(["binance", "okx__a2"], { paused: ["binance", "okx__a2"] })), await asks(rep(["okx__a2"], { paused: ["okx__a2"] })), await asks({ ...rep(["binance", "okx__a2"]), halt: { halted: true } }),
+        await asks(rep(["binance", "okx__a2"], { paused: ["binance"] })), await asks(rep(["binance", "okx__a2"], { paused: ["binance", "okx__a2"], back: ["bybit__a3"] })), await asks(rep([], { off: ["binance"], back: ["okx__a2"] })), await asks(rep([], { off: ["binance", "okx__a2"] }))];
+      t("結束確認框,多帳戶:每個帳戶都各自暫停、整台暫停、都停著 → 不問;還有一個沒暫停、或正要自己再起來 → 照問、寫那一家", JSON.stringify(got) === JSON.stringify([null, null, null, "OKX", "Bybit", "OKX", null]), got);
+      // 更新重開的框:同一句、同一份名單
+      const upd = async (o) => { const r = rig({ trading: true, go: false, ...o }); await r.run(); const b = r.boxes.find((x) => x.kind === "trading"); return b ? b.data.venue : null; };
+      const u = [await upd({ report: rep(["okx", "binance__a2"]) }), await upd({ report: rep(["binance", "okx__a2"], { paused: ["binance"] }) }), await upd({ report: rep(["binance", "okx__a2"], { paused: ["binance"], held: ["binance"] }) }), await upd({})];
+      t("更新重開的框:在下單的幾家都寫、暫停的有部位才寫、單帳戶照舊", JSON.stringify(u) === JSON.stringify(["OKX、Binance", "OKX", "Binance、OKX", "Binance"]), u);
+      { const r = rig({ trading: true, go: false, report: rep(["okx", "binance__a2"]) }); let n = 0; const live = r.ctx.tradeMaybeLive; r.ctx.tradeMaybeLive = () => (++n > 2 ? null : live()); await r.run(); const d = (r.boxes.find((x) => x.kind === "trading") || {}).data;
+        t("…問之前剛好停了:交易所名留空,不列出別家", !!d && d.venue === "" && !("paper" in d), r.boxes); }
+      await same("這一輪沒有帳戶清單 → 看對帳器那一塊,停著的看不出有沒有部位、也寫", { error: "x", daemon: { reconcilers: { okx: { running: true }, binance__a2: { running: true }, "Bad id": { running: true }, bybit__a3: null, coinw__a4: { running: false, wanted: false } } } }, " OKX、Binance、CoinW", "OKX, Binance, and CoinW"); }
     { const q = quitRig({ installing: true }); const prevented = await q.fire();
       t("結束 app、pip 在跑:先攔下、收掉 pip、再 app.quit()", prevented && q.log.join() === "engineAbort,app.quit" && q.ctx.quitting === true, q.log); }
     { const q = quitRig({ installing: true, daemon: true }); await q.fire();
@@ -440,10 +502,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const rs = src.indexOf(RESTART), re = rs + RESTART.length;
   // 0.1.36 起第二條:每天 06:00 的 scheduledInstall(spec desktop-update-pill §5)。只有它與 restartToUpdate 叫得到 install()
   const SCHED = cut(src, "async function scheduledInstall("), ss = src.indexOf(SCHED), se = ss + SCHED.length;
-  const installs = [...src.matchAll(/\.install\(\)/g)].map((m) => m.index);
-  t("§5 main.js 裡每一個 .install() 都在 restartToUpdate 或 scheduledInstall 裡面", installs.length >= 2 && installs.every((i) => (i > rs && i < re) || (i > ss && i < se)), installs.length);
+  const installs = [...src.matchAll(/\.install\(/g)].map((m) => m.index);
+  t("§5 main.js 裡的 .install( 剛好三處,都在 restartToUpdate 或 scheduledInstall 裡面", installs.length === 3 && installs.every((i) => (i > rs && i < re) || (i > ss && i < se)), installs.length);
+  t("§5 每個 .install( 前一句都是 installCalled = true(平倉那道閘靠它知道已經交出去了)", installs.every((i) => /installCalled = true;\s*(?:const )?res = updater\(\)$/.test(src.slice(0, i))));
+  const named = src.replace(/\/\*[\s\S]*?\*\//g, "").split("\n").map((l) => l.replace(/\/\/.*$/, "")).filter((l) => /\bscheduledInstall\b/.test(l));
+  t("§5 scheduledInstall 這個字在註解以外剛好三行(定義、每分鐘計時器、updBootStart):當成函式傳出去也算", named.length === 3, named);
   const schedCallers = src.split("\n").filter((l) => /scheduledInstall\(/.test(l) && !/async function scheduledInstall\(/.test(l) && !/^\s*(\/\/|\/\*|\*)/.test(l));
-  t("§5 scheduledInstall 只有一個呼叫點:啟動時掛的每分鐘計時器;IPC 叫不到它(handle / ipcMain 那幾行沒有它)", schedCallers.length === 1 && /setInterval\(\(\) => \{ scheduledInstall\(\)\.catch\(/.test(schedCallers[0])
+  t("§5 scheduledInstall 只有兩個呼叫點:啟動時掛的每分鐘計時器、剛開 app 那一次(updBootStart);IPC 叫不到它(handle / ipcMain 那幾行沒有它)", schedCallers.length === 2 && /setInterval\(\(\) => \{ scheduledInstall\(\)\.catch\(/.test(schedCallers[0])
+    && /judge: \(r\) => scheduledInstall\(Date\.now\(\), r\)/.test(schedCallers[1]) && cut(src, "function updBootStart(").includes(schedCallers[1])
     && !src.split("\n").some((l) => /ipcMain\.|\bhandle\("/.test(l) && /scheduledInstall/.test(l)), schedCallers);
   t("§5 scheduledInstall 不跳任何框、不送 update_restart、不叫 restartToUpdate;判斷交給 schedupdate.js", !/showMessageBox|updAsk|update_restart|restartToUpdate|new Notification/.test(SCHED) && /require\("\.\/schedupdate"\)/.test(SCHED));
   const callers = src.split("\n").filter((l) => /restartToUpdate\(/.test(l) && !/async function restartToUpdate\(/.test(l) && !/^\s*(\/\/|\/\*|\*)/.test(l));
@@ -507,15 +573,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const ctx = { app: { on: (ev, f) => { on[ev] = f; }, quit: () => log.push("app.quit"), relaunch: () => log.push("app.relaunch"), getVersion: () => "0.1.45" },
         restarting: null, quitConfirmed: false, quitting: false, quitAsking: false, moveAsking: false, moveKick: () => {}, appLoc: () => "na", draftOk: false, draftNote: false, hiddenSaid: false, bgHidden: !!o.bgHidden, bgAuto: false,
         _relay: { isOn: () => o.phone !== false, isVisible: () => o.phone !== false }, _tradeHost: { status }, lastVenue: "paper", venueReady: (v) => !!(v && v.credentials && v.pair && v.order && v.account),
-        anyTurn: () => !!o.turn, anyTurnOrQueued: () => !!(o.turn || o.queued), twLots: () => ({ held: !!o.twHeld }), isOurPageUrl: () => true, draftGate: async () => { log.push("draftGate"); return false; }, draftDirty: async () => false, tmLabels: {},
+        anyTurn: () => !!o.turn, anyTurnOrQueued: () => !!(o.turn || o.queued), twLots: () => ({ held: !!o.twHeld, updHeld: !!o.twHeld }), isOurPageUrl: () => true, draftGate: async () => { log.push("draftGate"); return false; }, draftDirty: async () => false, tmLabels: {},
+        tradeBusyCode: () => "TRADE_BUSY", tradePending: () => !!o.pending, bootLog: () => ({ add() {}, ungo() {}, release() { log.push("bootLog.release"); } }), _notice: null, heldClose: false, installCalled: false,
         Notification: { isSupported: () => false }, notifWatch: (n) => n, phoneHiddenSaid: () => true, phoneHiddenSaidSet() {}, setRestarting: (v) => { ctx.restarting = v; log.push("restarting:" + v); },
         engineAbort: async () => { if (o.onAbort) o.onAbort(ctx, windows); }, planRestart, updAsk: async () => true, tm: () => ({ track: (ev, p) => tracked.push(ev + ":" + (p.name || p.stage)) }),
         updAutoGet: () => o.on !== false, updSchedRec: () => ({ target: prefs.updSchedTarget || null, failed: prefs.updSchedFailed || null, manual: prefs.updManualTarget || null }), updSchedReports: () => ({ running: false, next_due_at: null }), updSchedJobs: () => ({}), engineSetup: () => ({ busy: () => false }), _engineRun: null,
-        pageAsk: async (x) => (/upIdleUi/.test(x) ? o.uiIdle !== false : !!o.dirty), uiPrefsPatch: (p) => { Object.assign(prefs, p); log.push("prefs:" + Object.keys(p).join("+")); }, _schedRunning: false, venueName: () => "", cloudSt: () => null, TT: { recAny: TT.recAny, addedBound: TT.addedBound }, tradePaperOnly: () => false, showMain: () => log.push("showMain"), draftMainWin: () => (o.noMain ? null : windows[0] || null),
+        pageAsk: async (x) => (/upIdleUi/.test(x) ? o.uiIdle !== false : !!o.dirty), uiPrefsPatch: (p) => { Object.assign(prefs, p); log.push("prefs:" + Object.keys(p).join("+")); }, _schedRunning: false, _schedStuck: false, venueName: () => "", cloudSt: () => null, TT: { recAny: TT.recAny, addedBound: TT.addedBound, paused: TT.paused, recsOff: TT.recsOff }, tradePaperOnly: () => false, showMain: () => log.push("showMain"), draftMainWin: () => (o.noMain ? null : windows[0] || null),
         startStep: (_w, fn) => fn(), tradeStopQuit: () => null,   // 0.2.3 trade_stopped(tests/check_shell_telemetry.js 另外測)
         INSTALL_WATCH_MS: 5, console: { error() {}, log() {} }, setTimeout, process: { platform: o.platform || "darwin" }, BrowserWindow: { getAllWindows: () => windows.filter((w) => !w.closed) }, noteManualTarget: () => log.push("noteManual"), installWatch: () => log.push("installWatch"),
         require: (m) => (m === "electron" ? { powerMonitor: { getSystemIdleTime: () => (o.idle === undefined ? 9999 : o.idle) } } : require(path.join(SHELL, m))), Date: class extends Date { static now() { return o.now || AT(6, 5); } },
-        bgWinOn: () => !!o.winOn, updater: () => ({ state: () => ({ phase: o.phase || "ready", version: "0.1.99" }), install: (a) => { log.push("install"); ctx.installArg = a; if (o.installRes) return o.installRes; const win = mkWin(true); ctx.fired = true; ctx.prevented = fireClose(win); return { ok: true }; } }) };
+        bgWinOn: () => !!o.winOn, updater: () => ({ state: () => ({ phase: o.phase || "ready", version: "0.1.99" }), install: (a) => { log.push("install"); ctx.installArg = a; if (o.installThrows) throw new Error("install"); if (o.installRes) return o.installRes; const win = mkWin(true); ctx.fired = true; ctx.prevented = fireClose(win); return { ok: true }; } }) };
       new Function("ctx", "with (ctx) {" + LIVE + "\n" + PHONE_ON + "\n" + CLOSE + "\n" + BG + "\n" + RESTART + "\n" + SCHED + "\n" + BACK + "\n" + FAILED + "\n" + QC + "\nctx.r = restartToUpdate; ctx.s = scheduledInstall; ctx.tml = tradeMaybeLive; ctx.back = installBack; ctx.failed = installFailed; ctx.qc = quitCanceled; ctx.bge = bgEligible; ctx.watch = () => {" + WATCH.replace(/^function installWatch\(\) \{/, "").replace(/\}$/, "") + "}; }")(ctx);
       return { ctx, log, prefs, tracked, mkWin, fireClose, windows };
     };
@@ -530,6 +597,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       t("排隊中的回合:按重新啟動不裝(不然視窗關了才跳回合框)", res.error === "TURN_BUSY" && !r.log.includes("install") && r.ctx.restarting === null, r.log); }
     { const r = rigC({ installRes: { ok: false, error: "NOT_READY" } }), res = await r.ctx.r({ confirmed: true });
       t("install 當場失敗:restarting 與 draftOk 都收回", res.ok === false && r.ctx.restarting === null && r.ctx.draftOk === false && !r.log.includes("noteManual"), r.log); }
+    for (const [who, run] of [["人按的", (r) => r.ctx.r({ confirmed: true })], ["排程", (r) => r.ctx.s(AT(6, 5))]]) {
+      { const r = rigC({ onAbort: () => { throw new Error("abort"); } }); let threw = false; await run(r).catch(() => { threw = true; });
+        t(who + ":還沒叫安裝就丟例外 → restarting、draftOk 收回再往外丟(不收的話交易指令會一直被擋)", threw && r.ctx.restarting === null && r.ctx.draftOk === false && !r.log.includes("install") && !r.log.includes("installWatch"), r.log); }
+      { const r = rigC({ installThrows: true }); let threw = false; await run(r).catch(() => { threw = true; });
+        t("…叫了安裝才丟:旗標不動,交給看門狗", threw && r.ctx.restarting === "installing" && r.log[r.log.length - 1] === "installWatch", r.log); } }
+    { const r = rigC({}); r.ctx.anyTurnOrQueued = () => { throw new Error("read"); }; r.ctx.restarting = "stopping"; await r.ctx.s(AT(6, 5)).catch(() => {});
+      t("排程在自己設旗標之前丟例外:不動別人設的 restarting", r.ctx.restarting === "stopping", r.log); }
     { const r = rigC({ installRes: { ok: false, error: "NOT_READY" } }), res = await r.ctx.s(AT(6, 5));
       t("排程 install 當場失敗:restarting 收回、不寫目標版號、窗內不會每分鐘卡住", res.go === false && r.ctx.restarting === null && r.prefs.updSchedTarget === null, r.log); }
 
@@ -548,6 +622,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       t("收回時是人按的:視窗叫回來、不記成排程失敗", r.log.includes("showMain") && !r.prefs.updSchedFailed, r.log); }
     { const r = rigC({}); r.mkWin(false); r.ctx.restarting = "installing"; r.ctx.watch(); await new Promise((ok) => setTimeout(ok, 25));
       t("看門狗:install 回 ok 之後 app 還活著 → 收回(Windows 的 BaseUpdater 找不到安裝檔時不發事件)", r.ctx.restarting === null && r.tracked.join() === "update_failed:install", r.log); }
+    { const r = rigC({}); r.mkWin(true); r.ctx.restarting = "installing"; r.ctx.quitConfirmed = true; r.ctx.watch(); await new Promise((ok) => setTimeout(ok, 25));
+      t("看門狗:下單中確認過的那條已經停單 → 走結束 app,不停在「重新啟動中」", r.log.join() === "app.quit", r.log); }
     { const r = rigC({}); r.mkWin(false); r.ctx.restarting = "installing"; r.ctx.quitAsking = true; r.ctx.installWatch = r.ctx.watch; r.ctx.watch(); await new Promise((ok) => setTimeout(ok, 25)); const held = r.ctx.restarting === "installing";
       r.ctx.quitAsking = false; await new Promise((ok) => setTimeout(ok, 25));
       t("看門狗:結束框開著時等它,框收了才判", held && r.ctx.restarting === null, r.log); }

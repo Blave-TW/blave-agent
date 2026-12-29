@@ -315,7 +315,7 @@ if (!process.versions.electron) {
 
   // ── ③ 接線 ──
   ok("③ 結果頁 meta 的期間讀 wf.json 自己的第一輪起點 → 最後一輪終點(實跑在 ②,run_all 不起 Electron,這裡釘接線)",
-    /const own = w\.runs \? \{ start: w\.runs\[0\]\.tr0, end: w\.runs\[w\.runs\.length - 1\]\.te1 \} : null;/.test(fs.readFileSync(path.join(SHELL, "renderer", "report-wf.js"), "utf8")) && /opts\.buildMeta\(Object\.assign\(\{\}, stats, own\)\)/.test(fs.readFileSync(path.join(SHELL, "renderer", "report-wf.js"), "utf8")));
+    /const own = w\.runs \? \{ start: w\.runs\[0\]\.tr0, end: w\.runs\[w\.runs\.length - 1\]\.te1 \} : null;/.test(fs.readFileSync(path.join(SHELL, "renderer", "report-wf.js"), "utf8")) && /opts\.buildMeta\(Object\.assign\(\{\}, stats, own, \{ txf_daily_free: false \}\)\)/.test(fs.readFileSync(path.join(SHELL, "renderer", "report-wf.js"), "utf8")));
   const read = (f) => fs.readFileSync(path.join(SHELL, f), "utf8");
   const main = read("main.js"), app = read("renderer/app.js"), ver = read("renderer/versions.js"), html = read("renderer/index.html"), res = read("renderer/results.js"), tr = read("renderer/trade.js");
   const fn = (n) => main.slice(main.indexOf("function " + n + "("), main.indexOf("\n}\n", main.indexOf("function " + n + "(")));

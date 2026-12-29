@@ -28,9 +28,53 @@ function recAny(r) {
 }
 // 加開帳戶裡綁著的那幾家(venues 裡它們沒有 order 那一格,四格判斷認不到;只剩加開帳戶時靠這個)。= renderer trHasAccount 的 trade_accounts 那半
 function addedBound(r) { return (r && Array.isArray(r.trade_accounts) ? r.trade_accounts : []).filter((a) => a && a.bound === true && typeof a.id === "string" && /^[a-z0-9]{2,20}__a[0-9]{1,3}$/.test(a.id)).map((a) => a.id.replace(/__a[0-9]{1,3}$/, "")).sort(); }   // 回報裡的場所 id 是小寫的 env 前綴;長得不像的不拿來顯示
+/* 整台暫停,或每個綁著的帳戶都各自暫停(= renderer trAllAcctsPaused):對帳器照跑,但沒有一個帳戶在下單。
+   pausedHalts = 講得出「誰按的」的那幾份暫停:整台的那一份,不然是各帳戶自己的 */
+const boundAccts = (r) => (r && Array.isArray(r.trade_accounts) ? r.trade_accounts : []).filter((a) => a && a.bound !== false);
+function pausedHalts(r) {
+  if (r && r.halt && r.halt.halted) return [r.halt];
+  const l = boundAccts(r);
+  return l.length > 0 && l.every((a) => a.halt && a.halt.halted === true) ? l.map((a) => a.halt) : [];
+}
+const paused = (r) => pausedHalts(r).length > 0;
+/* 監督者明說沒有一支對帳器在跑、也沒有要再起來的。wanted = 崩潰重生的空窗;多帳戶每一支都看,不只原本那個帳戶的。讀不到 = 不知道 → false */
+function recsOff(r) {
+  const d = (r && r.daemon) || {}, l = recAny(r) === null ? [d.reconciler] : Object.values(d.reconcilers).filter((i) => i && typeof i === "object");
+  return l.every((i) => !!i && i.running === false && i.wanted !== true);
+}
+/* 這個帳戶(trade_accounts 一列)裡 Blave 還有沒有部位。看不出來一律當有:少寫一家,人會以為那裡沒有部位。
+   看自己帳本的機器:帳本空、最後一輪卻有單 = 快照寫在送單之前,看不出來;但那一輪在暫停之後,單沒有送(關閉部位後訊號還在就是這樣)。
+   對帳器在跑時最慢 5 分鐘寫一次快照(manager/reconciler RECONCILE_EVERY_S):太久沒寫 = 停著,之後在那裡下過的單它不知道。
+   running = 它的對帳器在跑:讀不到帳戶的那幾輪(期貨商休市)不送單也不寫快照,舊了也算數 */
+const SNAP_FRESH_MS = 10 * 60000;
+function mayHold(r, a, running) {
+  if (!a) return true;
+  const some = (m) => Object.values(m).some((p) => !!p && typeof p === "object" && Number(typeof p.size === "number" ? p.size : p.qty || 0) !== 0);
+  if (r.self_ledger !== true) { const e = a.account, at = tsMs(e && e.read_at); return !(e && e.ok === true && isObj(e.positions) && at != null && Date.now() - at <= READ_FRESH_MS && !some(e.positions)); }
+  const cs = isObj(r.close_state) ? r.close_state[a.id] : null, last = a.last_reconcile;
+  if (cs === "nothing") return false;   // Blave 從沒在這裡下過單
+  if (!isObj(last) || !isObj(last.ledger) || some(last.ledger) || cs === "check" || !Array.isArray(a.order_unconfirmed) || a.order_unconfirmed.length) return true;
+  const h = r.halt && r.halt.halted ? r.halt : a.halt, at = tsMs(h && h.halted && h.at), ts = tsMs(last.ts);
+  if (ts == null || (!running && Date.now() - ts > SNAP_FRESH_MS)) return true;
+  return !(Array.isArray(last.orders) && (!last.orders.length || (at != null && ts > at)));
+}
+/* 多帳戶:停掉這台電腦的下單之後,部位會留在哪幾家 = 在下單的(對帳器在跑、或當掉了正要自己再起來,而且沒暫停),加上暫停或停著、但 Blave 還有部位的。
+   照設定頁的帳戶順序、同一家只列一次。單帳戶、舊 daemon → [] */
+function leftVenues(r) {
+  if (recAny(r) === null) return [];
+  const m = r.daemon.reconcilers, rows = {}, seq = (id) => Number((/__a([0-9]{1,3})$/.exec(id) || [])[1] || 0);
+  (Array.isArray(r.trade_accounts) ? r.trade_accounts : []).forEach((a) => { if (a && typeof a.id === "string") rows[a.id] = a; });
+  const ids = [...new Set(Object.keys(m).filter((id) => isObj(m[id])).concat(Object.keys(rows)))].filter((id) => {
+    const a = rows[id], i = m[id];
+    if (!/^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/.test(id) || (a && a.bound === false && r.venues_unread !== true)) return false;   // 這一輪讀不到 .env:每一列都寫沒綁,不算
+    return (isObj(i) && (i.running === true || i.wanted === true) && !(r.halt && r.halt.halted) && !(a && a.halt && a.halt.halted)) || mayHold(r, a, isObj(i) && i.running === true);
+  });
+  return [...new Set(ids.sort((a, b) => seq(a) - seq(b) || (a < b ? -1 : 1)).map((id) => id.replace(/__a[0-9]{1,3}$/, "")))];
+}
+const joinNames = (a, zh) => (zh ? a.join("、") : a.length < 3 ? a.join(" and ") : a.slice(0, -1).join(", ") + ", and " + a[a.length - 1]);   // = renderer trUbLess 的 and
 /* 給人看的交易所名(同 renderer trade.js CX_VENUES 的 label:首字大寫會把 OKX / Gate.io / BingX 寫錯)。
    選單列與結束確認框從 0.0.7 起寫交易所名、不寫「真錢」(Wei 0.0.6 實測);不在表上的 id 首字大寫 */
-const VENUE_LABELS = { binance: "Binance", okx: "OKX", bingx: "BingX", gateio: "Gate.io", bybit: "Bybit", stockcoin: "StockCoin", bitunix: "Bitunix" };
+const VENUE_LABELS = { binance: "Binance", okx: "OKX", bingx: "BingX", gateio: "Gate.io", bybit: "Bybit", stockcoin: "StockCoin", bitunix: "Bitunix", coinw: "CoinW" };
 function venueLabel(id) {
   if (typeof id !== "string" || !VENUE_ID.test(id)) return "";
   return Object.prototype.hasOwnProperty.call(VENUE_LABELS, id) ? VENUE_LABELS[id] : id.charAt(0).toUpperCase() + id.slice(1);
@@ -55,22 +99,40 @@ function cloudLine(st) {
   // halt 排在前面先判:「重開沒停住但已按暫停」回 paused,那是真話(舊對帳器認 HALT)
   if (r.reconciler && r.reconciler.stopped && r.reconciler.stopped.reason === "machine_restart" && r.reconciler.stopped.gated === false) return { money, venue, state: "mayTrade" };
   if (r.reconciler && r.reconciler.stopped && r.reconciler.stopped.reason === "machine_restart") return { money, venue, state: "paused" };
-  if (r.reconciler && r.reconciler.alive && presLoginStopped(r)) return { money, venue, state: "loginStopped" };
+  if (r.reconciler && r.reconciler.alive && loginStopped(r)) return { money, venue: loginStopped(r), state: "loginStopped" };
   if (r.reconciler && r.reconciler.alive && readFailing(r)) return { money, venue, state: "readFailing" };
   return { money, venue, state: r.reconciler && r.reconciler.alive ? "on" : "notStarted" };
 }
 /* 選單列 / Dock 第一行:這台電腦現在怎樣(0.1.9 起常駐,沒在下單也講;設計 spec-desktop-tray-resident-0.1.9 §2.2)。
    st = 下單宿主的 status(),沒有宿主(引擎還沒裝好)傳 null。回 { money?, venue?, state } 或 null(常駐程式剛起、第一份報告還在路上:這一行先不出)。
-   state:none 還沒連接交易所 / notStarted / paused / mayTrade / unknown / on / onZ(下單程式在跑、沒有策略設金額)/ loginStopped(統一登入停了)/ readFailing(讀不到券商帳戶滿 30 分、重試中)。沒有 money = 樣板不帶交易所名。
+   state:none 還沒連接交易所 / notStarted / paused / mayTrade / unknown / on / onZ(下單程式在跑、沒有策略設金額)/ loginStopped(期貨商登入停了,venue = 停的那一家)/ readFailing(讀不到券商帳戶滿 30 分、重試中)。沒有 money = 樣板不帶交易所名。
    判定照 renderer trExecState 的順序;on / onZ 的條件跟 main.js tradeLive() 同一組欄位。
    lastVenue:狀態檔這一輪 build 失敗(沒有 venues)時,上一次看到的場所。 */
 // 這台電腦開通的券商 → 回報裡它的開通狀態欄(runtime president_connect / capital_local)
 const LOCAL_CONNECT = { president: "president_connect", capital: "capital_local_connect" };
-// 統一登入停了、對帳器還在跑:單全被擋,不准講在執行(同 trade.js trPresLoginHeld)
-function presLoginStopped(r) {
-  const c = r && r.venues && r.venues.president && r.president_connect, w = c && c.worker;
-  return !!c && !!((c.login_stop && typeof c.login_stop === "object") || (w && w.status === "failed" && String(w.error || "").indexOf("LOGIN_FAILED") === 0));
-}
+/* 期貨商登入停了、對帳器還在跑:單全被擋,不准講在執行。回停的那一家(venues 的 id),沒有回 null。
+   判法同頁首(trade.js trTwStopRun 與 trCapLoginHeld／trPresLoginHeld／trSpLoginHeld／trFbLoginHeld;tests/check_shell_topbar.js 拿同一批回報比);主機沒帶 login_stop = 不知道,不猜 */
+const isObj = (x) => !!x && typeof x === "object", sect = (c, k) => (isObj(c) && isObj(c[k]) ? c[k] : {});
+const loginFailed = (w) => w.status === "failed" && String(w.error || "").indexOf("LOGIN_FAILED") === 0;
+const SP_RESUME_MS = 1500000;   // = trade.js trSpRekey:換金鑰後機器自己接回的那一段,25 分鐘沒動過不算
+const LOGIN_STOPPED = {
+  capital(r) {
+    const c = r.capital_connect, l = r.capital_local_connect, lw = sect(l, "worker"), e = r.account && isObj(r.account.venues) ? r.account.venues.capital : null;
+    if (loginFailed(lw) && lw.ok_at && (!isObj(c) || sect(c, "worker").status === "ok")) return true;
+    return isObj(c) && isObj(c.login_stop) && ((isObj(e) && (e.ok === true || e.ever_ok === true)) || (sect(c, "probe").state === "ok" && sect(c, "worker").status === "ok"));
+  },
+  president(r) { const c = r.president_connect, w = sect(c, "worker"); return isObj(c) && (isObj(c.login_stop) || (loginFailed(w) && !!w.ok_at)); },
+  sinopac(r) {
+    const c = r.sinopac_connect, w = sect(c, "worker");
+    if (!isObj(c)) return false;
+    if (isObj(c.login_stop)) return true;
+    if (!isObj(r.sinopac_local) || typeof w.ok_at !== "number" || w.status === "ok") return false;
+    if (c.busy && typeof c.updated_at === "number" && Date.now() - c.updated_at * 1000 < SP_RESUME_MS && (c.busy === "sinopac_local:resume" || w.status === "running")) return false;
+    return sect(c, "probe").status !== "ok";
+  },
+  fubon(r) { return isObj(r.fubon_connect) && isObj(r.fubon_connect.login_stop); },
+};
+function loginStopped(r) { return (isObj(r) && isObj(r.venues) && Object.keys(LOGIN_STOPPED).find((id) => isObj(r.venues[id]) && LOGIN_STOPPED[id](r))) || null; }
 /* 對帳器在跑、讀持倉連續失敗滿 30 分(狀態檔 reconciler.outage.long;runtime portfolio_reporter.read_outage):
    一直重試、讀到自動接回,這段時間什麼單都沒送。不准講執行中(Wei 12-15,spec desktop-halt-silent §4-1);也不是已暫停,沒有東西要按 */
 function readFailing(r) {
@@ -89,23 +151,23 @@ function localLine(st, lastVenue) {
   if (!ids.length) return { state: "none" };
   const money = ids.every((k) => k === "paper") ? "paper" : "real";
   const venue = money === "paper" ? "paper" : ids.filter((k) => k !== "paper")[0];
-  const line = (state) => ({ money, venue, state });
+  const line = (state) => ({ money, venue, state }), stopped = () => ({ money, venue: loginStopped(r), state: "loginStopped" });   // 連著好幾家時寫停的那一家,不是第一家
   // 多帳戶:任一支在跑就是在下單(原本那個帳戶被擋下、心跳檔還在時不能講已暫停)
   const any = recAny(r);
-  if (any === true && st.alive && !(r.halt && r.halt.halted)) return line(presLoginStopped(r) ? "loginStopped" : readFailing(r) ? "readFailing" : "on");
+  if (any === true && st.alive && !paused(r)) return loginStopped(r) ? stopped() : line(readFailing(r) ? "readFailing" : "on");
   const rec = r.reconciler || {}, sup = r.daemon && r.daemon.reconciler;
   // 統一／群益在這台電腦開通中(只綁了開通中的券商、worker 從來沒 ok 過(ok_at)、對帳器沒在跑、機器沒重開過;同 trade.js trSetupOnly):不是已暫停,講「尚未啟動下單」
   const recRun = sup && typeof sup.running === "boolean" ? sup.running : !!rec.alive;
   const wip = (k) => { const c = r[LOCAL_CONNECT[k]]; return !!c && typeof c === "object" && !(c.worker && (c.worker.status === "ok" || c.worker.ok_at)); };
   if (ids.every((k) => LOCAL_CONNECT[k] && wip(k)) && !(st.alive && recRun) && !(rec.stopped && rec.stopped.reason === "machine_restart")) return line("notStarted");
-  if (r.halt && r.halt.halted) return line("paused");
+  if (paused(r)) return line("paused");
   if (rec.stopped && rec.stopped.reason === "machine_restart") return line(rec.stopped.gated === false ? "mayTrade" : "paused");
   // app 重開後對帳器等人按「啟動下單」(trRestartKind "app"):已暫停
   if (st.alive && sup && sup.running === false && sup.wanted !== true && rec.heartbeat_at) return line("paused");
   // 心跳舊了(睡眠醒來)但監督者說對帳器在跑 = 可能還在下單:講讀不到,不講沒在跑
   if (!st.alive) return line(st.running && sup && sup.running ? "unknown" : "notStarted");
   if (!rec.alive || (sup && sup.running === false)) return line("notStarted");
-  if (presLoginStopped(r)) return line("loginStopped");
+  if (loginStopped(r)) return stopped();
   if (readFailing(r)) return line("readFailing");
   const a = r.config && r.config.amounts;   // 同 trNoAmounts:設定檔讀不到(null)不算沒設金額
   return line(r.config !== null && !(a && typeof a === "object" && Object.keys(a).some((k) => Number(a[k]) > 0)) ? "onZ" : "on");
@@ -114,12 +176,12 @@ function localLine(st, lastVenue) {
    (雲端的暫停有平台通知)。自動暫停 = 不是用戶按的(同 schedupdate.USER_HALT_SOURCES、renderer envAutoHalt);
    讀不到的模擬帳戶照 api 維持 P2,不掛點。line = localLine 的結果 */
 const USER_HALT_SOURCES = ["web", "user", "flatten", "close_then_unbind"];   // close_then_unbind:平倉後解除連接那一流程在原 HALT 讀不到時補寫的(runtime command_listener._restore_halt),是用戶自己按的
-const autoHalt = (h) => !!(h && h.halted && typeof h.source === "string" && h.source && USER_HALT_SOURCES.indexOf(h.source) < 0);
+const autoHalt = (h) => !!(h && h.halted && typeof h.source === "string" && h.source && h.source !== "account_added" && USER_HALT_SOURCES.indexOf(h.source) < 0);   // account_added:runtime 1.1.200 以前加開帳戶時掛的,不是出事
 function localAlert(st, line) {
   const s = line && line.state, r = st && st.report;
   if (s === "loginStopped" || s === "mayTrade") return true;
   if (s === "readFailing") return line.venue !== "paper";
-  return s === "paused" && !!r && autoHalt(r.halt);
+  return s === "paused" && pausedHalts(r).some(autoHalt);
 }
 /* 交易所名代進句子(同網頁 cxVenueTpl／cxVenueFill):zh 句子在 {venue} 前後留了半形空格給 Binance 這類拉丁名;
    名字是漢字(統一)時,拿掉它跟漢字之間的那一格。名字頭尾各自看 */
@@ -159,7 +221,7 @@ function statusLine(tpl, line, labels) {
   // {money} 槽:模擬寫「模擬」記號,真的交易所寫它的名字(沒帶 venue 的舊呼叫端退回「真錢」)。沒有 money 的那幾態(還沒連接交易所…)樣板本來就不帶這一槽
   // 台灣券商的名字要翻(群益 / Capital):字由 renderer 交過來,還沒交就整行不出,不拿 id 首字大寫頂
   const money = !line.money ? "" : line.money === "paper" ? labels.moneyPaper : line.venue === "capital" ? labels.venueCapital
-    : line.venue === "president" ? labels.venuePresident : venueLabel(line.venue) || labels.moneyReal;
+    : line.venue === "president" ? labels.venuePresident : line.venue === "sinopac" ? labels.venueSinopac : line.venue === "fubon" ? labels.venueFubon : venueLabel(line.venue) || labels.moneyReal;
   // readFailing:「沒有在下單 · 讀不到帳戶」(spec halt-silent-b §5);字還沒交就整行不出,不退回別的詞
   const state = line.state === "loginStopped" ? labels.stLoginStopped : line.state === "readFailing" ? labels.stReadFailing : line.state === "on" ? labels.stOn : line.state === "onZ" ? labels.runningZ : line.state === "paused" ? labels.stPaused
     : line.state === "mayTrade" ? labels.stMayTrade : line.state === "notStarted" ? labels.stNotStarted : line.state === "none" ? labels.noAccount : labels.stUnknown;
@@ -177,6 +239,8 @@ function acctIds(r) {
   const l = (Array.isArray(r.trade_accounts) ? r.trade_accounts : []).filter((a) => a && typeof a.id === "string" && /^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/.test(a.id)).map((a) => a.id);
   return l.length > 1 || l.some((id) => /__a[0-9]{1,3}$/.test(id)) ? l : null;
 }
+// 兩個以上帳戶(= trade.js trOvAll 看的那個數):這台電腦的當日損益只記其中一個
+function manyAccts(r) { return (acctIds(r || {}) || []).length > 1; }
 function dayTail(o, labels, nowMs) {
   if (!o || !labels) return "";
   const parts = [], td = o.today && typeof o.today === "object" ? o.today.pnl : null, ccy = typeof o.ccy === "string" && /^[A-Za-z]{2,8}$/.test(o.ccy) ? o.ccy.toUpperCase() : null;
@@ -202,4 +266,4 @@ function stayGo(platform, stay, go) {
   return { buttons: win ? [go, stay] : [stay, go], defaultId: win ? 1 : 0, cancelId: win ? 1 : 0, goIndex: win ? 0 : 1 };
 }
 
-module.exports = { recAny, addedBound, clean, fmt, cloudLine, localLine, readFailing, localAlert, autoHalt, venueTpl, venueFill, haltRead, cloudTrading, statusLine, dayTail, notifTitle, quitDetail, venueLabel, VENUE_ID, stayGo };
+module.exports = { loginStopped, recAny, recsOff, paused, pausedHalts, addedBound, leftVenues, joinNames, clean, fmt, cloudLine, localLine, readFailing, localAlert, autoHalt, venueTpl, venueFill, haltRead, cloudTrading, statusLine, dayTail, manyAccts, notifTitle, quitDetail, venueLabel, VENUE_LABELS, VENUE_ID, stayGo };

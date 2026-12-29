@@ -3,6 +3,7 @@
 // 蓋著 → 只收展開層、露出那一頁;框開著 / 組字中(envCanSwitch 為假)什麼都不動。
 //   ① trade.js sideReclick 本體照上面三條走
 //   ② 四個側欄入口(自動下單、策略庫、這台電腦的策略列、雲端策略列)與左下選單「報告」(0.1.57,rptMenuGo)的 click handler 從原文切出來跑:沒選中 → 照舊開;選中 → 經 sideReclick
+//   ④ 從一支策略點到另一支、切視角、結果卡與對話裡的鈕:先收展開層(browser.js brYield)
 // 跑法:node tests/check_shell_side_reclick.js(不開 Electron)
 const fs = require("fs"), path = require("path"), vm = require("vm");
 const R = path.join(__dirname, "..", "shell", "renderer");
@@ -37,25 +38,25 @@ const cutHandler = (s, anchor) => {
 // ── ② 五個入口 ──
 // sideReclick 的替身:記一筆再照真的 leave 跑(①已經驗過它本身)
 const entry = (src, anchor, env) => {
-  const log = [], ctx = Object.assign({ log, sideReclick: (leave, back) => { log.push("reclick"); if (back) back(); else if (leave) leave(); else log.push("stay"); } }, env(log));
+  const log = [], ctx = Object.assign({ log, brYield: () => log.push("yield"), sideReclick: (leave, back) => { log.push("reclick"); if (back) back(); else if (leave) leave(); else log.push("stay"); } }, env(log));
   vm.runInNewContext("(" + cutHandler(src, anchor) + ")()", ctx);
   return log.join();
 };
 {
   const env = (open, detail) => (log) => ({ libBag: () => ({ open, detail }), libOpen: () => log.push("open"), libLeave: (e) => log.push("leave:" + e), libBack: () => log.push("back") });
   const r = [entry(libSrc, 'g("lib-nav")', env(false)), entry(libSrc, 'g("lib-nav")', env(true)), entry(libSrc, 'g("lib-nav")', env(true, true))];
-  ok("② 策略庫:沒開 → libOpen;開著在列表 → 不動(R5-11);在詳情 → 回列表", r.join("|") === "open|reclick,stay|reclick,back", r);
+  ok("② 策略庫:沒開 → libOpen;開著在列表 → 不動(R5-11);在詳情 → 回列表", r.join("|") === "yield,open|reclick,stay|reclick,back", r);
 }
 {
   const env = (cur, current) => (log) => ({ ENV: { cur }, $: () => ({ hasAttribute: (a) => a === "aria-current" && current }), trOpen: () => log.push("open"), trLeave: (e) => log.push("leave:" + e) });
   const r = [entry(trSrc, '$("tr-nav")', env("local", false)), entry(trSrc, '$("tr-nav")', env("local", true)), entry(trSrc, '$("tr-nav")', env("cloud", true)), entry(trSrc, '$("tr-nav")', env("cloud", false))];
   ok("② 自動下單:沒選中 → trOpen;選中 → 不動(R5-11:不再回歡迎頁,只收展開層)",
-    r.join("|") === "open|reclick,stay|reclick,stay|open", r);
+    r.join("|") === "yield,open|reclick,stay|reclick,stay|yield,open", r);
 }
 {
   const env = (sel) => (log) => ({ x: { name: "a" }, RP: { name: sel }, stratSelect: (n) => log.push("select:" + n) });
   const r = [entry(appSrc, "再點一次選中的那支 = 取消選取", env("b")), entry(appSrc, "再點一次選中的那支 = 取消選取", env("a"))];
-  ok("② 這台電腦的策略列:點別支 → 選它;點選中那支 → sideReclick(stratSelect(null))", r.join("|") === "select:a|reclick,select:null", r);
+  ok("② 這台電腦的策略列:點別支 → 選它;點選中那支 → sideReclick(stratSelect(null))", r.join("|") === "yield,select:a|reclick,select:null", r);
 }
 {
   const env = (sel, ae, rowAfter) => (log) => ({ x: { name: "a" }, RPC: { name: sel }, rpCloudSelect: (n) => log.push("select:" + n),
@@ -63,7 +64,56 @@ const entry = (src, anchor, env) => {
   const r = [entry(trSrc, "再點一次選中的那支 = 收掉", env("b", "BODY", true)), entry(trSrc, "再點一次選中的那支 = 收掉", env("a", "BODY", true)),
     entry(trSrc, "再點一次選中的那支 = 收掉", env("a", "OTHER", true)), entry(trSrc, "再點一次選中的那支 = 收掉", env("a", null, false))];
   ok("② 雲端策略列:點別支 → 選它;點選中那支 → sideReclick(rpCloudSelect(null));清單重建後焦點掉到 BODY 就接回同名那一列,焦點在別處不搶",
-    r.join("|") === "select:a,focus:a|reclick,select:null,focus:a|reclick,select:null|reclick,select:null", r);
+    r.join("|") === "yield,select:a,focus:a|reclick,select:null,focus:a|reclick,select:null|reclick,select:null", r);
+}
+
+{
+  const env = (cur) => (log) => ({ $: () => ({ hasAttribute: () => cur }), poOpen: () => log.push("open") });
+  const r = [entry(trSrc, '$("po-nav")', env(false)), entry(trSrc, '$("po-nav")', env(true))];
+  ok("② 策略組合:沒選中 → poOpen;選中 → 不動", r.join("|") === "yield,open|reclick,stay", r);
+}
+
+// ── ④ 從一支策略點到另一支:#rp 一直開著,MutationObserver 看不到變化,要靠點擊先收展開層 ──
+{
+  const brSrc = read("browser.js");
+  const run = (handler, sel, wasShown) => {
+    const pane = { append(n) { n.parentNode = pane; pane.children.push(n); }, children: [] }; let seen = null;
+    // hidden 真的變了才通知,同瀏覽器
+    const node = (id, hidden) => { let h = hidden; return { id, parentNode: pane, textContent: "", get hidden() { return h; }, set hidden(v) { if (v === h) return; h = v; if (seen) seen([{ target: this }]); } }; };
+    const rp = node("rp", !wasShown), home = node("main-empty", wasShown); pane.children.push(rp, home);
+    const ctx = { BR: { exp: null, shown: null, bw: null, blocks: [], tabs: new Map() }, brLastBounds: "", ResizeObserver: class { disconnect() {} observe() {} }, brSyncSoon() {}, brObserve() {}, brPaintHead() {}, brPaintTile() {}, trackFeature() {},
+      MutationObserver: class { constructor(f) { this.f = f; } observe(n) { if (n === pane) seen = this.f; } }, brEl: () => node("bw", false), window: { blave: { browserCollapse() {} }, addEventListener() {} },
+      document: { querySelector: () => pane, querySelectorAll: () => [], addEventListener() {}, body: {} }, envCanSwitch: () => true, envShowMain() {},
+      x: { name: "b" }, RP: { name: sel }, stratSelect: (n) => { ctx.RP.name = n; home.hidden = !!n; rp.hidden = !n; } };
+    vm.runInNewContext(["brOverlay", "brYield", "brCollapse"].map((n) => cutFn(brSrc, n)).join("\n") + "\nvar setTimeout = () => {};\n" + cutFn(trSrc, "sideReclick")
+      + "\nbrOverlay().hidden = false; BR.exp = { mode: 'one', id: 'p1' }; BR.shown = new Set(" + (wasShown ? "[document.querySelector().children[0]]" : "[document.querySelector().children[1]]") + ");\n(" + handler + ")();", ctx);
+    return { over: !!ctx.BR.exp, sel: ctx.RP.name, rp: !rp.hidden };
+  };
+  const row = cutHandler(appSrc, "再點一次選中的那支 = 取消選取");
+  const other = run(row, "a", true), same = run(row, "b", true), first = run(row, null, false), bare = run("() => stratSelect('b')", "a", true);
+  ok("④ 展開層蓋著策略 a 時點 b:第一下就收起、換到 b(不先收的話圖會繼續蓋著)", !other.over && other.sel === "b" && other.rp && bare.over === true, [other, bare]);
+  ok("④ 蓋著時再點同一支:收起、那一支還開著;從歡迎頁點一支:照舊收起", !same.over && same.sel === "b" && same.rp && !first.over && first.sel === "b", [same, first]);
+  // 切視角:兩邊都開著策略報告,#rp 是共用的 DOM,一樣沒有變化
+  const sw = (to) => {
+    const log = [], el = () => ({ hidden: true, scrollTop: 0, focus() {}, contains: () => false }), bag = () => ({ view: "tr", open: false, scroll: null }), bags = { local: bag(), cloud: bag() };
+    const ctx = { ENV: { cur: "local", sig: {} }, TR: bags.local, TR_BAGS: bags, BR: { exp: { mode: "one" } }, brCollapse: () => { ctx.BR.exp = null; log.push("collapse"); }, $: () => el(), document: { activeElement: null, documentElement: { dataset: {} }, querySelectorAll: () => [] },
+      envShowMain: () => log.push("show"), trackFeature() {}, trFlPopOpen: () => false, trPoLeft() {}, trPaint() {}, trAlertShow() {}, rpRepaint() {}, chatSwitched() {}, srSay() {}, envName: (e) => e, trPollSoon() {} };
+    ctx.window = { blave: {} };
+    vm.runInNewContext("var setTimeout = () => {};\n" + cutFn(brSrc, "brYield") + "\n" + cutFn(trSrc, "envSwitch") + "\nenvSwitch(" + JSON.stringify(to) + ");", ctx);
+    return log.join() + "|" + ctx.ENV.cur + "|" + !!ctx.BR.exp;
+  };
+  const swr = [sw("cloud"), sw("local")];
+  ok("④ 「這台電腦｜雲端」:切到另一邊先收展開層再換畫面;按已經在的那一邊不動", swr.join(" ") === "collapse,show|cloud|false |local|true", swr);
+  // [檔, 函式, 要排在它後面的檢查(沒有 = null), 要排在它前面的開頁]:檢查沒過就什麼都不動,圖不能先被收掉
+  const order = [["results.js", "resGo", null, "await resOpenReport("], ["firstrun.js", "frCmpOpen", null, "await resOpenStrat("], ["export.js", "xpGoCode", 'envSwitchGuarded("local")', "await stratSelect("],
+    ["handoff.js", "hoGoDest", "envCanSwitch()", "await rpCloudSelect("], ["handoff.js", "hoGo", "envCanSwitch()", "await stratSelect("], ["reports.js", "rptMenuGo", 'envSwitchGuarded("local")', "await rptOpen("],
+    ["userdata.js", "udMenuGo", 'envSwitchGuarded("local")', "await udOpen("], ["report-sharelist.js", "shlGo", "envSwitchGuarded(env)", "await resOpenReport("],
+    ["trade.js", "trNoticeTake", 'envSwitchGuarded("local")', "await trOpen("], ["trade.js", "trBootGo", 'envSwitchGuarded("local")', "await trOpen("]];
+  const miss = order.filter(([f, n, after, before]) => { const c = cutFn(read(f), n), at = c.indexOf("brYield();"), a = after ? c.indexOf(after) : 0, b = c.indexOf(before);
+    return at < 0 || a < 0 || b < 0 || at < a || at > b || /BR\.exp && typeof brCollapse/.test(read(f)); }).map((x) => x[1]);
+  ok("④ 結果卡、比較卡、程式碼卡、搬家、報告、資料、公開連結、兩種系統通知:同一支 brYield,排在檢查之後、開頁之前", miss.length === 0, miss);
+  const goPos = [appSrc, trSrc].map((x) => (x.match(/label: t\("cdel\.goPos"\), onOk: \(\) => ([^\n]*?) \}[ ,]/) || [])[1]);
+  ok("④ 刪不掉時的〔前往策略組合〕(兩邊)、新增策略框的策略庫鈕:也先收", goPos.every((x) => /^\{ brYield\(\); poOpen\("cfg"\);/.test(x || "")) && /nsClose\(\); brYield\(\); libOpen\(\);/.test(read("newstrategy.js")), goPos);
 }
 
 // 報告的入口 0.1.57 搬進左下選單(spec first-strategy-sidebar §A2):reports.js rptMenuGo 先判擋不擋、再判開沒開,命中就停
@@ -71,7 +121,7 @@ const menuGo = async (o) => {
   const log = [], bag = { open: !!o.open, reading: o.reading || null };
   const ctx = { log, envGated: () => o.gate || null, hoPendingId: () => o.pid || null, envSwitchGuarded: (e) => { log.push("switch:" + e); return o.canSwitch !== false; },
     rptBag: () => bag, rptOpen: async () => { log.push("open"); return o.opened !== false; }, rptLeave: (e) => log.push("leave:" + e), rptBack: () => log.push("back"),
-    sideReclick: (leave, back) => { log.push("reclick"); if (back) back(); else leave(); }, trackFeature: (n) => log.push("tm:" + n) };
+    sideReclick: (leave, back) => { log.push("reclick"); if (back) back(); else leave(); }, trackFeature: (n) => log.push("tm:" + n), brYield: () => log.push("yield") };
   await vm.runInNewContext("(async () => { async " + cutFn(rptSrc, "rptMenuGo") + "\n await rptMenuGo(); })()", ctx);
   return log.join();
 };
@@ -79,10 +129,10 @@ const MENU_CASES = [
   ["「準備好了」那一態:什麼都不做、不切視角", { gate: "ready", pid: "s1", open: true }, ""],
   // 稽核 release-0157 M1:主機還沒好(沒主機／啟動中／沒登入)時 hoAsk 已經記下等著送的那支,切視角會清掉它
   ["其餘擋著、有一支等著送上雲端:什麼都不做、不切視角(pending 留著)", { gate: "gate", pid: "s1", open: true }, ""],
-  ["其餘擋著、切得過去:切回這台電腦再開,雲端那袋標成開著也一樣先切", { gate: "gate", open: true }, "switch:local,open,tm:side_menu_rpt"],
+  ["其餘擋著、切得過去:切回這台電腦再開,雲端那袋標成開著也一樣先切", { gate: "gate", open: true }, "switch:local,yield,open,tm:side_menu_rpt"],
   ["其餘擋著、切不了(框開著／組字中):什麼都不變、不開、不記", { gate: "gate", canSwitch: false }, "switch:local"],
-  ["沒擋、報告頁沒開:rptOpen,真的開了才記 side_menu_rpt", { open: false }, "open,tm:side_menu_rpt"],
-  ["沒擋、rptOpen 途中被切走(回 false):不記", { open: false, opened: false }, "open"],
+  ["沒擋、報告頁沒開:rptOpen,真的開了才記 side_menu_rpt", { open: false }, "yield,open,tm:side_menu_rpt"],
+  ["沒擋、rptOpen 途中被切走(回 false):不記", { open: false, opened: false }, "yield,open"],
   ["沒擋、閱讀層:先回清單", { open: true, reading: "r1" }, "reclick,back"],
   ["沒擋、清單:再按回首頁(rptLeave),不記", { open: true }, "reclick,leave:undefined"],
 ];

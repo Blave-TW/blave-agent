@@ -22,7 +22,7 @@ const ctx = { setTimeout, clearTimeout, Map, Date,
   window: { blave: {
     presidentInfo: async () => main.info(),
     presidentCreds: async (account, password) => { calls.creds.push(account); return main.saveCreds({ account, password }); },
-    presidentCert: async (caPassword, source) => { calls.cert.push({ caPassword, source }); return { code: "OK" }; },
+    presidentCert: async (caPassword, source) => { calls.cert.push({ caPassword, source }); return calls.viaMain ? main.certUse({ caPassword, source }) : { code: "OK" }; },
   } },
 };
 vm.createContext(ctx);
@@ -33,15 +33,17 @@ vm.runInContext([
   (() => { const app = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "app.js"), "utf8"); return app.slice(app.indexOf("const RP_WAIT_DELAY_MS"), app.indexOf("/* ── 鈕內等待到此 ── */")); })(),
   "const presShown = () => waitShown(\"pres\");", fn("function presBegin("), fn("async function presSettle("),
   `let PC = null; const presPC = () => PC;
-   function presPaint() {} function presDown() { return false; } function presTrack() {} function presScan() {}
+   function presBurst() {} function presPaint() {} function presDown() { return false; } function presTrack() {} function presScan() {}
    async function presStep(n) { calls.steps.push(n); }
    async function presStepSend(n, o, me) { calls.steps.push(n); await presSettle(me); }
    const t = (k) => k, presP = (cls, text) => ({ p: text }), presRowErr = () => null;
    const capBtn = (cls, text, on, id) => ({ id, on }), capErr = (x) => ({ err: x }), capActs = (...b) => ({ acts: b.filter(Boolean) }), capFrag = (...x) => x;`,
   cut("const presErr = ", "\n") + "\n",
-  fn("async function presResume("), fn("async function presSaveCreds("), fn("async function presGo("), fn("async function presRecheck("), fn("function presProbeBody("),
+  cut("let presAsk", "\n") + "\n", cut("function presRekeyOpen(", "\n") + "\n", "let opened = null; const cxModalOpen = (b, v) => { PRES = presBlank(); opened = presResume(); };",
+  fn("async function presResume("), fn("async function presSaveCreds("), fn("async function presGo("), fn("async function presRecheck("), fn("async function presUseCert("), fn("function presProbeBody("),
   `this.S = () => PRES; this.reset = () => { PRES = presBlank(); }; this.setPC = (x) => { PC = x; };
-   this.presResume = presResume; this.presGo = presGo; this.presRecheck = presRecheck; this.presView = presView; this.presMsgPlace = presMsgPlace;
+   this.presResume = presResume; this.presGo = presGo; this.presRecheck = presRecheck; this.presUseCert = presUseCert; this.presView = presView; this.presMsgPlace = presMsgPlace;
+   this.rekey = () => { presRekeyOpen(null); return opened; }; this.reopen = () => { cxModalOpen(null); return opened; };
    this.btns = (view) => presProbeBody(view, PC).find((x) => x && x.acts).acts.map((b) => b.id);
    this.click = (view, id) => presProbeBody(view, PC).find((x) => x && x.acts).acts.find((b) => b.id === id).on();`,
 ].join("\n"), Object.assign(ctx, { calls }));
@@ -59,6 +61,31 @@ const W = { win: true, now: Date.now() };
   await main.certUse({ caPassword: "ca-pw", source: "found" });   // 憑證那一步成功、切過正式:存了憑證密碼、live
   const certBefore = main._load();
   ok("(前提)憑證密碼與正式環境存著", certBefore.ca_password === "ca-pw" && certBefore.live === true, certBefore);
+
+  // 0. 登入正常按設定那一列的〔換金鑰〕:直接停在改交易密碼;沒送出就關框什麼都不變;一般開框照舊是完成頁
+  { const live = { v: 1, updated_at: S - 5, env: "live", setup: { status: "ok" }, cert: CERT_OK, probe: { status: "ok", state: "ok", env: "live", at: S - 30 }, worker: { status: "ok", at: S - 20, ok_at: S - 20 } };
+    ctx.setPC(live); await ctx.rekey(); const v1 = ctx.presView(live, ctx.S(), W), m1 = ctx.S().rekey, kept = JSON.stringify(main._load()), n0 = sent.length;
+    await ctx.reopen(); const v2 = ctx.presView(live, ctx.S(), W);
+    ok("0 換金鑰:登入正常開框 → d-pw;關掉再一般開框 → 完成頁,存著的那組與 daemon 都沒動", v1 === "d-pw" && m1 === true && v2 === "d-done" && ctx.S().rekey === false && JSON.stringify(main._load()) === kept && sent.length === n0, [v1, m1, v2]);
+    calls.creds.length = calls.cert.length = calls.steps.length = 0;
+    await ctx.rekey(); ctx.S().pw = "swap-pw"; await ctx.presRecheck();
+    ok("0 送出:存著的帳號＋新密碼、同一張憑證重綁、再確認登入", calls.creds.join() === ACCT && calls.cert.length === 1 && calls.cert[0].caPassword === null && calls.steps.join() === "probe" && main._load().password === "swap-pw" && !ctx.S().recheck && !ctx.S().rekey, calls);
+    calls.creds.length = calls.cert.length = calls.steps.length = 0; }
+
+  // 0b. 機器自己接著做(result.resume):畫面不再送登入;沒換成就停在選憑證,再選一次會把新的那組再交一次(主行程已經還原成原本的)
+  { const live = { v: 1, updated_at: S - 5, env: "live", setup: { status: "ok" }, cert: CERT_OK, probe: { status: "ok", state: "ok", env: "live", at: S - 30 }, worker: { status: "ok", at: S - 20, ok_at: S - 20 } };
+    const clear = () => { calls.creds.length = calls.cert.length = calls.steps.length = 0; };
+    calls.viaMain = true; ctx.setPC(live); clear();
+    certReply = { ok: true, result: { env: "live", resume: true } };
+    await ctx.rekey(); ctx.S().pw = "auto-pw"; await ctx.presRecheck();
+    ok("0b 機器自己接著做:不送確認登入、畫登入那一列在跑、不閃回完成頁", calls.steps.length === 0 && ctx.presView(live, ctx.S(), W) === "d-probe" && !ctx.S().busy && main._load().password === "auto-pw", [calls.steps, ctx.presView(live, ctx.S(), W)]);
+    ok("0b …接到一半(busy = 機器自己那一步)照樣是登入那一列在跑", ctx.presView(Object.assign({}, live, { busy: "president_local:resume", worker: { status: "idle", ok_at: S - 20 }, probe: { status: "idle" } }), Object.assign(ctx.S(), { sent: null }), W) === "d-probe");
+    clear(); certReply = { ok: false, error: "ValueError: PFX_PASSWORD: x" };
+    await ctx.rekey(); ctx.S().pw = "third-pw"; await ctx.presRecheck();
+    ok("0b 沒換成:不送登入、停在選憑證、存著的還是原本那組", calls.steps.length === 0 && ctx.S().recert === true && ctx.S().msg.code === "PFX_PASSWORD" && main._load().password === "auto-pw", [ctx.S().msg, main._load().password === "auto-pw"]);
+    certReply = { ok: true, result: { env: "live", resume: true } }; ctx.S().caPw = "ca-pw"; await ctx.presUseCert();
+    ok("0b …再選一次憑證:新的那組再交一次,這次換成", calls.creds.length === 2 && main._load().password === "third-pw" && !main._load().prev && ctx.S().again === null && !ctx.S().recert, [calls.creds.length, ctx.S().again === null]);
+    calls.viaMain = false; clear(); certReply = { ok: true, result: { env: "live" } }; }
 
   // 1. 統一說密碼不對 → 關框再開(presResume 不回填 PRES.acct)→ 改交易密碼
   ctx.setPC(pcFail("password")); ctx.reset(); await ctx.presResume();

@@ -111,8 +111,8 @@ const NEW = {
     t("接線:ready 後拿到單一實例鎖才開(第二份 app 讀到的是第一份那筆)、will-quit 與 Windows session-end 寫回、檔在 BASE/state",
       /if \(app\.hasSingleInstanceLock\(\)\) startStep\("session mark", sessionBoot\);/.test(mainSrc)
       && /app\.on\("will-quit", \(\) => \{ quitDone = true; if/.test(mainSrc)
-      && /app\.on\("will-quit", \(\) => \{ quitDone = true; if \(app\.hasSingleInstanceLock\(\)\) require\("\.\/telemetry"\)\.sessionClose\(sessionFile\(\)\); \}\);/.test(mainSrc)
-      && /win\.on\("session-end", \(\) => \{ if \(app\.hasSingleInstanceLock\(\)\) require\("\.\/telemetry"\)\.sessionClose\(sessionFile\(\)\); \}\);/.test(mainSrc)
+      && /app\.on\("will-quit", \(\) => \{ quitDone = true; if \(app\.hasSingleInstanceLock\(\)\) require\("\.\/telemetry"\)\.sessionClose\(sessionFile\(\), "quit"\); \}\);/.test(mainSrc)
+      && /win\.on\("session-end", \(\) => \{ if \(app\.hasSingleInstanceLock\(\)\) require\("\.\/telemetry"\)\.sessionClose\(sessionFile\(\), "os"\); \}\);/.test(mainSrc)
       && /const sessionFile = \(\) => path\.join\(BASE, "state", "session\.json"\);/.test(mainSrc)
       && mainSrc.indexOf('startStep("session mark"') > mainSrc.indexOf("app.whenReady().then(() => {"));
     // sessionBoot 真的切出來跑:上次沒正常結束 → 補一則 unclean_exit;新安裝 BASE 還不在 → 建成 0700(同引擎安裝那一步)

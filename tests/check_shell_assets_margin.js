@@ -107,7 +107,7 @@ err = paint("president", { ok: false, error: "no snapshot yet", currency: "TWD" 
 ok("讀帳失敗:淨值「—」、不畫保證金", !err && BOX.all("pf-acct")[0].all("amt")[0].textContent === "tr.equity—" && BOX.all("pf-wallets-cap").length === 0);
 
 // 指紋:保證金欄位在 r.account 裡,trShould("assets") 的指紋整包帶 r.account,保證金變了會重畫
-ok("trShould(\"assets\") 的指紋含整個 r.account(保證金 / 更新時間變了就重畫)", /trShould\("assets", box, \[ids, r\.account, trUnit\(\)\]\)/.test(src));
+ok("trShould(\"assets\") 的指紋含整個 r.account(保證金 / 更新時間變了就重畫)", /const data = \[ids, r\.account, trUnit\(\), [^\n]*\];\n[^\n]*\n  if \(!trShould\("assets", box, data\)\) return;/.test(src));
 ok("CSS:風險列是 tip 氣泡的定位祖先;mini tag 有 letter-spacing、沒有 vertical-align 魔術數", /\.pf-wallet-row\.risk \{ position: relative; \}/.test(css)
   && /\.pf-wallet-row \.mini_tag \{[^\n]*letter-spacing: 0\.04em;/.test(css) && !/\.pf-wallet-row \.mini_tag \{[^\n]*vertical-align/.test(css));
 ok("CSS:caption 左右排、紅字、mini tag danger 三條都在 trade.css", /\.pf-wallets-cap\.margin \{ display: flex;[^\n]*justify-content: space-between/.test(css)

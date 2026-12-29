@@ -31,6 +31,14 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
   t("雲端「從 app 按更新」的讀數(turn_active / update)不再往上交:這個 app 不送 update(用本機 app 不觸發雲端 agent 回合)",
     !("update" in interpret({ status: 200, body: body({ update: { state: "done", result: "updated" } }) })) && !("turn_active" in interpret({ status: 200, body: body({ turn_active: true }) })));
 
+  // up_at:只記看著它從停機、開機中變成運行的那一刻;開頁就在運行、換了主機、換了人都不算(手上那份回報是停機前的,畫面拿它放行剛開機的〔啟動下單〕)
+  { let at = 1e6, m = "running", net = true, th = null, who = "u"; const up = (state, x) => body({ machine: { state, os_type: "linux", public_ip: "1.2.3.4" }, team_host: th, ...(x || {}) });
+    const h = createCloudHost({ apiBase: "https://x", getCreds: () => ({ token: who, appSecret: "s" }), post: async () => { if (!net) throw new Error("offline"); return { status: 200, body: up(m) }; }, now: () => at, setTimer: () => 0, clearTimer: () => {} });
+    const go = async (state, o) => { m = state; net = !(o && o.off); at += 60000; await h.refresh(true); return h.status().cloud.up_at; };
+    const a = await go("running"), b = await go("stopped"), c = await go("starting"), d = await go("running"), t0 = at, e = await go("running"), f = await go("running", { off: true }), g = await go("running"), s = await go("stopped");
+    await go("running"); who = "v"; const v = await go("running"); await go("stopped"); th = { role: "member", owner_uid: 77, owner_name: "x" }; const x = await go("running");
+    t("up_at:開頁就在運行是 0;停機或開機中 → 運行記那一刻,之後不動、斷線不丟;停機、換人、換主機歸零", a === 0 && b === 0 && c === 0 && d === t0 && e === t0 && f === t0 && g === t0 && s === 0 && v === 0 && x === 0 && h.snapshot().team_host !== null); }
+
   // 宿主(時鐘是假的:refresh 有最小間隔,每一步自己把時間往前推)
   const calls = []; let clock = 1e6, creds = { token: "acct-T", appSecret: "appsec-S" }, reply = { status: 200, body: body() }, changes = [];
   const tick = (ms) => { clock += ms === undefined ? MIN_GAP_MS : ms; };
@@ -147,8 +155,8 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
     // 事件那一支有自己的最小間隔(它不共用狀態輪詢那組):每次問之前先把假時鐘推過那個間隔
     const ask = (d) => { tick(EVENTS_MIN_GAP_MS); return h.events(d); };
     const res0 = await h.events(30), out = res0.events;
-    t("事件:POST 到契約的路徑,body 只有兩顆憑證 + days + close_rows(認得平倉沒做成的新型別)", evCalls.length === 1 && evCalls[0].u === "https://x" + EVENTS_ENDPOINT
-      && JSON.stringify(Object.keys(evCalls[0].b).sort()) === '["app_secret","close_rows","days","token"]' && evCalls[0].b.days === 30 && evCalls[0].b.close_rows === 1);
+    t("事件:POST 到契約的路徑,body 只有兩顆憑證 + days + close_rows、stop_notices(認得平倉沒做成的新型別、停損的新 reason)", evCalls.length === 1 && evCalls[0].u === "https://x" + EVENTS_ENDPOINT
+      && JSON.stringify(Object.keys(evCalls[0].b).sort()) === '["app_secret","close_rows","days","stop_notices","token"]' && evCalls[0].b.days === 30 && evCalls[0].b.close_rows === 1 && evCalls[0].b.stop_notices === 1);
     // ts 的單位是**秒**(api 的 agent_overview._epoch;畫面 ev.ts * 1000):這裡原樣往上交,不縮放
     t("事件:讀到了就是 OK;壞的列濾掉,欄位整成 { ts, type, data },ts 原樣是秒", res0.code === "OK" && out.length === 3 && out[0].ts === 120 && out[0].type === "desktop_action" && out[0].data.action === "halt" && out[2].type === "resume" && JSON.stringify(out[2].data) === "{}");
     // 「真的沒有事件」是 OK + 空陣列,跟「讀不到」不是同一件事(畫面各講各的話)

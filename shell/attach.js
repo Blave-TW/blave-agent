@@ -21,6 +21,8 @@ const COLLIDE_TRIES = 5;                    // 撞名加 `<秒>_` 仍撞(同一�
 const INBOUND = ["tmp", "inbound"];         // workspace 底下的落地位置,同 runtime INBOUND_DIR
 // 交給引擎的兩行,逐字同 runtime/web_bridge.py(那邊是 f-string;這裡 {name} 代入)
 const NOTE_OK = "[用戶傳了檔案：tmp/inbound/{name}，請先讀取檔案內容再回應]";
+// MultiCharts 底稿:裡面有券商帳號欄位,只讓那支工具讀(逐字同 runtime 兩支 bridge 的 WSP_READ)
+const NOTE_WSP = NOTE_OK.replace("請先讀取檔案內容再回應", "請用 python3 -m lib.mc_import 讀，不要直接打開");
 const NOTE_FAIL = "[用戶附了一個檔案但接收失敗，請告知用戶重傳]";
 const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 const INBOUND_KEEP_MS = 7 * 24 * 3600 * 1000;   // 同 runtime/prune_job.py INBOUND_RETENTION_DAYS
@@ -116,7 +118,7 @@ function prune(workspace, now) {
 
 /* 使用者訊息 + 給引擎那一行(同 web_bridge:純附件時只有那一行) */
 function withNote(message, savedName) {
-  const note = savedName ? NOTE_OK.replace("{name}", savedName) : NOTE_FAIL;
+  const note = savedName ? (/\.wsp$/i.test(savedName) ? NOTE_WSP : NOTE_OK).replace("{name}", savedName) : NOTE_FAIL;
   return message ? `${message}\n${note}` : note;
 }
 /* 多檔:一個檔一行、順序同清單;失敗的那個補「接收失敗」那行 */
@@ -125,4 +127,4 @@ function withNotes(message, savedNames) {
 }
 
 module.exports = { ATTACH_MAX_BYTES, ATTACH_DATA_MAX, ATTACH_NAME_MAX, ATTACH_MIME_MAX, ATTACH_MAX_FILES, ATTACH_TOTAL_BYTES, ATTACH_TOTAL_DATA_MAX,
-  NOTE_OK, NOTE_FAIL, sanitizeName, validate, validateAll, save, saveAll, prune, withNote, withNotes };
+  NOTE_OK, NOTE_WSP, NOTE_FAIL, sanitizeName, validate, validateAll, save, saveAll, prune, withNote, withNotes };

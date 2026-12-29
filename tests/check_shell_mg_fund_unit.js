@@ -1,5 +1,5 @@
 // 優化分頁投入資金的單位(spec output/display-ccy-consistency-2026-12-11 v5 §5;同網頁 tests/check_mg_fund_unit.js):
-//   預設走帳戶區(§5.1、§7-4)、改單位不換算(§5.1)、存檔的幣不在表上的改讀與停用(§5.3、Wei 裁 M2=a)、舊存檔照舊判法定幣(§5.1 末點、M3)、
+//   預設走帳戶區(§5.1、§7-4)、改單位不換算(§5.1)、存檔的幣不在表上的改讀與停用(§5.3、Wei 裁 M2=a)、沒記幣別的舊存檔當成沒填(Wei 12-28,取代 §5.1 末點;整個分頁打開的樣子在 check_shell_mg_legacy_fund.js)、
 //   畫面單位 = 算金額的幣(M5)、送出金額跟改版前逐值相同(§8,期望值是 int/023 基底 4d8bbac4 的舊 code 算好的 fixture)、兩句日期提示只在有換算時出(§5.6)
 // 真函式從 portfolio.js／trade.js 原文切出來跑,周邊 stub
 // 跑法:node tests/check_shell_mg_fund_unit.js
@@ -10,7 +10,7 @@ let red = 0; const ok = (name, c, info) => { console.log((c ? "PASS  " : "FAIL  
 const J = JSON.stringify;
 const cutF = (s, n) => { const i = s.indexOf("function " + n + "("); if (i < 0) throw new Error("no " + n); let d = 0; for (let k = s.indexOf("{", i); k < s.length; k++) { if (s[k] === "{") d++; else if (s[k] === "}" && --d === 0) return s.slice(i, k + 1); } throw new Error("no " + n); };
 const TRADE = ["trPoAcctHere", "trPoVenue", "trPoUnit", "trZoneOrder", "trMultZone", "trTwFutVenue", "trFxRate", "trRoundLots", "trTxfRefMoney"];
-const MG = ["mgTableCcys", "mgFundDefault", "mgLegacyCcy", "mgSzFundCcy", "mgUnitReread", "mpsConvAny", "mpsConv", "mpsRows", "mpsAmountsPayload", "mpsFundOf", "mpsMembers", "mpsWeight", "mgFundCcyFreeze", "mpsFootTotal", "mgApplyWhy", "mgApply", "mgFocusBack"];
+const MG = ["mgTableCcys", "mgFundDefault", "mpsSizingClean", "mgFundAskCcy", "mgSzFundCcy", "mgUnitReread", "mpsConvAny", "mpsConv", "mpsRows", "mpsAmountsPayload", "mpsFundOf", "mpsMembers", "mpsWeight", "mpsFootTotal", "mgApplyWhy", "mgApply", "mgFocusBack"];
 // world:Z = 策略 → 區;prop = 提案;st = 機器狀態(綁哪家、帳戶幣、信封的 currency、匯率、台指期報價)
 function world(src, o) {
   const S = Object.assign({ venue: null, acct: null, base: "USD", fx: { USD: 1, USDT: 1, USDC: 1, TWD: 32 }, px: 20000 }, o.st);
@@ -23,7 +23,7 @@ function world(src, o) {
     trNames: () => Object.keys(o.stored || {}), trBase: () => o.stored || {}, trPoGone: () => false, trackFeature: () => {}, trCfOpen: (x) => ctx.opens.push(x), poSetTab: () => {}, mgFxWhy: () => "mg.applyWhyFx", trUnknownWhyKey: () => "tr.ccyMixed",
     $: (id) => ctx.EL[id] || null, EL: {} });
   vm.runInContext("function mgCt(n) { return trCtStored(n); } function mgSpec(n) { const c = mgCt(n); return c ? TR_TXF_SPECS[c] : null; }\n"
-    + TRADE.map((n) => cutF(tsrc, n)).join("\n") + "\n" + MG.map((n) => { try { return cutF(src, n); } catch (_) { return ""; } }).join("\n") + "\n" + ((src.match(/^const MG_USDISH = [^\n]*\n/m) || [""])[0]).replace(/^const /, "var "), ctx);
+    + TRADE.map((n) => cutF(tsrc, n)).join("\n") + "\n" + MG.map((n) => { try { return cutF(src, n); } catch (_) { return ""; } }).join("\n") + "\n" + ((src.match(/^const MG_USDISH = [^\n]*\n/m) || [""])[0]).replace(/^const /, "var ") + 'var MPS_METHODS = ["vol", "mdd", "lev"];', ctx);
   return ctx;
 }
 const run = (c, x) => vm.runInContext(x, c);
@@ -54,12 +54,12 @@ const P = (ws) => ({ members: Object.keys(ws), weights: ws });
   ok("沒填數字時先選的單位(G.unitPick,這一袋的狀態):重畫後還是它,不彈回預設 USDT", run(d, "mgSzFundCcy()") === "TWD" && run(d, "mgSzFundCcy()") === "TWD");
   ok("…選的單位不在表上了(成員變了)就回預設", (d.G.unitPick = "USDC", run(d, "mgSzFundCcy()") === "USDT"));
   const bp = cutF(psrc, "mgBuildPage");
-  ok("接線:兩種幣以上才有下拉(aria-label 投入資金的單位);change 時沒數字記 unitPick、有數字只存 fundCcy、送 mg_sizing_set;數字格清空時 unitPick 歸零;填下數字那一刻幣別是畫面上的單位",
+  ok("接線:兩種幣以上才有下拉(aria-label 投入資金的單位);change 時沒數字記 unitPick、有數字只存 fundCcy、送 mg_sizing_set;數字格清空時 unitPick 歸零(要他自己選單位的那種人留著他選的);填下數字那一刻幣別是畫面上的單位",
     /if \(units\.length > 1\) \{/.test(bp) && /unitSel\.setAttribute\("aria-label", t\("mg\.fundUnit"\)\)/.test(bp)
-    && /unitSel\.addEventListener\("change", \(\) => \{ if \(G\.sizing\.fund === null\) G\.unitPick = unitSel\.value; else save\(\{ fundCcy: unitSel\.value \}\); G\.segWhy = null; G\.szCcy = mgSzFundCcy\(\); mgSzRecalc\(\); sized\(\); \}\);/.test(bp)
-    && /if \(n === null\) G\.unitPick = null;/.test(bp) && /save\(n === null \? \{ fund: null, fundCcy: null \} : \{ fund: n, fundCcy: mgSzFundCcy\(\) \}\);/.test(bp)
+    && /unitSel\.addEventListener\("change", \(\) => \{\n\s*if \(ask\) \{ ask\.remove\(\); ask = null; sz\.classList\.remove\("mg-pick-ccy"\); \}\n.*mgFundAskCcy\(\) && G\.fundDraft !== null.*\n\s*else if \(G\.sizing\.fund === null\) G\.unitPick = unitSel\.value; else save\(\{ fundCcy: unitSel\.value \}\);\n\s*G\.segWhy = null; G\.szCcy = mgSzFundCcy\(\); mgSzRecalc\(\); sized\(\);\n\s*\}\);/.test(bp)
+    && /if \(n === null\) G\.unitPick = G\.sizing\.fundAsk && units\.length > 1 \? mgSzFundCcy\(\) : null;/.test(bp) && /save\(n === null \? \{ fund: null, fundCcy: null \} : \{ fund: n, fundCcy: mgSzFundCcy\(\) \}\);/.test(bp)
     && /G\.szCcy = mgSzFundCcy\(\); mgSzUnitSync\(\); mgSzRecalc\(\);/.test(bp) && /fu: unitSel \|\| fund\.unit,/.test(bp));
-  ok("mgBag 一袋一份 unitPick(本機與雲端各自、換人清掉整袋)", /segWhy: null, sz: null, unitPick: null \};/.test(psrc)); }
+  ok("mgBag 一袋一份 unitPick(本機與雲端各自、換人清掉整袋)", /segWhy: null, sz: null, unitPick: null, fundDraft: null \};/.test(psrc)); }
 
 /* ── §5.3 存檔的幣不在表上:改讀;不等值時〔套用金額〕停用,動過才解除 ── */
 { const rr = (sz, ws, st) => { const c = world(psrc, { Z, prop: P(ws), sizing: sz, st: st || {} }); return [run(c, "mgSzFundCcy()"), run(c, "mgUnitReread()")]; };
@@ -91,18 +91,14 @@ const P = (ws) => ({ members: Object.keys(ws), weights: ws });
     && run(world(psrc, { Z, prop: P({ tw: 1 }), sizing: { fund: 1, fundCcy: "USDT" } }), "mgApplyWhy({ eff: null, rows: [], gap: null }, false, true, mgUnitReread())") === "mg.needFund");
   ok("接線:〔套用金額〕disabled 含 !!reread;原因句用 t(wk, reread)", /\|\| !!reread;\n/.test(cutF(psrc, "mgSuggestTable")) && /wk === "mg\.unitReread" \? t\(wk, reread\)/.test(cutF(psrc, "mgSuggestTable"))); }
 
-/* ── §5.1 末點(M3):沒記幣別的舊存檔照舊判法定幣 ── */
-{ const c = world(psrc, { Z, prop: P({ btc: 0.5, tw: 0.5 }), sizing: { fund: 5000 }, st: { base: "TWD", venue: "binance", acct: "USDT" } });
-  run(c, "mgFundCcyFreeze(TR, mgBag())");
-  ok("多區、信封 currency 是 TWD:定成 TWD(舊判法),不是新預設的 USDT;數字不變、存一次、在表上所以不停用",
-    c.G.sizing.fundCcy === "TWD" && c.G.sizing.fund === 5000 && c.saves.length === 1 && run(c, "mgUnitReread()") === null && run(c, "mgSzFundCcy()") === "TWD");
-  const e = world(psrc, { Z, prop: P({ tw: 1 }), sizing: { fund: 5000 }, st: { base: "USDT" } });
-  run(e, "mgFundCcyFreeze(TR, mgBag())");
-  ok("單區:定成那一區的幣(台股 → TWD)", e.G.sizing.fundCcy === "TWD");
-  const f = world(psrc, { Z, prop: P({ btc: 0.5, unk: 0.5 }), sizing: { fund: 5000 }, st: { base: "TWD" } });
-  run(f, "mgFundCcyFreeze(TR, mgBag())");
-  ok("定完不在表上(信封 TWD、表上只有 USDT)→ 落到改讀、停用", f.G.sizing.fundCcy === "TWD" && J(run(f, "mgUnitReread()")) === J({ a: "TWD", b: "USDT" }));
-  ok("mgFundCcyFreeze 只走舊判法,不叫新預設", /fundCcy: mgLegacyCcy\(\)/.test(cutF(psrc, "mgFundCcyFreeze")) && !/mgFundDefault|mgSzFundCcy/.test(cutF(psrc, "mgFundCcyFreeze"))); }
+/* ── 沒記幣別的舊存檔:讀進來就當成沒填,不猜是哪一種幣(Wei 12-28,取代 §5.1 末點 M3 的「照舊判法定幣」)── */
+{ const old = { fund: 5000, method: "lev", target: { vol: 12, lev: 2 } }, open = (ws, base, sz) => { const c = world(psrc, { Z, prop: P(ws), st: { base, venue: "binance", acct: "USDT" } }); c.OLD = sz || old; run(c, "mgBag().sizing = mpsSizingClean(OLD)"); return c; };
+  const all = [{ btc: 0.5, tw: 0.5 }, { tw: 1 }, { btc: 0.5, unk: 0.5 }, { txf: 1 }].flatMap((ws) => ["USD", "USDT", "TWD"].map((base) => open(ws, base)));
+  ok("兩區、單區、含幣別未定、台指期,三種顯示幣別:數字與幣別都是沒填、每列沒有金額、沒有改讀那句;方法與目標留著",
+    all.every((c) => { const d = run(c, "mpsRows()"), s = c.G.sizing; return s.fund === null && s.fundCcy === null && s.method === "lev" && J(s.target) === J({ vol: 12, mdd: null, lev: 2 }) && d.eff === null && d.rows.every((r) => r.native === null && r.lots === null) && run(c, "mgUnitReread()") === null; }));
+  ok("…〔套用金額〕硬按也不開框、不存檔", all.every((c) => { run(c, "mgApply({})"); return c.opens.length === 0 && c.saves.length === 0; }));
+  const kept = (ccy) => ["USD", "USDT", "TWD"].map((base) => { const c = open({ btc: 0.5, tw: 0.5 }, base, Object.assign({ fundCcy: ccy }, old)); return J([c.G.sizing.fund, run(c, "mgSzFundCcy()"), run(c, "mpsAmountsPayload(mpsRows())")]); });
+  ok("有記幣別的:換顯示幣別,單位與每列金額逐字相同(USDT、TWD 各一份)", [["USDT", { btc: 2500, tw: 80000 }], ["TWD", { btc: 78, tw: 2500 }]].every(([c, am]) => kept(c).every((x) => x === J([5000, c, am]))), [kept("USDT"), kept("TWD")]); }
 
 /* ── M5:畫面單位 = mpsRows 算金額的幣,五個狀態 ── */
 { const states = [
@@ -163,10 +159,10 @@ const P = (ws) => ({ members: Object.keys(ws), weights: ws });
   // 第 3 條路:USD／USDT／USDC 互讀不停用——USD 改讀成 USDT 時匯率表兩邊都是 1.0,逐值相同
   { const cn = world(psrc, { Z, prop: P({ btc: 0.5, eth: 0.5 }), sizing: { fund: 11000, fundCcy: "USD" }, st: { fx: { USD: 1, USDT: 1, TWD: 32 } } });
     ok("§8 第 3 條路:舊版存 USD、改讀成 USDT(不停用):送出金額跟基底逐值相同", run(cn, "JSON.stringify(mpsAmountsPayload(mpsRows()))") === PIN.payloadUsd && run(cn, "mgUnitReread()") === null); }
-  // 第 4 條路:沒記幣別的舊存檔,定幣跟基底同一個幣、數字不變
-  { const cn = world(psrc, { Z, prop: P({ btc: 0.5, tw: 0.5 }), sizing: { fund: 5000 }, st: { base: "TWD" } }); run(cn, "mgFundCcyFreeze(TR, mgBag())");
-    const now = [cn.G.sizing.fundCcy, run(cn, "JSON.stringify(mpsAmountsPayload(mpsRows()))")];
-    ok("§8 第 4 條路:沒記幣別的舊存檔,定成跟基底同一個幣(TWD)、送出金額逐值相同", J(now) === J(PIN.legacy4), [now, PIN.legacy4]); } }
+  // 第 4 條路(Wei 12-28 改裁):沒記幣別的舊存檔,基底猜成顯示幣別算出 PIN.legacy4 那組金額;現在當成沒填,那組金額不能再出現
+  { const cn = world(psrc, { Z, prop: P({ btc: 0.5, tw: 0.5 }), st: { base: "TWD" } }); run(cn, "mgBag().sizing = mpsSizingClean({ fund: 5000 })");
+    const d = run(cn, "mpsRows()");
+    ok("§8 第 4 條路:沒記幣別的舊存檔不再定成顯示幣別(基底定成 TWD),算不出金額、套用不開框", PIN.legacy4[0] === "TWD" && d.eff === null && run(cn, "JSON.stringify(mpsAmountsPayload(mpsRows()))") !== PIN.legacy4[1] && (run(cn, "mgApply({})"), cn.opens.length === 0), [d.eff, PIN.legacy4]); } }
 
 /* ── §5.6 兩句日期提示只在這次真的有換算時出 ── */
 { const conv = (ws, sz, any) => { const c = world(psrc, { Z, prop: P(ws), sizing: sz, st: {} }); return run(c, "mpsConvAny(mpsRows(), " + J(!!any) + ")"); };

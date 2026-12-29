@@ -30,7 +30,7 @@ function rig(o = {}) {
       if (cmd !== "hyperliquid_local" || !opt || opt.trusted !== true || !D.argsOk(cmd, a, true)) throw new Error("daemon.js would refuse this: " + J(a));
       R.order.push(a.op);
       if (a.op === "keygen") { if (R.keygenErr) return { ok: false, error: R.keygenErr }; R.n++; R.kgAccount = a.account; R.kgArgs = a;
-        return { ok: true, result: { phase: "pending", account: a.account, agent_address: R.agent(), agent_name: "blave-ab12-a", valid_until: 1e12 + 1, expires_in: 1800, network: "testnet", short: "ab12" } }; }
+        return { ok: true, result: { phase: "pending", account: a.account, agent_address: R.agent(), agent_name: "blave-ab12-a", valid_until: 1e12 + 1, expires_in: 1800, network: "testnet", short: "ab12", ...R.ackMore } }; }
       if (a.op === "status") { const s = R.status(a.agent_address); return s.error ? { ok: false, error: s.error } : { ok: true, result: s }; }
       if (a.op === "stored") { R.fileAtStored = fs.existsSync(path.join(dir, "hyperliquid.bin")); return R.stored(a.agent_address); }
       R.handed = a.sealed.map((b) => H.openFor(R.secret, b)); return R.secrets(a);
@@ -73,6 +73,8 @@ const rigs = [];
       && !("can_add" in (await got(async () => { throw new Error("asked"); }, "hyperliquid"))));
     { const say = async (canAdd) => { const R = rig(); R.canAdd = canAdd; R.keygenErr = "SINGLE_ONLY"; return (await R.connect()).code; };
       ok("1 機器說只能連一個:名單真的說不行才照講,問不到就講連不上", (await say(async () => false)) === "SINGLE_ONLY" && (await say(async () => null)) === "OFFLINE" && (await say(async () => { throw new Error("x"); })) === "OFFLINE"); }
+    { const go = async (canAdd, venues) => { const R = rig(); R.canAdd = canAdd; R.report = { venues }; const r = await R.connect({ account: "new" }); return [r.code, !!R.kgArgs]; }, paper = { paper: { credentials: true } };
+      ok("1 只連著模擬:名單沒問到就不產生錢包(連上會不會取代模擬講不準);問到了照走", (await go(async () => null, paper)).join() === "OFFLINE,false" && (await go(async () => false, paper))[1] === true && (await go(async () => true, paper))[1] === true && (await go(async () => null, {}))[1] === true); }
     const mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"); ok("1 名單的答案由主行程問,畫面交不進來", /canAdd: async \(\) => \{ const b = await accountStatus\(\); return b \? b\.can_add_local === true : null; \},/.test(mainSrc));
     const R = rig(); R.api = () => ({ status: 409, body: { error_code: "OTHER_ACCOUNT_BOUND", venue: "binance" } }); const a = await R.connect({ env: "cloud" }); R.api = () => ({ status: 409, body: { error_code: "OTHER_ACCOUNT_BOUND", venue: "<b>" } });
     ok("1 雲端已綁別家:代碼與那一家帶給畫面,形狀不對的不帶", J(a) === J({ code: "OTHER_ACCOUNT_BOUND", detail: { venue: "binance" } }) && J(await R.connect({ env: "cloud" })) === J({ code: "OTHER_ACCOUNT_BOUND", detail: {} }), a); }
@@ -97,7 +99,10 @@ const rigs = [];
     ok("2 結果用同一個 pending_id 回報", J(Object.keys(R.posts[1][1]).sort()) === J(["account", "agent_address", "app_secret", "pending_id", "phase", "token"]) && R.posts[1][1].phase === "bound" && R.posts[1][1].pending_id === "p".repeat(32), R.posts[1]);
     ok("2 綁好之後〔重新打開〕沒有作用", R.hl.reopen("local") === false);
     // 續期
+    ok("2 機器沒說續期哪一種帳戶模式都收 → 第一則不帶那格", !("renew_any_mode" in p0));
+    R.ackMore = { renew_any_mode: true };
     R.status = () => R.store(); await R.connect({ account: "hyperliquid" }); await R.phase("bound");
+    ok("2 …機器說了 → 第一則帶 renew_any_mode(簽章頁照它放行)", R.posts.filter((x) => x[1].phase === "pending").pop()[1].renew_any_mode === true);
     ok("2 續期帶原本的帳戶;綁好後舊那把丟掉", R.kgAccount === "hyperliquid" && J(Object.keys(R.keys())) === J([addr("b")]), Object.keys(R.keys())); }
   { const R = rig(); R.failWrite = true; R.status = () => R.store(); await R.connect(); await sleep(30);
     ok("2 寫不進去:不送 stored、還在等", !R.order.includes("stored") && R.hl.state().phase === "waiting" && R.logs.length > 0);

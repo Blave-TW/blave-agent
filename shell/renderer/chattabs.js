@@ -133,6 +133,7 @@ function tabShow(T) {
   else if (chatStick) { box.scrollTop = box.scrollHeight; chatTop = box.scrollTop; }
   else box.scrollTop = T.scrollTop;
   csRenderHead(); turnUiSync(); if (typeof sugPaint === "function") sugPaint();
+  if (typeof FR !== "undefined" && FR.ch) frPhSync();   // 首開改法鈕的提示字只給那一條(renderer/firstrun.js)
   csRemember();
   if (!T.drawn) csDraw(T);   // 重開 app 時沒畫的那條:第一次切到才讀 session.db
   if (typeof tabsSave === "function") tabsSave();
@@ -497,7 +498,7 @@ function tabsSave() {
 }
 async function tabsRestore() {
   let p = null; try { p = typeof window.blave.tabsPrefs === "function" ? await window.blave.tabsPrefs() : null; } catch (_) { p = null; }
-  try { csItems = await window.blave.listSessions(); } catch (_) { csItems = []; }
+  try { await csFetchItems(); } catch (_) { csItems = []; }
   const known = new Set(csItems.map((m) => m && m.id));
   let tabs = p && Array.isArray(p.tabs) ? p.tabs.filter((s) => known.has(s)) : [];
   let sel = p && p.sel;
@@ -572,7 +573,7 @@ if (typeof window.blave.onTabOpen === "function") window.blave.onTabOpen((o) => 
 // 手機那句是這條的第一句:標題比照電腦前送出(app.js submitMessage),空才設、不帶附件行。歷史先讀到 session.db 時標題還是空的,
 // 送出那條路又不經過這裡,不補的話分頁、+N 選單與對話清單一直是「新對話」。背景分頁不動眼前的標題列
 function tabsPhoneTitle(T, echo) {
-  const a = splitAttachNote(echo), title = a.text || a.attachments[0] || "";
+  const title = csTitleOf(echo);
   if (!title || !withTab(T, () => { if (csTitle) return false; csTitle = title; if (!CS.bg) csRenderHead(); return true; })) return;
   T.title = title;
   const m = csItems.find((x) => x && x.id === T.sid); if (m && !m.title) m.title = title;

@@ -47,14 +47,14 @@ ok("物件型的初值是工廠(每個分頁各一份,不共用同一個 Map／�
 //     TAB = 每個分頁一份(TAB_KEYS);SID = 記著發起那一條的 sid／序號,收尾只認那一條;GLOBAL = 全 app 一份(寫明為什麼)
 const MOD_GLOBAL = {
   "browser.js": { brTipOn: "tooltip", brSyncQueued: "版面同步節流", brLastBounds: "內建瀏覽器的框(全 app 一個)" },
-  "busy.js": { BUSY_PENDING: "原因句的一次性提示" }, "capital.js": { CAP: "群益交接頁" }, "capital_local.js": { CAPL: "群益本機", caplTimer: "同上" },
+  "busy.js": { BUSY_PENDING: "原因句的一次性提示" }, "capital.js": { CAP: "群益交接頁" }, "capital_local.js": { CAPL: "群益本機", caplTimer: "同上", caplAsk: "〔改交易密碼〕開框那一下的意圖,caplRekeyOpen 開完即清(框全 app 一個;同 spAsk)" },
   "chattabs.js": { tabsK: "分頁列 tick 第幾格(全列一起)", tabsSaid: "讀屏播報合併" }, "i18n.js": { LANG: "語言" },
   "portfolio.js": { PO_ADD_SIG: "策略組合", ctMenu: "同上", ctOpen: "同上", mgmPend: "同上", mgmOpener: "同上", mgsDraft: "同上", mgsOpener: "同上" },
-  "president.js": { PRES: "統一期貨", presTimer: "同上", PRES_FIRST_ARMED: "同上" }, "sinopac.js": { SP: "永豐期貨連接框(全 app 一個)", spAsk: "設定列〔換金鑰〕開框那一下的意圖,spResume 讀走即清(框全 app 一個)" }, "report-sharelist.js": { SHL_IO: "分享清單" }, "stratflags.js": { sfPop: "彈出層" }, "stratgroups.js": { sgMenu: "資料夾 ⋯ 選單,一次一個", sgPick: "emoji 選擇器,一次一個" },
+  "president.js": { PRES: "統一期貨", presTimer: "同上", PRES_FIRST_ARMED: "同上", presAsk: "〔改交易密碼〕開框那一下的意圖,presRekeyOpen 開完即清(框全 app 一個;同 spAsk)" }, "sinopac.js": { SP: "永豐期貨連接框(全 app 一個)", spAsk: "設定列〔換金鑰〕開框那一下的意圖,spResume 讀走即清(框全 app 一個)" }, "fubon.js": { FB: "富邦期貨連接框(全 app 一個)", fbAsk: "同 sinopac.js spAsk" }, "report-sharelist.js": { SHL_IO: "分享清單" }, "stratflags.js": { sfPop: "彈出層" }, "stratgroups.js": { sgMenu: "資料夾 ⋯ 選單,一次一個", sgPick: "emoji 選擇器,一次一個" },
   "tv-draw.js": { tdPhSeq: "輸入框提示字問到第幾次(丟掉晚到的回答;輸入框全 app 一個)", tdPhTimer: "隔一下再問的計時器(全 app 一個,重問先清掉前一個)" },
   "suggest.js": { SUG: "TAB_KEYS 整個換(托盤跟著分頁)" }, "form.js": { FORM: "TAB_KEYS 整個換(表單跟著分頁)", formSeq: "radio 群組名流水號(全 app 一組,兩條分頁的表單名字不撞)" },
   "answers.js": { ANS: "TAB_KEYS 整個換(答案鈕跟著分頁)", ansSeq: "預選說明節點的 id 流水號(全 app 一組,兩條分頁的 id 不撞;同 form.js formSeq)" },
-  "trade.js": { TR_AS_SAVED: "自動下單頁", TR: "同上", trTipSeq: "同上", trHistTipEl: "同上", trHistTipAt: "同上", trHistTipOpened: "同上", trHistTipQuiet: "同上", trAcctMenuEl: "同上(頂列帳戶選單,一次只開一個)", trAcctMenuOn: "同上", trCvHide: "同上", trCvEscN: "同上", trTextCtx: "同上(量記號鈕字寬的離屏 canvas)", trFlPopSt: "同上(出入金的小框,一次只開一個)", trLevWatched: "同上", trHlFeeGen: "這個人的(換人就加一,上一個人的回應晚到就丟)", trHlFeeHooked: "同 trSeenHooked", cxOpener: "同上", psOpener: "同上", psMode: "同上", psToAmt: "同上", psFromWhy: "同上", psLoading: "同上", psNames: "同上", trSeenKey: "同上(這台電腦自動下單頁的「看過」,halt-silent-b)", trSeenSent: "同上", trSeenTimer: "同上", trSeenHooked: "同上", ENV_COMPOSING: "輸入法" },
+  "trade.js": { TR_AS_SAVED: "自動下單頁", TR: "同上", trTipSeq: "同上", trHistTipEl: "同上", trHistTipAt: "同上", trHistTipOpened: "同上", trHistTipQuiet: "同上", trAcctMenuEl: "同上(頂列帳戶選單,一次只開一個)", trAcctMenuOn: "同上", trOvCcyEl: "同上(總覽的顯示幣選單,一次只開一個)", trOvCcyOn: "同上", trCvHide: "同上", trCvEscN: "同上", trTextCtx: "同上(量記號鈕字寬的離屏 canvas)", trFlPopSt: "同上(出入金的小框,一次只開一個)", trLevWatched: "同上", trHlFeeGen: "這個人的(換人就加一,上一個人的回應晚到就丟)", trHlFeeHooked: "同 trSeenHooked", cxOpener: "同上", psOpener: "同上", psMode: "同上", psToAmt: "同上", psFromWhy: "同上", psLoading: "同上", psNames: "同上", trSeenKey: "同上(這台電腦自動下單頁的「看過」,halt-silent-b)", trSeenSent: "同上", trSeenTimer: "同上", trSeenHooked: "同上", ENV_COMPOSING: "輸入法" },
   "versions.js": { vcSeq: "版本頁", vcSide: "同上", vcRaw: "比較框的〔看全部程式碼〕(全 app 一個比較框,開框歸零)" }, "errreport.js": { ERR_MODE: "設定 › 隱私的錯誤回報(全 app 一個)", errAsking: "錯誤回報詢問一次一個", errLive: "還沒按的詢問卡(全 app 一張,一天最多一張)" }, "promptslot.js": { SLOT_SHOW_DAY: "左下角手機圖示(全 app 一顆)", SLOT_POP_KEY: "同上(pop 內容照開關與語言建)", SLOT_WHO_HOST: "同上(已登入那步的字,email 晚到原地補)", SLOT_WHO: "同上" },
 };
 const FIELDS = {
@@ -104,6 +104,7 @@ const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, "
 const TAB = [   // 眼前這一條(分頁自己的 running;切分頁時整組換)
   ["firstrun.js", /booted: typeof CS_BOOTED !== "undefined" && CS_BOOTED && !!CS\.cur && !csTitle && !running,/, "首開卡畫進眼前那條空著又閒著的對話"],
   ["firstrun.js", /if \(running\) \{ busySendTell\(\); return false; \}/, "首開沒點子的兩顆:切到那一條之後看它自己在不在跑"],
+  ["firstrun.js", /^      if \(running\) \{ busySendTell\(\); return; \}$/, "首開第二段的改法鈕:這條在跑就不送"],
   ["app.js", /addEventListener\("click", \(\) => \(running \? stopTurn\(\) : sendDraft\("input"\)\)\)/, "送出鈕＝停止鈕"],
   ["app.js", /if \(running && \$\("ta"\)\.value\.trim\(\)\) \{ busySendTell\(\); return; \}/, "Enter:這條回覆完才能送出"],
   ["app.js", /if \(C && !csTitle && !running && !\(o && o\.force\)\)/, "眼前那條空著又閒著就用它"],

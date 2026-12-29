@@ -108,6 +108,8 @@ ok("§10.4:腳本抓不到也出舊資料句(failed 標記),手動資料照舊",
     strat("e", "from lib import data, userdata\n"), strat("f", "ID = 'ud_zzzzzzzz'\n"), strat("g", "from lib.data import fetch_kline\n# userdata in a comment\n")];
   const ud2 = U.createUserData({ ws: WS, python: "/nonexistent", strategies: () => ss });
   ok("B14:fetch_userdata、align_userdata、lib.userdata、lib.collect、from lib import userdata、任何 ud_ id → 命中", ["a", "b", "c", "d", "e", "f"].every((n) => ud2.usesLocalData(n)));
+  const mc = [strat("m1", "from lib.data import fetch_mc_bars\n"), strat("m2", "from lib import mc_data\n"), strat("m3", "x = 'mcdata/1.parquet'\n")], ud3 = U.createUserData({ ws: WS, python: "/nonexistent", strategies: () => mc });
+  ok("0.2.9 MultiCharts 的歷史資料同樣搬不走:fetch_mc_bars、lib.mc_data、mcdata → 命中", mc.every((x) => ud3.usesLocalData(x.name)));
   ok("B14:一般策略不命中;找不到的策略不命中", !ud2.usesLocalData("g") && !ud2.usesLocalData("nope"));
 
   // ── B1:外殼記住自己那次試跑的雜湊與金鑰對應,畫面送不進 ──

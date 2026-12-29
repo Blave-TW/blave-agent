@@ -40,4 +40,6 @@ const ROWS = [];
 for (const [name, kind, extra, venues, kase, level, before] of DEF)
   for (const exchange of venues) ROWS.push({ id: name + " " + exchange, name, kase, level, before: before || null,
     row: { ts: PRESSED, symbol: "TMF", symbols: "TMF", exchange, kind, error: "close-all: RAW", ...extra } });
-module.exports = { ROWS, OPEN, AT, PRESSED, OPEN_HM: "15:00", AT_HM: "15:11" };
+// 富邦(只有電腦版接得上):每一種都同永豐,只有券商名不同。api、網頁還不認得,所以不放進四邊逐格比的 ROWS
+const FUBON = ROWS.filter((r) => r.row.exchange === "sinopac").map((r) => ({ ...r, id: r.name + " fubon", row: { ...r.row, exchange: "fubon" } }));
+module.exports = { ROWS, FUBON, OPEN, AT, PRESSED, OPEN_HM: "15:00", AT_HM: "15:11" };

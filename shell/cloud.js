@@ -116,7 +116,7 @@ function interpret(res) {
     reported_at: typeof b.portfolio_reported_at === "number" ? b.portfolio_reported_at : null,
     server_time: typeof b.server_time === "number" ? b.server_time : null,
     fx_rates: b.fx_rates && typeof b.fx_rates === "object" ? b.fx_rates : null,
-    currency: typeof b.currency === "string" ? b.currency : null,   // 只剩優化分頁沒記幣別的舊存檔定幣時讀(portfolio.js mgLegacyCcy)
+    currency: typeof b.currency === "string" ? b.currency : null,   // 帳號的顯示幣別;只進 trFxView().base,算下單金額的不讀它
     strategies: Array.isArray(b.strategies_summary) ? b.strategies_summary.filter((s) => s && typeof s === "object" && typeof s.name === "string") : [],
     /* 「讀到空的清單」跟「這一份沒帶清單」是兩件事(spec-desktop-cloud-s4 §1.1 ②):金額是整份覆蓋,
        把缺席當成空清單,存檔會把整個組合移出。畫面只在這個旗標為真時才算清單已載入。 */
@@ -131,9 +131,10 @@ function interpret(res) {
     config_supports_wf: typeof b.config_supports_wf === "boolean" ? b.config_supports_wf : null,
     // 主機的 lib 會不會算成交測試(exec_test):成交測試分頁只認 true,其餘(false、api 還沒回這欄的 null)講先更新主機程式
     config_supports_exec_test: typeof b.config_supports_exec_test === "boolean" ? b.config_supports_exec_test : null,
-    // 主機的 lib 有沒有開閘的 Bitget／Bitunix／Hyperliquid(api 同 web 的兩態):連接框只認 true,其餘(false、舊 api 沒這欄)講先更新主機程式
+    // 主機的 lib 有沒有開閘的 Bitget／Bitunix／CoinW／Hyperliquid(api 同 web 的兩態):連接框只認 true,其餘(false、舊 api 沒這欄)講先更新主機程式
     config_supports_bitget: b.config_supports_bitget === true,
     config_supports_bitunix: b.config_supports_bitunix === true,
+    config_supports_coinw: b.config_supports_coinw === true,
     config_supports_hyperliquid: b.config_supports_hyperliquid === true,
     hyperliquid_open: typeof b.hyperliquid_open === "boolean" ? b.hyperliquid_open : null,   // 對這個人開放了沒;null = 舊 api
     // 主機的 runtime 收不收 stats_refresh 的 exec_test:true 才帶參數送(成交測試鈕);其餘送不帶參數的,舊 runtime／舊 lib 照算
@@ -436,7 +437,7 @@ function createCloudHost(opts) {
   const setT = opts.setTimer || ((fn, ms) => { const t = setTimeout(fn, ms); if (t.unref) t.unref(); return t; });
   const clearT = opts.clearTimer || clearTimeout;
   const EMPTY = () => ({ code: "NO_LOGIN" });
-  let snap = EMPTY(), owner = null, gen = 0, stratPrefsOff = null, groupsPrefsOff = null, fetchedAt = 0, lastOkAt = 0, lastTryAt = 0, timer = null, foreground = true, running = false, inflight = null, lastKey = "";
+  let snap = EMPTY(), owner = null, gen = 0, stratPrefsOff = null, groupsPrefsOff = null, fetchedAt = 0, lastOkAt = 0, upAt = 0, lastTryAt = 0, timer = null, foreground = true, running = false, inflight = null, lastKey = "";
   let epoch = 0;   // 換人 / 登出一次 +1:畫面拿它判斷「手上那些雲端的在途狀態是不是上一個人的」
   let evInflight = null, evLastTryAt = 0;   // 事件那一支自己的節流(它不共用上面那組:兩支走不同的速率桶)
   /* 總覽那兩支(權益曲線、組合績效)共用的讀法,各自一份在途 / 節流狀態。
@@ -491,6 +492,7 @@ function createCloudHost(opts) {
     return p;
   }
 
+  const readOverview = readDetail(OVERVIEW_ENDPOINT, interpretOverview, OVERVIEW_UNREACHABLE); let shownCcy = { ep: -1, v: null };
   const localPerf = readDetail(LOCAL_PERFORMANCE_ENDPOINT, interpretPerformance, PERF_UNREACHABLE, true);
 
   let prefsChain = Promise.resolve();
@@ -570,16 +572,17 @@ function createCloudHost(opts) {
   const summaryKey = (s) => [s.code, s.transient, s.machine && s.machine.state, s.alive, s.stale,
     s.report && s.report.halt && s.report.halt.halted, s.report && s.report.reconciler && s.report.reconciler.alive, (s.strategies || []).length,
     // 版本也要推:看這台電腦時畫面 60 秒才問一次,「關於」那一行要跟上主機回報的版本
-    s.config_version, s.latest_config_version, s.config_supports_wf, s.config_supports_exec_test, s.can_exec_test, s.config_supports_bitget, s.config_supports_bitunix, s.config_supports_hyperliquid, s.hyperliquid_open,
+    s.config_version, s.latest_config_version, s.config_supports_wf, s.config_supports_exec_test, s.can_exec_test, s.config_supports_bitget, s.config_supports_bitunix, s.config_supports_coinw, s.config_supports_hyperliquid, s.hyperliquid_open,
     // 側欄偏好改了(在網頁拖過 / 掛了旗標)也要推,不然要等別的欄位變
     // 換了主機要馬上推:畫面拿它收掉上一台的草稿與確認框
     s.team_host && s.team_host.role === "member" ? s.team_host.owner_uid || "?" : null,
     JSON.stringify(s.strat_order || null), JSON.stringify(s.strat_flags || null), JSON.stringify(s.strat_groups || null),
-    // 信封的 currency 換了(網頁設定改了偏好)要推:優化分頁舊存檔定幣讀它
+    // 信封的 currency 換了(網頁設定改了偏好)也推
     s.currency].join("|");
-  const publicSnapshot = () => ({ ...snap, fetched_at: fetchedAt, last_ok_at: lastOkAt, epoch });
+  // up_at:看到這台主機從停機、開機中變成運行的時刻(0 = 沒看到)。剛開機時手上那份回報還是停機前的,不能拿它說主機沒回應
+  const publicSnapshot = () => ({ ...snap, fetched_at: fetchedAt, last_ok_at: lastOkAt, up_at: upAt, epoch });
   function emit() { const key = summaryKey(snap); if (key === lastKey) return; lastKey = key; if (opts.onChange) try { opts.onChange(publicSnapshot()); } catch (_) { /* 畫面壞掉不影響輪詢 */ } }
-  function drop(next) { gen++; epoch++; stratPrefsOff = null; groupsPrefsOff = null; owner = null; snap = next || EMPTY(); fetchedAt = now(); lastOkAt = 0; emit(); }
+  function drop(next) { gen++; epoch++; stratPrefsOff = null; groupsPrefsOff = null; owner = null; snap = next || EMPTY(); fetchedAt = now(); lastOkAt = 0; upAt = 0; emit(); }
 
   async function refresh(force) {
     // 在途時又被要求「現在就要」(登入成功那一刻):等在途那份回來;它若因為換了人被丟掉(owner 被清空),馬上替現在這個人再打一次
@@ -604,7 +607,11 @@ function createCloudHost(opts) {
       // 連不上 / 被限速 / 非預期的 4xx·5xx:留著**同一個人**的上一份畫面(標成不是現況),不要把畫面清空。401 不留——憑證被撤銷了
       const soft = next.code === "OFFLINE" || next.code === "RATE_LIMITED" || next.code === "BAD_RESPONSE";
       if (soft && snap.code === "OK") next = { ...snap, alive: false, stale: true, transient: next.code };
-      if (next.code === "OK" && !next.transient) lastOkAt = now();
+      if (next.code === "OK" && !next.transient) {
+        lastOkAt = now();
+        const same = snap.code === "OK" && ownerKeyOf({ epoch, team_host: snap.team_host }) === ownerKeyOf({ epoch, team_host: next.team_host });
+        if (next.machine.state !== "running" || !same) upAt = 0; else if (snap.machine.state !== "running") upAt = now();
+      }
       snap = next; fetchedAt = now(); emit();
       return snap;
     })().finally(() => { inflight = null; });
@@ -660,7 +667,7 @@ function createCloudHost(opts) {
       const d = Math.max(1, Math.min(Math.floor(Number(days) > 0 ? Number(days) : 30), 90));
       evInflight = (async () => {
         let res = null;
-        try { res = await opts.post(opts.apiBase + EVENTS_ENDPOINT, { token: tok, app_secret: c.appSecret, days: d, close_rows: 1 }); } catch (_) { /* 連不上 */ }
+        try { res = await opts.post(opts.apiBase + EVENTS_ENDPOINT, { token: tok, app_secret: c.appSecret, days: d, close_rows: 1, stop_notices: 1 }); } catch (_) { /* 連不上 */ }
         let cur = null; try { cur = opts.getCreds(); } catch (_) { /* 讀不到 = 沒登入 */ }
         if (whoOf(cur) !== whoOf(c)) return UNREACHABLE();
         return interpretEvents(res);
@@ -670,7 +677,9 @@ function createCloudHost(opts) {
     /* 權益曲線與當日損益、組合績效(總覽分頁開著時 60 秒各問一次、切區間再問一次)。做法同事件清單:不留在這個閉包、
        不進 snapshot()、不落地;不碰 gen / owner;換人只用本地的 who 比對;各自的最小間隔 + 在途共用(readDetail)。
        回 { code: "OK" | "UNREACH", curve } / { code, perf }。 */
-    overview: readDetail(OVERVIEW_ENDPOINT, interpretOverview, OVERVIEW_UNREACHABLE),
+    overview: (days, currency, tray) => { const ep = epoch; return readOverview(days, currency).then((r) => { if (currency && !tray && r && r.code === "OK" && ep === epoch) shownCcy = { ep, v: currency }; return r; }); },
+    // 總覽上一次讀到的計價幣(選單列的當日損益用同一個);還沒開過總覽、換人 = null
+    overviewCurrency: () => (shownCcy.ep === epoch ? shownCcy.v : null),
     performance: readDetail(PERFORMANCE_ENDPOINT, interpretPerformance, PERF_UNREACHABLE, true),
     /* 「這台電腦」側的組合績效(spec overview-perf-and-flows A-4):q = { days, currency, venue, since }。device 由主行程從安裝 id 算
        (同 mobileview.js 上傳那一台),不收 renderer 給的。currency 必帶(api 缺了回 400)、venue 照 api 的字元集,不合就不打 */

@@ -109,8 +109,9 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     ok("這台電腦:宿主拋出來的讀取錯誤原樣往上拋(讓畫面畫成讀不到),不在這一層吞掉", rejected); }
   evReply = { code: "OK", events: [{ ts: 1, type: "halt", data: {} }] };
   const cloudHalf = noComments(env).slice(noComments(env).indexOf("let last = null;"), noComments(env).indexOf("function envCloudList("));
-  // 雲端那份 api 碰得到的主行程 api 就這七支:六支讀 + 一支寫。多一支就是多一條雲端視角碰得到的路
-  ok("雲端那份 api 的原文裡,host 只被拿來叫 cloudStatus / cloudStrategy / cloudStrategyLite / cloudOverview / cloudPerformance / flowWrite / cloudEvents / cloudSend", cloudHalf.length > 50 && (cloudHalf.match(/host\s*[.\[]\s*\w*/g) || []).join() === "host.cloudStatus,host.cloudStrategy,host.cloudStrategyLite,host.cloudOverview,host.cloudPerformance,host.flowWrite,host.cloudEvents,host.cloudSend");
+  // 雲端那份 api 碰得到的主行程 api 就這幾支。多一支就是多一條雲端視角碰得到的路。
+  // cloudAck 只問一張已送出的指令回來了沒,不送指令、不寫東西(主行程擋掉形狀不對的 id,登出之後回來的不算:check_shell_cloud_cmd)
+  ok("雲端那份 api 的原文裡,host 只被拿來叫 cloudStatus / cloudStrategy / cloudStrategyLite / cloudOverview / cloudPerformance / cloudAck / flowWrite / cloudEvents / cloudSend", cloudHalf.length > 50 && (cloudHalf.match(/host\s*[.\[]\s*\w*/g) || []).join() === "host.cloudStatus,host.cloudStrategy,host.cloudStrategyLite,host.cloudOverview,host.cloudPerformance,host.cloudAck,host.flowWrite,host.cloudEvents,host.cloudSend");
   const L = envApi("local", host); await L.tradeSend("halt", {}); await L.tradeStatus();
   ok("這台電腦:原樣轉給主行程", touched.join() === "tradeSend,tradeStatus" && L.env === "local" && C.env === "cloud");
   ok("兩份 api 介面相同(自動下單頁換一個來源就能畫;tradePerformance／flowSend 不在 ENV_API 裡——兩個視角各自打主行程的另一支)", ENV_API.concat(["tradePerformance", "flowSend"]).every((k) => typeof C[k] === "function" && typeof L[k] === "function"));
@@ -152,7 +153,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   // R2-1:每一次 trRun 都要把 cmd 記進意圖(平倉那趟的結果永遠要講,靠的就是這個標記);漏標的話 close_all 的失敗會被 B-4 的守衛吞掉
   ok("trRun 的呼叫點都帶 cmd:halt / close_all 字面;啟動那邊(trSaveStart)的意圖帶 o.cmd",
     /\], "halt"\)/.test(fn("trAskStop")) && /\], "close_all"\)/.test(fn("trAskStop")) && /const mine = \{ want: "running", cmd: o\.cmd,[^\n]*trSlotSet\(S, acct, mine\);/.test(fn("trSaveStart"))
-    && /if \(mine\.cmd === "close_all" && !\(res && res\.ok\)\) \{ trAlert\(trSendError\(res, "stop", S\.env\), "halted", S\); S\.alertPress = mine; \}/.test(fn("trRun")));
+    && /if \(mine\.cmd === "close_all" && !\(res && res\.ok\)\) \{ trAlert\(trKindOf\(res\) === "unknown" \? trUnsureText\(mine, S\.env === "cloud"\) : trSendError\(res, "stop", S\.env\), "halted", S, "", mine\); \}/.test(fn("trRun")) && /S\.alertPress = press \|\| null;/.test(fn("trAlert")));
   // R2-5:兩層白名單是刻意的雙層防守(主行程一層、renderer 一層),但兩份要逐項相等——漂移了得有人紅
   { const mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
     const shipped = JSON.parse((mainSrc.match(/const CLOUD_SHIPPED = (\[[^\]]*\]);/) || [])[1] || "null");
@@ -234,7 +235,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     var ENV = { cur: "cloud" }, srSay = () => {}, $ = (id) => (id === "tr-desc" ? desc : node);
     var TR = { alertText: "", alertWant: null, alertSrc: null }, TR_BAGS = { cloud: TR, local: {} };
     globalThis.t = (k) => k;
-    eval(fn("trAlert") + "\n" + fn("trAlertShow") + "\n" + fn("trHeadAlert") + "\n" + fn("trWholeMoved") + "\n" + fn("trDescSegs"));
+    eval(fn("trAlert") + "\n" + fn("trAlertShow") + "\n" + fn("trHeadAlert") + "\n" + fn("trWholeMoved") + "\n" + fn("trWholeIn") + "\n" + fn("trWholeSt") + "\n" + fn("trWholeInSay") + "\n" + fn("trWholeInParts") + "\n" + fn("trDescSegs"));
     const head = fn("trPaintHead"), i0 = head.indexOf("if (ro) {");
     const seg = head.slice(i0, head.indexOf("\n  }", i0) + 4);
     const repaint = (c) => new Function("ro", "c", "TR", "trAlert", "envUnreachAlert", "t", "trStamp", seg)(true, c, TR, trAlert, envUnreachAlert, t, () => "x");
@@ -259,10 +260,25 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
        而 api 的佔位還在(900 秒)→ 回 duplicate、不再排一次 → 畫面說「結果不明」,機器繼續用真錢跑。 */
     TR = { env: "cloud", st: cloudSt(okc("running")), pending: { want: "halted", until: Date.now() - 1 }, reqIds: { halt: "R1" }, alertText: "", alertWant: null, alertSrc: null };
     TR_BAGS.cloud = TR;
-    eval(fn("trPendState")); eval(fn("trPauseProven")); eval(fn("trPressMs")); eval(fn("trWholeSt")); eval(fn("trWholeReport")); eval(fn("trRepAfter")); eval(fn("trPauseSeen")); eval(fn("trWholeDone")); eval(fn("trWholeAllStopped")); eval(fn("trWholeClear")); eval(fn("trCloseSaid")); eval(fn("trAcctSay")); eval(fn("trDropStopIds")); eval(fn("trAcctPendCheck")); eval(fn("trOwnPausedCheck")); eval(fn("trPendingCheck"));
+    eval(fn("trPendState")); eval(fn("trPauseProven")); eval(fn("trPressMs")); eval(fn("trWholeSt")); eval(fn("trWholeReport")); eval(fn("trRepAfter")); eval(fn("trPauseSeen")); eval(fn("trWholeDone")); eval(fn("trWholeAllStopped")); eval(fn("trWholeClear")); eval(fn("trCloseSaid")); eval(fn("trUnsureText")); eval(fn("trAcctSay")); eval(fn("trDropStopIds")); eval(fn("trAcctPendCheck")); eval(fn("trOwnPausedCheck")); eval(fn("trStopUnx")); eval(fn("trHaltNot")); eval(fn("trPendingCheck"));
     trPendingCheck();
-    ok("B-2 逾時:pending 與 reqIds 一起清,而且只說「結果不明」",
-      TR.pending === null && Object.keys(TR.reqIds).length === 0 && TR.alertText === "tr.cloud.cmdUnknown");
+    ok("B-2 逾時:pending 與 reqIds 一起清,而且只說「結果不明」(按的是暫停、沒收到回條:主機收到才會停;收到回條的照舊那句)",
+      TR.pending === null && Object.keys(TR.reqIds).length === 0 && TR.alertText === "tr.cloud.haltWaiting");
+    ok("暫停、平倉、啟動 × 收到回條沒有 × 雲端與這台電腦:只有雲端、按的是暫停、沒收到回條才換句", JSON.stringify([["halted", "halt"], ["halted", "close_all"], ["running", "resume"]].map(([want, cmd]) => [[0, 1], [1, 1], [0, 0]].map(([acked, c]) => trUnsureText({ want, cmd, acked: !!acked }, !!c).slice(3))))
+      === JSON.stringify([["cloud.haltWaiting", "cloud.cmdUnknown", "cmdUnknown"], ["cloud.closeWaiting", "cloud.cmdUnknown", "cmdUnknown"], ["cloud.cmdUnknown", "cloud.cmdUnknown", "cmdUnknown"]]));
+    // 平台送滿 6 次放棄(ack 回 gave_up):不能再講「主機收到才會停」,改看按下之後的回報;等待收掉、下一次按暫停換 id(designer topbar-running §15.3)
+    { for (const n of ["trPressStopped", "trCloseNot", "trTradingAfter", "trCloseOk", "trCloseHeld", "trFlatSince", "trCloseGot", "trCloseBusy", "trStopText", "trStopSay", "trStopAsk", "trStopTold", "trSureIs", "trStartOpen"]) eval(fn(n)); eval((/^const TR_STILL_UNX = .*;$/m.exec(src)[0]).replace(/const /g, "var "));
+      const TR_ASK_MS = 10000, TR_ASK_GONE_MS = 60000, keep = globalThis.trPaint; let paints = 0; eval("var trPaint = () => { paints++; }, trPollSoon = () => {};");
+      const go = async (halted, late, res, cmd) => {
+        const at = Date.now() - 200000, st = cloudSt(okc("running"), rep({ halt: { halted } })); Object.assign(st.cloud, { reported_at: (late ? Date.now() : at - 60000) / 1000 });
+        const p = { want: "halted", cmd: cmd || "halt", at, until: Date.now() + 40000, maybe: true, id: "Q1", was: false, over: [] }, asked = [];
+        TR = { env: "cloud", st, api: { tradeAck: async (id) => { asked.push(id); return res; } }, pending: p, pendBy: {}, acctErrs: {}, reqIds: { halt: "R1", close_all: "R2" }, sig: {}, alertText: "tr.cloud.haltWaiting", alertWant: "halted", alertSrc: "cmd", alertPress: p };
+        trStopAsk(); trStopAsk(); await new Promise((r) => setImmediate(r));
+        return [asked.length, TR.pending === null, Object.keys(TR.reqIds).join(), trStopText(p, TR.alertText, null)]; };
+      const GONE = { state: "gave_up" }, J2 = JSON.stringify;
+      const got = [await go(false, true, GONE), await go(false, false, GONE), await go(true, true, GONE), await go(false, true, { state: "pending" }), await go(false, true, null), await go(false, true, { state: "done", ok: true, result: "x" })];
+      ok("平台放棄了:還在下單寫沒送到、沒有新回報寫不明、停了不寫;還在等與問不到照舊那句;放棄之後回條到了照回條。同一個 id 10 秒內只問一次",
+        J2(got) === J2([[1, true, "close_all", "tr.cloud.cmdNotDelivered"], [1, true, "close_all", "tr.cloud.cmdUnknown"], [1, true, "close_all", ""], [1, false, "halt,close_all", "tr.cloud.haltWaiting"], [1, false, "halt,close_all", "tr.cloud.haltWaiting"], [1, false, "halt,close_all", "tr.cloud.cmdUnknown"]]), J2(got)); }
     TR = { env: "cloud", st: cloudSt(okc("running"), rep({ halt: { halted: true, source: "web" } })), pending: { want: "halted", until: Date.now() + 1e6 }, reqIds: { halt: "R1" }, alertText: "", alertWant: null, alertSrc: null };
     TR_BAGS.cloud = TR; trPendingCheck();
     ok("B-2 收斂:同樣清掉(下一次按是新的意圖)", TR.pending === null && Object.keys(TR.reqIds).length === 0 && TR.alertText === "");
@@ -307,13 +323,14 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     delete globalThis.t; }
   // 在途的指令:切換器那一格出呼吸點(切走也看得到)。詞不可沿用 side.starting——那是主機在開機,不是指令在路上
   { const c1 = envCell("cloud", cloudSt(okc("running")), true), c2 = envCell("cloud", cloudSt(okc("running"), rep({ halt: { halted: true, source: "reconciler", at: "t1" } })), true);
-    ok("雲端有在途指令 → busy + env.st.sending;紅短劃仍然優先;這台電腦那一格不受影響",
+    const lp = (want) => envCell("local", { alive: true, report: rep() }, { want });
+    ok("在途指令 → 兩邊都是 busy、頂列不寫;雲端說 env.st.sending,這台電腦說暫停中／啟動中;紅短劃仍然優先",
       c1.dot === "busy" && c1.word === "env.st.sending" && c1.run === false && c2.dot === "bad" && c2.word === "env.st.autoPaused"
-      && envCell("local", { alive: true, report: rep() }, true).dot === null); }
+      && c1.top === null && lp("halted").dot === "busy" && lp("halted").word === "tr.stopping" && lp("running").word === "tr.starting" && !lp("halted").run && lp("halted").top === null); }
   // 兩袋各自收斂、兩袋任一有過場就把輪詢調快(本機原本只看自己那袋)
   ok("trPoll:兩邊的過場都檢查、任一邊有過場就每 2.5 秒一輪、雲端有過場時每輪都重讀狀態",
     /trWith\(L, trPendingCheck\); trWith\(C, trPendingCheck\);/.test(fn("trPoll")) && /trPendAny\(L\) \|\| trPendAny\(C\) \|\| trBurstOn\(ENV\.burst, Date\.now\(\)\) \|\| tcWait \? TR_POLL_PENDING/.test(fn("trPoll"))
-    && /ENV\.cloudDirty \|\| trPendAny\(C\) \|\|/.test(fn("trPoll")) && /envCell\("cloud", C\.st, !!C\.pending \|\| C\.save === "saving"\)/.test(fn("envPaint")));
+    && /ENV\.cloudDirty \|\| trPendAny\(C\) \|\|/.test(fn("trPoll")) && /local: trWith\(TR_BAGS\.local, \(\) => envCell\("local", TR_BAGS\.local\.st, TR_BAGS\.local\.pending\)\), cloud: trWith\(C, \(\) => envCell\("cloud", C\.st, !!C\.pending \|\| C\.save === "saving"\)\)/.test(fn("envPaint")));
   // 等的過程中主機停機:人要看到的是「它停了」,不是「我按的那個不知道怎樣」
   ok("trPendingCheck:雲端停機 → 直接清過場、不出「結果不明」;收斂了就把 request_id 一起清掉",
     /if \(cloud && envCloudKind\(TR\.st\) === "stopped"\) \{ TR\.pending = null; trClearRunIds\(TR\.reqIds\); trAlert\(""\); return; \}/.test(fn("trPendingCheck"))
@@ -323,7 +340,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   { const timeout = fn("trPendingCheck").slice(fn("trPendingCheck").indexOf("else if (Date.now() > p.until)"));
     const cloudArm = timeout.slice(0, timeout.indexOf("\n      : p.unknown"));
     ok("雲端逾時只說「結果不明」(或收過回條的啟動:「收下了但沒在跑」),不說「沒送到」、不說「失敗」;這台電腦那兩句原封不動",
-      /cloud \? \(p\.acked && p\.want === "running" && state === "dead" && TR\.st\.alive && repAfterAck \? t\("tr\.cloud\.startedNotRunning"\) : t\("tr\.cloud\.cmdUnknown"\)\)/.test(cloudArm) && !/cmdNotDelivered|cmdFailed/.test(cloudArm)
+      /cloud \? \(p\.acked && p\.want === "running" && state === "dead" && TR\.st\.alive && repAfterAck \? t\("tr\.cloud\.startedNotRunning"\) : trUnsureText\(p, true\)\)/.test(cloudArm) && !/cmdNotDelivered|cmdFailed/.test(cloudArm)
       && !/tr\.cloud\.cmdNotDelivered|tr\.cloud\.cmdFailed/.test(timeout)
       && /p\.unknown \? t\("tr\.cmdUnknown"\) : p\.want === "halted" \? t\("tr\.cmdNotDelivered"\) : t\("tr\.cmdFailed"\)/.test(timeout)); }
   /* 雲端啟動**不順帶送 restart_reconciler**(規格 §4.2-2):那份報告可能是一分鐘前的,照它判等於瞎猜——
@@ -350,7 +367,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     /const locked = ask \? pendingAcct : trBtnLocked\(pending, trStopSideNow\(state, pending\) \|\| trRestartUnconfirmed\(r\)\) \|\| trStartPending\(pending\) \|\| flying;/.test(fn("trGoView"))
     && /const gv = trGoView\(state, trReport\(\), TR\.pending, Date\.now\(\)\)/.test((fn("trPaintHeadText") + fn("trPaintHead"))) && /flying = gv\.flying, locked = gv\.locked;/.test((fn("trPaintHeadText") + fn("trPaintHead")))
     && /aria-disabled", locked \? "true" : "false"/.test((fn("trPaintHeadText") + fn("trPaintHead"))) && /b\.addEventListener\("click", \(\) => trGoClick\(b\)\);/.test((fn("trPaintHeadText") + fn("trPaintHead")))
-    && /const stopSide = trStopSideNow\(envHeadState\(TR\.st, Date\.now\(\)\), TR\.pending\) \|\| trRestartUnconfirmed\(trReport\(\)\);[^\n]*\n\s*if \(trBtnLocked\(TR\.pending, stopSide\)\) return null;/.test(fn("trGoClick"))
+    && /const state = \(b && b\.id === "tr-go" && trDeafAll\(\)\) \|\| envHeadState\(TR\.st, Date\.now\(\)\);/.test(fn("trGoClick")) && /const stopSide = trStopSideNow\(state, TR\.pending\) \|\| trRestartUnconfirmed\(trReport\(\)\);[^\n]*\n\s*if \(trBtnLocked\(TR\.pending, stopSide\)\) return null;/.test(fn("trGoClick"))
     && /if \(trStartPending\(TR\.pending\) \|\| trHaltInFlight\(TR\.pending, Date\.now\(\)\)\) return null;/.test(fn("trGoClick"))
     && /for \(const step of steps\) \{ if \(S\.pending !== mine\) break;/.test(fn("trRun"))
     && /if \(trBtnLocked\(S\.pending, want === "halted"\)\) return;/.test(fn("trRun"))
@@ -391,89 +408,65 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   const cell = (e, s, p) => { const c = envCell(e, s, p); return [c.money, c.run, c.dot, c.word].join(); };
   ok("還沒有狀態(開機第一輪 st = null):不丟例外、不算統一停止", (() => { try { return envCell("local", null, false).word !== "tr.s.presStopped"; } catch (_) { return false; } })());
   ok("這台電腦:沒連帳戶 = 只有字;模擬 / 真錢記號;下單中才有綠點", cell("local", { alive: true, report: rep({ venues: {} }) }) === ",false,," && cell("local", { alive: true, report: rep({ venues: P, account: null }) }) === "paper,true,," && cell("local", { alive: true, report: rep() }) === "real,true,,");
-  ok("過場中 / 讀帳失敗 / 常駐程式不在:沒有綠點", cell("local", { alive: true, report: rep() }, true) === "real,false,," && cell("local", { alive: true, report: rep({ account: { venues: { binance: { ok: false } } } }) }) === "real,false,," && cell("local", { alive: false, report: rep() }) === "real,false,,");
+  ok("過場中 / 讀帳失敗 / 常駐程式不在:沒有綠點,各自說得出是哪一種", cell("local", { alive: true, report: rep() }, { want: "halted" }) === "real,false,busy,tr.stopping" && cell("local", { alive: true, report: rep({ account: { venues: { binance: { ok: false } } } }) }) === "real,false,,cx.failShort" && cell("local", { alive: false, report: rep() }) === "real,false,,tr.notStarted");
   // Binance 金鑰重查出事:單可能送不出去 → 這台電腦那格不亮綠點(原本 trKeyBad 沒有任何測試:變異成恆 false 這裡會紅)
   { const live = { alive: true, report: rep() }, withV = (reason, fn) => { globalThis.CXF = { bn: { verdict: reason ? { reason } : null } }; try { return fn(); } finally { delete globalThis.CXF; } };
-    ok("金鑰出事(IP 換了 / 交易權限沒了 / 被拒)→ 這台電腦那格不亮綠點;雲端那格不受影響", ["IP_CHANGED", "TRADING_LOST", "KEY_REJECTED", "REJECTED"].every((r) => withV(r, () => cell("local", live) === "real,false,," && trKeyBad("local") === true && trKeyBad("cloud") === false)));
+    ok("金鑰出事(IP 換了 / 交易權限沒了 / 被拒)→ 這台電腦那格不亮綠點;雲端那格不受影響", ["IP_CHANGED", "TRADING_LOST", "KEY_REJECTED", "REJECTED"].every((r) => withV(r, () => cell("local", live) === "real,false,,cx.failShort" && envCell("local", live).top === "cx.failShort" && envCell("cloud", cloudSt(okc("running"))).run === true && trKeyBad("local") === true && trKeyBad("cloud") === false)));
     ok("沒有 verdict / CXF 還沒載入 → 不算出事", withV(null, () => trKeyBad("local") === false) && trKeyBad("local") === false && cell("local", live) === "real,true,,");
     // 對外 IP 換了也只寫短詞:句子、新 IP 與複製鈕在 設定 分頁那一列下面(設定分頁複看 §9.2,同一頁不講兩次)
-    ok("狀態行與頂列都只寫短詞 cx.failShort,不帶 IP", /if \(bad\) \{ p\.fail = t\("cx\.failShort"\); p\.bad = true; \}/.test(fn("trStateParts")) && !/cx\.failIp|cxFailWord/.test(src)
-      && /return p\.bad \? t\("cx\.failShort"\) \+ \(p\.top \? " · " \+ p\.top : ""\) : p\.top;/.test(fn("trStateShort"))); }
+    ok("狀態行與頂列都只寫短詞 cx.failShort,不帶 IP", /if \(bad\) \{ p\.fail = t\("cx\.failShort"\); p\.bad = true; \}/.test(fn("trStateParts")) && !/cx\.failIp|cxFailWord/.test(src)); }
   // 設計 v4 §7:下單停了而且不是人按的(監督者被叫去跑、卻沒在跑)= 出事,沿用 env.st.autoPaused(「已暫停」)那一套;你還沒按啟動 = 沒有記號
   { const dead = (wanted, hb) => ({ alive: true, report: rep({ reconciler: { alive: false, heartbeat_at: hb }, daemon: { reconciler: { wanted, running: false } } }) });
-    ok("異常停止 → 紅短劃 + tr.s.died,sig 帶最後執行的時間(看過才消);過場中不算", cell("local", dead(true, 1700000000)) === "real,false,bad,tr.s.died" && envCell("local", dead(true, 1700000000)).sig === "died:1700000000" && cell("local", dead(true, 1), true) === "real,false,,");
-    ok("還沒按啟動(關 app 重開、不按啟動)→ 切換器沒有記號", cell("local", dead(false, 1700000000)) === "real,false,," && cell("local", dead(undefined, 1700000000)) === "real,false,,"); }
-  ok("人按的暫停不叫人;不是人按的(對帳器 / 健檢)才出紅記號", cell("local", { alive: true, report: rep({ halt: { halted: true, source: "web", at: "t1" } }) }) === "real,false,," && cell("local", { alive: true, report: rep({ halt: { halted: true, source: "reconciler", at: "t1" } }) }) === "real,false,bad,env.st.autoPaused");
-  ok("看過才消:同一件事 sig 相同,換一件 sig 不同", envCell("cloud", cloudSt(okc("running"), rep({ halt: { halted: true, source: "reconciler", at: "t1" } }))).sig === "halt:t1" && envCell("cloud", cloudSt(okc("running"), rep({ halt: { halted: true, source: "reconciler", at: "t2" } }))).sig === "halt:t2" && envCell("cloud", cloudSt(okc("running"))).sig === null);
+    ok("異常停止 → 紅短劃 + tr.s.died,頂列寫沒有在下單;過場中不算", cell("local", dead(true, 1700000000)) === "real,false,bad,tr.s.died" && envCell("local", dead(true, 1700000000)).top === "tr.s.notTrading" && cell("local", dead(true, 1), { want: "running" }) === "real,false,busy,tr.starting");
+    ok("關 app 重開、還沒按啟動、有金額 → 紅短劃,頂列不寫字;自己按暫停後才重開、從沒啟動過 → 沒有記號", [false, undefined].every((w) => cell("local", dead(w, 1700000000)) === "real,false,bad,tr.halted" && envCell("local", dead(w, 1700000000)).top === null)
+      && cell("local", { alive: true, report: rep({ ...dead(false, 1700000000).report, halt: { halted: true, source: "user" } }) }) === "real,false,,tr.halted" && cell("local", dead(false, null)) === "real,false,,tr.notStarted"); }
+  ok("人按的暫停不叫人;不是人按的(對帳器 / 健檢)才出紅記號", cell("local", { alive: true, report: rep({ halt: { halted: true, source: "web", at: "t1" } }) }) === "real,false,,tr.halted" && cell("local", { alive: true, report: rep({ halt: { halted: true, source: "reconciler", at: "t1" } }) }) === "real,false,bad,env.st.autoPaused");
+  ok("紅短劃不記「看過」:envCell 沒有 sig、ENV 沒有 seen;解除了才消", !("sig" in envCell("cloud", cloudSt(okc("running"), rep({ halt: { halted: true, source: "reconciler", at: "t1" } })))) && !/seenSig|ENV\.seen|\bout\.sig\b/.test(code) && envCell("cloud", cloudSt(okc("running"))).dot === null);
   ok("雲端:未登入 / 未啟動只有字(格子照樣可按);啟動中 = busy;已停機 = 錢記號 + 紅記號", cell("cloud", cloudSt({ code: "NO_LOGIN" }, null)) === ",false,,env.st.signedOut" && cell("cloud", cloudSt(okc("none"), null)) === ",false,,env.st.none" && cell("cloud", cloudSt(okc("starting"), null)) === ",false,busy,side.starting" && cell("cloud", cloudSt(okc("stopped"), rep(), false)) === "real,false,bad,side.stopped");
-  ok("雲端:停機主機的舊快取(alive=false)不可以亮綠點;讀不到 / 還沒問到什麼都不講", cell("cloud", cloudSt(okc("running"), rep(), false)) === "real,false,," && cell("cloud", cloudSt({ code: "OFFLINE" }, null)) === ",false,," && cell("cloud", null) === ",false,,");
+  ok("雲端:停機主機的舊快取(alive=false)不可以亮綠點,講讀不到狀態;一次都沒讀到 / 還沒問到什麼都不講", cell("cloud", cloudSt(okc("running"), rep(), false)) === "real,false,,tm.stUnknown" && cell("cloud", cloudSt({ code: "OFFLINE" }, null)) === ",false,," && cell("cloud", null) === ",false,,");
   ok("雲端:運行中 + 回報夠新才是下單中", cell("cloud", cloudSt(okc("running"))) === "real,true,,");
 
   // ── 切換器 A 案:格內只留一個記號;錢記號與狀態詞進 title / aria-label ──
   const halted = envCell("cloud", cloudSt(okc("running"), rep({ halt: { halted: true, source: "reconciler", at: "t1" } })));
-  ok("A 記號優先序:沒看過的出事 = 紅短劃;看過同一件 = 沒有記號;換一件再亮", envCellMark(halted, undefined) === "bad" && envCellMark(halted, "halt:t1") === null && envCellMark(halted, "halt:t0") === "bad");
+  ok("A 記號優先序:出事 = 紅短劃(同一件事每一輪都是) > 在途 > 下單中", envCellMark(halted) === "bad" && envCellMark.length === 1 && envCellMark({ dot: "busy", run: true }) === "busy" && envCellMark({ dot: null, run: true }) === "run" && envCellMark({ dot: null, run: false }) === null);
   ok("A 啟動中 = 呼吸點;下單中 = 綠點;平常 / 未登入 / 未啟動 = 什麼都沒有", envCellMark(envCell("cloud", cloudSt(okc("starting"), null))) === "busy" && envCellMark(envCell("cloud", cloudSt(okc("running")))) === "run"
     && [cloudSt(okc("none"), null), cloudSt({ code: "NO_LOGIN" }, null), cloudSt(okc("running"), rep({ halt: { halted: true, source: "web" } }))].every((x) => envCellMark(envCell("cloud", x)) === null));
   const W = (x) => { const w = envCellWords(x); return w.money + "|" + w.state; };
-  ok("A 另一邊的詞進得了 title / aria-label:真錢 + 已暫停(env.st.autoPaused,看過之後詞還在);下單中;未登入;平常什麼都沒有", W(halted) === "tr.mode.real|env.st.autoPaused" && W(envCell("cloud", cloudSt(okc("running")))) === "tr.mode.real|tr.autoOn"
-    && W(envCell("cloud", cloudSt({ code: "NO_LOGIN" }, null))) === "null|env.st.signedOut" && W(envCell("local", { alive: true, report: rep({ venues: P, account: null, halt: { halted: true, source: "web" } }) })) === "tr.mode.paper|null");
+  ok("A 另一邊的詞進得了 title / aria-label:真錢 + 已暫停(env.st.autoPaused);下單中;未登入;自己按的暫停也說得出來(頂列不寫)", W(halted) === "tr.mode.real|env.st.autoPaused" && W(envCell("cloud", cloudSt(okc("running")))) === "tr.mode.real|tr.autoOn"
+    && W(envCell("cloud", cloudSt({ code: "NO_LOGIN" }, null))) === "null|env.st.signedOut" && W(envCell("local", { alive: true, report: rep({ venues: P, account: null, halt: { halted: true, source: "web" } }) })) === "tr.mode.paper|tr.halted");
   ok("trPaintHead 裡沒有未宣告的 st(踩過:雲端正常讀得到時整頁丟 ReferenceError、標題停在上一邊的字)", !/(^|[^.\w])st\b/.test((fn("trPaintHeadText") + fn("trPaintHead"))));
-  // 設計師 R2-1:同一份狀態下,切換器那一格的詞(tooltip)= 標題描述 = 頂列右邊那一句(後兩者都出自 trStateParts)
-  const same = (st) => envCell(st.cloud ? "cloud" : "local", st, false).word === envHeadWord(envHeadState(st, 1e12), st);
+  // 設計師 R2-1:同一份狀態下,切換器那一格的詞(tooltip)= 標題描述。envHeadWord 只管不是人按的那幾種,自己按的暫停標題寫 tr.halted
+  const same = (st) => { const h = envHeadState(st, 1e12); return envCell(st.cloud ? "cloud" : "local", st, false).word === (envHeadWord(h, st) || (h === "halted" ? "tr.halted" : null)); };
   const autoH = { halt: { halted: true, source: "reconciler", at: "t1" } }, userH = { halt: { halted: true, source: "web", at: "t1" } };
-  ok("R2-1 三處同一個詞:自動暫停(雲端 / 這台電腦)、已停機;人按的暫停與下單中都沒有特別的詞", [cloudSt(okc("running"), rep(autoH)), { alive: true, report: rep(autoH) }, cloudSt(okc("stopped", { stale: true }), rep(), false), cloudSt(okc("running"), rep(userH)), cloudSt(okc("running")), { alive: true, report: rep() }].every(same)
+  ok("R2-1 兩處同一個詞:自動暫停(雲端 / 這台電腦)、已停機、自己按的暫停;下單中沒有詞", [cloudSt(okc("running"), rep(autoH)), { alive: true, report: rep(autoH) }, cloudSt(okc("stopped", { stale: true }), rep(), false), cloudSt(okc("running"), rep(userH)), cloudSt(okc("running")), { alive: true, report: rep() }].every(same)
     && envHeadWord("halted", cloudSt(okc("running"), rep(autoH))) === "env.st.autoPaused" && envHeadWord("halted", cloudSt(okc("running"), rep(userH))) === null && envHeadWord("dead", cloudSt(okc("stopped"), rep(), false)) === "side.stopped");
   const agentH = { halt: { halted: true, source: "agent", at: "t1" } };
-  ok("agent 自己按的急停:三處同寫 env.st.agentPaused(同事件列「已暫停下單」,Wei 12-16),紅記號與 sig 照舊;對帳器仍是 env.st.autoPaused",
-    cell("local", { alive: true, report: rep(agentH) }) === "real,false,bad,env.st.agentPaused" && envCell("cloud", cloudSt(okc("running"), rep(agentH))).sig === "halt:t1"
+  ok("agent 自己按的急停:兩處同寫 env.st.agentPaused(同事件列「已暫停下單」),紅記號照舊、頂列不寫;對帳器仍是 env.st.autoPaused",
+    cell("local", { alive: true, report: rep(agentH) }) === "real,false,bad,env.st.agentPaused" && envCell("cloud", cloudSt(okc("running"), rep(agentH))).top === null
     && [cloudSt(okc("running"), rep(agentH)), { alive: true, report: rep(agentH) }].every(same) && envHeadWord("halted", cloudSt(okc("running"), rep(agentH))) === "env.st.agentPaused"
     && envHeadWord("halted", cloudSt(okc("running"), rep(autoH))) === "env.st.autoPaused");
   const dAgentH = { halt: { halted: true, source: "desktop-agent", at: "t2" } };
-  ok("電腦版 agent 在雲端主機按的急停(desktop-agent)同 agent:三處 env.st.agentPaused,紅記號與 sig 照舊",
-    cell("cloud", cloudSt(okc("running"), rep(dAgentH))) === "real,false,bad,env.st.agentPaused" && envCell("cloud", cloudSt(okc("running"), rep(dAgentH))).sig === "halt:t2"
+  ok("電腦版 agent 在雲端主機按的急停(desktop-agent)同 agent:兩處 env.st.agentPaused,紅記號照舊、頂列不寫",
+    cell("cloud", cloudSt(okc("running"), rep(dAgentH))) === "real,false,bad,env.st.agentPaused" && envCell("cloud", cloudSt(okc("running"), rep(dAgentH))).top === null
     && [cloudSt(okc("running"), rep(dAgentH)), { alive: true, report: rep(dAgentH) }].every(same) && envHeadWord("halted", cloudSt(okc("running"), rep(dAgentH))) === "env.st.agentPaused");
-  ok("R2-1 寫法:trStateParts 的暫停與停機兩句都出自 envHeadWord 那兩個 key(頂列詞與標題下同一個 w)", /const hw = envHeadWord\(state, TR\.st\), w = ask \? t\("env\.st\.autoPaused"\) : done \|\| rk \|\| \(hw !== "env\.st\.autoPaused" && hw !== "env\.st\.agentPaused"\) \? t\("tr\.halted"\) : t\(hw\);\n[^\n]*\n\s*const sc = r\.__acct \? null : trScopeAcct\(r\), hs = trHeadSimple\(r, TR\.acctDone, sc\), why = hs \? "" : trHaltReasonText\(r, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\);\n(?:[^\n]*\n){4}\s*p = hs \? P\(w, null, trHeadLeft\(hs\.text, sc \? trAcctLens\(r, sc\.id\) : r\)\) : rd \? P\(w, null, [^\n]*\) : P\(w, w, why\);/.test(fn("trStateParts")) && /=== "stopped"\) return P\(t\("side\.stopped"\), t\("side\.stopped"\)\)/.test(fn("trStateParts")));
+  ok("R2-1 寫法:trStateParts 的暫停與停機兩句都出自 envHeadWord 那兩個 key", /const hw = envHeadWord\(state, TR\.st\), w = ask \? t\("env\.st\.autoPaused"\) : done \|\| rk \|\| \(hw !== "env\.st\.autoPaused" && hw !== "env\.st\.agentPaused"\) \? t\("tr\.halted"\) : t\(hw\);\n[^\n]*\n\s*const sc = r\.__acct \? null : trScopeAcct\(r\), hs = trHeadSimple\(r, TR\.acctDone, sc\), why = hs \? "" : trHaltReasonText\(r, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\);\n(?:[^\n]*\n){4}\s*p = hs \? P\(w, null, trHeadLeft\(hs\.text, sc \? trAcctLens\(r, sc\.id\) : r\)\) : rd \? P\(w, null, [^\n]*\) : P\(w, w, why\);/.test(fn("trStateParts")) && /=== "stopped"\) return P\(t\("side\.stopped"\), t\("side\.stopped"\)\)/.test(fn("trStateParts")));
   ok("側欄頂不再寫「雲端 / 這台電腦」(Wei):DOM、CSS、程式、字串都沒有 envhead 與「主機運行中」", !/envhead/.test(html + code + fs.readFileSync(path.join(R, "trade.css"), "utf8")) && !/side\.cloud\.(running|headAria|stopped)/.test(code + fs.readFileSync(path.join(R, "strings.js"), "utf8")));
   const cellSrc = fn("envPaintCell");
-  ok("A 格內不再放錢記號與狀態詞(只 append 圖示與一個記號);詞進 title 與 aria-label", (cellSrc.match(/b\.appendChild\(/g) || []).length === 2 && !/"mode |"w"|"w /.test(cellSrc) && /b\.title = tip \+/.test(cellSrc) && /setAttribute\("aria-label", tip\)/.test(cellSrc) && /aria-keyshortcuts/.test(cellSrc));
-  { // 0.1.61 設計落地稽核 S1:看得見那一格的 tooltip／aria-label 狀態詞 = 頂列那句(tbState);另一格照 envCell;記號、看過才消、播報照 c.word
-    const vm = require("vm"), btn = () => ({ attrs: {}, kids: [], title: "", textContent: "", setAttribute(k, v) { this.attrs[k] = v; }, appendChild(x) { this.kids.push(x); } });
-    const B = { "env-local": btn(), "env-cloud": btn() }, said = [];
-    const ctx = vm.createContext({ JSON, Date, LANG: "zh", ENV: { cur: "local", seen: {}, cells: {}, said: {} }, TR: { st: {} }, $: (id) => B[id], t: (k, v) => v ? k + "(" + Object.values(v).join("|") + ")" : k,
-      envIcon: () => ({}), trEl: () => ({ setAttribute() {} }), envName: (e) => e, envMoneyText: (m) => m, srSay: (x) => said.push(x), envCellMark: () => null,
-      envCellWords: (c) => ({ money: c.money ? "m" : null, state: c.word || null }), envHeadState: () => "halted", trTbText: () => (ctx.HAS ? ctx.TB : ""), trAllLayer: () => !!ctx.ALL });
-    vm.runInContext(fn("envPaintCell"), ctx);
-    const paint = (env, c) => vm.runInContext("envPaintCell", ctx)(env, c);
-    const cell = { money: "real", word: "env.st.autoPaused", sig: null };
-    ctx.HAS = true; ctx.TB = "已暫停"; paint("local", cell); paint("cloud", cell);
-    const onTip = B["env-local"].attrs["aria-label"], offTip = B["env-cloud"].attrs["aria-label"];
-    ctx.TB = "串接失敗 · 已暫停"; paint("local", cell); const onTip2 = B["env-local"].attrs["aria-label"], onTitle2 = B["env-local"].title;
-    ctx.ALL = true; paint("local", cell); ok("多帳戶、全部帳戶的帳戶層:頂列不出狀態詞,那一格的 tooltip 照 envCell(跟只有另一邊時同一條)", !B["env-local"].attrs["aria-label"].includes("已暫停"), B["env-local"].attrs["aria-label"]); ctx.ALL = false;
-    ctx.HAS = false; paint("local", { money: null, word: "env.st.signedOut", sig: null }); const noTb = B["env-local"].attrs["aria-label"];
-    ok("S1 看得見那一格:aria-label 與 title 的狀態詞 = 頂列那句(含「串接失敗 · 」、頂列一變就重畫);另一格照 envCell 的詞;頂列沒詞時退回 envCell",
-      onTip === "env.tip(local|real|已暫停)" && offTip === "env.tip(cloud|real|env.st.autoPaused)" && onTip2 === "env.tip(local|real|串接失敗 · 已暫停)" && onTitle2.indexOf(onTip2) === 0
-      && noTb === "env.tip1(local|env.st.signedOut)");
-    // 稽核 B1:雲端主機在跑、連不上(alive false / transient)或回報過舊(stale):看得見那格不念「執行中」,同頂列與系統匣「讀不到狀態」。這段跑 production 的 trTbHas / trTbUnsure / trTbText
-    const said0 = said.length;
-    vm.runInContext(["trTbHas", "trTbUnsure", "trTbText"].map(fn).join("\n"), ctx);
-    Object.assign(ctx, { envCloudKind, trVenueId: () => "binance", envHeadState: () => "running", trStateShort: () => "執行中", trStateParts: () => ({}) });
-    const cloudTip = (alive, c0) => { ctx.ENV.cur = "cloud"; ctx.TR = { env: "cloud", st: { alive, cloud: { code: "OK", machine: { state: "running" }, last_ok_at: Date.now() - 60000, ...c0 }, report: {} } };
-      paint("cloud", { money: "real", word: null, sig: null }); return B["env-cloud"].attrs["aria-label"] + "|" + B["env-cloud"].title; };
-    const tTr = cloudTip(false, { transient: true }), tDead = cloudTip(false, {}), tStale = cloudTip(true, { stale: true }), tOk = cloudTip(true, {});
-    // 稽核 B3:上一份回報是 unconfirmed 時危險詞不降級(trStateShort 回什麼就念什麼)
-    ctx.envHeadState = () => "unconfirmed"; ctx.trStateShort = () => "可能仍在下單";
-    const uTr = cloudTip(false, { transient: true }), uSt = cloudTip(true, { stale: true });
-    ctx.envHeadState = () => "running"; ctx.trStateShort = () => "執行中";
-    ok("B1 雲端連不上／回報過舊:切換器看得見那格 tooltip 與 aria-label 是「讀不到狀態」(tm.stUnknown),不念執行中;連得上照念頂列那句;上一份是可能仍在下單就照念(B3)",
-      [tTr, tDead, tStale].every((x) => x.indexOf("tm.stUnknown") >= 0 && x.indexOf("執行中") < 0) && tOk.indexOf("執行中") >= 0 && said.length === said0
-      && [uTr, uSt].every((x) => x.indexOf("可能仍在下單") >= 0 && x.indexOf("tm.stUnknown") < 0));
-    ok("S1 播報與看過才消照舊用 c.word / c.sig(不改成頂列那句)", said.every((x) => !/已暫停/.test(x)) && /const word = c\.word \? t\(c\.word\) : "";/.test(cellSrc) && /if \(c\.sig && on\) ENV\.seen\[env\] = c\.sig;/.test(cellSrc)); }
+  ok("A 格內不再放錢記號與狀態詞(只 append 圖示與一個記號);詞進 title 與 aria-label", (cellSrc.match(/b\.appendChild\(/g) || []).length === 2 && !/"mode |"w"|"w /.test(cellSrc) && /b\.title = \(rec \? tip \+ " · " \+ rec : tip\) \+/.test(cellSrc) && /setAttribute\("aria-label", tip\)/.test(cellSrc) && /aria-keyshortcuts/.test(cellSrc));
+  /* 說明用原本的詞、頂列只寫四個詞之一,兩個都從 envCell 出(畫出來的節點、播報、上次對帳在 check_shell_topbar.js 逐態驗)。
+     稽核 B1:雲端主機在跑、但連不上(alive false / transient)或回報過舊(stale)→ 說明與頂列都是「讀不到狀態」、不亮綠點,不因為上一份回報說在跑就講執行中;
+     稽核 B3:上一份回報是「可能仍在下單」時危險詞不降級 */
+  { const at = Date.now() - 60000, tw = (alive, c0, r0) => { const c = envCell("cloud", cloudSt(okc("running", { last_ok_at: at, ...c0 }), rep(r0), alive), false); return [c.run, c.word, c.top].join(); };
+    const lost = [[false, { transient: true }], [false, {}], [true, { stale: true }]], un = { reconciler: { alive: false, stopped: { reason: "machine_restart", at: 42, gated: false } } };
+    ok("B1 連不上／回報過舊:說明與頂列都是讀不到狀態、不亮綠點;連得上才是綠點", lost.every(([a, c]) => tw(a, c) === "false,tm.stUnknown,tm.stUnknown") && tw(true, {}) === "true,,");
+    ok("B3 上一份是「可能仍在下單」:連不上、過舊都照講,不換成讀不到狀態", lost.every(([a, c]) => tw(a, c, un) === "false,tr.cloud.mayTrade,tr.cloud.mayTrade"));
+    ok("S1 切換器的說明照 envCell 的詞,不拿頂列那四個詞", W(halted) === "tr.mode.real|env.st.autoPaused" && halted.top === null && !/\bc\.top\b/.test(cellSrc)); }
   const css = fs.readFileSync(path.join(R, "trade.css"), "utf8");
   ok("A 選中格不反白(不用 --control-fill)、格寬固定 36(chat-tabs §13.13.2)", !/\.envsw[^{]*\{[^}]*--control-fill/.test(css) && /\.envsw button \{[^}]*width: 36px/.test(css) && /\.envsw button\[aria-pressed="true"\] \{[^}]*--surface-segment-on/.test(css));
   { const appCss = fs.readFileSync(path.join(R, "app.css"), "utf8");
     ok("雲端沒主機:兩份 .strat-list 都藏起來時「設定」仍釘底(.ws-foot 自己 margin-top:auto,不靠清單的 flex:1 撐)", /\.ws-foot \{[^}]*margin-top: auto;/.test(appCss)
       && /\$\("strat-list"\)\.hidden = cloud; \$\("strat-list-cloud"\)\.hidden = !cloud \|\| gate;/.test(fn("envPaint"))); }
-  ok("A 看得見的這一邊:錢記號在切換器右邊那一句的最前面", /<\/div>\s*<span class="mode" id="tr-tb-mode"[^>]*><\/span><span class="tb-txt"/.test(html) && !/tb-sep/.test(html + code + css));
+  ok("A 看得見的這一邊:錢記號在切換器右邊那一句的最前面", /<\/div>\s*<span class="tb-say" id="tr-tb-say"><span class="mode" id="tr-tb-mode"[^>]*><\/span><span class="tb-txt" id="tr-tb-txt"><\/span><\/span>/.test(html) && !/tb-sep/.test(html + code + css));
 
   // ── 稽核 N1:雲端讀不到新狀態時,文字不可以斷言「沒在跑」;綠點照樣不亮 ──
   const NOW = 1e12, MIN = 60000;
@@ -497,7 +490,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     && envHeadState(repAged(0.5, { last_ok_at: NOW + 3 * 3600e3 - 1000, fetched_at: NOW + 3 * 3600e3 - 1000 }), NOW + 3 * 3600e3) === "running");
   ok("R3 拿到之後又擱了很久也算進去(50 分鐘前的回報 + 擱了 20 分鐘);沒有 server_time 就只看連線那一條", envHeadState(repAged(50 / 60, { last_ok_at: NOW - 20 * MIN, fetched_at: NOW - 20 * MIN, server_time: (NOW - 20 * MIN) / 1000, reported_at: (NOW - 70 * MIN) / 1000 }), NOW) === "unknown"
     && envHeadState(repAged(2, { server_time: null }), NOW) === "running");
-  ok("雲端不知道現況:不放主鈕(鈕字不替它下結論)、標題用中性那句", /\(ro && state === "unknown"\)\)\) \{ if \(b\) \{ if \(document\.activeElement === b\) \$\("tr-h"\)\.focus\(\); b\.remove\(\); \} trPaintGoStop\(false\); trPaintNoAmt\(pend\); return; \}/.test((fn("trPaintHeadText") + fn("trPaintHead"))) && /state === "unknown"\) return P\(null, null, t\("tr\.cloud\.unknown"\)\)/.test(fn("trStateParts")));
+  ok("雲端不知道現況:標題用中性那句,主鈕照放(〔暫停下單〕,check_shell_topbar.js 逐格跑)", /state === "loading" \|\| \(ro && state === "unknown" && trExecState\(\{ \.\.\.TR\.st, alive: true \}\) === "noaccount"\)\)\) \{ if \(b\) \{ if \(document\.activeElement === b\) \$\("tr-h"\)\.focus\(\); b\.remove\(\); \} trPaintGoStop\(false\); trPaintNoAmt\(pend\); return; \}/.test((fn("trPaintHeadText") + fn("trPaintHead"))) && /state === "unknown"\) return P\(null, null, t\("tr\.cloud\.unknown"\)\)/.test(fn("trStateParts")));
   // ── 稽核 N2:紅字看「多久沒成功」,不是畫面讀了幾次 ──
   const T = 1e12, snap = { transient: "OFFLINE", last_ok_at: T };
   ok("N2 同一份 snapshot 讀三次(一次網路抖動)不出紅字;超過三個週期才出;讀得到就收", [0, 16000, 32000].every((d) => envUnreachAlert(snap, T + d) === false) && envUnreachAlert(snap, T + ENV_UNREACH_MS + 1) === true
@@ -538,7 +531,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
       /trPaintRoNote\(null\);/.test(src) && !/"tr\.ro\.note"|tr\.ro\.noteEmpty/.test(src)); }
   ok("設定 › 連線分類清乾淨:DOM、程式、字串都沒有", !/set-conn(?!ect)|data-set-cat="conn"/.test(html) && !/cxPaint\(|cxOpen\(|set-conn(?!ect)|"conn"/.test(code + app) && !/"(set\.cat\.conn|cx\.unbindHint|cx\.unbindLink|cx\.acct\.title)"/.test(fs.readFileSync(path.join(R, "strings.js"), "utf8")));
   // 0.1.52 案一:存放說明從「金鑰存在哪?」展開列改成提示泡(觸發點=「金鑰只存在這台電腦。」)——仍然只在選了一家交易所時出現,誠實揭露那句原文要在
-  ok("金鑰存放說明(cx.lead)在金鑰欄下那句的提示泡裡,只在選了一家交易所時出現;展開列拿掉", (() => { const i = src.indexOf("  else if (picked) {\n    // 步驟 1"), j = src.indexOf("box.appendChild(s2);", i), body = src.slice(i, j);
+  ok("金鑰存放說明(cx.lead)在金鑰欄下那句的提示泡裡,只在選了一家交易所時出現;展開列拿掉", (() => { const i = src.indexOf("  else if (picked) {\n    const ks = cxKeySteps("), j = src.indexOf("  const slot = trEl(", i), body = src.slice(i, j);
     return i > 0 && j > i && /tip = trEl\("span", "tip", t\(cloud \? "cx\.leadCloud" : "cx\.lead"\)\)/.test(body) && /tip\.setAttribute\("role", "tooltip"\); tg\.setAttribute\("aria-describedby", tip\.id\);/.test(body)
       && (src.match(/"cx\.lead"/g) || []).length === 1 && !/cx\.store\.q|storeOpen/.test(src); })());
   { const S = fs.readFileSync(path.join(R, "strings.js"), "utf8");
@@ -584,7 +577,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   ok("① 輸入框上方「操作對象」那列整列拿掉(DOM / 程式 / 樣式 / 只給它的 key);雲端視角 placeholder 仍換成 chat.ph.cloud",
     !/chat-tgt|envTgtKey/.test(html + code + fs.readFileSync(path.join(R, "trade.css"), "utf8"))
     && !/chat\.tgt\.(label|cloudNone|cloudSignedOut|cloudStarting|cloudStopped|cut1)\b/.test(html + code + app + fs.readFileSync(path.join(R, "strings.js"), "utf8"))
-    && /const phKey = !cloud \? "ws\.placeholder" : !inGate \|\| kind === "loading" \? "chat\.ph\.cloud" :/.test(fn("envPaint"))
+    && /const phKey = !cloud \? \(typeof frChangeShown === "function" && frChangeShown\(\) \? "fr\.ph" : "ws\.placeholder"\) : !inGate \|\| kind === "loading" \? "chat\.ph\.cloud" :/.test(fn("envPaint"))
     && /\$\("ta"\)\.dataset\.i18nPh = phKey; \$\("ta"\)\.placeholder = t\(phKey\);/.test(fn("envPaint")));
   { const appFn = (name) => { const i = app.indexOf("function " + name + "("); if (i < 0) throw new Error("找不到 app.js 的 " + name); let d = 0, j = app.indexOf("{", i); for (let k = j; k < app.length; k++) { if (app[k] === "{") d++; else if (app[k] === "}" && --d === 0) return app.slice(i, k + 1); } throw new Error("no " + name); };
     eval(appFn("stepWhere"));
@@ -637,7 +630,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
       && /const L = TR_BAGS\.local, rp = !L\.open && !!\(RP\.name && RP\.data\);/.test(fn("envShowMain")) && !/envShowLocalMain/.test(code + app));
     ok("雲端報告:側欄雲端列是 button.strat-row(點了 rpCloudSelect;再點選中那支經 sideReclick 收掉,見 check_shell_side_reclick)、選中的帶 aria-current;is-static 退場;#tr-nav 在雲端收掉雲端那支",
       /const wrap = trEl\("div", "strat-wrap cs-row"\), row = trEl\("button", "strat-row"\); row\.type = "button"; row\.dataset\.name = x\.name;/.test(fn("envPaintSide")) && /if \(x\.name === sel\) row\.setAttribute\("aria-current", "true"\);/.test(fn("envPaintSide"))
-      && /if \(x\.name === RPC\.name\) sideReclick\(\(\) => rpCloudSelect\(null\)\); else rpCloudSelect\(x\.name\);/.test(fn("envPaintSide")) && !/is-static/.test(code + html + css + fs.readFileSync(path.join(R, "app.css"), "utf8"))
+      && /if \(x\.name === RPC\.name\) sideReclick\(\(\) => rpCloudSelect\(null\)\); else \{ brYield\(\); rpCloudSelect\(x\.name\); \}/.test(fn("envPaintSide")) && !/is-static/.test(code + html + css + fs.readFileSync(path.join(R, "app.css"), "utf8"))
       && /else if \(typeof rpCloudSelect === "function"\) await rpCloudSelect\(null\);/.test(fn("trOpen")) && /rpCloudPrune\(C\.list\)/.test(fn("trPoll")));
     ok("雲端報告:rpCloudSelect 讀的是雲端那袋的 api、讀不到就在原地講(有快取就留著那份)、不退回去讀這台電腦的;rpShowTab / rpRepaint 畫現在這一邊那一袋;本機每輪的 stratRefresh 不拿 RP 蓋雲端報告的頁首",
       /const C = TR_BAGS\.cloud;/.test(appFn("rpCloudSelect")) && /const d = await C\.api\.loadStrategy\(name\);/.test(appFn("rpCloudSelect")) && /if \(!d\) \{\s*if \(cached\) return;/.test(appFn("rpCloudSelect")) && !/window\.blave\.loadStrategy/.test(appFn("rpCloudSelect"))
@@ -650,10 +643,10 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     const stp = (o) => ({ reconciler: { alive: false, stopped: { reason: "machine_restart", at: 42, ...o } } });
     const cC = envCell("cloud", cloudSt(okc("running"), rep(stp({ gated: false })))), cB = envCell("cloud", cloudSt(okc("running"), rep(stp({ gated: true }))));
     const cCH = envCell("cloud", cloudSt(okc("running"), rep({ ...stp({ gated: false }), halt: { halted: true, source: "web", at: 9 } })));
-    ok("1-6 切換器:C = 紅短劃 + 可能仍在下單(看過才消);B = 紅短劃 + 已暫停;都不亮綠點",
-      cC.dot === "bad" && cC.word === "tr.cloud.mayTrade" && cC.sig === "unconfirmed:42" && !cC.run
-      && cB.dot === "bad" && cB.word === "tr.halted" && cB.sig === "restart:42" && !cB.run
-      && cCH.sig !== "restart:42" && cCH.word !== "tr.cloud.mayTrade");
+    ok("1-6 切換器:C = 紅短劃 + 可能仍在下單(頂列照寫);B = 紅短劃 + 已暫停(頂列不寫);自己又按了暫停就不是紅短劃;都不亮綠點",
+      cC.dot === "bad" && cC.word === "tr.cloud.mayTrade" && cC.top === "tr.cloud.mayTrade" && !cC.run
+      && cB.dot === "bad" && cB.word === "tr.halted" && cB.top === null && !cB.run
+      && cCH.dot === null && cCH.word === "tr.halted" && cCH.word !== "tr.cloud.mayTrade");
     ok("1-6 側欄列尾:有金額的列在 C 講「可能仍在下單」,B 講已暫停;沒金額不講",
       envStratWord("a", cloudSt(okc("running"), rep(stp({ gated: false })))) === "tr.cloud.mayTrade" && envStratWord("a", cloudSt(okc("running"), rep(stp({})))) === "side.cloud.st.halted"
       && envStratWord("b", cloudSt(okc("running"), rep(stp({ gated: false })))) === null); }

@@ -209,7 +209,7 @@ const STATUS = (free_only) => (free_only === undefined ? { can_run: true } : { c
     const sent = args({ relayPreset: null, model: w.M.MP.model, useCodex: false, useBlave: true });
     ok("6. 主行程對 Blave 線的 null 送 deepseek/deepseek-v4-pro(free-only 也放行、不撞 404)", sent.join(" ") === "--model " + PRO, sent);
     ok("6. 自己的 Claude 線照舊送 Sonnet、Codex 不帶、選了就送選的、自帶金鑰照它的表",
-      args({ model: null, useCodex: false, useBlave: false }).join(" ") === "--model claude-sonnet-5-5"
+      args({ model: null, useCodex: false, useBlave: false }).join(" ") === "--model claude-sonnet-5-6"
       && args({ model: null, useCodex: true, useBlave: false }).length === 0
       && args({ model: SONNET, useBlave: true }).join(" ") === "--model " + SONNET
       && args({ relayPreset: { models: ["a"], defaultModel: "a" }, model: "x" }).join(" ") === "--model a");

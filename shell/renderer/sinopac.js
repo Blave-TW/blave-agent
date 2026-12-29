@@ -6,7 +6,7 @@
    - 簽署那一列(③)只在登入讀到 NOT_SIGNED 才出現(Wei 11-17);已簽的人一輩子看不到它。
    - 登入失敗不自動再登(永豐 451 會越試越久):每次都要用戶按。
    用到 capital.js 的 capSec / capRow / capBtn / capActs / capErr / capDo / capFrag / capDate、trade.js 的 $ / t / trEl / CXF / TR_BAGS /
-   cxModalClose / cxVenueField / cxStep / cxIcon / trBurstBump / trTwd / kcNext / kcStep / kcGo / kcSay / kcFocus / kcReady、
+   cxModalClose / cxVenueField / cxStep / cxIcon / trBurstBump / trTwd / kcNext / kcStep / kcGo / kcSay / kcTitle / kcFocus / kcReady、
    app.js 的 trackFeature / srSay——都在呼叫時才取。 */
 const SINOPAC = "sinopac";
 const SP_KEY_URL = "https://www.sinotrade.com.tw/newweb/PythonAPIKey/";   // spec §11:建金鑰頁(reference Step 1)
@@ -30,7 +30,7 @@ const SP_PFX_FILE = ["PFX_INVALID", "PFX_TOO_LARGE", "READ_FAILED"];
 const SP_PFX_NONE = ["NO_PFX", "NO_CERT"];
 // NOT_OPEN／NOT_CAPABLE:主機的 runtime 還沒到開永豐那一版(發版後約 6 分鐘內自己換);WORKSPACE_OLD:runtime 開了、workspace 還沒更新(要用戶按更新);
 // KEY_*／ENVELOPE_INVALID:雲端那一包沒送到或主機拆不開
-const SP_FRAME_ERR = { NO_SEAL: "sp.err.noSeal", REBOUND: "sp.err.rebound", NO_SECRETS: "sp.err.rebound", SECRETS_STALE: "sp.err.rebound", NO_CREDS: "sp.err.rebound", DAEMON_DOWN: "side.stopped", TIMEOUT: "side.stopped", BUSY: "cap.err.busy",
+const SP_FRAME_ERR = { APP_UPDATING: "tr.updating", NO_SEAL: "sp.err.noSeal", REBOUND: "sp.err.rebound", NO_SECRETS: "sp.err.rebound", SECRETS_STALE: "sp.err.rebound", NO_CREDS: "sp.err.rebound", DAEMON_DOWN: "side.stopped", TIMEOUT: "side.stopped", BUSY: "cap.err.busy",
   NOT_OPEN: "sp.err.notOpen", NOT_CAPABLE: "sp.err.notOpen", WORKSPACE_OLD: "sp.err.hostOld", WORKER_RUNNING: "sp.err.workerOn", NOT_BOUND: "sp.err.notBound",
   KEY_TIMEOUT: "sp.err.sendAgain", KEY_EXPIRED: "sp.err.sendAgain", KEY_INVALID: "sp.err.sendAgain", ENVELOPE_INVALID: "sp.err.sendAgain" };
 // 存著的那組對不上或不在了:回表單整份重填,出口是腳的〔連接帳戶〕(設計稽核 M2)
@@ -227,7 +227,7 @@ async function spPick() {
 async function spcGo() {
   if (SP.busy || spDown() || !spFormReady(SP, SP.info)) return;
   // 等回應的時候關框(spForget 換掉 SP)再開:結果屬於上一個框,不寫進新開的(同網頁 sinoGen)
-  const me = SP, kc0 = SP.kc, own = CXF.own;
+  const me = SP, kc0 = SP.kc, own = CXF.own, bag = TR_BAGS[spCloud() ? "cloud" : "local"];
   if (kc0 && !kcReady(kc0)) return;   // 碼沒滿 6 位(或沒有碼可輸):Enter 也不能用空欄位重送
   SP.busy = true; SP.msg = null; spPaint();
   const a = SP.fix === "cert" ? { apiKey: null, secret: null, personId: null } : { apiKey: SP.apiKey.trim(), secret: SP.secret.trim(), personId: SP.fix === "key" ? null : SP.id.trim().toUpperCase() };
@@ -240,12 +240,13 @@ async function spcGo() {
   try {
     if (spCloud()) {
       r = await up(kc0 && kc0.code);
-      if (cxLost(r, own) || SP !== me) return;
-      if (r && r.code === "KEY_CHANGE_CODE_EXPIRED") { expired = true; r = await up(null); }
+      if (SP === me && r && r.code === "KEY_CHANGE_CODE_EXPIRED") { expired = true; r = await up(null); }
     } else r = await window.blave.sinopacBind(a);
   } catch (_) { }
-  if (cxLost(r, own) || SP !== me) return;
+  if (cxLost(r, own)) return;
   const sent = !!r && (r.code === "OK" || r.code === "SENT");
+  if (sent && typeof trOvDrop === "function") trOvDrop(bag);   // 可能換了帳戶:總覽留著的上一份不是它的;框關了也要丟
+  if (SP !== me) return;
   if ($("cx-scrim").hidden) { SP.busy = false; return; }   // 等的時候關了框:結果不上畫面(雲端收下的那一包,下一份回報照樣帶出來)
   // 送碼途中退回了表單:沒過的結果不上畫面;過了照走(那一包已經進佇列)
   if (kc0 && SP.kc !== kc0 && !sent) { SP.busy = false; SP.sig = null; spPaint(); return; }
@@ -301,7 +302,7 @@ function spAdvance(view, sc) {
   if (SP.awaitCert) {   // 雲端的憑證那一步:回報說好了才進清單;打不開等錯誤回到表單、掛在那一格(cert.error／not_after)
     const cert = spSec(sc, "cert"), fresh = (cert.at || 0) >= SP.awaitCert.at;
     if (fresh && cert.status === "ok") {
-      SP.awaitCert = null; SP.busy = false; spTrack("form");
+      SP.awaitCert = null; SP.busy = false; spTrack("form"); if (typeof trOvDrop === "function") trOvDrop(TR_BAGS.cloud);   // 主機這時才換好:送出到現在可能又讀進舊帳戶的
       SP.apiKey = ""; SP.secret = ""; SP.caPw = ""; SP.id = ""; SP.fix = null; SP.phase = "flow"; SP.relogin = false; SP.rekey = false;
       SP.setupSent = false; SP.probeSent = false; SP.startSent = false; SP.sig = null;
     } else if (fresh && cert.status === "failed") {
@@ -565,7 +566,7 @@ function spPaint() {
   if (view === "done") SP.msg = null;   // 失敗列上按出來的錯誤句:下單程式之後自己連上了,不留在完成頁
   SP.view = view;
   const box = $("cx-body");
-  $("cx-title").textContent = t(SP.kc ? "cx.kc.title" : view === "f" && SP.rekey ? "cx.changeKey" : "sp.title");   // 設定列〔換金鑰〕開的表單:標題講這件事
+  $("cx-title").textContent = SP.kc ? kcTitle(SP.kc) : t(view === "f" && SP.rekey ? "cx.changeKey" : "sp.title");   // 設定列〔換金鑰〕開的表單:標題講這件事
   $("cx-modal").querySelector(".modal-head").classList.toggle("cloud", spCloud());
   $("cx-env").hidden = false; $("cx-env").textContent = t(spCloud() ? "env.cloud" : "env.local");
   spFoot(view);
@@ -619,4 +620,12 @@ function spRetryAt(r) {
   return typeof a.retry_at === "number" ? a.retry_at : 0;
 }
 // 帳戶列下一行的原因句(spec §6.1):同 trade.js 事件列那張表(TR_SP_REASON)
-const spReasonText = (r) => t(TR_SP_REASON[String((r && r.sinopac_connect && r.sinopac_connect.login_stop && r.sinopac_connect.login_stop.reason) || "UNKNOWN")] || TR_SP_REASON.UNKNOWN);
+// 沒有 login_stop = 換金鑰後停在登入那一步(trade.js trSpRekey):講確認登入那一列的那一句;斷在半路、沒有答案的不猜原因
+const spReasonText = (r) => (r && r.sinopac_connect && !r.sinopac_connect.login_stop ? spProbeText(spSec(r.sinopac_connect, "probe")) : null) || t(TR_SP_REASON[String((r && r.sinopac_connect && r.sinopac_connect.login_stop && r.sinopac_connect.login_stop.reason) || "UNKNOWN")] || TR_SP_REASON.UNKNOWN);
+function spProbeText(p) {
+  if (p.status !== "failed" || !p.state) return t("cx.presStopped");
+  if (p.state === "not_signed") return t("sp.err.notSigned");
+  if (p.state === "version") return t("sp.err.version");
+  const k = SP_ERR_KEY[SP_PROBE_VIEW[p.state]];
+  return !k || p.state === "not_open" || p.state === "no_credentials" ? t("cx.presStopped") : t(k, p.state === "too_many" ? { time: spWhen((p.retry_at || 0) * 1000) } : undefined);
+}

@@ -113,13 +113,20 @@ function publicV3(v) {
     daily_paid_launch_limit: pos(v.daily_paid_launch_limit),
   };
 }
+/* 409 ORDER_PENDING:這個人有一筆 USDT 方案單還沒結束,api 沒有收這次的錢。帶那張單的付款頁,只收 https;payment_seen = 鏈上已經看到他的轉帳(舊 api 沒帶 = 沒看到);
+   abandoned = 他按過「不付這筆了」:錢到帳先進錢包,不直接付方案;方案扣款失敗的,之後可能自動從錢包扣一期(舊 api 沒帶 = 沒放棄過) */
+function payPageUrl(v) {
+  let u = null; try { u = new URL(String(v)); } catch (_) { return null; }
+  return u.protocol === "https:" && !u.username && !u.password ? u.href : null;
+}
+const pendingOrder = (b) => (b.error_code === "ORDER_PENDING" ? { invoice_url: payPageUrl(b.invoice_url), payment_seen: b.payment_seen === true, abandoned: b.abandoned === true } : {});
 /* 非 200 的回應(409 報價、錯誤碼):只留畫面分流與重畫要的欄位;reason 是中文句、不進畫面 */
 function errBody(b) {
   b = obj(b); if (!b) return null;
   const out = { error_code: code(b.error_code) || code(b.error), confirm_field: pick(b.confirm_field, ["confirm_first_twd", "confirm_total_twd", "confirm_today_twd", "confirm_monthly_twd", "confirm_annual_twd"]),
     source: pick(b.source, SRC), use: pick(b.use, ["bind_pay", "bind_trial"]), tier: pick(b.tier, TIERS), cycle: pick(b.cycle, CYCLES),
     today_kind: pick(b.today_kind, ["full", "prorated", "reopen_free"]), machine_state: typeof b.machine_state === "string" && /^[a-z_]{1,20}$/.test(b.machine_state) ? b.machine_state : null,
-    limit: amt(b.limit), resets_at: iso(b.resets_at), charged_twd: amt(b.charged_twd), lines: linesOf(b.lines) };
+    limit: amt(b.limit), resets_at: iso(b.resets_at), charged_twd: amt(b.charged_twd), lines: linesOf(b.lines), ...pendingOrder(b) };
   for (const k of ["today_twd", "next_twd", "total_twd", "price_twd", "first_charge_twd", "verify_twd", "trial_days", "trial_days_standard", "trial_ai_credit_twd", "remaining_days", "auto_topup_min", "auto_topup_amount"]) out[k] = amt(b[k]);
   out.trial_ai_credit_boost = b.trial_ai_credit_boost === true;
   for (const k of ["next_at", "first_charge_at"]) out[k] = iso(b[k]);
@@ -230,4 +237,4 @@ function createPlanV3({ apiBase, post, getCreds, payForm, payOpen, markPath, onM
   return { quote, bindTrial, bindPay, addon, agentStart, bindResult, dropMark: () => markSet(null) };
 }
 
-module.exports = { createPlanV3, quoteBody, errBody, resultBody, publicV3, markOk, resultIsMark, EP, HOST_TIERS, MARK_MS };
+module.exports = { pendingOrder, createPlanV3, quoteBody, errBody, resultBody, publicV3, markOk, resultIsMark, EP, HOST_TIERS, MARK_MS };

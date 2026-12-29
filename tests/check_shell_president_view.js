@@ -246,4 +246,11 @@ ok("#2 第一次真錢框:權益數「12,147,198 TWD」(trTwd 整數 + 幣別後
     !/id="pres-banner"|pres-banners/.test(html) && !/presBannerPaint/.test(src + tr) && !/\.pres-banner/.test(css)
     && ["pres.held.lead", "pres.held.sub"].every((k) => !(k in sctx.S.zh) && !(k in sctx.S.en)) && /^function presHeldLots\(report\)/m.test(src) && /presHeldLots\(r\)/.test(tr)
     && sctx.S.zh["tr.presAwake"] === "統一有 {n} 口在倉" && sctx.S.en["tr.presAwake"] === "{n} lot(s) open at President"); }
+// 登入正常時改交易密碼:那一頁講連線會先中斷(新密碼,不是新金鑰),不出「輸入不同的密碼才會再試」;登入失敗回來的那一頁相反
+{ const i = src.indexOf("function presPwBody("), S2 = sctx.S;
+  const page = (rekey) => new Function("t", "PRES", "presInput", "presP", "capErr", "capBtn", "capActs", "capFrag", "presShown", "presDown", "presRecheck", src.slice(i, src.indexOf("\n}\n", i) + 2) + "return presPwBody('msg', null);")(
+    (k) => k, { pw: "x", rekey }, (id, l, k, o) => o.hint || "", (c, x) => x, (x) => x, () => ({ dataset: {} }), () => "", (...x) => x.filter((y) => typeof y === "string").join("|"), () => false, () => false, () => {});
+  ok("改交易密碼那一頁:有 tw.rekeyNotePw、沒有 pres.pw.hint;登入失敗回來的相反", page(true) === "msg|tw.rekeyNotePw||" && page(false) === "msg|pres.pw.hint|", [page(true), page(false)]);
+  ok("tw.rekeyNotePw 兩語:講新密碼,不提金鑰", S2.zh["tw.rekeyNotePw"] === "連線會先中斷，新密碼登入成功才恢復下單。" && S2.en["tw.rekeyNotePw"] === "The connection stops first. Orders resume once sign-in with the new password succeeds.");
+  ok("群益的帳密表單用同一句,不是永豐那句", /f\.appendChild\(CAPL\.rekey \? caplP\("cx-hint", t\("tw\.rekeyNotePw"\)\) : caplStore\(\)\);/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "capital_local.js"), "utf8"))); }
 console.log(red ? `\n${red} 紅` : "\n全綠"); process.exit(red ? 1 : 0);

@@ -1,4 +1,4 @@
-// 台灣三家券商在多帳戶時的主行程這一側(shell/daemon.js brokerAccount／argsOk、三支 *_local.js、main.js brokerUnbound)。
+// 台灣四家券商在多帳戶時的主行程這一側(shell/daemon.js brokerAccount／argsOk、四支 *_local.js、main.js brokerUnbound)。
 //   1. 換金鑰:多帳戶帶它自己的帳戶 id,一個帳戶照原本兩個鍵(舊機器認得的形狀);daemon 那道閘只在換金鑰那一步多收 account
 //   2. 照帳戶解除:機器拿掉了就丟掉這裡存的那組;平倉後解除的,等回報裡那一家不見了才丟
 // 不起 Electron、不連網。跑法:node tests/check_shell_tw_accounts.js
@@ -9,7 +9,7 @@ const J = JSON.stringify, T = { trusted: true };
 
 (async () => {
   const acct = (id, bound) => ({ id, venue: D.acctVenue(id), bound: bound !== false }), cred = { credentials: true, pair: true };
-  for (const v of ["sinopac", "president", "capital"]) {
+  for (const v of ["sinopac", "president", "capital", "fubon"]) {
     const by = (r) => D.brokerAccount(r, v);
     ok(`1 ${v}:哪個帳戶是它的`, by({ trade_accounts: [acct("okx__a2"), acct(v)] }) === v && by({ trade_accounts: [acct("okx"), acct(v + "__a3")] }) === v + "__a3"
       && by({ trade_accounts: [acct("okx__a2"), acct(v, false), acct("binance")] }) === null && by({ venues: { [v]: cred } }) === null && by(null) === null
@@ -20,14 +20,15 @@ const J = JSON.stringify, T = { trusted: true };
   const seal = { available: () => true, encrypt: (v) => Buffer.from(String(v)), decrypt: (b) => String(b) };
   let report = null; const sent = [];
   const host = { send: async (cmd, args) => { sent.push({ cmd, args }); return { ok: true, result: { cert: {} } }; }, brokerAccount: (v) => D.brokerAccount(report, v),
-    sealSinopac: () => "QUJD", sealPresident: () => "QUJD", sealCapital: () => "QUJD" };
+    sealSinopac: () => "QUJD", sealPresident: () => "QUJD", sealCapital: () => "QUJD", sealFubon: () => "QUJD" };
   const base = { userData: dir, home, seal, host: () => host, platform: "win32", pickFile: async () => pfx };
-  const sp = require("../shell/sinopac_local").createSinopac(base), pr = require("../shell/president_local").createPresident(base), ca = require("../shell/capital_local").createCapitalLocal(base);
-  await sp.pick(); pr.saveCreds({ account: "98000012345", password: "pw" }); await pr.pickOther();
+  const sp = require("../shell/sinopac_local").createSinopac(base), pr = require("../shell/president_local").createPresident(base), ca = require("../shell/capital_local").createCapitalLocal(base), fb = require("../shell/fubon_local").createFubon(base);
+  await sp.pick(); pr.saveCreds({ account: "98000012345", password: "pw" }); await pr.pickOther(); await fb.pick();
   const go = {
     sinopac: ["bind", () => sp.bind({ apiKey: "not-a-real-key", secret: "not-a-real-secret", personId: "A123456789", caPassword: "" })],
     president: ["cert", () => pr.certUse({ caPassword: "c", source: "picked" })],
     capital: ["bind", () => ca.connect({ id: "A123456789", pw: "not-real" })],
+    fubon: ["bind", () => fb.bind({ apiKey: "not-a-real-key", personId: "A123456789", caPassword: "" })],
   };
   for (const [v, [op, run]] of Object.entries(go)) {
     const one = async (r) => { report = r; sent.length = 0; const out = await run(); return { code: out.code, cmd: (sent[0] || {}).cmd, args: (sent[0] || {}).args }; };
@@ -47,11 +48,11 @@ const J = JSON.stringify, T = { trusted: true };
   const fn = (name) => { const i = main.indexOf("function " + name + "("); return main.slice(i, main.indexOf("\n}\n", i) + 2); };
   const rig = () => {
     const got = [], f = (id, k) => () => ({ [k]: () => got.push(id) });
-    const m = new Function("require", "sinopac", "president", "capitalLocal", "const _forgetWhenGone = {};" + fn("forgetWhenGone") + fn("brokerUnbound") + "return { brokerUnbound, forgetWhenGone, waiting: () => Object.keys(_forgetWhenGone) };")(
-      () => D, f("sinopac", "forget"), f("president", "forget"), f("capital", "unbound"));
+    const m = new Function("require", "sinopac", "president", "capitalLocal", "fubon", "const _forgetWhenGone = {};" + fn("forgetWhenGone") + fn("brokerUnbound") + "return { brokerUnbound, forgetWhenGone, waiting: () => Object.keys(_forgetWhenGone) };")(
+      () => D, f("sinopac", "forget"), f("president", "forget"), f("capital", "unbound"), f("fubon", "forget"));
     return { ...m, got };
   };
-  for (const v of ["sinopac", "president", "capital"]) {
+  for (const v of ["sinopac", "president", "capital", "fubon"]) {
     const a = rig(); a.brokerUnbound("credentials_remove", { account: v }); const b = rig(); b.brokerUnbound("credentials_remove", { account: v + "__a3" });
     ok(`2 ${v}:照帳戶解除成功 → 丟掉存的那組,只丟它自己的`, J(a.got) === J([v]) && J(b.got) === J([v]) && !a.waiting().length, [a.got, b.got]);
     const c = rig(); c.brokerUnbound("close_then_unbind", { account: v, request_id: "r" }); const first = c.got.length; c.forgetWhenGone({ venues: { [v]: cred } }); const held = c.got.length;

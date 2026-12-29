@@ -15,12 +15,14 @@ const src = read(path.join(R, "newstrategy.js")), appSrc = read(path.join(R, "ap
 const mainSrc = read(path.join(SHELL, "main.js")), preloadSrc = read(path.join(SHELL, "preload.js")), po = (L) => read(path.join(SHELL, "i18n", L + ".po"));
 const cutFn = (s, name) => { const i = s.indexOf("function " + name + "("); if (i < 0) throw new Error("no " + name); let d = 0; for (let k = s.indexOf("{", i); k < s.length; k++) { if (s[k] === "{") d++; else if (s[k] === "}" && --d === 0) return s.slice(i, k + 1); } throw new Error("unbalanced " + name); };
 const STR = (() => { const sb = {}; vm.runInNewContext(strings + "\nthis.S = STRINGS;", sb); return sb.S; })();
-// web 的字(逐字;web/app/translations/*/LC_MESSAGES/messages.po 的 workspace_ns_*,2026-09-25 抄下)
+// web 的字(逐字;web/app/translations/*/LC_MESSAGES/messages.po 的 workspace_ns_*,2026-09-25 抄下;rest = workspace_ns_msg_rest,2026-12-21 web 4d0d15d0c 抄下)
 const WEB = {
-  zh: { lead: "幫我建立策略", symbol: "標的", timeframe: "週期", indicators: "指標", logic: "邏輯", hint: "至少填寫一項，其餘交給 agent 判斷。", previewEmpty: "（至少填寫一項）", submit: "送出到對話" },
-  en: { lead: "Create a strategy", symbol: "Symbol", timeframe: "Timeframe", indicators: "Indicators", logic: "Logic", hint: "Fill in at least one field — the agent works out the rest.", previewEmpty: "(fill in at least one field)", submit: "Send to Chat" },   // submit 依 canon 改 Title Case(設計稽核 建-2),不逐字同 web
+  zh: { lead: "幫我建立策略", symbol: "標的", timeframe: "週期", indicators: "指標", logic: "邏輯", rest: "其餘由你決定。", hint: "至少填寫一項，其餘交給 agent 判斷。", previewEmpty: "（至少填寫一項）", submit: "送出到對話" },
+  en: { lead: "Create a strategy", symbol: "Symbol", timeframe: "Timeframe", indicators: "Indicators", logic: "Logic", rest: "You decide the rest.", hint: "Fill in at least one field — the agent works out the rest.", previewEmpty: "(fill in at least one field)", submit: "Send to Chat" },   // submit 依 canon 改 Title Case(設計稽核 建-2),不逐字同 web
 };
-const S = (L) => ({ lead: STR[L]["ns.msgLead"], symbol: STR[L]["ns.msgSymbol"], timeframe: STR[L]["ns.msgTimeframe"], indicators: STR[L]["ns.msgIndicators"], logic: STR[L]["ns.msgLogic"] });
+const S = (L) => ({ lead: STR[L]["ns.msgLead"], symbol: STR[L]["ns.msgSymbol"], timeframe: STR[L]["ns.msgTimeframe"], indicators: STR[L]["ns.msgIndicators"], logic: STR[L]["ns.msgLogic"], rest: STR[L]["ns.msgRest"] });
+// 指標與邏輯都空時句尾補的那句(spec clarify-form-v2 C1:runtime 照「你決定」那條直接做、不出表單)。en 字樣是草稿,待設計師定稿
+const REST = { zh: "其餘由你決定。", en: "You decide the rest." };
 
 if (!process.versions.electron) {
   // ── ① 純邏輯 ──
@@ -29,19 +31,23 @@ if (!process.versions.electron) {
   const block = src.slice(a, b);
   ok("① 純邏輯區塊不碰 DOM / i18n", !/\bdocument\b|\$\(|window\.|\bt\(/.test(block.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "")));
   const P = {}; vm.createContext(P); vm.runInContext(block.replace(/^const /gm, "var "), P);
-  ["zh", "en"].forEach((L) => ok(`① ${L} ns.* 的組句字逐字同 web 的 workspace_ns_msg_* / hint;預覽空格只放「—」(規則講在頂端 ns.hint 一次,不逐字同 web 的 preview_empty)`, ["lead", "symbol", "timeframe", "indicators", "logic"].every((k) => S(L)[k] === WEB[L][k]) && STR[L]["ns.hint"] === WEB[L].hint && STR[L]["ns.previewEmpty"] === "—" && STR[L]["ns.submit"] === WEB[L].submit));
-  ok("① zh 只填週期 4h:只有那一格,不附「加密貨幣標的…預設永續」", P.nsCompose({ timeframe: "4h" }, "zh", S("zh")) === "幫我建立策略。週期：4h。");
+  ["zh", "en"].forEach((L) => ok(`① ${L} ns.* 的組句字逐字同 web 的 workspace_ns_msg_* / hint;預覽空格只放「—」(規則講在頂端 ns.hint 一次,不逐字同 web 的 preview_empty)`, ["lead", "symbol", "timeframe", "indicators", "logic", "rest"].every((k) => S(L)[k] === WEB[L][k]) && STR[L]["ns.hint"] === WEB[L].hint && STR[L]["ns.previewEmpty"] === "—" && STR[L]["ns.submit"] === WEB[L].submit));
+  ok("① ns.msgRest 兩語逐字;zh 句尾的「其餘由你決定」帶「你決定」(runtime 出題規則的授權字)", S("zh").rest === REST.zh && S("en").rest === REST.en && /你決定/.test(REST.zh));
+  ok("① zh 只填週期 4h:只有那一格,不附「加密貨幣標的…預設永續」;指標與邏輯都空 → 句尾補「其餘由你決定。」", P.nsCompose({ timeframe: "4h" }, "zh", S("zh")) === "幫我建立策略。週期：4h。其餘由你決定。");
+  ok("① 指標或邏輯任一格有字就不補(只填指標、只填邏輯、只填名稱)", P.nsCompose({ timeframe: "4h", indicators: "RSI" }, "zh", S("zh")) === "幫我建立策略。週期：4h。指標：RSI。"
+    && P.nsCompose({ logic: "跌深就買" }, "en", S("en")) === "Create a strategy. Logic: 跌深就買." && P.nsCompose({ name: "x" }, "zh", S("zh")) === "幫我建立策略「x」。其餘由你決定。"
+    && P.nsCompose({ indicators: "  ", logic: "\n", symbol: "BTC" }, "en", S("en")) === "Create a strategy. Symbol: BTC. You decide the rest.");
   ok("① zh 全填:名稱進「」、每格一句、邏輯尾端的 。不重複", P.nsCompose({ name: "均線黃金交叉", symbol: "BTC", timeframe: "1h", indicators: "MA20、MA50", logic: "黃金交叉做多，死亡交叉平倉。" }, "zh", S("zh"))
     === "幫我建立策略「均線黃金交叉」。標的：BTC。週期：1h。指標：MA20、MA50。邏輯：黃金交叉做多，死亡交叉平倉。");
   ok("① zh 邏輯尾端的 ！？ 也去掉再補 。;只有空白的格子跳過(全空 → \"\")", P.nsCompose({ logic: "跌破月線就跑！！" }, "zh", S("zh")) === "幫我建立策略。邏輯：跌破月線就跑。"
     && P.nsCompose({ name: "  ", symbol: "\n" }, "zh", S("zh")) === "" && P.nsCompose({}, "zh", S("zh")) === "" && P.nsCompose(null, "zh", S("zh")) === "");
   ok("① en 全填:名稱進雙引號、半形冒號句號、邏輯尾端的 . 不重複", P.nsCompose({ name: "MA cross", symbol: "BTC", timeframe: "4h", indicators: "RSI", logic: "Long when RSI < 30." }, "en", S("en"))
     === 'Create a strategy "MA cross". Symbol: BTC. Timeframe: 4h. Indicators: RSI. Logic: Long when RSI < 30.');
-  ok("① en 只填週期", P.nsCompose({ timeframe: "4h" }, "en", S("en")) === "Create a strategy. Timeframe: 4h.");
+  ok("① en 只填週期:句尾補 You decide the rest.", P.nsCompose({ timeframe: "4h" }, "en", S("en")) === "Create a strategy. Timeframe: 4h. You decide the rest.");
   // 0.1.12 Wei 拍板:不從代號猜市場——加密、美股、台股、混寫、判不出來的標的,預覽句都 = 前導 + 標的那一句,結尾沒有別的
   { const SYMS = ["BTC", "btc", "BTCUSDT", "ETH/USDT", "1000PEPE", "ON", "SPY", "AAPL", "BRK.B", "2330", "00679B", "TXF", "台指期", "2330, BTC", "AAPL, BTC", "台積電", "比特幣", "123"];
     const bad = [];
-    SYMS.forEach((x) => { if (P.nsCompose({ symbol: x }, "zh", S("zh")) !== "幫我建立策略。標的：" + x + "。") bad.push("zh:" + x); if (P.nsCompose({ symbol: x }, "en", S("en")) !== "Create a strategy. Symbol: " + x + ".") bad.push("en:" + x); });
+    SYMS.forEach((x) => { if (P.nsCompose({ symbol: x }, "zh", S("zh")) !== "幫我建立策略。標的：" + x + "。" + REST.zh) bad.push("zh:" + x); if (P.nsCompose({ symbol: x }, "en", S("en")) !== "Create a strategy. Symbol: " + x + ". " + REST.en) bad.push("en:" + x); });
     ok("① 任何標的都不接市場預設句(zh / en 各 " + SYMS.length + " 種:加密、美股、台股、台指期、混寫、判不出來)", bad.length === 0, bad.join(", ")); }
   ok("① 那句與它的 key 整個拿掉:兩張字串表、兩份 .po 都沒有 ns.msgDefault,也沒有「本位永續」/「USDT-margined」字樣", !("ns.msgDefault" in STR.zh) && !("ns.msgDefault" in STR.en)
     && !/ns\.msgDefault/.test(po("zh") + po("en")) && !/本位永續|USDT-margined/.test(strings + src));
@@ -197,14 +203,14 @@ app.whenReady().then(async () => {
     ok("③ en 範例籤:三顆都在標籤右邊那一欄、高 28;折行時列距 16(兩排熱區相接不重疊)", ex.n === 3 && ex.right && ex.h.every((x) => x === 28) && (ex.gap === null || ex.gap === 16), JSON.stringify(ex));
     await js(`setLang("zh"); nsExPaint();`); }
   await js(`(() => { const f = document.getElementById("ns-modal"); f.elements.timeframe.value = "4h"; f.dispatchEvent(new Event("input", { bubbles: true })); })()`); b = await box();
-  ok("③ 填一格(週期 4h)→ 預覽即時 = 組句(雲端版實填量到的原句)、送出 enabled、aria-describedby 拿掉", b.preview === "幫我建立策略。週期：4h。" && !b.empty && !b.dis && b.desc === null, JSON.stringify(b));
+  ok("③ 填一格(週期 4h)→ 預覽即時 = 組句(雲端版實填量到的原句)、送出 enabled、aria-describedby 拿掉", b.preview === "幫我建立策略。週期：4h。其餘由你決定。" && !b.empty && !b.dis && b.desc === null, JSON.stringify(b));
   // 失敗:submitMessage 回 false(上一輪還在跑那一句由對話講)→ 框留著、欄位不清、腳那一句、鈕回復
   await js(`window.__ns.sendResult = { started: false }; document.getElementById("ns-submit").click();`); await wait(120); b = await box();
   ok("③ 送出失敗:框留著、欄位不清、腳「送不出去…」、送出鈕回復", b.open && b.vals === "||4h||" && b.msg === (await T("modal.sendFailed")) && !b.dis && (await js("window.__ns.sent.length")) === 1 && !(await js("window.__ns.tracked.includes('strategy_new')")), JSON.stringify(b));
   // 成功:送到對話的就是預覽那句、關框、表單清空、焦點到對話輸入框、strategy_new
   await js(`window.__ns.sendResult = { started: true }; running = false; document.getElementById("ns-submit").click();`); await wait(150); b = await box();
   r = await js(`({ last: window.__ns.sent[window.__ns.sent.length - 1].message, env: window.__ns.sent[window.__ns.sent.length - 1].viewing.env, tracked: window.__ns.tracked.includes("strategy_new"), you: [...document.querySelectorAll("#chat-scroll .msg.you .bubble")].map((x) => x.textContent) })`);
-  ok("③ 送出成功:對話收到預覽那句(viewing.env=local)、關框、表單清空、預覽回空態、焦點到對話輸入框(不回 ＋)、strategy_new、底下不再 inert", r.last === "幫我建立策略。週期：4h。" && r.env === "local" && r.tracked && r.you[r.you.length - 1] === r.last
+  ok("③ 送出成功:對話收到預覽那句(viewing.env=local)、關框、表單清空、預覽回空態、焦點到對話輸入框(不回 ＋)、strategy_new、底下不再 inert", r.last === "幫我建立策略。週期：4h。其餘由你決定。" && r.env === "local" && r.tracked && r.you[r.you.length - 1] === r.last
     && !b.open && b.vals === "||||" && b.empty && b.focus === "ta" && !b.inert, JSON.stringify([r, b]));
   // 回合中:送出 disabled + turn.busy
   await js(`(async () => { running = false; document.getElementById("strat-add").click(); await new Promise((r) => setTimeout(r, 100)); const f = document.getElementById("ns-modal"); f.elements.name.value = "x"; f.dispatchEvent(new Event("input", { bubbles: true })); })()`); await wait(60);
@@ -214,7 +220,7 @@ app.whenReady().then(async () => {
   const sent0 = await js(`window.__ns.sent.length`), tabs0 = await js(`CS.tabs.size`);
   r = await js(`(async () => { document.getElementById("ns-submit").click(); await new Promise((r) => setTimeout(r, 200)); const p = window.__ns.sent[window.__ns.sent.length - 1];
     return { sent: window.__ns.sent.length, last: p && p.message, tabs: CS.tabs.size, sidNew: !!(p && CS.loaded && p.sessionId === CS.loaded.sid), open: !document.getElementById("ns-scrim").hidden }; })()`);
-  ok("③ 回合中不擋(對話分頁):送出鈕照常可按、腳沒有 turn.busy;按下 → 另開一條分頁送出預覽那句、關框", enabled && !b.dis && b.msg === "" && r.sent === sent0 + 1 && r.last === "幫我建立策略「x」。" && r.tabs === tabs0 + 1 && r.sidNew && !r.open, JSON.stringify([b, r, { sent0, tabs0 }]));
+  ok("③ 回合中不擋(對話分頁):送出鈕照常可按、腳沒有 turn.busy;按下 → 另開一條分頁送出預覽那句、關框", enabled && !b.dis && b.msg === "" && r.sent === sent0 + 1 && r.last === "幫我建立策略「x」。其餘由你決定。" && r.tabs === tabs0 + 1 && r.sidNew && !r.open, JSON.stringify([b, r, { sent0, tabs0 }]));
   await js(`(async () => { running = false; nsSync(); document.getElementById("strat-add").click(); await new Promise((r) => setTimeout(r, 100)); const f = document.getElementById("ns-modal"); f.elements.name.value = "x"; f.dispatchEvent(new Event("input", { bubbles: true })); })()`); await wait(60);
   // Esc 關框、焦點回 ＋;取消也一樣
   await js(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));`); b = await box();
@@ -241,7 +247,7 @@ app.whenReady().then(async () => {
   // en:組句換英文
   r = await js(`(async () => { setLang("en"); applyStatic(); document.getElementById("strat-add").click(); await new Promise((r) => setTimeout(r, 100)); const f = document.getElementById("ns-modal"); f.reset(); f.elements.timeframe.value = "4h"; f.dispatchEvent(new Event("input", { bubbles: true }));
     const out = { preview: document.getElementById("ns-preview").textContent, title: document.getElementById("ns-title").textContent }; nsClose(); setLang("zh"); applyStatic(); return out; })()`);
-  ok("③ en:預覽句換英文、標題換字", r.preview === "Create a strategy. Timeframe: 4h." && r.title === "Add Strategy", JSON.stringify(r));
+  ok("③ en:預覽句換英文、標題換字", r.preview === "Create a strategy. Timeframe: 4h. You decide the rest." && r.title === "Add Strategy", JSON.stringify(r));
   ok("③ 整個流程沒有 innerHTML 進畫面(表單值只進 textContent)", (await js(`document.querySelectorAll("#ns-preview *").length`)) === 0);
 
   console.log(red ? `\n③ ${red} 紅` : "\n③ ALL PASS");

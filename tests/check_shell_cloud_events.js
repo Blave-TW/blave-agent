@@ -17,6 +17,8 @@ const trVenueLabel = (id) => id || "";
 const cut = (from, to) => { const i = src.indexOf(from), j = src.indexOf(to, i); if (i < 0 || j < 0) throw new Error("找不到標記:" + from); return src.slice(i, j); };
 var LANG = "en";
 const BOOK = cut("const TR_BOOK_KIND = {", "\n/* ") + "\n";   // 帳本那五種的級別,trEvLevel 要用
+eval((cut("const TR_CLOSE_ALL_RE = ", "\n") + "\n" + cut("const TR_ROUTE_HELD = ", "\n/* 每個還欠著單的標的") + "\n" + cut("function trIsCloseAll(", "\n")).replace(/^const /gm, "var "));   // 先不送的單的級別,trEvLevel 要用
+eval(cut("const trCloseResumed = ", "\n").replace(/^const /, "var "));   // 拒單的級別,trEvLevel 要用
 eval((BOOK + cut("const TR_EV_P1 = [", "\nfunction trOvEvents(")).replace(/^const /gm, "var "));
 eval(cut("function trReadVenue(", "\n// 重試中那一句"));   // 讀不到滿 30 分那句的交易所名(短名)與 zh 空格
 
@@ -44,11 +46,12 @@ ok("其他型別不受影響(機器事件照舊)", J0(trEventText("exchange_reco
   ok("不認得的型別照舊不顯示", E("target_stale_v2", {}) === null);
   // 三層級別(第三格):P1 紅、P2 強調、P3 一般字
   const LV = (ty, d) => (trEventText(ty, d || { strategy: "s", symbol: "X", minutes: 1 }, { text: "S", code: false }) || [])[2];   // bar_stale 級別照有名稱的那列看
-  ok("P1:下單執行、市場對不上、設定沒存成、重開沒停住、停機凍結", ["execution_interrupted", "execution_fallback_market", "execution_stuck", "manual_close_required",
+  ok("P1:下單執行、市場對不上、設定沒存成、重開沒停住、停機凍結", ["execution_interrupted", "execution_stuck", "manual_close_required",
     "market_hold", "settings_unsafe", "machine_restart_stop_failed", "downtime_paused"].every((ty) => LV(ty) === 1));
-  ok("P2:其餘該知道的", ["reconciler_dead", "strategy_failed", "bar_stale", "target_stale", "dead_members", "scheduler_error", "venue_unbound",
+  ok("P2:其餘該知道的", ["execution_fallback_market", "reconciler_dead", "strategy_failed", "bar_stale", "target_stale", "dead_members", "scheduler_error", "venue_unbound",
     "market_check_off", "ui_override", "settings_rollback_failed", "report_degraded", "exchange_unreachable", "machine_silent", "disk_full",
     "memory_low", "report_rejected"].every((ty) => LV(ty) === 2));
+  ok("重複提醒 P2(拒單 reminder、結果不明帶 days),第一則與全部平倉沒平到照舊 P1", J([["order_error", { reminder: true }], ["order_error", {}], ["order_unconfirmed", { stuck: true, days: 3 }], ["order_unconfirmed", { stuck: true }], ["order_unconfirmed", { stuck: true, days: 3, close_all: true }]].map(([ty, d]) => trEvLevel(ty, d))) === J([2, 1, 2, 1, 1]));
   ok("P3:恢復類", ["reconciler_recovered", "machine_recovered", "exchange_recovered"].every((ty) => LV(ty) === 3));
   ok("主機重開依 trigger:意外/沒帶 P1、resume P2、upgrade P3", J(["unexpected", undefined, "resume", "upgrade"].map((tg) => LV("machine_restart_stopped", { trigger: tg }))) === J([1, 1, 2, 3]));
   ok("halt 級別:自動(reconciler/portfolio)P1,其他 P3", J([trEvLevel("halt", { source: "reconciler" }), trEvLevel("halt", { source: "portfolio" }), trEvLevel("halt", { source: "web" }), trEvLevel("halt", {})]) === J([1, 1, 3, 3]));
@@ -201,15 +204,15 @@ ok("trEvApiLevel:P1/P2/P3 → 1/2/3;缺、小寫、P4、數字、非物件 → n
   N.prototype.append = function (...xs) { xs.forEach((x) => this.kids.push(typeof x === "string" ? { text: x, kids: [] } : x)); };
   const mk = (tag, cls, text) => new N(tag, cls, text), flat = (n) => n.text + n.kids.map(flat).join("");
   const tpl = { k: "{venue} down {minutes} m", "tr.ov.evStratName": "「{name}」" };
-  const fn = new Function("trEl", "trEvClass", "t", cut("function trEvHead(", "/* 事件 = 狀態改變") + "\nreturn trEvBody;")(mk, trEvClass,
+  const fn = new Function("trEl", "trEvClass", "t", cut("const trArrowNb = ", "\n") + "\n" + cut("function trEvHead(", "/* 事件 = 狀態改變") + "\nreturn trEvBody;")(mk, trEvClass,
     (k, v) => { let x = tpl[k] || k; if (v) for (const n in v) x = x.split("{" + n + "}").join(v[n]); return x; });
   const run = (count, note, tip, code, tail, head) => { const b = new N("span", "body"); fn(b, head || "H", note, 1, tip, count, code, tail); return b; };
   ok("trEvBody:×N 在標題後、說明前", flat(run(4, "NOTE")) === "H ×4 — NOTE" && run(4, "NOTE").kids[0].cls === "err" && run(4, "NOTE").kids[2].cls === "mono dim");
   const wc = run(3, "N", null, "1101, 1216", "T");
   ok("trEvBody:×N 在代號前(接在代號後會被讀成倍數);代號 mono、補充一般字", flat(wc) === "H ×3 1101, 1216 T — N" && wc.kids[2].cls === "mono dim" && wc.kids[4].cls === "mono" && wc.kids[6].cls === "");
   const tv = run(2, null, null, null, null, ["k", { venue: "Binance", minutes: 12 }]), hd = tv.kids[0];
-  ok("trEvBody:[key, vars] 標題的值包 mono、字上級別色,整句一個節點,×N 接在整句後",
-    flat(tv) === "Binance down 12 m ×2" && hd.cls === "" && JSON.stringify(hd.kids.map((k) => k.cls)) === JSON.stringify(["mono", "err", "mono", "err"]) && tv.kids[2].cls === "mono dim");
+  ok("trEvBody:[key, vars] 標題代進去的名字與數字跟整句同一個級別色,整句一個節點,×N 接在整句後",
+    flat(tv) === "Binance down 12 m ×2" && hd.cls === "" && JSON.stringify(hd.kids.map((k) => k.cls)) === JSON.stringify(["err", "err", "err", "err"]) && tv.kids[2].cls === "mono dim");
   ok("trEvBody:[key, vars] 缺值那格不出(不印 undefined)", flat(run(0, null, null, null, null, ["k", { venue: "Binance" }])) === "Binance down  m");
   ok("trEvBody:count 1／缺／字串／NaN 不出,2.9 取 2", ["H — N", "H — N", "H — N", "H — N", "H ×2 — N"].join("|") === [1, undefined, "3", NaN, 2.9].map((c) => flat(run(c, "N"))).join("|"));
   ok("trEvBody:沒說明只剩標題(+×N);tooltip 掛在說明的 title", flat(run(3, null)) === "H ×3" && run(0, "N", "TIP").kids.slice(-1)[0].title === "TIP");
@@ -284,9 +287,9 @@ ok("trEvApiLevel:P1/P2/P3 → 1/2/3;缺、小寫、P4、數字、非物件 → n
 { const loop = cut("const ui = (Array.isArray(TR.ov.ui)", "// 目前的 HALT"), local = cut("// 標題「部位對不上」", "trUnconfirmedRows(r.order_errors).forEach");
   ok("事件列:雲端 halt 帶 unexplained → 部位對不上、P1、代號是 park_id 拆出的標的、說明帶券商、tooltip 是原因句;排在一般 halt 分支之前",
     /if \(ev\.type === "halt" && \(d\.unexplained === true \|\| parkH\)\) \{ const u = parkH \? trHaltPark\(parkH\) : d; head = t\("tr\.ov\.evHaltUnexplained"\); lv = 1; code = trUnxSym\(u\) \|\| null; note = t\("tr\.ov\.evHaltUnexplainedNote", \{ venue: trUnxVenue\(u\) \}\); tip = typeof d\.reason === "string"/.test(loop)
-    && /unxSeen\.add/.test(loop) && loop.indexOf("(d.unexplained === true") < loop.indexOf('else if (ev.type === "halt" || ev.type === "halt_close")'));
+    && /unxDone\.push\(\[evAcct\(d\), /.test(loop) && loop.indexOf("(d.unexplained === true") < loop.indexOf('else if (ev.type === "halt" || ev.type === "halt_close")'));
   ok("事件列:本機從 halt.unexplained 畫(trEvBody 同一套:P1、標的、說明、tooltip),跳過雲端已畫的 park_id",
-    /trHaltUnexplained\(h\)\.filter\(\(u\) => !unxSeen\.has\(u\.park_id\)\)/.test(local) && /unxRows\(halt\); if \(!r\.__acct\)/.test(local) && /push\(trMs\(u\.at\), \(body\) => trEvBody\(body, t\("tr\.ov\.evHaltUnexplained"\)/.test(local)
+    /trHaltUnexplained\(h\)\.filter\(\(u\) => !unxSeen\(id \|\| u\.account, u\.park_id\)\)/.test(local) && /unxRows\(halt\); if \(!r\.__acct\)/.test(local) && /push\(trMs\(u\.at\), \(body\) => trEvBody\(body, t\("tr\.ov\.evHaltUnexplained"\)/.test(local)
     && /t\("tr\.ov\.evHaltUnexplainedNote", \{ venue: trUnxVenue\(u\) \}\), 1, typeof u\.reason === "string"/.test(local) && /trUnxSym\(u\) \|\| null/.test(local));
   const S = fs.readFileSync(path.join(R, "strings.js"), "utf8");
   const keys = { "tr.haltUnexplained": ["{venue}", "{symbols}"], "tr.haltUnexplainedNosym": ["{venue}"], "tr.haltUnexplainedDo": ["{btn}"],

@@ -152,7 +152,7 @@ function interpretAck(res) {
   if (res.status === 401 || res.status === 400) return { state: "STOP" };
   if (res.status !== 200) return { state: "PENDING" };
   const b = res.body && typeof res.body === "object" ? res.body : {};
-  if (b.status !== "done") return { state: "PENDING" };
+  if (b.status !== "done") return b.gave_up === true ? { state: "PENDING", gaveUp: true } : { state: "PENDING" };   // gave_up:暫停送滿次數都沒有回條,不會再送(api agent_command ack_view)
   // team_config_version:團隊主機存檔後的新版本(runtime team_host.ack_extra;16 位 hex 雜湊,不是整數);單人主機沒有這欄。不讀 config_version(api 那個名字是 workspace VERSION)
   if (b.ok === true && typeof b.team_config_version === "string" && /^[0-9a-f]{1,64}$/.test(b.team_config_version)) return { state: "DONE", ok: true, result: b.result, configVersion: b.team_config_version };
   return b.ok === true ? { state: "DONE", ok: true, result: b.result }
@@ -262,8 +262,21 @@ function createCloudCmd(opts) {
     return res && res.status === 200 && res.body && typeof res.body === "object" ? res.body : null;
   }
 
+  /* 等回條的窗過了之後再問一次那個佇列 id(暫停、平倉按完一直沒有回條;畫面每 10 秒問)。
+     回 { state: "pending" | "gave_up" } 或 { state: "done", ok, result?, error? };問不到回 null。登入換了人,回來的不算數 */
+  async function ackOf(id) {
+    const c = creds(), mine = gen;
+    if (!c || !REQUEST_ID_RE.test(String(id))) return null;
+    let res = null;
+    try { res = await opts.post(opts.apiBase + ACK_ENDPOINT, { token: c.token, app_secret: c.appSecret, id }); } catch (_) { return null; }
+    if (!res || res.status !== 200 || !ours(mine, whoOf(c))) return null;
+    const a = interpretAck(res);
+    return a.state !== "DONE" ? { state: a.gaveUp ? "gave_up" : "pending" } : a.ok ? { state: "done", ok: true, result: a.result } : { state: "done", ok: false, error: a.error };
+  }
+
   return {
     send,
+    ackOf,
     fetchExport,
     /* 登出:在途的指令回來時丟掉(它的結果是上一個人的)。**鏈不重設**:還沒出門的靠世代自己跳過;
        重設的話,登出再登入後按的暫停會插到還在路上的那個啟動 POST 前面。 */
@@ -297,8 +310,10 @@ function cloudArgsOk(cmd, a) {
 const BITGET_VERIFIED_MODES = ["classic", "uta"];
 /* Bitunix 同一套:= lib/venue_traits.py bitunix 列的 verified_modes(真帳驗過的持倉模式),四份同值由 tests/check_bitunix_surfaces.py 釘住 */
 const BITUNIX_VERIFIED_MODES = ["one_way", "hedge"];
+/* CoinW 同一套:= lib/venue_traits.py coinw 列的 verified_modes(真帳驗過的保證金模式),四份同值由 tests/check_coinw_surfaces.py 釘住 */
+const COINW_VERIFIED_MODES = ["cross", "isolated"];
 const CONNECT_VENUES = { binance: { env: "BINANCE" }, okx: { env: "OKX", pass: true }, bingx: { env: "BINGX" }, gateio: { env: "GATEIO" }, bybit: { env: "BYBIT" }, stockcoin: { env: "STOCKCOIN" },
-  bitget: { env: "BITGET", pass: true, modes: BITGET_VERIFIED_MODES }, bitunix: { env: "BITUNIX", modes: BITUNIX_VERIFIED_MODES } };
+  bitget: { env: "BITGET", pass: true, modes: BITGET_VERIFIED_MODES }, bitunix: { env: "BITUNIX", modes: BITUNIX_VERIFIED_MODES }, coinw: { env: "COINW", modes: COINW_VERIFIED_MODES } };
 /* Hyperliquid(spec hyperliquid-trading §3.8:用錢包連接,沒有貼金鑰這條路):= lib/venue_traits.py hyperliquid 列的 verified_modes。
    跟 lib、trade.js 那份同一次改;空 = 連接框不列。不進 CONNECT_VENUES,進了就多出貼金鑰那條路。
    測試網:開發版從終端機帶 BLAVE_HL_TESTNET=1 啟動才開(main.js HL_TESTNET),打包版不認 */
@@ -380,8 +395,8 @@ function interpretVenueBind(r, secrets) {
   const out = interpretConnect({ ok: false, kind: "rejected", error: err }, secrets);
   if (out.code === "INCOMPLETE_PAIR" || out.code === "UNKNOWN") return { ok: false, code: out.code, detail: {} };
   const shown = (out.detail && out.detail.error) || "";
-  // 外殼與 runtime 已開放 Bitget／Bitunix、這台 workspace 的 lib 還是關著的舊版:跟「缺讀取器」同一個解法(先更新)
-  if (/no permission check exists|Bitget 還沒通過真帳驗證|Bitunix is not supported yet/.test(shown)) return { ok: false, code: "NO_CHECK", detail: {} };
+  // 外殼與 runtime 已開放 Bitget／Bitunix／CoinW、這台 workspace 的 lib 還是關著的舊版:跟「缺讀取器」同一個解法(先更新)
+  if (/no permission check exists|Bitget 還沒通過真帳驗證|(?:Bitunix|CoinW) is not supported yet/.test(shown)) return { ok: false, code: "NO_CHECK", detail: {} };
   const lb = /^\s*ValueError:\s*LIB_BROKEN:\s*(.*?)(?:\s*—\s*not saved)?\s*$/.exec(shown);
   if (lb) return { ok: false, code: "LIB_BROKEN", detail: { reason: lb[1].slice(0, 200) } };
   const bm = BITGET_MODE_RE.exec(shown), bmode = bm ? bm[1] : null;
@@ -391,4 +406,4 @@ function interpretVenueBind(r, secrets) {
   return { ok: false, code: "SEND_FAILED", detail: { error: shown } };
 }
 
-module.exports = { HYPERLIQUID_VERIFIED_MODES, ACCOUNT_GATE_CODES, teamRefusal, TEAM_VERSIONED, KEY_CHANGE_CODE_RE, KEY_GATE_CMDS, interpretVenueBind, createCloudCmd, interpret, interpretAck, KIND, CLOUD_ONLY_COMMANDS, cloudArgsOk, connectSecrets, CONNECT_VENUES, BITGET_VERIFIED_MODES, BITUNIX_VERIFIED_MODES, venueOpen, venueEnvNames, interpretConnect, CONNECT_CODES, ENDPOINT, ACK_ENDPOINT, REQUEST_ID_RE, ACK_FIRST_MS, ACK_FACTOR, ACK_MAX_MS, ACK_WINDOW_MS };
+module.exports = { HYPERLIQUID_VERIFIED_MODES, ACCOUNT_GATE_CODES, teamRefusal, TEAM_VERSIONED, KEY_CHANGE_CODE_RE, KEY_GATE_CMDS, interpretVenueBind, createCloudCmd, interpret, interpretAck, KIND, CLOUD_ONLY_COMMANDS, cloudArgsOk, connectSecrets, CONNECT_VENUES, BITGET_VERIFIED_MODES, BITUNIX_VERIFIED_MODES, COINW_VERIFIED_MODES, venueOpen, venueEnvNames, interpretConnect, CONNECT_CODES, ENDPOINT, ACK_ENDPOINT, REQUEST_ID_RE, ACK_FIRST_MS, ACK_FACTOR, ACK_MAX_MS, ACK_WINDOW_MS };

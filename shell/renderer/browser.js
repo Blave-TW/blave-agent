@@ -386,7 +386,7 @@ function brOverlay() {
 }
 function brModalOpen() { return !!document.querySelector(".scrim:not([hidden])") || $("view-ws").hidden; }
 // 樣式裡用 --z-* 或 position: fixed 的浮層;新增的沒列進來 tests/check_shell_browser_float.js 會紅
-const BR_FLOATS = ".tip, .mp-panel, .side-menu, .ph-pop, .scrim, .flag-pop, .xp-menu, .rob-tip, .wf-tip, .ov-pop, .ct-menu, .vmenu";
+const BR_FLOATS = ".tip, .mp-panel, .side-menu, .ph-pop, .scrim, .flag-pop, .xp-menu, .rob-tip, .wf-tip, .ov-pop, .ct-menu, .vmenu, .up-boot";
 /* 有沒有看得到的浮層壓到 r(頁面框)。只碰到邊不算 */
 function brCovered(r) {
   return Array.prototype.some.call(document.querySelectorAll(BR_FLOATS), (el) => {
@@ -469,7 +469,16 @@ async function brSnap(s, block) {
   brOverlay().hidden = false;
   brPaintOverlay(); BR.blocks.forEach(brPaintHead); brObserve();
 }
-function brCollapse(byUser) {
+/* 人點了要在中欄看的東西(側欄、結果卡、對話裡的鈕)先叫這一支。上面的 MutationObserver 只在「藏著的畫面冒出來」時收:
+   從一支策略換到另一支,#rp 一直開著,看不到變化,圖會繼續蓋著。只掛在點擊上:回合結束的重讀也走 stratSelect,那時不能收。
+   首開置中(renderer/firstrun.js):收的當下新頁還沒出來,馬上排版會先跳回置中再跳開。先趁網頁還開著排一次(已經有策略的就此定成三欄,
+   策略要等讀檔才出現),收完不排,等開頁那一串跑完再補一次(沒開成、中央是空的才回置中) */
+function brYield() {
+  if (!BR.exp) return;
+  const lay = () => { if (typeof frLayout === "function") frLayout(); };
+  lay(); brCollapse(false, true); setTimeout(lay, 0);
+}
+function brCollapse(byUser, keepLayout) {
   brLastBounds = ""; BR.sig = null; BR.wallBlock = null;
   if (!BR.exp) return;
   if (byUser) trackFeature("browser_back");
@@ -481,7 +490,7 @@ function brCollapse(byUser) {
   document.querySelectorAll(".pt").forEach((el) => { const x = BR.tabs.get(el.dataset.id); if (x) brPaintTile(el, x); });
   brObserve();
   if (typeof tvRepaintSlots === "function") tvRepaintSlots();
-  if (typeof frLayout === "function") frLayout();   // 首開置中:收起網頁也算關掉中央(renderer/firstrun.js)
+  if (!keepLayout && typeof frLayout === "function") frLayout();   // 首開置中:收起網頁也算關掉中央(renderer/firstrun.js)
 }
 /* Esc = 收回展開層(brCollapse,不關分頁、不打斷 agent)。排在 app.js escTop 那些框後面(它們關了一層就 preventDefault);網址列編輯中的 Esc 是取消編輯。
    焦點在網頁裡(原生 view)時按鍵不會到這裡——那是頁面自己的 Esc */

@@ -11,6 +11,7 @@
 //   9. strategy_names:只放策略組合裡有、名稱跟代號不同的;截 80 字(按字元);cleanReport 保留;main.js 的 status 有接上
 // 跑法:node tests/check_shell_mobileview.js
 const fs = require("fs"), os = require("os"), path = require("path");
+require("./_own_tmp.js")();
 const SHELL = path.join(__dirname, "..", "shell");
 const MV = require(path.join(SHELL, "mobileview.js"));
 const mainSrc = fs.readFileSync(path.join(SHELL, "main.js"), "utf8"), preload = fs.readFileSync(path.join(SHELL, "preload.js"), "utf8");
@@ -85,6 +86,13 @@ process.on("exit", () => { if (!finished) { console.log("FAIL  測試沒跑完�
     ok("本機路徑遮成 ~、網址參數遮掉、錯誤訊息裡的長亂碼遮掉", !blob.includes("/Users/wei") && !blob.includes("signature=") && !blob.includes("AbCdEfGhIjKlMnOpQrStUvWxYz0123456789")
       && r.account.venues.binance.error.msg.includes("~/Blave"), blob.slice(0, 300));
     ok("Windows 路徑也遮", MV.cleanReport({ halt: { reason: "C:\\Users\\Wei\\Blave\\state\\HALT" } }, "C:\\Users\\Wei").halt.reason === "~\\Blave\\state\\HALT");
+    { const id = "A123456789", r2 = MV.cleanReport({ account: { venues: { fubon: { error: { msg: `登入失敗(${id}), a823456789` } } } }, order_errors: [{ error: id, symbol: "TXFL6" }], config: { amounts: { [id]: 1 } },
+        halt: { reason: "單號 A1234567890、XA123456789" } });
+      ok("錯誤文字裡的證號遮掉(大小寫都收);鍵不動、前後接著英數的不是", r2.account.venues.fubon.error.msg === "登入失敗(***), ***" && r2.order_errors[0].error === "***" && r2.order_errors[0].symbol === "TXFL6"
+        && r2.config.amounts[id] === 1 && r2.halt.reason === "單號 A1234567890、XA123456789", r2);
+      const said = (msg) => MV.cleanReport({ account: { venues: { fubon: { error: { msg } } } } }).account.venues.fubon.error.msg;
+      const got = ["憑證 TWA1234567891 過期", "憑證 TWA123456789 過期", "登入\\nA123456789", "\\xa4A123456789 x", "\\u865fA123456789 x", "id%3AA123456789 x"].map(said);
+      ok("憑證名稱裡的(TW…1)、前面是跳脫字元或 %3A 的也遮;雜湊裡剛好像的不動", JSON.stringify(got) === JSON.stringify(["憑證 *** 過期", "憑證 *** 過期", "登入\\n***", "\\xa4*** x", "\\u865f*** x", "id%3A*** x"]) && said("hash 9fA123456789 x") === "hash 9fA123456789 x", got); }
     ok("不是自由文字的欄位不套長亂碼規則(策略名照送)", MV.cleanReport({ config: { amounts: { ["x".repeat(40)]: 1 } } }).config.amounts["x".repeat(40)] === 1);
     ok("上傳成功後記「傳過」(結束時才送 closing)", m.file().uploaded === true && m.h.wantsClosing() === true); }
   { const m = mk({ creds: null }); await m.h.tick();
@@ -108,6 +116,35 @@ process.on("exit", () => { if (!finished) { console.log("FAIL  測試沒跑完�
     ok("有變動但距上次不到 20 秒:不送", m.h.kick() === false);
     m.tick(50000); ok("有變動、過了 20 秒:提早送一次", m.h.kick() === true); await new Promise((r) => setImmediate(r));
     ok("…真的送出去了", m.posts().length === 2); }
+  // 沒送成(413、斷線、超過 64 KB 沒送):提早送停手,下一輪照送;10 分鐘 5 次,不是 35 次
+  const settle = () => new Promise((r) => setImmediate(r));
+  for (const [name, post] of [["413", () => ({ status: 413, body: { error_code: "REPORT_TOO_LARGE" } })], ["斷線", () => { throw new Error("offline"); }]]) {
+    const m = mk({ post });
+    for (let s = 0; s < 600; s += 20) {
+      m.setReport(Object.assign(REPORT(), { last_reconcile: { ts: String(s) } }));
+      if (s % 120 === 0) await m.h.tick(); else m.h.kick();
+      await settle(); m.tick(20000);
+    }
+    ok(`一直${name}:10 分鐘只試 5 次(每 2 分鐘那輪)`, m.posts().length === 5, m.posts().length);
+    m.setPost(() => ({ status: 200, body: { ok: true } })); await m.h.tick(); m.tick(20000);
+    m.setReport(Object.assign(REPORT(), { halt: { halted: true } }));
+    ok(`…${name}之後送成了:提早送恢復`, m.h.kick() === true); await settle(); }
+  { const m = mk(), big = REPORT(); big.config.pad = "x".repeat(MV.REPORT_MAX_BYTES); m.setReport(big); await m.h.tick(); m.tick(60000); m.h.kick(); await settle(); m.h.kick(); await settle();
+    ok("超過 64 KB 沒送:提早送也停手(log 只有一行)", m.logs.length === 1, m.logs);
+    await m.h.signOut(); m.setReport(REPORT());
+    ok("登出後重算:不留著上一個帳號的停手", m.h.kick() === true); await settle(); }
+
+  // ---- App 不畫的不送
+  { const W = Object.fromEntries(Array.from({ length: 100 }, (_, i) => ["COIN" + i + "USDT", 0.01234567]));
+    const C = { type: "portfolio", weights: W, universe: Object.keys(W) }, all = Object.fromEntries(Array.from({ length: 30 }, (_, i) => ["s" + i, C]));
+    const src = Object.assign(REPORT(), { config: { amounts: { s1: 100, s2: 0 } }, states: all, previews: { s3: C }, backtest_previews: { s4: C } });
+    const r = MV.cleanReport(src, HOME), size = (x) => Buffer.byteLength(JSON.stringify(x)), gone = ["previews", "backtest_previews"];
+    ok("states 只留策略組合裡的(金額 0 也留),內容不動", JSON.stringify(r.states) === JSON.stringify({ s1: C, s2: C }), Object.keys(r.states));
+    ok("previews／backtest_previews 不送;其他鍵一個都沒少", !gone.some((k) => k in r) && MV.ALLOWED_KEYS.filter((k) => k in src && !gone.includes(k)).every((k) => k in r), Object.keys(r));
+    ok("30 支 100 檔的投組策略:原本超過 64 KB、現在送得出去", size(src) > MV.REPORT_MAX_BYTES && size(r) < MV.REPORT_MAX_BYTES, [size(src), size(r)]);
+    ok("不改 host 的物件", Object.keys(src.states).length === 30 && "previews" in src);
+    ok("設定檔讀不到／沒有金額:states 送空的、不丟例外", [null, {}, { amounts: null }, { amounts: "x" }].every((c) => JSON.stringify(MV.cleanReport({ config: c, states: all }, HOME).states) === "{}"));
+    ok("states 不是物件:原樣(App 當沒有)", MV.cleanReport({ states: null }, HOME).states === null && !("states" in MV.cleanReport({ config: {} }, HOME))); }
 
   // ---- 4. 開關
   { const m = mk(); await m.h.tick(); const s = await m.h.setOn(false);
@@ -219,7 +256,7 @@ process.on("exit", () => { if (!finished) { console.log("FAIL  測試沒跑完�
   { // P3-1:長亂碼遮蔽不只認鍵名;沒有 scheme 的網址也遮
     const r = MV.cleanReport({ halt: { detail: "binance said: invalid key AbCdEfGhIjKlMnOpQrStUvWxYz0123456789" },
       order_errors: [{ note: "ConnectionError with url: /fapi/v1/order?symbol=BTCUSDT&signature=" + "a".repeat(64) }],
-      config: { amounts: { ["s".repeat(40)]: 1 } }, states: { x: { sig: "z".repeat(40) } } });
+      config: { amounts: { ["s".repeat(40)]: 1, x: 1 } }, states: { x: { sig: "z".repeat(40) } } });
     ok("P3-1 不認得的鍵、帶空白的句子:長亂碼照樣遮", !JSON.stringify(r).includes("AbCdEfGhIjKlMnOpQrStUvWxYz0123456789") && r.halt.detail.includes("…"));
     ok("P3-1 `with url: /path?…`(沒有 scheme)的 query 遮掉", !JSON.stringify(r).includes("signature=") && r.order_errors[0].note.includes("/fapi/v1/order?…"));
     ok("P3-1 不帶空白的代號 / 策略名不動", r.config.amounts["s".repeat(40)] === 1 && r.states.x.sig === "z".repeat(40)); }
@@ -290,6 +327,9 @@ process.on("exit", () => { if (!finished) { console.log("FAIL  測試沒跑完�
       r.trade_accounts.length === 2 && !("account" in a0) && !("last_flatten" in a0) && JSON.stringify(a0.halt) === JSON.stringify({ halted: true, at: 5, source: "web", reason: "x" })
       && a0.account_guard.book_hold === true && JSON.stringify(a0.outage) === JSON.stringify({ long: true, minutes: 40 }) && a0.bound === true && a0.alive === false
       && a0.unbind_after_close === true && a0.last_reconcile.ts === 1 && !("last_reconcile" in a1), r.trade_accounts);
+    { const row = (x) => MV.cleanReport({ trade_accounts: [Object.assign({ id: "okx", alive: true, heartbeat_at: 7 }, x)] }, "/Users/u").trade_accounts[0];
+      for (const v of [true, false]) { const k = Object.keys(row({ starting: v })); ok(`starting ${v}:照帶,緊接在 alive 後面(api 逐 byte 比)`, row({ starting: v }).starting === v && k[k.indexOf("alive") + 1] === "starting", k); }
+      ok("starting 沒帶或不是布林(null、1、字串):不出現這個鍵", [{}, { starting: null }, { starting: 1 }, { starting: "false" }].every((x) => !("starting" in row(x)))); }
     ok("trade_accounts 不是陣列:整鍵丟", !("trade_accounts" in MV.cleanReport({ trade_accounts: "x" }, "/Users/u")));
     const sh = MV.shrinkTradeRows({ config: {}, trade_accounts: [a0, a1] });
     ok("超過上限縮欄:每列只剩 id／name／venue／identity_hash(= api _TRADE_ROW_MIN)", JSON.stringify(Object.keys(sh.trade_accounts[0])) === JSON.stringify(["id", "name", "venue", "identity_hash"]) && "config" in sh);
@@ -311,6 +351,8 @@ process.on("exit", () => { if (!finished) { console.log("FAIL  測試沒跑完�
       && /\nSTORED_MAX_BYTES = 64 \* 1024/.test(py) && MV.REPORT_MAX_BYTES === 64 * 1024);
     const pyStrip = /_NAME_STRIP_RE = re\.compile\(r"(\[[^\]]*\])"\)/.exec(py);
     ok("去除字元類 = api desktop_portfolio._NAME_STRIP_RE(逐字)", pyStrip && pyStrip[1] === MV.NAME_STRIP_RE.source, [pyStrip && pyStrip[1], MV.NAME_STRIP_RE.source]);
+    const ev = path.join(path.dirname(apiPy), "agent_events.py"), pid = /\n_PERSON_ID_RE = re\.compile\(((?:\s*r"[^"]+")+)\)\n/.exec(fs.readFileSync(ev, "utf8")), pat = pid && [...pid[1].matchAll(/r"([^"]+)"/g)].map((x) => x[1]).join("");
+    ok("證號的樣子 = api agent_events._PERSON_ID_RE(逐字;api 寫成幾段字串就接起來)", !!pat && pat === MV.PERSON_ID_RE.source, [pat, MV.PERSON_ID_RE.source]);
     ok("名稱上限 = api desktop_portfolio.NAME_MAX_CHARS", new RegExp("\\nNAME_MAX_CHARS = " + MV.NAME_MAX_CHARS + "\\n").test(py), MV.NAME_MAX_CHARS);
   }
 

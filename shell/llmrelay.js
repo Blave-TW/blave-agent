@@ -81,6 +81,8 @@ const FWD_HEADERS = ["anthropic-version", "accept"];
      標題、WebFetch 摘要都走它——不設的話引擎沿用主模型 id、分不出來)、請求自己帶 thinking disabled
      (主回合實錄一律送 adaptive)、或呼叫端標了 x-blave-purpose: background。
    - 其餘是主回合:一律開思考,強度(output_config.effort)照引擎帶的;沒帶 thinking 就補 adaptive。
+     thinking 只留 DeepSeek 文件寫的 type 與 budget_tokens:引擎升版會多送欄位(2.1.354 的 display),不認得的不轉出去。
+   - 幕後的 effort 要拿掉:會把 DeepSeek 的推理再打開。
    直接改 body;回 true = 幕後 */
 function thinkingPolicy(p, body, purpose) {
   const off = !!body.thinking && typeof body.thinking === "object" && body.thinking.type === "disabled";
@@ -88,8 +90,11 @@ function thinkingPolicy(p, body, purpose) {
   if (background) {
     body.model = p.cheapModel;
     body.thinking = { type: "disabled" };
-  } else if (!body.thinking || typeof body.thinking !== "object") {
-    body.thinking = { type: "adaptive" };
+    const o = body.output_config;
+    if (o && typeof o === "object") { delete o.effort; if (!Object.keys(o).length) delete body.output_config; }
+  } else {
+    const th = body.thinking && typeof body.thinking === "object" ? body.thinking : {};
+    body.thinking = { type: th.type || "adaptive", ...(th.budget_tokens !== undefined ? { budget_tokens: th.budget_tokens } : {}) };
   }
   return background;
 }

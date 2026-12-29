@@ -51,6 +51,8 @@ function createSinopac({ userData, seal, host, pickFile, now = () => Date.now() 
   }
   // 畫面拿得到的:存過沒有、這次選了檔沒有、存的那組有沒有另設憑證密碼(f-capw 要不要一開始就展開)。沒有任何值
   function info() { const d = load(); return { saved: !!d, picked: !!picked, caSeparate: !!d && d.ca_password !== "" }; }
+  // 存檔的時間(毫秒),沒存過 = null。框裡選了檔、還沒送的時候也回 null:這時不清(main.js forgetReplaced)
+  function savedAt() { if (picked) return null; try { return fs.statSync(storePath).mtimeMs; } catch (_) { return null; } }
   function forget() { picked = null; try { fs.unlinkSync(storePath); } catch (_) {} return true; }
   // 框關掉:清這次選的檔(spec §3「框關掉就全清」,同 cxForget);存著的那組不動
   function closeBox() { picked = null; return true; }
@@ -129,6 +131,6 @@ function createSinopac({ userData, seal, host, pickFile, now = () => Date.now() 
     lastResend = now();
     return send("secrets", { sealed }, 10000);
   }
-  return { info, forget, closeBox, pick, bind, step, resync, _load: load };
+  return { info, savedAt, forget, closeBox, pick, bind, step, resync, _load: load };
 }
 module.exports = { createSinopac, sealFor, OPS, STEP_OPS, LOGIN_OPS, ID_RE };

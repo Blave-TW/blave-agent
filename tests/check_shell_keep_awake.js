@@ -84,6 +84,10 @@ ok("結束 app 放掉", /app\.on\("will-quit", \(\) => startStep\("awake", awake
     && /twHeld: WIN \? twLots\(\)\.held : false/.test(main) && !/presidentLots|capitalLots/.test(main)
     && /P\.twHeld\(r, "president", twMemo\.president\), capital: P\.twHeld\(r, "capital", twMemo\.capital\)/.test(dsrc) && /sealCapital, twHeld,/.test(dsrc)
     && M.awakeWanted({ st: st({ halt: { halted: true, holds_all: true } }), startAt: 0, now: NOW, keepAwake: false, win: true, twHeld: tw({ twHeld: () => ({ capital: k(0, false) }) }).held }) === true); }
+{ // 永豐、富邦只進自動更新的閘(updHeld),結束攔截與防睡眠照舊只看統一、群益
+  const tw = (h) => new Function("_tradeHost", fn(main, "twLots") + "\nreturn twLots();")({ twHeld: () => h }), two = { lots: 2, known: true };
+  ok("twLots:永豐、富邦有部位只動 updHeld;統一、群益兩個都動", ["sinopac", "fubon"].every((v) => { const x = tw({ [v]: two }); return x.updHeld === true && x.held === false; })
+    && ["president", "capital"].every((v) => { const x = tw({ [v]: two }); return x.updHeld === true && x.held === true; }) && tw({}).updHeld === false); }
 ok("main.js 只有 awakeApply 一處開 blocker", (main.match(/powerSaveBlocker\.start\(|\.start\("prevent-app-suspension"\)/g) || []).length === 1 && main.indexOf("presBlocker") < 0);
 ok("開關缺鍵 = 開(只有明寫 false 才關)", /\.keepAwake !== false; \} catch \(_\) \{ return true; \}/.test(main));
 

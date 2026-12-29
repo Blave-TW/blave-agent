@@ -15,7 +15,7 @@ const fnSrc = (name) => {
 };
 
 class N {
-  constructor(tag) { this.tag = tag; this.children = []; this._t = ""; this.attrs = {}; this.dataset = {}; this.className = ""; this.title = ""; this.classList = { add() {} }; }
+  constructor(tag) { this.tag = tag; this.children = []; this._t = ""; this.attrs = {}; this.dataset = {}; this.className = ""; this.title = ""; this.classList = { add: (c) => { this.className += " " + c; } }; }
   addEventListener() {}
   get lastChild() { return this.children[this.children.length - 1] || null; }
   get parentNode() { return this; }
@@ -30,8 +30,9 @@ class N {
 var document = { createElement: (t) => new N(t), createDocumentFragment: () => { const n = new N("#frag"); n.frag = true; return n; }, createTextNode: (s) => { const n = new N("#text"); n._t = String(s); return n; } };
 var t = (k) => k, LANG = "en", TR = { st: { alive: true, report: null } };
 eval(cut("/* ── 純邏輯(", "/* ── 純邏輯到此").replace(/^const /gm, "var ") + "\n" + cut("/* ── 視角純邏輯(", "/* ── 視角純邏輯到此").replace(/^const /gm, "var ") + "\n"
+  + cut("/* 下單方式沒做完(", "// 交給主行程的字").replace(/^const /gm, "var ") + "\n" + ["trOrderErrText", "trHaltedNow"].map(fnSrc).join("\n") + "\n"
   + ["trEl", "trSec", "trHead", "trTipLabel", "trMoneyInto", "trFmt", "trFmt2", "trFmtPrice", "trLotsFmt", "trLotsTgtFmt", "trUnit", "trCcy", "trReport", "trContracts", "trVenueId", "trQuoteMap", "trZoneLabel", "trZoneUnit",
-    "trLivePositions", "trCfBookBad", "trTwBroker", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trTwNamesWant", "trTwName", "trTwNameEl", "trPosDetail", "trManualPart", "trStored", "trEquity", "trTxfPrice", "trNoSignalYet", "trVenueLabel"].map(fnSrc).join("\n"));
+    "trLivePositions", "trCfBookBad", "trTwBroker", "trBook", "trTwClosedKeys", "trGatedKeys", "trRowUnrouted", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trTwNamesWant", "trTwName", "trTwNameEl", "trPosDetail", "trManualPart", "trStored", "trEquity", "trTxfPrice", "trNoSignalYet", "trVenueLabel", "trFundedHere", "trStopCaseAsk", "trCloseShut", "trCloseFactSay", "trCloseSelf", "trCloseNotFilled", "trCloseRowGone", "trWholeReport", "trWholeSt", "trEvStrat"].map(fnSrc).join("\n"));
 var trTipSeq = 0;
 var trVenueKind = (id) => (id === "binance" ? "crypto" : id === "capital" ? "tw" : null);
 TR.list = []; TR.just = null; TR.env = "local";
@@ -59,6 +60,83 @@ const notes = (r) => { TR.st.report = r; const box = new N("div"); box.appendChi
 const tagged = (h, sym) => h.rows.some((r) => r[0].text.startsWith(sym) && /tr\.unmanagedTag/.test(r[0].text));
 
 ok("trOwnBook 存在", typeof trOwnBook === "function");
+// 平倉沒成交、帳戶也讀不到部位(unseen):那一列底下寫「平倉沒有成交：…」,不寫下單失敗、不印機器那句;沒帶 unseen 的照舊
+var trUnxMode = () => null, trUnxOwn = () => false, trUnxApart = () => null, trCloseRowText = () => null;
+{ const go = (o) => { const r = report(true, { BTCUSDT: { side: "long", size: 50, qty: 0.0007 } }, {}, { btc_trend: 100 }); r.last_reconcile.target = { BTCUSDT: { side: "long", size: 100 } };
+    r.order_errors = [{ ts: NOW, symbol: "BTCUSDT", exchange: "binance", error: "機器那句", ...o }]; if (!r.reconciler) r.reconciler = { alive: true }; return notes(r).join("|"); }, keep = t; t = (k, v) => k + (v && v.note ? "(" + v.note + ")" : v && v.err ? "(" + v.err + ")" : "");
+  const a = go({ unseen: true }), b = go({});
+  // 平倉單現在送不送,看這一列的帳戶:凍結、連平倉都停、下單程式沒在跑 = 不會再試;舊版暫停只擋開倉,照寫會再試
+  const at = (f, o) => { const r0 = report; report = (...x) => f(r0(...x)); const v = go({ unseen: true, ...o }).includes("evCloseUnfilledNoteOff"); report = r0; return v; };
+  const H = (halt) => (r) => Object.assign(r, { halt: { halted: true, ...halt } }), M = (id, halt) => (r) => Object.assign(r, { trade_accounts: [{ id: "binance", bound: true }, { id: "binance__a2", bound: true }].map((x) => x.id === id ? { ...x, halt: { halted: true, ...halt } } : x) });
+  const off = [at(H({ source: "web", freeze: true })), at(H({ source: "x", holds_all: true })), at((r) => Object.assign(r, { reconciler: { alive: false } })), at(H({ source: "web", holds_all: false })),
+    at(M("binance__a2", { source: "x", holds_all: true }), { account: "binance__a2" }), at(M("binance__a2", { source: "x", holds_all: true }), { account: "binance" }), at(M("binance", { source: "web", freeze: true }), { account: "binance" }),
+    ...["binance", "binance__a2"].map((account) => at((r) => Object.assign(M("", {})(r), { daemon: { reconcilers: { binance: { running: true }, binance__a2: { running: false } } } }), { account }))];
+  // 跟網頁 pfExitsRunFor 同一張表(web tests/check_multi_acct_manage.js):每格兩個字 = 全部帳戶的畫面、只看 binance__a2 的畫面
+  const two = (x, y, z) => ["all", "binance__a2"].map((sc) => at((r) => { const w = Object.assign(r, { halt: { halted: false }, reconciler: { alive: true } }, z, { trade_accounts: [{ id: "binance", bound: true, alive: true, ...x }, { id: "binance__a2", bound: true, alive: true, ...y }] });
+    if (sc === "all") return w; const l = trAcctLens(w, sc); return Object.assign(l, { last_reconcile: r.last_reconcile, account: r.account, venues: r.venues, config: r.config }); }, { account: "binance__a2" }) ? "停" : "在").join("");
+  const HOLD = { halt: { halted: true, source: "web", holds_all: true } }, KEEP = { halt: { halted: true, source: "web", freeze: false } }, DEAD = { alive: false, heartbeat_at: NOW - 5000 }, LOOSE = { halted: false, freeze: true };
+  const table = [two({}, {}), two(HOLD, {}), two({}, HOLD), two({}, KEEP), two({}, { halt: { halted: true, source: "reconciler" } }), two({}, DEAD), two(DEAD, {}), two({}, {}, KEEP), two({}, {}, { halt: { halted: true, source: "web", freeze: true } }), two({}, {}, { halt: LOOSE })];
+  const loose = [at((r) => Object.assign(r, { halt: LOOSE })), two({ halt: LOOSE }, { halt: LOOSE }, { halt: LOOSE }), two({}, { halt: { ...LOOSE, halted: true, source: "web" } }, { halt: LOOSE })];
+  const st0 = TR.st, host = (o) => { TR.st = { ...st0, ...o }; const v = at((r) => r); TR.st = st0; return v; }, up = (state) => ({ alive: false, cloud: { code: "OK", machine: { state } } });
+  const gone = [host({ alive: false }), host(up("stopped")), host(up("starting")), host(up("running")), at((r) => Object.assign(r, { reconciler: { alive: false, stopped: { reason: "machine_restart", gated: true } } })), at((r) => Object.assign(r, { reconciler: { alive: false, stopped: { reason: "machine_restart", gated: false } } }))];
+  // 第三種「不知道」(netted-left §6.1),由上往下第一條成立就停:[哪一句, 紅不紅];TR 的狀態與回報時間各給各的
+  const kind = (f, st) => { const r0 = report, s0 = TR.st; report = (...x) => f(r0(...x)); if (st) TR.st = { ...s0, ...st };
+    let row; const r = report(true, { BTCUSDT: { side: "long", size: 50, qty: 0.0007 } }, {}, { btc_trend: 100 }); r.last_reconcile.target = { BTCUSDT: { side: "long", size: 100 } };
+    r.order_errors = [{ ts: NOW, symbol: "BTCUSDT", exchange: "binance", error: "機器那句", unseen: true }]; if (!("reconciler" in r)) r.reconciler = { alive: true };
+    TR.st.report = r; const box = new N("div"); box.appendChild(poSigTable(r, r.config.amounts, STATES, "trade")); row = box.tags("span").find((x) => /closeUnfilledRow/.test(x.textContent));
+    report = r0; TR.st = s0; return (/NoteUnk/.test(row.textContent) ? "不知" : /NoteOff/.test(row.textContent) ? "不會" : "會") + (/\berr\b/.test(row.className) ? "紅" : "灰") + (row.tags("span").some((x) => /\bts\b/.test(x.className)) ? "時" : ""); };
+  const S = Math.floor(Date.now() / 1000), aged = (min, more) => (r) => Object.assign(r, { reported_at: S - min * 60 }, more), LOOSEEND = { reconciler: { alive: false, stopped: { reason: "machine_restart", gated: false } } }, STOP = { halt: { halted: true, source: "x", holds_all: true } };
+  const cloudAt = (min, gone) => ({ alive: true, cloud: { code: "OK", machine: { state: "running" }, reported_at: S - 9000, server_time: S - 9000 + min * 60, fetched_at: Date.now() - (gone || 0) * 60000 } });
+  const unk = [kind((r) => Object.assign(r, LOOSEEND)), kind(aged(16)), kind((r) => Object.assign(r, { reconciler: undefined })), kind((r) => Object.assign(r, { reconciler: { alive: null } })), kind((r) => r, cloudAt(16)), kind((r) => r, cloudAt(1, 15))];
+  const sure = [kind(aged(14)), kind(aged(16, STOP)), kind((r) => Object.assign(r, LOOSEEND, STOP)), kind(aged(16, { reconciler: { alive: false } })), kind(aged(16), { alive: false }), kind((r) => r, cloudAt(1)), kind(aged(999), cloudAt(1))];
+  t = keep;
+  ok("…不知道會不會再試:重開沒確認停住、回報超過 15 分鐘沒來(雲端照伺服器的時間)、回報裡沒有下單程式那一塊;灰字帶時間", unk.join(" ") === "不知灰時 不知灰時 不知灰時 不知灰時 不知灰時 不知灰時", unk);
+  ok("…停著的、下單程式確定停了的、常駐程式不在的排前面,回報舊了也寫不會;14 分鐘還算會再試", sure.join(" ") === "會紅 不會灰時 不會灰時 不會灰時 不會灰時 會紅 會紅", sure);
+  ok("…沒暫停時機器也帶 freeze: true:照送,寫會再試(單帳戶、兩個帳戶都帶);真的暫停在凍結的那個帳戶才寫不會", J(loose) === '[false,"在在","停停"]', loose);
+  ok("…照常/別的帳戶全停/它全停/它只停新倉/它自動暫停/它的下單程式停了/別的停了/整台只停新倉/整台凍結/沒暫停但帶 freeze,同網頁", table.join(" ") === "在在 在在 停停 在在 停停 停停 在在 在在 停停 在在", table);
+  ok("…常駐程式不在、雲端主機停著或開機中、重開停住 = 不送;主機在跑只是這輪沒同步到 = 當還在送;重開沒確認停住不寫不會(見上面那格)", J(gone) === "[true,true,true,false,true,false]", gone);
+  ok("…平倉單現在不送就不說會再試:看送不送,不是看有沒有暫停;多帳戶看這一列的那個帳戶", JSON.stringify(off) === "[true,true,true,false,true,false,true,false,true]", off);
+  ok("平倉沒成交、讀不到部位:部位表那一行有標題有附註,不是下單失敗;一般拒單照舊", a.includes("po.closeUnfilledRow(tr.ov.evCloseUnfilledNote)") && !/orderFailed|機器那句/.test(a) && /po\.orderFailed\w+\(機器那句\)/.test(b), [a, b]); }
+// 下單失敗那一行(B2):畫出來的顏色、字、有沒有時間。[頁頭狀態, 這一筆, 最近一輪對帳比它晚幾秒]
+{ const keep = t, hs0 = envHeadState; t = (k, v) => k + (v && v.note ? "(" + v.note + ")" : v && v.err ? "(" + v.err + ")" : "");
+  const line = (hs, o, later, acct) => { const r = report(true, { BTCUSDT: { side: "long", size: 50, qty: 0.0007 } }, acct || {}, { btc_trend: 100 }), ms = Date.parse(NOW + "Z");
+    r.reconciler = { alive: true }; r.last_reconcile.target = { BTCUSDT: { side: "long", size: 100 } }; r.last_reconcile.ts = new Date(ms + (later || -1) * 1000).toISOString().replace("Z", "");
+    r.order_errors = [{ ts: NOW, symbol: "BTCUSDT", exchange: "binance", error: "機器那句", ...o }]; envHeadState = () => hs; TR.st.report = r;
+    const box = new N("div"); box.appendChild(poSigTable(r, r.config.amounts, STATES, "trade")); envHeadState = hs0;
+    const got = box.tags("span").filter((x) => /\bpf-note\b/.test(x.className)); if (got.length !== 1) return "畫了 " + got.length + " 行";
+    const ts = got[0].tags("span").filter((x) => /\bts\b/.test(x.className)), ask = got[0].tags("button").length;
+    return [/\berr\b/.test(got[0].className) ? "紅" : "灰", ts.length === 1 && ts[0].textContent ? "帶時間" : "沒時間", got[0].textContent.slice(ts.length ? ts[0].textContent.length : 0).replace("tr.err.ask", "").trim(), ask ? "可問" : "不問"].join("|"); };
+  const NOWRED = "紅|沒時間|po.orderFailedRow(機器那句)|可問", LAST = "灰|帶時間|po.orderFailedLast(機器那句)|可問", AGAIN = "po.closeUnfilledRow(tr.ov.evCloseUnfilledNote)|可問";
+  const HELD = { BTCUSDT: { side: "long", size: 50 } }, AGO = new Date(Date.parse(NOW + "Z") - 600000).toISOString().replace("Z", ""), OCC = { still_booked: "occupied", last_at: NOW }, OCC_DO = "紅|沒時間|xw.booked: xw.occupied xw.occupiedDo|不問";
+  const RH = { route_held: "elsewhere", route_old: "okx", route_symbols: ["BTCUSDT", "ETHUSDT"] };
+  const got = { 在跑: line("running", {}), 重開沒確認停住: line("unconfirmed", {}), 停著: line("halted", {}), 沒在跑: line("dead", {}), 不知道: line("unknown", {}), 之後又對帳過: line("running", {}, 60),
+    休市: line("running", { kind: "broker_session_closed" }), 要自己處理: line("halted", { kind: "close_book_unclear", symbol: "*", error: "標題。說明" }), 沒成交在跑: line("running", { unseen: true }), 沒成交停著: line("halted", { unseen: true }),
+    追價沒做完: line("running", { exec_style: "chase", exec_filled: true }), 平倉太小: line("halted", { still_booked: "refused", error: "[order_reject:below_min_size] x" }), 認不得的值: line("running", { exec_style: "x", still_booked: "part" }),
+    先不送: line("running", RH), 先不送停著: line("halted", RH), 先不送模擬: line("running", { ...RH, route_now: "paper", route_old_held: [] }), 先不送沒有那一列: line("running", { ...RH, route_symbols: ["XRPUSDT"] }), 先不送好了: line("running", { ...RH, ts: new Date(Date.parse(NOW + "Z") - 960000).toISOString().replace("Z", "") }),
+    佔住張數: line("running", OCC, 0, HELD), 佔住張數第二輪起: line("running", { ...OCC, ts: AGO }, 0, HELD), 佔住張數這輪還沒試: line("running", { ...OCC, ts: AGO }, 30, HELD), 佔住張數停著: line("halted", { ...OCC, ts: AGO }, 30, HELD),
+    佔住張數部位不在了: line("running", OCC, 0), 佔住張數停著部位不在了: line("halted", OCC, 0), 全部平倉被佔住: line("halted", { ...OCC, error: "close-all: x" }, 0, HELD), 全部平倉被佔住部位不在了: line("halted", { ...OCC, error: "close-all: x" }, 0),
+    平倉太小第二輪起: line("running", { still_booked: "refused", ts: AGO, last_at: NOW }, 0, HELD) };
+  const want = { 在跑: NOWRED, 重開沒確認停住: NOWRED, 停著: LAST, 沒在跑: LAST, 不知道: LAST, 之後又對帳過: LAST,
+    休市: "灰|帶時間|tr.ov.evBrokerShut|不問", 要自己處理: "紅|帶時間|標題。說明|不問", 沒成交在跑: "紅|沒時間|" + AGAIN, 沒成交停著: "灰|帶時間|" + AGAIN,
+    追價沒做完: "紅|沒時間|xw.chase: 機器那句. xw.filled|可問", 平倉太小: "灰|帶時間|xw.booked: xw.refused|可問", 認不得的值: NOWRED,
+    先不送: "紅|帶時間|rh.some: rh.use|不問", 先不送停著: "灰|帶時間|rh.some: rh.use|不問", 先不送模擬: "灰|帶時間|rh.some: rh.use|不問", 先不送沒有那一列: "紅|帶時間|rh.some: rh.use|不問", 先不送好了: "畫了 0 行",
+    佔住張數: OCC_DO, 佔住張數第二輪起: OCC_DO, 佔住張數這輪還沒試: OCC_DO.replace("沒時間", "帶時間"), 佔住張數停著: OCC_DO.replace("沒時間", "帶時間"),
+    佔住張數部位不在了: "灰|帶時間|xw.booked: xw.occupied|不問", 佔住張數停著部位不在了: "灰|帶時間|xw.booked: xw.occupied|不問", 全部平倉被佔住: "紅|帶時間|xw.booked: xw.occupied xw.occupiedOff|不問", 全部平倉被佔住部位不在了: "灰|帶時間|xw.booked: xw.occupied|不問",
+    平倉太小第二輪起: "灰|帶時間|xw.booked: xw.refused xw.again|可問" };   // 這一種照舊看 ts。停著那句用哪一個字在 check_shell_order_words.js,這裡的假回報沒有 halt
+  // 他照通知平掉 Blave 那份、帳戶剩他自己的(同方向、反方向、比帳本大),帳本還沒跟上:那一行不叫他去平
+  const mine = [["long", 10], ["short", 10], ["long", 100]].flatMap(([side, size]) => ["running", "halted"].map((hs) => line(hs, { still_booked: "refused" }, 0, { BTCUSDT: { side, size } })));
+  // 標題後面還有話的三種(原因認得的、Blave 先不送的、平倉沒有成交):標題自己一段,只有它紅;單句不分。路徑的 › → 前面是不斷行空格
+  const parts = (hs, o, sep) => { const t1 = t; if (sep) t = (k, v) => (k === "po.closeUnfilledRow" ? "tr.ov.evCloseUnfilled: " + v.note : t1(k, v)); line(hs, o); envHeadState = () => hs; const box = new N("div"); box.appendChild(poSigTable(TR.st.report, TR.st.report.config.amounts, STATES, "trade")); envHeadState = hs0; t = t1;
+    const n = box.tags("span").find((x) => /\bpf-note\b/.test(x.className)), hd = n.tags("span").filter((x) => x.className === "hd").map((x) => x.textContent); return [n.className, hd.join(), n.children.filter((x) => x.tag === "#text").map((x) => x.textContent).join("").trim()].join("|"); };
+  const PATH = "Go to A › B → C now", split = [parts("running", { exec_style: "chase", exec_filled: true, error: PATH }), parts("halted", { exec_style: "chase", exec_filled: true, error: PATH }), parts("running", RH), parts("running", { unseen: true }, true), parts("running", {}), parts("running", { error: "x", kind: "close_book_unclear", symbol: "*" })];
+  t = keep;
+  ok("部位表那一行:有標題的分成標題與說明,暫停時一樣分但不是紅字;單句不分", J(split) === J(["pf-note err has-head|xw.chase|: Go to A\u00a0› B\u00a0→ C now. xw.filled", "pf-note past has-head|xw.chase|: Go to A\u00a0› B\u00a0→ C now. xw.filled", "pf-note err past has-head|rh.some|: rh.use",
+    "pf-note err has-head|tr.ov.evCloseUnfilled|: tr.ov.evCloseUnfilledNote", "pf-note err||po.orderFailedRow(機器那句)", "pf-note err past||x"]), split);
+  const css = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8");
+  ok("…樣式:只有標題紅、粗;附註與事件列末行不只剩一個字", css.includes(".pf-note .hd { font-weight: 600; }") && css.includes(".pf-note.err.has-head { color: var(--ink-3); }") && css.includes(".pf-note.err.has-head .hd { color: var(--color-redText); }")
+    && /\.pf-tbl td\.note \.pf-note, \.pf-foot \.pf-note \{ text-wrap: pretty; \}/.test(css) && /\.ev-row \.body \{[^}]*text-wrap: pretty; \}/.test(css));
+  ok("平倉沒成功、帳戶剩他自己的:部位表寫原因、會再試,不叫他去平", mine.length === 6 && mine.every((x) => x.endsWith("|xw.booked: xw.refused xw.again|可問")), mine);
+  Object.keys(want).forEach((k) => ok("下單失敗那一行:" + k + " = " + want[k] + "(不重寫標的)", got[k] === want[k], got[k])); }
 // 1. 帳本在快照裡:Blave 那一份是「實際」;帳本沒有的 DOGE 不進總訊號部位表,在帳戶持倉標「策略外」
 { const r = report(true, { BTCUSDT: { side: "long", size: 50, qty: 0.0007 } }, { BTCUSDT: { side: "long", size: 121.3 }, DOGEUSDT: MANUAL.DOGEUSDT });
   const R = rows(r, { btc_trend: 50 }), btc = R.find((x) => x[0].text.startsWith("BTCUSDT"));
@@ -153,5 +231,27 @@ ok("字串表有兩個 key(策略外小標、表底說明)", /"tr\.unmanagedTag"
     const foot = box.tags("div").filter((d) => /po-foot/.test(d.className)).map((d) => d.textContent).join("|");
     ok("加密＋統一等開盤、有帳本:台指期那一口的未實現不知道,表底不拿其他列的和當合計", cells(box, 4).length === 2 && !/po\.dUpnl/.test(foot), foot); }
   ok("等開盤／等登入:表底不加「讀取中」", wait.every((w) => !/readRun|posPending/.test(w.foot)), wait.map((w) => w.foot)); }
+/* 停損自己平掉的還記在帳本上(帳本列的 book_size):帳上寫停損剩下的,差額灰、標「等新訊號」;金額改了、下一輪真的會動,寫機器會動的量(trBookStep;lib/portfolio._shown_book、_shown_target) */
+{ const took = (size, amt, can) => { const r = report(true, { BTCUSDT: { side: "long", size, qty: size / 60000, book_size: 480 } }, {}, { btc_trend: 480 }); r.can_wait_reduce = can;
+    r.last_reconcile.target = { BTCUSDT: { side: "long", size: 480, gated: true, contributors: [{ strategy: "btc_trend", position: 1 }] } }; return rows(r, { btc_trend: amt })[0]; };
+  const a = took(0, 480, true), b = took(300, 480, true), c = took(0, 600, true), d = took(300, 300, true), e = took(0, 480, false);
+  ok("停損平光:差額灰、標等新訊號(新舊 lib 都標)", [a, e].every((x) => /\bhold\b/.test(x[3].cls) && /tr\.opt\.waitMarkOld/.test(x[3].text) && x[3].text.startsWith("+480")), [a, e]);
+  ok("停損平掉一部分:帳上寫剩的 300,差的 180 灰、標等新訊號", b[2].text.startsWith("+300") && b[3].text.startsWith("+180") && /\bhold\b/.test(b[3].cls) && /waitMarkOld/.test(b[3].text), b);
+  ok("金額 480→600:寫會買的 120,上買色、不標", /\bbuy\b/.test(c[3].cls) && c[3].text === "+120", c);
+  ok("金額 480→300、停損剩 300:寫會賣的 180,上賣色", /\bsell\b/.test(d[3].cls) && /180$/.test(d[3].text), d);
+  // 機器其實不送的(同網頁 11-28 那一組例子):灰。G = 進場門檻 100、減倉 50、平倉 10
+  const G = { BTCUSDT: { entry_usd: 100, reduce_usd: 50, close_usd: 10 } }, one = (full, size, amt, pos, row, gates) => { const r = report(true, { BTCUSDT: { side: "long", size, qty: size / 60000, book_size: full } }, {}, {}), sts = { btc_trend: { symbol: "BTCUSDT", position: pos, market: "swap" } };
+      Object.assign(r, { can_wait_reduce: true, states: sts }); r.config.amounts = { btc_trend: amt }; Object.assign(r.last_reconcile, { gates: gates || {}, caps: ["first_signal_wait"], target: { BTCUSDT: Object.assign({ side: "long", size: full, contributors: [{ strategy: "btc_trend", position: 1 }] }, row) } });
+      TR.st.report = r; const box = new N("div"); box.appendChild(poSigTable(r, r.config.amounts, sts, "trade")); return Object.assign(cells(box, 4)[0], { tip: box.tags("td").map((x) => x.title).join("") }); };
+  const hold = (x) => /\bhold\b/.test(x[3].cls) && !/\b(buy|sell)\b/.test(x[3].cls), mark = (x) => /waitMark/.test(x[3].text), sells = (x, n) => /\bsell\b/.test(x[3].cls) && x[3].text.endsWith(String(n)) && !mark(x);
+  const u = one(480, 300, 240, 1, { gated: true, unrouted: ["other"] }), w = one(960, 300, 480, 1, { awaiting: { other: Date.now() / 1000 + 600 } }), f = one(480, 0, 10, -1, { gated: true }, G);
+  ok("同標的另一支沒選交易所(快照列 unrouted、貢獻列沒有 gated):整列不動 → 灰,不標等新訊號、tooltip 也不講", hold(u) && /240$/.test(u[3].text) && !mark(u) && !/waitTip/.test(u.tip), [u, u.tip]);
+  ok("等第一個訊號的窗內目標就是整本(960,停損剩 300,目標 480)→ 這一輪不動,灰", hold(w) && !mark(w), w);
+  ok("停損平光後翻向、新倉 10 低於進場門檻 100 → 灰,不標等新訊號", hold(f) && !mark(f), f);
+  ok("翻向、停損還剩 300 → 照樣寫會賣", sells(one(480, 300, 10, -1, {}, G), 310));
+  ok("停損剩 5、減到 300 或出場:差的過門檻,機器會賣剩下的 5 → 上賣色、不標等新訊號", sells(one(480, 5, 300, 1, { gated: true }, G), 5) && sells(one(480, 5, 480, 0, { gated: true }, G), 5), [one(480, 5, 300, 1, {}, G), one(480, 5, 480, 0, {}, G)]);
+  ok("停損剩 5、翻向到 −3:兩邊都不到門檻,平倉那張機器照送", sells(one(480, 5, 3, -1, {}, G), 8), one(480, 5, 3, -1, {}, G));
+  const near = one(480, 300, 450, 1, { gated: true }, G);
+  ok("差整本 30、不到減倉門檻 50 → 不動", hold(near) && mark(near), near); }
 console.log(red ? `\n${red} 項沒過` : "\n全部通過");
 process.exit(red ? 1 : 0);

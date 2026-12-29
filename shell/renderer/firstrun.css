@@ -15,6 +15,7 @@ html.fr-solo .fr-pick { background: var(--surface-card); border-color: transpare
 .fr-plot svg { display: block; width: 100%; height: 96px; }
 .fr-plot polyline, .fr-plot line { fill: none; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
 .fr-ln { stroke: var(--ink); stroke-width: 1.75; }
+.fr-ln.is-o { stroke: var(--ink-3); stroke-dasharray: 4 3; }
 .fr-one { stroke: var(--border-frame); stroke-width: 1; stroke-dasharray: 2 3; }
 .fr-cut { stroke: var(--ink-3); stroke-width: 1; }
 .fr-lb { position: absolute; bottom: 0; transform: translateX(calc(-100% - 4px)); font-size: 11px; line-height: 16px; color: var(--ink-3); white-space: nowrap; }
@@ -35,3 +36,12 @@ html.fr-solo .fr-pick { background: var(--surface-card); border-color: transpare
 .fr-slot { display: flex; flex-wrap: wrap; gap: var(--space-8) var(--space-16); align-items: baseline; margin-top: var(--space-12); font-size: 12px; color: var(--ink-2); }
 .fr-slot:empty, .fr-slot[hidden], .fr-acts[hidden] { display: none; }
 .fr-fail { color: var(--ink); }
+
+/* ── 第二段:改法鈕與兩版並排 ── */
+.fr-ch .fr-why { margin-bottom: var(--space-8); }
+.msg.ai .fr-ch .ans { margin-top: 0; }
+.fr-cmp > p { margin-top: var(--space-12); }
+.fr-lg { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-16); margin-top: var(--space-8); font-size: 12px; color: var(--ink-2); }
+.fr-lg > span { display: inline-flex; align-items: center; gap: var(--space-8); }
+.fr-sw { width: 16px; border-top: 2px solid var(--ink); }
+.fr-sw.is-o { border-top: 2px dashed var(--ink-3); }

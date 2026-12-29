@@ -141,6 +141,7 @@ async function rptMenuGo() {
   if (gate && typeof hoPendingId === "function" && hoPendingId()) return;
   if (gate) { if (!envSwitchGuarded("local")) return; }
   else if (rptBag().open) { sideReclick(() => rptLeave(), rptBag().reading ? rptBack : null); return; }   // 閱讀層先回清單;清單再按 = 回首頁
+  brYield();
   if (await rptOpen()) trackFeature("side_menu_rpt");
 }
 

@@ -34,14 +34,15 @@ const PRES_FEATURE = { form: "pres_form_saved", tcem: "pres_tcem_open", cert: "p
 // choice = 找不到憑證那一頁選的路:"new"(申請新憑證)/ "have"(已經有憑證,從別台電腦匯出的檔)/ null(還沒選)
 const presBlank = () => ({ phase: "prep", scan: null, waitTcem: false, tcemMsg: null, choice: null, acct: "", pw: "", caPw: "",
   source: "found", picked: false, busy: false, msg: null, sent: null, recheck: false, recert: false,
-  test: { url: "" }, info: null, seen: {}, sig: null, started: false, setupSent: false, startSent: false, view: null, base: null, readyBurst: false,
+  rekey: false, again: null, test: { url: "" }, info: null, seen: {}, sig: null, started: false, setupSent: false, startSent: false, view: null, base: null, readyBurst: false,
   pendStep: null, pendBtn: null, wake: null });
-/* busy = 在途旗標(擋重入、擋自動推進);畫面看 waitShown("pres")(spec loader-2026-12-11 §一.2:200ms 才出環)。
+/* again = 這次開框要換成的 {acct, pw}:憑證那一步沒過時主行程已經還原成原本那組,再選一次憑證要把它再交一次;換成了或關框就丟。
+   busy = 在途旗標(擋重入、擋自動推進);畫面看 waitShown("pres")(spec loader-2026-12-11 §一.2:200ms 才出環)。
    pendStep = 清單上按的那一步(出環後那一列畫成進行中);pendBtn = 鈕內等待的是哪一顆(go = 框腳主鈕、again、renew) */
 // 清單上有自己那一列的步驟:這些步驟沒送出去的錯掛在列上(host 記成 probe)
 const PRES_ROW_STEPS = ["setup", "cert", "probe", "test_order", "start"];
 // 整框層級的錯(不屬於哪一列),浮動 slot 只放這些
-const PRES_FRAME_ERR = { BUSY: "cap.err.busy", NO_SEAL: "pres.err.noSeal", DAEMON_DOWN: "side.stopped", TIMEOUT: "side.stopped",
+const PRES_FRAME_ERR = { APP_UPDATING: "tr.updating", BUSY: "cap.err.busy", NO_SEAL: "pres.err.noSeal", DAEMON_DOWN: "side.stopped", TIMEOUT: "side.stopped",
   REBOUND: "pres.err.rebound", NO_CREDS: "pres.err.rebound", BAD_ACCOUNT: "pres.form.acctErr", LIB_OUTDATED: "pres.err.libOutdated" };
 let PRES = presBlank();
 let presTimer = null;
@@ -49,7 +50,8 @@ let presTimer = null;
 /* ── 純邏輯(tests/check_shell_president_view.js 從原文切出來跑;這一段不准碰 DOM)── */
 const presSec = (pc, k) => (pc && pc[k] && typeof pc[k] === "object" ? pc[k] : {});
 const PRES_BUSY_STEP = { "president_local:setup": "setup", "president_local:cert": "cert", "president_local:probe": "probe", "president_local:host": "probe",
-  "president_local:test_order": "test_order", "president_local:start": "start" };
+  "president_local:test_order": "test_order", "president_local:start": "start",
+  "president_local:resume": "probe" };   // 換金鑰後機器自己確認登入、接回下單程式(runtime president_connect.RESUME_STEP):先畫登入那一列在跑
 function presRunning(pc, sent, now) {
   const fresh = (sec) => typeof sec.at !== "number" || now - sec.at * 1000 < PRES_STUCK_MS;
   const s = (k, v) => presSec(pc, k).status === v && fresh(presSec(pc, k));
@@ -169,14 +171,20 @@ function presForget() {
   PRES = presBlank(); waitDrop("pres");
   if (presTimer) { clearInterval(presTimer); presTimer = null; }
 }
+/* 登入正常時的〔改交易密碼〕(設定 › 帳戶那一列):開框直接停在既有的「改交易密碼」那一步——存新密碼、同一張憑證重綁是一次送出,之後的確認登入與
+   接回下單程式由機器自己做完(關框也照做);沒送出就關框什麼都不變。帳號或憑證要換的,從解除連接重來 */
+let presAsk = false;
+function presRekeyOpen(b) { presAsk = true; cxModalOpen(b, PRESIDENT); presAsk = false; }
 /* 開框時決定從哪裡開始:主行程存了帳密、而且這台電腦開始過 → 直接回到清單;否則先看 PSCCA */
 async function presResume() {
+  const ask = presAsk;   // 第一個 await 之前讀:presRekeyOpen 開完框就收掉
   let info = null; try { info = await window.blave.presidentInfo(); } catch (_) { }
   PRES.info = info;
   const pc = presPC();
   if (info && info.saved && pc) PRES.phase = "flow";
   // 改帳號存了、還沒重綁憑證就關了框:重開一樣停在選憑證,不給「確認登入」(daemon 手上還是舊帳號)
   if (info && info.saved && info.rebindNeeded) PRES.recert = true;
+  else if (ask && PRES.phase === "flow") PRES.recheck = PRES.rekey = true;
   presScan();   // 清單裡「選憑證」那張卡也要到期日
   presPaint();
 }
@@ -222,8 +230,8 @@ async function presSaveCreds(acct, then, o) {
 async function presGo() {
   if (PRES.phase !== "form" || !/^[0-9]{11}$/.test(PRES.acct.trim()) || !PRES.pw) return;
   // 存過帳密 = 從登入失敗按「改帳號」回來:daemon 手上還是舊那組、換帳號也丟了憑證密碼,不重綁的話「確認登入」照舊送舊帳號
-  const swap = !!(PRES.info && PRES.info.saved);
-  await presSaveCreds(PRES.acct.trim(), async (me) => { if (!(await presSettle(me))) return; PRES.phase = "flow"; PRES.acct = ""; if (swap) PRES.recert = true; });
+  const swap = !!(PRES.info && PRES.info.saved), again = { acct: PRES.acct.trim(), pw: PRES.pw };
+  await presSaveCreds(PRES.acct.trim(), async (me) => { if (!(await presSettle(me))) return; PRES.phase = "flow"; PRES.acct = ""; if (swap) { PRES.recert = true; PRES.again = again; } });
 }
 async function presStep(name, opts) {
   if (PRES.busy || presDown()) return;
@@ -258,10 +266,13 @@ async function presUseCert() {
   if (PRES.busy || presDown()) return;
   const pc = presPC(), me = PRES;
   presBegin({ step: "cert" }); PRES.msg = null; presPaint();   // 出環後沿用既有的進行中列 d-cert-run
-  let r = null; try { r = await window.blave.presidentCert(PRES.caPw, PRES.source); } catch (_) { }
+  let r = { code: "OK" };
+  if (PRES.again) { r = null; try { r = await window.blave.presidentCreds(PRES.again.acct, PRES.again.pw); } catch (_) { } }
+  if (r && r.code === "OK") { r = null; try { r = await window.blave.presidentCert(PRES.caPw, PRES.source); } catch (_) { } }
+  if (r && (r.code === "OK" || r.code === "SENT") && typeof trOvDrop === "function") trOvDrop(TR_BAGS.local);   // 可能換了帳戶:總覽留著的上一份不是它的;框關了也要丟
   if (!(await presSettle(me))) return;
   const code = r && r.code;
-  if (code === "OK" || code === "SENT") { PRES.caPw = ""; PRES.recert = false; PRES.sent = { step: "cert", at: Date.now(), upd: pc ? pc.updated_at : null }; if (code === "OK") presTrack("cert"); }
+  if (code === "OK" || code === "SENT") { PRES.caPw = ""; PRES.again = null; PRES.recert = false; PRES.sent = { step: "cert", at: Date.now(), upd: pc ? pc.updated_at : null }; if (code === "OK") presTrack("cert"); }
   else PRES.msg = presErr(r, "cert");
   presBurst(); presPaint();
 }
@@ -269,17 +280,21 @@ async function presUseCert() {
 async function presRecheck() {
   if (!PRES.pw) return;
   // 帳號用存著的那個:PRES.acct 進清單就清掉了,重開框(presResume)也不回填;這裡不重問帳號
-  const acct = PRES.info && PRES.info.account;
+  const acct = PRES.info && PRES.info.account, again = { acct, pw: PRES.pw };
+  PRES.rekey = false;   // 送出之後就是一般的確認登入
   if (!acct) { PRES.msg = presErr({ code: "NO_CREDS" }, "creds"); presPaint(); return; }
   // 存新密碼 → 重綁憑證 → 確認登入:在途記號(登入那一列在轉)一路留著,最後一段回來才收
   await presSaveCreds(acct, async (me) => {
     const pc = presPC();
     let r = null; try { r = await window.blave.presidentCert(null, PRES.source); } catch (_) { }
     if (PRES !== me) return;
-    if (r && r.code === "OK") { PRES.recheck = false; await presStepSend("probe", null, me); return; }
+    // resume = 機器自己接著確認登入、起下單程式(開通過的才有;舊 runtime 沒有):這裡不再送,送了只會收到忙碌中
+    const on = !!(r && r.code === "OK" && r.result && r.result.resume);
+    if (r && r.code === "OK" && !on) { PRES.recheck = false; await presStepSend("probe", null, me); return; }
     if (!(await presSettle(me))) return;
-    if (r && r.code === "SENT") { PRES.recheck = false; PRES.sent = { step: "cert", at: Date.now(), upd: pc ? pc.updated_at : null }; }
-    else { PRES.recheck = false; PRES.recert = true; PRES.msg = presErr(r, "cert"); }
+    if (on) { PRES.recheck = false; PRES.sent = { step: "probe", at: Date.now(), upd: pc ? pc.updated_at : null }; presBurst(); }
+    else if (r && r.code === "SENT") { PRES.recheck = false; PRES.sent = { step: "cert", at: Date.now(), upd: pc ? pc.updated_at : null }; }
+    else { PRES.recheck = false; PRES.recert = true; PRES.again = again; PRES.msg = presErr(r, "cert"); }
   }, { step: "probe" });
 }
 // 測試主機:照信上的網址(沒填就用測試主機);營業員說開好了 = 切正式。兩者都是 host,切完自動確認登入
@@ -409,10 +424,11 @@ function presCertBody(pc, view) {
   f.appendChild(presP("cx-hint pres-gap", t("pres.cert.local")));
   return f;
 }
+// 從設定那一列進來的還沒失敗過:不出「輸入不同的密碼才會再試」
 function presPwBody(msg, extra) {
   const ready = !!PRES.pw && !presShown() && !presDown();
   const go = capBtn("btn-fill", t("pres.pw.go"), presRecheck, "pres-recheck", !ready); go.dataset.need = "pw";
-  return capFrag(capErr(msg), presInput("pres-pw", t("pres.form.pw"), "pw", { err: null, hint: t("pres.pw.hint"), enter: presRecheck }), capActs(go, extra || null));
+  return capFrag(PRES.rekey ? presP("cap-lead", msg) : capErr(msg), PRES.rekey ? presP("cx-hint", t("tw.rekeyNotePw")) : null, presInput("pres-pw", t("pres.form.pw"), "pw", { err: null, hint: PRES.rekey ? null : t("pres.pw.hint"), enter: presRecheck }), capActs(go, extra || null));
 }
 /* 登入失敗(任何一類):講哪一類、處理好按「確認登入」(每按一次真的登入一次)、被鎖找營業員——不講次數;
    密碼／原因不明多改交易密碼／改帳號(統一的查無此使用者也歸在密碼類),憑證兩類多換憑證／改帳號。按了沒送出去的錯也掛在這一列 */
@@ -478,7 +494,7 @@ function presRows(view, pc) {
   const skipped = live && !!pc && pc.test_skipped === true;
   // 登入失敗與改密碼:掛在登入那個環境的那一列
   const probeErr = Object.values(PRES_PROBE_VIEW).concat(["NOCREDS"]).indexOf(view.slice(2)) >= 0;
-  const errRow = (name) => view === "d-pw" ? capRow("bad", name, "", presPwBody(t("pres.pw.lead")))
+  const errRow = (name) => view === "d-pw" ? capRow(PRES.rekey ? "cur" : "bad", name, "", presPwBody(t("pres.pw.lead")))
     : capRow(view === "d-MAINTENANCE" ? "cur" : "bad", name, "", presProbeBody(view, pc));
   ph("pres.ph.prep");
   if (setup.status === "ok") add(capRow("done", t("pres.s.setup")));
@@ -596,7 +612,7 @@ function presPaint() {
   const box = $("cx-body");
   // Mac 開不了統一:還是「選擇下單帳戶」那個框(選單照樣能換回別家),不換成統一的標題與「這台電腦」記號
   const mac = view === "d-mac";
-  $("cx-title").textContent = t(mac ? "cx.title" : "pres.title");
+  $("cx-title").textContent = t(mac ? "cx.title" : view === "d-pw" && PRES.rekey ? "tw.changePw" : "pres.title");
   $("cx-modal").querySelector(".modal-head").classList.remove("cloud");
   $("cx-env").hidden = mac; $("cx-env").textContent = mac ? "" : t("env.local");
   presFoot(view);

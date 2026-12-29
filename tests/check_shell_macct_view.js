@@ -29,19 +29,19 @@ const RAW = { credentials: true, pair: true, order: false, account: false }, OWN
   const over = (env, venues, o) => {
     const ta = (id, x) => Object.assign({ id, name: { binance: "幣安", okx__a2: "主帳", okx__a3: "副帳" }[id], bound: true, halt: {}, alive: true, heartbeat_at: T0 / 1000, account: venues[id] || null }, x || {});
     const w = world({ env, report: Object.assign({ account: V(venues), trade_accounts: [ta("okx__a2"), ta("binance"), ta("okx__a3")], venues: { binance: { credentials: true, pair: true, order: true, account: true }, ...ADDED } }, (o || {}).report) });
-    w.S.ov.curve = { code: "OK", curve: [{ ts: T0 / 1000 - 86400, equity: 5 }, { ts: T0 / 1000, equity: 6 }], today: { pnl: 7, start_equity: 100 } }; w.S.api.tradeEquity = () => new Promise(() => {}); w.S.scope = (o || {}).scope || null;
+    w.S.ov.curve = { code: "OK", curve: [{ ts: T0 / 1000 - 86400, equity: 5 }, { ts: T0 / 1000, equity: 6 }], today: { pnl: 7, start_equity: 100 }, ...(env === "local" ? { venue: "binance", currency: "USDT" } : {}) }; w.S.ov.total = 2; w.S.api.tradeEquity = () => new Promise(() => {}); w.S.scope = (o || {}).scope || null;
     w.run("trPaintOver")(); const box = w.$("tr-over"), st = byCls(box, "stat");
-    return { sv: byCls(st[0], "sv")[0].textContent, sl: byCls(st[0], "sl")[0].textContent, day: byCls(st[1], "sv")[0].textContent, segs: byCls(st[0], "sg").map((x) => x.textContent), curve: byCls(box, "ov-canvas").length, tbl: byCls(box, "at").length };
+    return { sv: byCls(st[0], "sv")[0].textContent, sl: byCls(st[0], "sl")[0].textContent, day: st[1] ? byCls(st[1], "sv")[0].textContent : null, go: byCls(box, "ov-rec").length, segs: byCls(st[0], "sg").map((x) => x.textContent), brk: byCls(st[0], "bk").map((x) => x.textContent), curve: byCls(box, "ov-canvas").length, tbl: byCls(box, "at").length };
   };
   for (const env of ["cloud", "local"]) {
     const all = { binance: eq(2000.5), okx__a2: eq(1000.5), okx__a3: eq(3000.5) };
-    { const x = over(env, all); ok(env + " 必修 1:全部帳戶 → 總權益是每個帳戶加起來", x.sv === "6,001.50USDT" && !/eqExcl/.test(x.sl) && x.tbl === 1 && x.day === "+7.00USDT" && x.curve === 1, x); }
-    { const x = over(env, all, { scope: "binance" }); ok(env + " 必修 1:看著一個帳戶 → 那個帳戶的;當日損益「—」、不畫曲線(都是整台的)", x.sv === "2,000.50USDT" && x.day === "—" && x.curve === 0, x); }
+    { const x = over(env, all); ok(env + " 必修 1:全部帳戶 → 總權益是每個帳戶加起來;這台電腦的當日損益與曲線只記一個帳戶,不放在旁邊、留一行帶過去(check_shell_ov_total.js)", x.sv === "6,001.50USDT" && !/eqExcl/.test(x.sl) && x.tbl === 1 && (env === "cloud" ? x.day === "+7.00USDT" && x.curve === 1 && !x.go : x.day === null && x.curve === 0 && x.go === 1), x); }
+    { const x = over(env, all, { scope: "binance" }), y = over(env, all, { scope: "okx__a2" }); ok(env + " 必修 1:看著一個帳戶 → 那個帳戶的;當日損益與曲線只有這台電腦記的那一個帳戶才畫,別的帳戶與雲端(整台的)整格不放、曲線不畫", x.sv === "2,000.50USDT" && (env === "local" ? x.day === "+7.00USDT" && x.curve === 1 : x.day === null && x.curve === 0) && y.sv === "1,000.50USDT" && y.day === null && y.curve === 0 && !x.go && !y.go, [x, y]); }
     { const x = over(env, { ...all, okx__a3: bad }); ok(env + " 必修 1:有帳戶讀不到 → 其他的加總,標籤後講不含哪一個", x.sv === "3,001.00USDT" && /macct\.eqExcl\{"name":"副帳"\}/.test(x.sl), x); }
     { const x = over(env, { binance: eq(2000.5), okx__a2: bad, okx__a3: bad }); ok(env + " 必修 1:兩個讀不到 → 講幾個", x.sv === "2,000.50USDT" && /macct\.eqExclN\{"n":2\}/.test(x.sl), x); }
     { const x = over(env, { ...all, okx__a3: bad }, { scope: "okx__a3" }); ok(env + " 必修 1:看著讀不到的帳戶 → 「—」,不拿別的帳戶的", x.sv === "—", x); }
     { const x = over(env, { binance: bad, okx__a2: bad, okx__a3: bad }); ok(env + " 必修 1:全部讀不到 → 「—」不是 0", x.sv === "—", x); }
-    { const x = over(env, { ...all, okx__a3: eq(30000, "TWD") }); ok(env + " 必修 1:幣別不同 → 一種幣一段,不加在一起", J(x.segs) === J(["3,001.00USDT", "+30,000TWD"]), x); }
+    { const x = over(env, { ...all, okx__a3: eq(30000, "TWD") }); ok(env + " 必修 1:幣別不同 → 一個數字;沒有匯率寫「—」、列各幣,不加在一起", x.sv === "—USDT" && /tr\.ov\.noRate/.test(x.sl) && J(x.brk) === J(["3,001.00 USDT", "30,000 TWD"]), x); }
     { const x = over(env, { ...all, okx__a3: eq(0) }); ok(env + " 必修 1:讀得到、真的是 0 的帳戶不算讀不到", x.sv === "3,001.00USDT" && !/eqExcl/.test(x.sl), x); }
   }
   // 統一開通剛走完、還沒讀到(連接中,沒帶 waiting):台指期列沒有帳本寫「—」、不是 0;有帳本照帳本寫;表底不加字
@@ -85,23 +85,23 @@ const RAW = { credentials: true, pair: true, order: false, account: false }, OWN
   // 必修 6、7:看著一個帳戶時頁首只寫帳戶表那一列的詞;紅點只講看著的範圍
   const head = (env, a2, o) => { const w = world({ env, a2, a3: (o || {}).a3, report: (o || {}).report }); w.S.scope = (o || {}).all ? null : "okx__a2"; if ((o || {}).bare) w.run("__S").st.report.config.allocations.a = { binance: 5 };
     w.run("trPaintHead")(); const tg = w.$("tr-acct-trig"), word = w.run("trAcctRowView(TR.st, trAcctList(trReport()).find((x) => x.id === 'okx__a2')).word");
-    return { word: w.run("trAcctWord")(word), top: w.$("tr-tb-txt").textContent, desc: w.$("tr-desc").hidden ? "" : w.$("tr-desc").textContent, dot: byCls(tg, "acct-dot").length, aria: tg.getAttribute("aria-label"), kids: tg.kids.map((n) => n.className), logo: byCls(tg, "acct-logo").map((n) => n.src).join() }; };
+    return { word: w.run("trAcctWord")(word), top: w.$("tr-tb-txt").textContent, desc: w.$("tr-desc").hidden ? "" : w.$("tr-desc").textContent, dot: byCls(tg, "acct-dot").map((n) => n.className.replace("acct-dot", "").trim() || "bad").join(), aria: tg.getAttribute("aria-label"), kids: tg.kids.map((n) => n.className), logo: byCls(tg, "acct-logo").map((n) => n.src).join() }; };
   for (const env of ["cloud", "local"]) {
     { const x = head(env, nokey), all = head(env, nokey, { all: 1 }), w = world({ env }); w.S.scope = "okx__a2"; w.run("trPaintAcctTrig")(); const rep = w.run("__S").st.report, tg = w.$("tr-acct-trig");
       const src0 = byCls(tg, "acct-logo").map((n) => n.src).join(), sig0 = tg.dataset.sig;
-      ok(env + " 裁示 A:頂列選了帳戶,紅點、交易所的圖、名字依序;全部帳戶不放圖", J(x.kids) === J(["acct-dot", "acct-logo", "tx", "ct-cv"]) && x.logo === "img/venues/okx.png" && !all.logo && src0 === x.logo && /"okx"\]$/.test(sig0), [x.kids, all.kids, sig0]); }
-    { const x = head(env, nokey); ok(env + " 必修 7:壞金鑰的帳戶 → 連接失敗,下面接讀不到這把金鑰;不接執行中、不重複", x.top === x.word && x.top === "cx.failShort" && x.desc === "macct.why.key", x); }
-    { const x = head(env, { halt: hang }); ok(env + " 必修 7:自動暫停 → 頂列是已自動暫停,不是已暫停", x.top === "macct.st.auto" && x.desc === "tr.haltHangWatch", x); }
-    { const x = head(env, { halt: un("BTCUSDT") }); ok(env + " §3.2:結果不明,帳戶自己那一句", x.top === "macct.st.auto" && x.desc === 'tr.haltUnconfirmedAcct{"sym":"BTCUSDT"}', x); }
-    { const x = head(env, { halt: un("") }); ok(env + " §3.2:結果不明、沒標的", x.desc === "tr.haltUnconfirmedAcctNosym", x); }
-    { const x = head(env, { halt: died("BTCUSDT#market(market)") }), y = head(env, { halt: nolog }), z = head(env, { halt: hlGone }); ok(env + " R-1:送單中斷、帳本漏寫的頁首也講可能已成交;Hyperliquid 照自己那句", x.desc === 'tr.haltUnconfirmedAcct{"sym":"BTCUSDT"}' && y.desc === "tr.haltUnconfirmedAcctNosym" && z.desc === "tr.hl.haltGone", [x, y, z]); }
-    { const x = head(env, { halt: usr, ...nokey }); ok(env + " 必修 7+13:自己停著又讀不到帳", x.top === "tr.halted" && x.desc === "macct.why.key", x); }
-    { const x = head(env, {}, { bare: true }); ok(env + " 必修 7:沒設金額 → 只寫未設金額,不寫執行中", x.top === "macct.st.noamt" && x.desc === "", x); }
-    { const x = head(env, {}); ok(env + " 必修 7:在跑 → 運作中", x.top === "macct.st.run" && x.desc === "", x); }
+      ok(env + " 裁示 A:頂列選了帳戶,記號、交易所的圖、名字依序;全部帳戶不放圖", J(x.kids) === J(["acct-dot", "acct-logo", "tx", "ct-cv"]) && x.logo === "img/venues/okx.png" && !all.logo && src0 === x.logo && /"okx"\]$/.test(sig0), [x.kids, all.kids, sig0]); }
+    { const x = head(env, nokey); ok(env + " 必修 7:壞金鑰的帳戶 → 連接失敗,下面接讀不到這把金鑰;不接執行中、不重複", x.top === x.word && x.top === "cx.failShort" && x.dot === "bad" && x.desc === "cx.failShort · macct.why.key", x); }
+    { const x = head(env, { halt: hang }); ok(env + " 必修 7:自動暫停 → 頂列紅短劃、不寫字;標題下與讀屏是已自動暫停,不是已暫停", x.top === "" && x.dot === "bad" && x.desc === "macct.st.auto · tr.haltHangWatch" && /，macct\.st\.auto$/.test(x.aria), x); }
+    { const x = head(env, { halt: un("BTCUSDT") }); ok(env + " §3.2:結果不明,帳戶自己那一句", x.top === "" && x.dot === "bad" && x.desc === 'macct.st.auto · tr.haltUnconfirmedAcct{"sym":"BTCUSDT"}', x); }
+    { const x = head(env, { halt: un("") }); ok(env + " §3.2:結果不明、沒標的", x.desc === "macct.st.auto · tr.haltUnconfirmedAcctNosym", x); }
+    { const x = head(env, { halt: died("BTCUSDT#market(market)") }), y = head(env, { halt: nolog }), z = head(env, { halt: hlGone }); ok(env + " R-1:送單中斷、帳本漏寫的頁首也講可能已成交;Hyperliquid 照自己那句", x.desc === 'macct.st.auto · tr.haltUnconfirmedAcct{"sym":"BTCUSDT"}' && y.desc === "macct.st.auto · tr.haltUnconfirmedAcctNosym" && z.desc === "macct.st.auto · tr.hl.haltGone", [x, y, z]); }
+    { const x = head(env, { halt: usr, ...nokey }); ok(env + " 必修 7+13:自己停著又讀不到帳:空心圈,頂列寫連接失敗,標題下寫已暫停與原因", x.top === "cx.failShort" && x.dot === "hollow" && x.desc === "tr.halted · macct.why.key", x); }
+    { const x = head(env, {}, { bare: true }); ok(env + " 必修 7:沒設金額 → 空心圈,標題下只寫未設金額,不寫執行中", x.top === "" && x.dot === "hollow" && x.desc === "macct.st.noamt", x); }
+    { const x = head(env, {}); ok(env + " 必修 7:在跑 → 綠點、不寫字,讀屏念運作中", x.top === "" && x.dot === "run" && x.desc === "" && /，macct\.st\.run$/.test(x.aria), x); }
     { const x = head(env, {}, { all: true, a3: nokey }); ok(env + " 必修 7:全部帳戶、帳戶層 → 頂列不寫執行中", x.top === "" && x.desc === "", x); }
-    { const x = head(env, {}, { all: true, report: { halt: { halted: true, source: "web", at: T0 / 1000 - 60 } } }); ok(env + " 必修 7:整台停住照舊寫", x.top === "tr.halted", x); }
+    { const x = head(env, {}, { all: true, report: { halt: { halted: true, source: "web", at: T0 / 1000 - 60 } } }); ok(env + " 必修 7:整台停住:頂列不寫、標題下整句", x.top === "" && x.desc === "tr.head.pausedKeep", x); }
     { const a = head(env, {}, { all: true, a3: nokey }), b = head(env, {}, { a3: nokey }), c = head(env, nokey);
-      ok(env + " 必修 6:全部帳戶時任一帳戶紅就亮、念幾個;看著好的那個不亮、只念名字;看著壞的那個才亮", a.dot === 1 && /^macct\.ariaN/.test(a.aria) && b.dot === 0 && /^macct\.ariaOne\{/.test(b.aria) && c.dot === 1 && /^macct\.ariaOne\{/.test(c.aria), [a, b, c]); }
+      ok(env + " 必修 6:全部帳戶時任一帳戶紅就亮、念幾個;看著好的那個是綠點;看著壞的那個才是紅短劃,都不念幾個", a.dot === "bad" && /^macct\.ariaN/.test(a.aria) && b.dot === "run" && /^macct\.ariaOne\{/.test(b.aria) && c.dot === "bad" && /^macct\.ariaOne\{/.test(c.aria), [a, b, c]); }
   }
   // 必修 9、§3.2:事件列右欄的帳戶名;帶帳戶的結果不明用帳戶那句;送單時卡住跟同一次的自動暫停只列一列
   for (const env of ["cloud", "local"]) {
@@ -120,6 +120,12 @@ const RAW = { credentials: true, pair: true, order: false, account: false }, OWN
       ok(env + " …只停一個帳戶:全部帳戶也看得到,右欄是那個帳戶", acct.length === 1 && say(acct[0]) && acct[0][1] !== null, acct);
       const both = run([E("w")], (r) => { r.halt = H("w", { unexplained: [{ ...pm("u"), symbol: "TXFK6", at: T1 - 30, reason: "另一筆" }] }); });
       ok(env + " …跟 unexplained 同時有:兩列", both.length === 2 && both.some(say) && both.some((x) => /TXFK6/.test(x[0])), both);
+      const same = (r) => ["okx__a2", "okx__a3"].forEach((id, i) => { r.trade_accounts.find((x) => x.id === id).halt = { halted: true, at: T1 - 60 - i, source: "web", unexplained: [{ ...pm("same"), at: T1 - 30 - i, reason: "x" }] }; }), U = (acct) => ev("halt", 30, { source: "reconciler", unexplained: true, ...pm("same"), ...(acct ? { account: acct } : {}) }), unx = (x) => x.filter(say);
+      const two = unx(run([], same)), one = unx(run([U("okx__a2")], same)), any = unx(run([U(null)], same));
+      ok(env + " …兩個帳戶同一個 id:各一列;平台講過其中一個,另一個照列;平台沒說是哪一個就不重複", two.length === 2 && two[0][1] !== two[1][1] && one.length === 2 && one[0][1] !== one[1][1] && any.length === (env === "cloud" ? 1 : 2), [two, one, any]);
+      { const rows = (scope) => { const w = world({ env }), x = (id, o) => ({ kind: "order_unconfirmed", inflight_id: "BTCUSDT_market", symbol: "BTCUSDT", exchange: "okx", account: id, error: "x", ts: T1 - 90, close_all: true, ...o }); w.S.scope = scope; w.S.ov.ui = []; const r = w.run("trReport")(); r.order_errors = [x("okx__a2"), x("okx__a3", { released: true, released_at: T1 - 30, filled: true })];
+          return byCls(w.run("trOvEvents")(r, false), "ev-row").map((k) => [/Released/.test(byCls(k, "body")[0].textContent), (byCls(k, "ex")[0] || {}).textContent || ""]); }, all = rows(null), a2 = rows("okx__a2"), a3 = rows("okx__a3");
+        ok(env + " 兩個帳戶同一張單號結果不明:全部帳戶兩列、各寫各的帳戶;看著還沒解除的那個,它的列還在", all.length === 2 && all[0][1] !== all[1][1] && all.filter((k) => k[0]).length === 1 && J(a2) === J([[false, ""]]) && J(a3) === J([[true, ""]]), [all, a2, a3]); }
       if (env === "cloud") { const later = run([E("w")], () => {}); ok("…啟動之後照舊", later.length === 1 && /tr\.ov\.evHaltAuto/.test(later[0][0]), later); } }
     const halt = (acct, more) => ({ source: "reconciler", reason: "[order_unconfirmed_unparked] BTCUSDT: x", ...(acct ? { account: acct } : {}), ...(more || {}) });
     { const x = list([ev("halt", 60, halt("okx__a2")), ev("halt", 90, halt("okx__a3", { account_name: "主帳" })), ev("halt", 600, halt(null))], { name: "OKX 副帳" });
@@ -154,7 +160,7 @@ const RAW = { credentials: true, pair: true, order: false, account: false }, OWN
     const all = hist(); w.S.scope = "okx__a2"; const one = hist();
     ok("交易歷史:全部帳戶寫帳戶名,看著一個帳戶寫交易所", all.slice().sort().join() === "OKX 副帳|ex is-acct,binance|ex is-acct", [all, one]);
     ok("交易歷史:看著一個帳戶不寫帳戶名", one.length === 1 && one.every((x) => !/is-acct/.test(x)), one); }
-  // 「全部帳戶」要看得到每一個帳戶(= 網頁 pfAllView、pfGroupedByAcct):部位、資產照帳戶分組併成一張表,交易歷史與「成交 N 筆」不漏加開帳戶
+  // 「全部帳戶」要看得到每一個帳戶(= 網頁 pfAllView、pfGroupedByAcct):部位照帳戶分組併成一張表、資產一個帳戶一組,交易歷史與「成交 N 筆」不漏加開帳戶
   { const T1 = T0 / 1000, long = (size, x) => Object.assign({ side: "long", size, mark_price: 100, entry_price: 99, unrealized_pnl: size / 100, margin: size / 5, leverage: 5 }, x || {});
     const live = (size, o) => Object.assign({ ok: true, equity: size * 10, currency: "USDT", positions: { BTCUSDT: long(size) }, holdings: [{ asset: "USDT", amount: size, usdt_value: size }] }, o || {}), DEAD = { ok: false, error: { stage: "get_equity", msg: "bad key" } };
     const book = (size, sym) => ({ ts: T1 - 20, ledger: { [sym || "BTCUSDT"]: { side: "long", size } } }), buy = (sec, ex, acct, x) => Object.assign({ ts: T1 - sec, symbol: "BTCUSDT", action: "BUY", exchange: ex, signed_diff: 10, asset_spec: null, account: acct }, x || {});
@@ -178,8 +184,17 @@ const RAW = { credentials: true, pair: true, order: false, account: false }, OWN
         ok(env + " 部位、全部帳戶:交易所寫在名字後面,跟名字同名不寫;合計在組標題右邊、各算各的", J(x.filter((l) => l[0] === "#").map((l) => l.split("|")[1])) === J(["", "OKX", "OKX"]) && x.filter((l) => l[0] === "#").every((l, i) => l.split("|")[3].includes(["500", "1,500", "800"][i])), x); }
       { const w = fleet(env, three()), x = lines(show(w, "pos", "okx__a2")); ok(env + " 部位、看著一個帳戶:照舊只有它的,沒有組標題", x.filter((l) => /^BTCUSDT/.test(l)).join() === "BTCUSDTtr.mkt.swap|+1,500|+1,500|0" && !x.some((l) => l[0] === "#"), x); }
       { const w = fleet(env, [A("binance", "Binance", 500), A("binance__a2", "幣安二", 700)]), x = lines(show(w, "pos")); ok(env + " 部位:同一家加開的帳戶也分得開", J(x.filter((l) => /^(#|BTC)/.test(l)).map((l) => l.split("|").slice(0, 3).join("|"))) === J(["#Binance||", "BTCUSDTtr.mkt.swap|+500|+500", "#幣安二|Binance|", "BTCUSDTtr.mkt.swap|+700|+700"]), x); }
-      { const w = fleet(env, three()), box = show(w, "assets"), heads = byCls(box, "acct-grp-h").map(title), h = lines(box).filter((l) => l[0] !== "#");
-        ok(env + " 資產、全部帳戶:每個帳戶自己的淨值與持幣", J(heads) === J(["Binance|||tr.equity5,000.00USDT", "主帳|OKX||tr.equity15,000.00USDT", "副帳|OKX||tr.equity8,000.00USDT"]) && J(h.slice(1)) === J(["USDT|500|500.00USDT", "USDT|1,500|1,500.00USDT", "USDT|800|800.00USDT"]) && box.all().filter((n) => n.tagName === "TABLE").length === 1, [heads, h]); }
+      { const w = fleet(env, three()), box = show(w, "assets"), heads = byCls(box, "acct-grp-h").map(title), h = lines(box).filter((l) => !/^tr\.col/.test(l));
+        ok(env + " 資產、全部帳戶:每個帳戶自己的淨值與持幣", J(heads) === J(["Binance|||tr.equity5,000.00USDT", "主帳|OKX||tr.equity15,000.00USDT", "副帳|OKX||tr.equity8,000.00USDT"]) && J(h) === J(["USDT|500|500.00USDT", "USDT|1,500|1,500.00USDT", "USDT|800|800.00USDT"]), [heads, h]); }
+      // 小標跟網頁一樣:只有台股庫存 → 持股;混著幣、或沒寫是哪個錢包 → 持幣。全部帳戶各組看自己的,單帳戶也是
+      { const tw = [{ asset: "2330", amount: 1, usdt_value: 5, wallet: "securities" }], w = fleet(env, [A("binance", "Binance", 500), A("okx__a2", "主帳", 1500, { live: live(1500, { holdings: tw }) }), A("okx__a3", "副帳", 800, { live: live(800, { holdings: tw.concat([{ asset: "USDT", amount: 1, usdt_value: 1 }]) }) })]);
+        const caps = (box, id) => byCls(box, "pf-wallets-cap").concat(byCls(box, "label")).map((n) => n.textContent).filter((x) => /holdings/.test(x)).join(), one = ["binance", "okx__a2", "okx__a3"].map((id) => caps(show(w, "assets", id))), all = caps(show(w, "assets"));
+        ok(env + " 資產:只有台股庫存寫「持股」,其他寫「持幣」", all === "tr.holdings,tr.holdingsTw,tr.holdings" && J(one) === J(["tr.holdings", "tr.holdingsTw", "tr.holdings"]), [all, one]); }
+      // 有的帳戶有持幣、有的沒有:不併表。每組由上往下:名字與淨值 → 錢包分佈 → 「持幣」小標 → 自己的表(自己的欄名);沒持幣的不出「持幣」;捲動框只包那張表
+      { const accts = { funding: 0, spot: 10, swap: 90 }, w = fleet(env, [A("binance", "Binance", 500, { live: live(500, { holdings: [], accounts: accts }) }), A("okx__a2", "主帳", 1500, { live: live(1500, { accounts: accts }) }), A("okx__a3", "副帳", 800, { live: live(800, { holdings: [], accounts: accts }) })]), box = show(w, "assets");
+        const part = (n) => (n.className.includes("acct-grp-h") ? "名字" : n.className.includes("pf-wallets-cap") ? n.textContent : n.className === "pf-wallets" ? "錢包" : n.className === "pf-scroll" ? "表" : n.className);
+        const order = box.kids.map((g) => (g.className.includes("acct-grp") ? g.kids.map(part).join(">") : g.textContent)), scrolls = byCls(box, "pf-scroll");
+        ok(env + " 資產、全部帳戶:不併表,最上面沒有「帳戶」小標,欄名跟著自己的持幣表,錢包列不在捲動框裡", J(order) === J(["名字>tr.acctBreakdown>錢包", "名字>tr.acctBreakdown>錢包>tr.holdings>表", "名字>tr.acctBreakdown>錢包"]) && scrolls.length === 1 && byCls(scrolls[0], "pf-wallet-row").length === 0 && byCls(scrolls[0], "acct-grp-h").length === 0 && scrolls[0].all().filter((n) => n.tagName === "THEAD").length === 1, order); }
       { const w = fleet(env, three(), { orders: [buy(60, "okx", "okx__a3"), buy(70, "okx", "okx__a2"), buy(80, "binance", "binance"), buy(90, "paper", "paper"), buy(95, "okx", "okx__a2", { fill_state: "unfilled" })] });
         const ex = (s) => byCls(show(w, "hist", s), "ex").map((e) => e.textContent); w.S.ov.curve = { code: "OK", curve: [] }; w.S.ov.at = T0; w.S.api.tradeEquity = () => new Promise(() => {});
         const all = ex(null), a2 = ex("okx__a2"), fills = (s) => (/"n":(\d+)|^(\d+)/.exec(byCls(show(w, "over", s), "ev-fills").map((n) => byCls(n, "mono").map((m) => m.textContent).join()).join()) || [])[2];
@@ -240,7 +255,10 @@ const RAW = { credentials: true, pair: true, order: false, account: false }, OWN
     ok("R7.4:選單與頂列觸發器的交易所圖 16、選單最寬 420;帳戶表的圖照舊 20", /\.acct-mi :is\(\.acct-logo, \.acct-logo-gap\) \{ width: 16px; height: 16px; \}/.test(css) && /\.acct-trig \.acct-logo \{ width: 16px; height: 16px; \}/.test(css) && /\.acct-logo-gap, \.acct-logo \{ flex: none; width: 20px; height: 20px; \}/.test(css) && /\.acct-menu \{ min-width: 220px; max-width: 420px; \}/.test(css)); }
   // 模擬帳戶也有圖(Blave 記號,同網頁),設定頁那一列左邊才不會空一格;名單上每一家的圖檔都在
   { const w = world({ env: "local" }), fs = require("fs"), dir = require("path").join(__dirname, "..", "shell", "renderer"), ids = w.run("TR_ACCT_LOGO"), of = (v) => { const n = w.run("trAcctLogo")(v); return n.className === "acct-logo" ? n.src : null; };
-    ok("模擬帳戶放 Blave 記號、名單上每家的圖檔都在;不認得的留空位", of("paper") === "img/venues/paper.svg" && ids.every((v) => of(v) && fs.existsSync(require("path").join(dir, of(v)))) && of("mybroker") === null, ids.map(of)); }
+    ok("模擬帳戶放 Blave 記號、名單上每家的圖檔都在;不認得的留空位", of("paper") === "img/venues/paper.svg" && ids.every((v) => of(v) && fs.existsSync(require("path").join(dir, of(v)))) && of("mybroker") === null, ids.map(of));
+    // 連接框列得出的每一家(兩個視角、兩個平台的台灣期貨;開關關著的不算)都要有圖,不然連上後名字左邊空一格
+    const listed = [...new Set([...w.run('["local", "cloud"].flatMap((e) => cxVenuesFor(e))'), ...w.run('["win32", "darwin"].flatMap((p) => ["local", "cloud"].flatMap((e) => cxTwTiles(e, p) || [])).map((x) => x[0])')])], bare = listed.filter((v) => !of(v));
+    ok("連接框列得出的每一家都在圖的名單上(" + listed.length + " 家)", listed.length >= 13 && listed.includes("coinw") && listed.includes("capital") && !bare.length, "沒有圖:" + bare.join("、")); }
   // 必修 4、11:一張表一個格線(表頭與每列同一組欄)、鈕撐滿、整段不拆、點對齊第一行、熱區寬至少 44、「口」用一般字
   { const css = require("fs").readFileSync(require("path").join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8"), r = (sel) => { const m = new RegExp("(?:^|\\n)" + sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " \\{([^}]*)\\}").exec(css); return m ? m[1].replace(/\s+/g, " ") : ""; };
     // 帳戶清單改版(designer acct-list-mockup-2026-12-23 › B):寬是表格、窄是左右兩行,門檻中文 528(設計審查 12-23 A1)、其他語言 660;其他語言 439 以下金額到狀態下面

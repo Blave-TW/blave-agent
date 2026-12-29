@@ -212,11 +212,11 @@ const J = JSON.stringify;
   { const M = { Number, Array, JSON, API_BASE: "https://api.test", calls: [], key: { api_key: "k", secret_key: "s" }, tok: true };
     M.loadToken = () => M.tok; M.loadDataKey = () => M.key;
     M.getJSON = async (url, h) => { M.calls.push([url, h]); return M.resp; };
-    vm.createContext(M); vm.runInContext(cutFn(mainSrc, "libraryPurchases"), M);
+    M.siteLang = () => "zh"; vm.createContext(M); vm.runInContext(cutFn(mainSrc, "libPurchaseRows") + "\n" + cutFn(mainSrc, "libraryPurchases"), M);
     M.resp = { status: 200, body: { purchases: [{ id: 5, title: "秘密", description: "d", price: 600, price_paid: 600, category: "c", purchased_at: "2026-12-14 09:00:00" }, { id: "x" }, { id: -1 }, { id: 7 }] } };
     const r = await M.libraryPurchases();
     ok("A1 主行程 /my/purchases:帶 api key、只回 id 與 purchased_at 兩欄、壞 id 丟掉", J(r) === J([{ id: 5, purchased_at: "2026-12-14 09:00:00" }, { id: 7, purchased_at: null }])
-      && M.calls[0][0] === "https://api.test/openclaw/marketplace/my/purchases" && M.calls[0][1]["api-key"] === "k" && Object.keys(r[0]).length === 2, r);
+      && M.calls[0][0] === "https://api.test/openclaw/marketplace/my/purchases?lang=zh" && M.calls[0][1]["api-key"] === "k" && Object.keys(r[0]).length === 2, r);
     M.resp = { status: 403, body: {} }; const r2 = await M.libraryPurchases(); M.resp = { status: 200, body: {} }; const r3 = await M.libraryPurchases();
     M.tok = false; const n0 = M.calls.length, r4 = await M.libraryPurchases();
     M.tok = true; M.getJSON = async () => { throw new Error("net"); }; const r5 = await M.libraryPurchases();

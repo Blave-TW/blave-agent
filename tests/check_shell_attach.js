@@ -16,10 +16,14 @@ let red = 0; const t = (n, ok, d) => { console.log((ok ? "PASS  " : "FAIL  ") + 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "blave-attach-"));
 const b64 = (s) => Buffer.from(s).toString("base64");
 
+let listDone = Promise.reject(new Error("沒跑到"));
 try {
   // ── 1. 主行程:契約同雲端 ──
   const okNote = /note = f"(\[[^"]*\{saved\}[^"]*\])"/.exec(bridge), failNote = /note = "(\[[^"]*\])"\n/.exec(bridge.split("接收失敗也照常跑")[1] || "");
   t("給引擎的兩行逐字同 runtime/web_bridge.py(f-string 的 {saved} 對到 {name})", !!okNote && !!failNote && okNote[1].replace("{saved}", "{name}") === at.NOTE_OK && failNote[1] === at.NOTE_FAIL, { okNote: okNote && okNote[1], failNote: failNote && failNote[1] });
+  { const tele = fs.readFileSync(path.join(ROOT, "runtime", "telegram_bridge.py"), "utf8"), rd = (src) => (/^WSP_READ = "([^"]+)"$/m.exec(src) || [])[1];
+    t("MultiCharts 底稿那一行:三處逐字相同,只換後半句;大小寫都認,別的副檔名不變", !!rd(bridge) && rd(bridge) === rd(tele) && at.NOTE_WSP === at.NOTE_OK.replace("請先讀取檔案內容再回應", rd(bridge))
+      && at.withNote("搬", "a.WSP") === "搬\n" + at.NOTE_WSP.replace("{name}", "a.WSP") && at.withNote("", "a.wsp.txt") === at.NOTE_OK.replace("{name}", "a.wsp.txt"), at.NOTE_WSP); }
   t("落地位置同 runtime INBOUND_DIR(workspace/tmp/inbound)", /INBOUND_DIR = f"\{WORKSPACE\}\/tmp\/inbound"/.test(bridge) && at.save(TMP, { name: "where.txt", mime: "text/plain", data: b64("x") }) === "where.txt" && fs.existsSync(path.join(TMP, "tmp", "inbound", "where.txt")));
   t("上限同雲端:原檔 5 MiB(web ATTACH_MAX_BYTES)、base64 7,000,000 字 / 檔名 128 / mime 64(api webchat.py)", at.ATTACH_MAX_BYTES === 5 * 1024 * 1024 && at.ATTACH_DATA_MAX === 7000000 && at.ATTACH_NAME_MAX === 128 && at.ATTACH_MIME_MAX === 64);
   const apiPy = path.join(process.env.BLAVE_API_DIR || path.join(ROOT, "..", "api"), "openclaw", "webchat.py");
@@ -108,7 +112,7 @@ try {
   // ── main.js 接線 ──
   const rt = (mainSrc.match(/async function runTurn\(rec, \{[^}]*\}\) \{[\s\S]*?\n\}/) || [""])[0];
   t("runTurn 收 attachments:先驗整份清單(個數 / 合計 / 重名 / 任一個壞 → 整輪不跑)與加上那幾行之後的 stdin 上限 → 落地 workspace/tmp/inbound → withNotes 接在訊息尾端",
-    /async function runTurn\(rec, \{ sessionId, message, [^}]*attachments(, suggestMode)? \}\)/.test(rt)
+    /async function runTurn\(rec, \{ sessionId, message, [^}]*attachments, suggestMode, firstChange: rawChange \}\)/.test(rt)
     && /const vs = at\.validateAll\(attachments\);\n\s*if \(!vs\) throw new Error\("bad attachment"\);\n\s*if \(Buffer\.byteLength\(at\.withNotes\(message, vs\.map\(\(v\) => "0000000000_" \+ v\.name\)\), "utf8"\) > MESSAGE_MAX_BYTES\) throw new Error\("bad message"\);/.test(rt)
     && /if \(at\) message = at\.withNotes\(message, at\.saveAll\(WS, attachments\)\);/.test(rt) && rt.indexOf("at.saveAll(") < rt.indexOf("child.stdin.end(message)"));
   { const iVal = rt.indexOf("at.validateAll(attachments)"), iSave = rt.indexOf("at.saveAll(WS, attachments)"), iCodex = rt.indexOf('throw new Error("AGENT_BIN_MISSING")'), iKey = rt.indexOf('throw new Error("APIKEY_MISSING")');
@@ -128,6 +132,16 @@ try {
     && JSON.stringify(split("普通一句")) === '{"text":"普通一句","attachments":[]}' && JSON.stringify(split(null)) === '{"text":"","attachments":[]}', { ok1, ok2, f1 });
   { const mixed = split(at.withNotes("看這四個", ["a.png", null, "1759700000_b.png", "c.csv"])), pure = split(at.withNotes("", ["x.png", "y.png"])), allFail = split(at.withNotes("嗨", [null, null]));
     t("splitAttachNote 多行:從尾端連續拆、順序同送出;接收失敗那行拆掉但不進清單;撞名前綴照剝;純附件 / 全部失敗", JSON.stringify(mixed) === '{"text":"看這四個","attachments":["a.png","b.png","c.csv"]}' && JSON.stringify(pure) === '{"text":"","attachments":["x.png","y.png"]}' && JSON.stringify(allFail) === '{"text":"嗨","attachments":[]}', { mixed, pure, allFail }); }
+  { const S = vm.createContext({ t: (k) => k, window: { blave: { listSessions: async () => [
+      { id: "a", last: 3, title: at.withNote("Test this line", "1759700000_tradingview-drawing.json") }, { id: "b", last: 2, title: at.withNotes("", ["1759700000_圖 1.png", "b.csv"]) },
+      { id: "c", last: 1, title: at.withNote("", "tradingview-drawing.json") }, { id: "d", last: 1, title: "兩行\n的一句" }, { id: "e", last: 1, title: "" }] } } });
+    vm.runInContext(consts + (appSrc.match(/const attachShown = [^\n]+\n/) || [""])[0] + "var csItems = [];\n" + cut("splitAttachNote") + "\n" + cut("csTitleOf") + "\nasync " + cut("csFetchItems"), S);
+    listDone = vm.runInContext("csFetchItems()", S).then(() => { const got = S.csItems.map((m) => m.title);
+    t("對話清單的標題:用戶打的字,不帶給引擎看的附件那行;只有附件 → 檔名(剝掉秒數前綴),畫線寫「TradingView 畫線」;其他欄照舊",
+      JSON.stringify(got) === JSON.stringify(["Test this line", "圖 1.png", "tv.d.plain", "兩行\n的一句", ""]) && S.csItems[0].id === "a" && S.csItems[0].last === 3, got); });
+    const tabsSrc = fs.readFileSync(path.join(R, "chattabs.js"), "utf8");
+    t("…清單與重開時的分頁都走 csFetchItems,不直接拿主行程那一句", cut("csRenderList").includes("await csFetchItems();") && /try \{ await csFetchItems\(\); \}/.test(tabsSrc) && !/csItems = await/.test(appSrc + tabsSrc)); }
+  t("MultiCharts 底稿那一行畫回來也拆成檔名,跟別的檔混著也行", JSON.stringify(split(at.withNotes("搬這支", ["a.wsp", "b.csv"]))) === JSON.stringify(split(at.withNotes("搬這支", ["a.csv", "b.csv"]))).replace("a.csv", "a.wsp"), split(at.withNotes("搬這支", ["a.wsp", "b.csv"])));
   t("…那一行只認在尾端(用戶自己在句子中間打出同樣的字不算;尾端那幾行照拆)", split(at.NOTE_OK.replace("{name}", "a") + "\n後面還有話").attachments.length === 0
     && JSON.stringify(split(at.NOTE_OK.replace("{name}", "a") + "\n後面還有話\n" + at.NOTE_OK.replace("{name}", "b"))) === JSON.stringify({ text: at.NOTE_OK.replace("{name}", "a") + "\n後面還有話", attachments: ["b"] }));
   { const dir = fs.mkdtempSync(path.join(TMP, "clash-")); at.save(dir, { name: "report.csv", data: b64("1") }); const second = at.save(dir, { name: "report.csv", data: b64("2") });
@@ -244,7 +258,7 @@ try {
   t("submitMessage:純附件可送;泡泡一個檔一行;送出那一刻才讀位元組(任一個讀不到 → 整句不送、講一行、收泡泡、chip 留著);payload 帶 attachments: [{ name, mime, data }]",
     /const attachments = opts && Array\.isArray\(opts\.attachments\) \? opts\.attachments : \[\];\n\s*if \(\(!msg && !attachments\.length\) \|\| running\) return false;/.test(sub) && /addMsg\("you", msg, attachments\.map\(attachSent\)\)/.test(sub)
     && /att = await Promise\.all\(attachments\.map\(async \(a\) => \(\{ name: a\.name, mime: a\.file\.type \|\| "application\/octet-stream", data: await readAttachment\(a\.file\) \}\)\)\);/.test(sub)
-    && /catch \(_\) \{ return inT\(\(\) => \{ addMsg\("sys", t\("ws\.attachReadFail"\)\)\.dataset\.i18n = "ws\.attachReadFail"; unsend\(\); unlock\(\); return false; \}\); \}/.test(sub) && /viewing, attachments: att \}\)\);/.test(sub) && !/\battachment\b/.test(sub.replace(/\/\/[^\n]*/g, "")));
+    && /catch \(_\) \{ return inT\(\(\) => \{ addMsg\("sys", t\("ws\.attachReadFail"\)\)\.dataset\.i18n = "ws\.attachReadFail"; unsend\(\); unlock\(\); return false; \}\); \}/.test(sub) && /viewing, attachments: att, \.\.\.\(opts && opts\.firstChange \? \{ firstChange: opts\.firstChange \} : \{\}\) \}\)\);/.test(sub) && !/\battachment\b/.test(sub.replace(/\/\/[^\n]*/g, "")));
   t("…回合跑起來才送埋點(chat_sent 之後):一則裡出現哪幾種來源各送一次、2 個以上加送 attach_multi;busy / 版本閘那幾條不送", /if \(r\.started \|\| r\.queued\) \{ trackFeature\("chat_sent", \{ src: opts && typeof opts\.src === "string" \? opts\.src : "other" \}\); for \(const k of attachKinds\(attachments\)\) trackFeature\(ATTACH_FEATURE\[k\]\); if \(attachments\.length > 1\) trackFeature\("attach_multi"\); if \(attachments\.some\(\(a\) => a\.file\.drawing\)\) trackFeature\("tv_draw_sent", \{ src: "paste" \}\); \}\n\s*if \(r\.started\) \{ busyStart\(\); return true; \}/.test(sub) && (sub.match(/attachKinds\(/g) || []).length === 1);
   { const ks = vm.runInNewContext(cut("attachKind") + "\n" + cut("attachKinds") + "\nattachKinds");
     const k = ks([{ file: { type: "image/png" }, from: "paste" }, { file: { type: "image/png" }, from: "paste" }, { file: { type: "image/jpeg" }, from: "file" }, { file: { type: "text/csv" }, from: "file" }]);
@@ -294,7 +308,7 @@ try {
   t("addMsg:帶檔名時原句之後一個檔一行「迴紋針 + 檔名」(設計稽核 0.1.17:不用 📎 emoji;圖示複製輸入框那顆 .icon-attach、檔名走文字節點、不拼 innerHTML)", /\(attachments \|\| \[\]\)\.forEach\(\(name, i\) => \{ if \(text \|\| i\) b\.appendChild\(document\.createTextNode\("\\n"\)\); b\.appendChild\(attachLine\(name\)\); \}\);/.test(cut("addMsg"))
     && /s\.className = "msg-attach";\n\s*s\.append\(\$\("attach-btn"\)\.querySelector\("\.icon-attach"\)\.cloneNode\(true\), document\.createTextNode\(name\)\);/.test(cut("attachLine")) && !/innerHTML/.test(cut("attachLine")));
   t("app.js / index.html 沒有 📎(canon:不用 emoji);純文字場合(對話標題)只留檔名", !/📎/.test(appSrc) && !/📎/.test(html) && /if \(!csTitle\) \{ csTitle = msg \|\| attachShown\(attachments\[0\]\.name\); csRenderHead\(\); csRemember\(\);[^\n]*tabsSave\(\); tabsPaint\(\); \}/.test(appSrc));
-  t("舊對話畫回去:使用者那句走 addHistoryYou(拆掉那一行、畫迴紋針 + 檔名);標題不帶那一行、純附件開頭的只留檔名", /x\.turn\.role === "user" \? addHistoryYou\(x\.turn\.content, x\.turn\.origin\)/.test(appSrc) && /function addHistoryYou\(content, origin\) \{\n  const a = splitAttachNote\(content\), el = addMsg\("you", a\.text, a\.attachments\.map\(attachShown\)\);/.test(appSrc) && /csTitle = first\.text \|\| \(first\.attachments\[0\] && attachShown\(first\.attachments\[0\]\)\) \|\| "";/.test(appSrc));
+  t("舊對話畫回去:使用者那句走 addHistoryYou(拆掉那一行、畫迴紋針 + 檔名);標題不帶那一行、純附件開頭的只留檔名", /x\.turn\.role === "user" \? addHistoryYou\(x\.turn\.content, x\.turn\.origin\)/.test(appSrc) && /function addHistoryYou\(content, origin\) \{\n  const a = splitAttachNote\(content\), el = addMsg\("you", a\.text, a\.attachments\.map\(attachShown\)\);/.test(appSrc) && /csTitle = csTitleOf\(\(turns\.find\(\(x\) => x\.role === "user"\) \|\| \{\}\)\.content\);/.test(appSrc));
   t("畫面拿不到路徑:app.js 沒讀 File.path、沒有 webUtils", !/\.path\b[^\n]*attach|webUtils|getPathForFile/i.test(appSrc.split("聊天附件")[1] || "x"));
   t("telemetry 不記檔名:trackFeature 只收名字", !/trackFeature\([^)]*\.name/.test(appSrc));
 
@@ -343,4 +357,4 @@ try {
       && (tok.match(/--field-disabled-border: /g) || []).length === 2); }
   t("app.css:.btn-attach / .attach-chip / .attach-name / .attach-clear / 拖放落點提示,不寫死色碼", [".btn-attach {", ".attach-chip {", ".attach-name {", ".attach-clear {", ".chat-input.is-drag {"].every((s) => css.includes(s)) && !/#[0-9a-f]{3,6}\b/i.test(css.split(".btn-attach {")[1].split(".chat-input.is-drag {")[1].split("\n")[0] + css.split(".btn-attach {")[1].split("/* 檔案拖到")[0]));
 } finally { fs.rmSync(TMP, { recursive: true, force: true }); }
-console.log(red ? `\n${red} FAILED` : "\nALL PASS"); process.exit(red ? 1 : 0);
+listDone.catch((e) => t("對話清單的標題", false, e.stack)).then(() => { console.log(red ? `\n${red} FAILED` : "\nALL PASS"); process.exit(red ? 1 : 0); });

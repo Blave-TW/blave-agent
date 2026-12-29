@@ -52,7 +52,7 @@ function paint(report, st = {}) {
   vm.runInContext(pure.replace(/^const /gm, "var "), ctx);
   // 0.1.24:下單失敗從表底搬到出錯那一列底下(策略組合 › 總訊號部位表 poSigTable;同網頁):紅字 = .pf-note.err、灰字 = .pf-note.past
   ctx.TR.list = []; ctx.TR.just = null; ctx.trManualPart = () => 0; ctx.trPlanTotal = () => ({ ok: false, total: { segs: [], missing: true }, mult: "", n: 1 }); ctx.trPosDetail = () => ({}); ctx.trFmtPrice = String; ctx.trFmt2 = String; ctx.trRowTxf = () => null; ctx.trLotsKey = (n, a) => a; ctx.trDisplay = (n) => n; ctx.trTipLabel = () => node("span"); ctx.trHasAccount = (r) => ctx.trVenueIds(r).length > 0; ctx.trVenueLabel = (id) => id; ctx.trNoSignalYet = () => false; ctx.trTxfPrice = () => null; ctx.ENV_JUST_MS = 300000;
-  vm.runInContext((st.realErrText ? ["trOrderErrText"] : []).concat(["trWholeSt", "trWholeReport", "trLivePositions", "trClientTargets", "trGateSide", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trTwNamesWant", "trTwName", "trTwNameEl"]).map(cut).join("\n").replace(/^const /gm, "var "), ctx);
+  vm.runInContext((st.realErrText ? ["trOrderErrText"] : []).concat(["trWholeSt", "trWholeReport", "trLivePositions", "trClientTargets", "trGateSide", "trBook", "trTwClosedKeys", "trGatedKeys", "trRowUnrouted", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trTwNamesWant", "trTwName", "trTwNameEl"]).map(cut).join("\n").replace(/^const /gm, "var "), ctx);
   vm.runInContext(cutBlock("const TR_EV_P1 = [", "\nfunction trOvEvents(").replace(/^const /gm, "var ") + "\nvar CX_VENUES = {}, PAPER = 'paper';", ctx);
   const frag = vm.runInContext("poSigTable(TR.st.report, TR.st.report.config.amounts, TR.st.report.states, 'trade')", ctx);   // 0.1.24 A 案:帳上、差額、拒單在自動下單 › 部位
   const all = flat(frag), errRow = all.find((n) => n.cls === "pf-note err" || n.cls === "pf-note err past"), pastRow = all.find((n) => n.cls === "pf-note past"), gateRow = all.find((n) => /(^| )hold( |$)/.test(n.cls));   // 0.1.24 A 案:門檻說明是灰色差額格的 tooltip
@@ -202,7 +202,7 @@ t("⑤ 帶內、對帳器沒在跑 → 也不會把舊拒單撿回來當灰字(�
   const badG = known.filter((r) => [0, 3].some((tg) => [before, after].some((n) => { const p = GONE(r, tg, n); return p.past !== null || p.red !== null; })));
   t("⑨ 帳上已經沒有部位 → 每一種 × 每一家(" + known.length + " 格)都不掛", known.length > 0 && badG.length === 0);
   if (badG.length) console.log(badG.map((r) => r.id + ": " + JSON.stringify(GONE(r, 3, before))).join("\n"));
-  t("⑨ …那一刻到了要重畫:兩張部位表的指紋都帶 trCloseLapsed", (src.match(/\[trErrStamp\(e\.last_at \|\| e\.ts, now\), trCloseLapsed\(e, now\)(?:, trUnxMode\(r, e\), trCloseRowGone\(e\))?\]/g) || []).length === 2);
+  t("⑨ …那一刻到了要重畫:兩張部位表的指紋都帶 trCloseLapsed、trCloseSoon", (src.match(/\[trErrStamp\(e\.last_at \|\| e\.ts, now\), trCloseLapsed\(e, now\), trCloseSoon\(e, now\)(?:, trUnxMode\(r, e\), trCloseRowGone\(e\), trHaltedNow\(r, e\), trQuotaOut\(e, errs, now\))?\]/g) || []).length === 2);
   t("⑨ 一般拒單照舊", LAST(paint(crypto(30000, 20000, { halt: HALT })))); }
 
 console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0);

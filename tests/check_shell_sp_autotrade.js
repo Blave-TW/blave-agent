@@ -107,12 +107,15 @@ if (!process.versions.electron) {
   {
     const sv = fnOf(po, "spViewAt"), cfo = fnOf(tr, "trCfOpen");
     ok("②b addStart 用 spHead 同一張表判:假設已配會落在可按的〔啟動下單〕、而且不是暫停中(不另寫一套)",
-      /if \(v\.st === "add"\) \{ const h = spHead\(Object\.assign\(\{\}, x, \{ configured: true \}\)\);\n\s*v\.addStart = h\.st === "start" && !!h\.btn && !h\.btn\.off && h\.btn\.key === "tr\.start" && trExecState\(S\.st\) !== "halted"; \}/.test(sv));
+      /if \(v\.st === "add"\) \{ const h = spHead\(Object\.assign\(\{\}, x, \{ configured: true \}\)\);\n\s*v\.addStart = h\.st === "start" && !!h\.btn && !h\.btn\.off && h\.btn\.key === "tr\.start" && \(trExecState\(S\.st\) !== "halted" \|\| trHaltUnbound\(r\)\); \}/.test(sv));
     // 用真的 spHead 跑一次 A-1 那張表:這支沒配時,換成已配會是哪一態
     const AS = (o) => { if (typeof ctx.spHead !== "function") return null; const h = ctx.spHead(Object.assign({ market: "crypto", configured: true, hasAcct: true, goKey: "tr.start" }, o)); return h.st === "start" && !!h.btn && !h.btn.off && h.btn.key === "tr.start"; };
     ok("②b A-1:已連接沒在跑 → 加入並啟動下單;在跑、沒帳戶、通道不通、要確認帳戶、統一開通中、綁的那家下不了 → 不是",
       AS({}) === true && AS({ firing: true }) === false && AS({ hasAcct: false }) === false && AS({ goOff: true }) === false && AS({ goKey: "tr.acct.btn" }) === false
       && AS({ setup: true, presContinue: true }) === false && AS({ zvOff: true }) === false && AS({ connecting: true }) === false);
+    { const dirty = new Function("trWholeLenses", "trVenueIds", "return " + fnOf(tr, "trRouteDirty"))(() => null, () => ["okx"]), rep = (ex) => ({ config: { amounts: { old: 100, btc: 100 }, exchanges: ex } });
+      ok("②b 解除連接後重新連接、舊成員金額還在但沒路由:頁頭是補路由那一態,金額框不寫「並啟動下單」、存完也接不到啟動框;路由都齊了才是〔啟動下單〕",
+        AS({ routeDirty: dirty(rep({ btc: "okx" })) }) === false && AS({ routeDirty: dirty(rep({ old: "", btc: "okx" })) }) === false && AS({ routeDirty: dirty(rep({ old: "okx", btc: "okx" })) }) === true); }
     ok("②b 金額框標題＝主鈕:沒在組合、不送單、addStart → sp.cf.addStart;送單 → sp.cf.addFire;其餘 po.add",
       /const addKey = \(fire\) => \(fire \? "sp\.cf\.addFire" : inp && inp\.addStart \? "sp\.cf\.addStart" : "po\.add"\);/.test(cfo)
       && /const okText = \(fire\) => t\(addNew \? addKey\(fire\) : fire \? "tr\.cf\.titleFire" : "tr\.save"\);/.test(cfo) && /const title = t\(addNew \? addKey\(fire\) : fire/.test(cfo));
@@ -128,7 +131,7 @@ if (!process.versions.electron) {
       const env = { TR_BAGS: { local: W.S, cloud: {} }, ENV: { cur: "local" }, TR_CX_SAVED_MS: 180000, trWith: (_S, f) => f(), trReport: () => ({}), envHeadState: () => o.head || "running",
         trVenueIds: () => (o.noAcct ? [] : ["binance"]), trCfFiring: () => !!o.firing, trCfPaperOnly: () => !!o.paper, spCxOn: () => false, spCxOpen: () => W.go.push("cx"), poOpen: () => W.go.push("po"), trOpen: () => W.go.push("trOpen"),
         $: (id) => ({ hidden: W.scr[id] !== undefined ? W.scr[id] : true }), spView: () => ({ name: "btc", st: o.st || "start", btn: { key: "tr.start", off: false } }),
-        trExecState: () => (o.halted ? "halted" : "running"), trGoClick: () => { W.go.push("trGoClick"); return "start"; }, trackFeature: (n) => W.feats.push(n), hoPaint: () => { W.painted++; },
+        trExecState: () => (o.halted || o.halt ? "halted" : "running"), trHaltUnbound: new Function("return " + fnOf(tr, "trHaltUnbound"))(), trGoClick: () => { W.go.push("trGoClick"); return "start"; }, trackFeature: (n) => W.feats.push(n), hoPaint: () => { W.painted++; },
         Date: { now: () => W.now } };
       const names = Object.keys(env);
       const M = new Function(...names, fnOf(po, "spAfterSave") + "\n" + fnOf(po, "spStart") + "\n" + fnOf(po, "spStartClosed") + "\n" + fnOf(po, "spGoCheck") + "\nreturn { spAfterSave, spGoCheck, spStartClosed };")(...names.map((k) => env[k]));
@@ -143,6 +146,14 @@ if (!process.versions.electron) {
       ok("②b 模擬、鈕上沒寫要啟動(例如暫停中開的框):存完不開啟動框(舊版模擬一律自動開)", W.go.length === 0 && W.S.spGo === null && W.feats.length === 0, J(W)); }
     { const { W, M } = run({ halted: true }); M.spAfterSave(W.S, "btc", "crypto", true);
       ok("②b 存完時已經暫停:不開啟動框、放掉排程、說明那句出(暫停中那一版由 spView 選)", W.go.length === 0 && W.S.spGo === null && W.S.spAdded.show === true && W.feats.length === 0, J(W)); }
+    // 解除連接時機器自己掛的那筆:照樣接啟動框(用戶還要在框裡選、再按一次);用戶按的、換交易所、急停、有舊成員沒路由(頁頭不是〔啟動下單〕)都不接
+    { const go = (halt, st) => { const x = run({ halt, st }); x.W.S.st = { report: { halt: { halted: true, reason: halt } } }; x.M.spAfterSave(x.W.S, "btc", "crypto", true); return x.W; };
+      const u = go("exchange unbound (okx)");
+      ok("②b 解除連接留下的暫停:存完照樣開啟動框,記 sp_start_chained", u.go.join() === "trGoClick" && u.feats.join() === "sp_start_chained" && u.S.spGo === null, J(u));
+      const no = ["paused from the page", "venue rebind (OKX evicted)", "account mismatch", "x exchange unbound"].map((h) => go(h));
+      ok("②b 其他原因的暫停:不接、說明那句出", no.every((w) => w.go.length === 0 && w.feats.length === 0 && w.S.spGo === null && w.S.spAdded.show === true), J(no));
+      const nr = go("exchange unbound (okx)", "route");
+      ok("②b 解除連接留下的暫停、但有策略沒路由(頁頭先走補路由):不開啟動框", nr.go.length === 0 && nr.feats.length === 0, J(nr)); }
     { const { W, M } = run({ st: "unread" }); M.spAfterSave(W.S, "btc", "crypto", true);
       ok("②b 雲端等回報(頁頭還不是〔啟動下單〕):排著等、說明那句先不出", W.go.length === 0 && !!W.S.spGo && W.S.spGo.chain === true && W.S.spAdded.show === false, J(W));
       W.now += 180000; M.spGoCheck(W.S);
@@ -155,7 +166,7 @@ if (!process.versions.electron) {
       ok("②b 啟動框關掉:策略頁開著才當場重畫頁首", W.painted === 1, W.painted); }
     ok("②b 說明行:只在〔啟動下單〕那一態、沒有別的原因句、啟動框關著時出;暫停中換暫停那句;換到別支或開始下單就收;離開策略頁(poAddSync)收",
       /if \(ad && \(ad\.name !== name \|\| v\.st === "running"\)\) S\.spAdded = null;/.test(sv)
-      && /else if \(ad && ad\.show && !v\.note && v\.st === "start" && \$\("del-scrim"\)\.hidden\) v\.note = \{ key: trExecState\(S\.st\) === "halted" \? "sp\.addedHalted" : "sp\.addedIdle", ink: true \};/.test(sv)
+      && /else if \(ad && ad\.show && !v\.note && v\.st === "start" && !still && \$\("del-scrim"\)\.hidden\) v\.note = \{ key: trExecState\(S\.st\) === "halted" \? "sp\.addedHalted" : "sp\.addedIdle", ink: true \};/.test(sv)
       && /if \(\$\("rp"\)\.hidden\) \{ PO_ADD_SIG = null; TR_BAGS\.local\.spAdded = null; TR_BAGS\.cloud\.spAdded = null; return; \}/.test(fnOf(po, "poAddSync")));
     ok("②b 那一句升 --ink、不把「策略組合」做成連結", /n\.classList\.toggle\("ink", !!note\.ink\)/.test(fnOf(po, "spPaintNote")) && /note\.key === "sp\.unsaved" \|\| note\.ink \? -1/.test(fnOf(po, "spPaintNote"))
       && /\.rp-ho-note\.ink \{ color: var\(--ink\); \}/.test(css));

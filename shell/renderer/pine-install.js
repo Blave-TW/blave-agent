@@ -225,6 +225,7 @@ function tvReset() { TV.by.clear(); TV.last.clear(); TV.tab.clear(); TV.slots = 
 async function tvPrefs() {
   let p = null; try { p = await window.blave.browserPrefs(); } catch (_) { p = null; }
   TV.on = !!(p && p.enabled); TV.draw = !!(p && p.draw === true); tvRepaintAll();
+  if (typeof onbPaint === "function") onbPaint();   // 首頁〔畫線回測〕跟著開關
   if (typeof xpCodePaint === "function" && typeof RP !== "undefined" && RP.data) xpCodePaint();
 }
 

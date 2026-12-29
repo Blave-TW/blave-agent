@@ -257,6 +257,8 @@
 .msg.ai > :last-child { margin-bottom: 0; }
 .msg.ai p { margin: 0 0 var(--space-8); }
 .msg.ai li > p { margin: 0; }
+.msg.ai .cform .cform-err { margin: var(--space-8) 0 0; }   /* 卡內的段落要壓過上面 .msg.ai p(0,2,1):錯誤句離欄 8 */
+.msg.ai .cform .cform-slot { margin: 0; }   /* 狀態句不帶段落下邊距,跟主鈕同一條中線 */
 .msg.ai ul, .msg.ai ol { margin: 0 0 var(--space-8); padding-left: var(--space-16); }
 .msg.ai li { margin-bottom: var(--space-4); }
 .msg.ai li > ul, .msg.ai li > ol { margin: var(--space-4) 0 0; }
@@ -517,6 +519,23 @@ button, textarea, input, a { -webkit-app-region: no-drag; }
    .busy-fix 放最後:tests/check_shell_busy_lock.js 從這條讀 */
 .btn-quiet.hit44sq::before, .rp-ho-acts .btn-quiet::before, .ph-links .btn-quiet::before, .busy-fix::before { inset: auto; left: 50%; top: 50%; width: max(44px, calc(100% + 8px)); height: 44px; transform: translate(-50%, -50%); }
 .btn-fill::before, .btn-out::before { content: ""; position: absolute; inset: -7px; }
+/* 剛開 app 的自動更新提示(Toast 外形,放中欄底部置中;連接 AI 的畫面沒有中欄,放視窗底部)。浮著、不推版面:正要按平倉的人不會按錯 */
+.up-boot {
+  position: absolute; z-index: var(--z-toast); left: 50%; bottom: var(--space-24); transform: translate(-50%, 8px);
+  box-sizing: border-box; width: max-content; max-width: calc(100% - 32px); display: flex; align-items: center; gap: var(--space-16);
+  padding: var(--space-8) var(--space-16); border-radius: var(--radius-md);
+  background: var(--surface-overlay); box-shadow: var(--shadow-overlay); font-size: 13px; line-height: 1.5; color: var(--ink-2);
+  opacity: 0; pointer-events: none;   /* 收著也留在讀屏的樹上:不用 visibility、display(canon overlays › Toast),不然第一句會漏念 */
+  transition: opacity calc(var(--motion-base) * .7) var(--ease-standard), transform calc(var(--motion-base) * .7) var(--ease-standard);
+}
+body > .up-boot { position: fixed; }
+.up-boot.on {
+  opacity: 1; pointer-events: auto; transform: translate(-50%, 0);
+  transition: opacity var(--motion-base) var(--ease-standard), transform var(--motion-base) var(--ease-standard);
+}
+.up-boot .btn-quiet { font-size: 13px; white-space: nowrap; color: var(--link-quiet); }
+.up-boot .btn-quiet:hover { color: var(--link-quiet-hover); }
+@media (prefers-reduced-motion: reduce) { .up-boot, .up-boot.on { transition: none; } }
 
 /* 聊天欄的空狀態:只有一句話。起手範例鈕在中欄(.main-empty)。 */
 
@@ -1404,6 +1423,7 @@ html.ws-sc .side-rail { flex: 1 1 auto; }
 .cf-row .cf-st.bad, .del-body.lines .ub-reply { color: var(--color-redText); }
 [data-theme="dark"] .cf-row .cf-st.bad, [data-theme="dark"] .del-body.lines .ub-reply { color: var(--color-redBlack); }
 .cf-row.done dt, .cf-row.done dt .side, .cf-row.done dd { color: var(--ink-3); }
+.del-body.lines .cf-rows.ub + p, .del-body.lines .cf-rows.ub + p.cf-sub + p { margin-top: var(--space-12); }   /* 部位清單到下面第一句:比句與句(8)寬 */
 .del-body.lines p.cf-removed { margin: var(--space-12) 0 0; font-size: 13px; line-height: 1.6; color: var(--ink-2); }
 .del-body.lines p.cf-block { margin: var(--space-8) 0 0; font-size: 13px; line-height: 1.6; color: var(--color-redText); }
 .del-body.lines p.cf-note { margin: var(--space-16) 0 0; font-size: 12px; line-height: 1.6; color: var(--ink-3); }
@@ -1934,7 +1954,7 @@ html[data-platform="win32"] .flag-pop.sg-pick { width: calc(224px + var(--scroll
 .img-strip-fade[hidden] { display: none; }
 
 /* 圖片放大:整個遮罩都是「點了就關」,游標照實說;上一張／下一張、張數、說明字點了不關 */
-.lb-scrim { cursor: zoom-out; }
+.lb-scrim { cursor: zoom-out; padding-block: var(--space-48); }
 .lb-fig { margin: 0; max-width: 100%; max-height: 100%; display: flex; flex-direction: column; align-items: center; gap: var(--space-8); min-height: 0; }
 .lb-img {
   max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; cursor: default;
@@ -1944,7 +1964,7 @@ html[data-platform="win32"] .flag-pop.sg-pick { width: calc(224px + var(--scroll
 .scrim.open .lb-img { transform: scale(1); }
 .lb-close { position: absolute; top: var(--space-12); right: var(--space-12); background: var(--surface-card); }
 .lb-n, .lb-cap { padding: var(--space-2) var(--space-8); border-radius: var(--radius-xs); background: var(--surface-card); font-size: 13px; line-height: 1.5; color: var(--ink-2); cursor: default; }
-.lb-n { position: absolute; top: var(--space-12); left: var(--space-12); font-variant-numeric: tabular-nums; }
+.lb-n { position: absolute; bottom: var(--space-12); left: 50%; transform: translateX(-50%); font-variant-numeric: tabular-nums; }
 .lb-n[hidden], .lb-cap[hidden], .lb-nav[hidden] { display: none; }
 .lb-nav {
   position: absolute; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; display: flex; align-items: center; justify-content: center;

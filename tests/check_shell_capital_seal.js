@@ -131,6 +131,16 @@ const py = (mode, input) => {
   ok("交易密碼不 trim(前後空白也是密碼,與 web 同)", C.credSecrets({ id: "A123456789", pw: " pw " }).secrets.capital_password === " pw ");
   t = mk(() => ({ ok: false, error: "UNKNOWN_RESULT", kind: "unknown" }));
   ok("帳密回條沒到 = UNKNOWN_RESULT(不當成功)", (await t.cap.saveCreds({ id: "A123456789", pw: "x" })).code === "UNKNOWN_RESULT");
+  { // 連過群益的主機:等 90 秒;沒等到 = NO_ANSWER;主機的拒收照代號。第一次連接照 cloudcmd 的窗
+    const waits = [], go = async (known, r) => (await C.createCapital({ send: async (c, a, s, o) => { waits.push(o.ackWindowMs); return r; }, known }).saveCreds({ id: "A123456789", pw: "x" })).code;
+    const none = { ok: false, error: "UNKNOWN_RESULT", kind: "unknown" }, no = { ok: false, kind: "rejected", error: "ValueError: ID_CHANGED: 中文。 (English.)" };
+    const got = [await go(() => true, none), await go(() => true, no), await go(() => true, { ok: true }), await go(() => false, none), await go(() => { throw new Error("x"); }, none)];
+    ok("連過群益的主機:等到這次指令自己的結果,最久 90 秒", got.join() === "NO_ANSWER,ID_CHANGED,OK,UNKNOWN_RESULT,UNKNOWN_RESULT"
+      && C.CREDS_ACK_MS === 90000 && waits.join() === "90000,90000,90000,,", [got, waits]);
+    const k = /require\("\.\/cloud_capital"\)\.createCapital\(\{[^]*?\n    known: (\(\) => \{.*\}),\n/.exec(fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"));
+    const known = (report) => new Function("cloudHost", "return (" + k[1] + ")();")(() => ({ status: () => ({ report }) }));
+    ok("連過 = 回報有 capital_connect,或帳密還綁著", !!k && known({ capital_connect: {} }) && known({ venues: { capital: { credentials: true } } })
+      && !known({ venues: { capital: {} } }) && !known({}) && !known(null)); }
   t = mk(() => ({ ok: false, error: "UNKNOWN_RESULT", kind: "unknown" }));
   ok("步驟白名單:setup / probe / unlock / finish;unlock 帶 after_unlock:true", (await t.cap.step("unlock")).code === "SENT" && t.calls[0].cmd === "capital_probe" && t.calls[0].args.after_unlock === true
     && (await t.cap.step("capital_pfx_key")).code === "BAD_ARGS" && t.calls.length === 1);

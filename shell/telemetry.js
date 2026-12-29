@@ -11,6 +11,7 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const TT = require("./traytext");
 
 // 策略三步的 kind = 「型別.市場」(0.1.18):型別 A／B／C 照策略檔頭 `# Type:`、市場照 runtime strategy_reporter.strategy_market,
 // 都由 runtime/local_daemon.strategy_kinds 判好寫進狀態檔,這裡只把市場換成短碼(`C.tw_index_futures` 超過 16 字)。
@@ -25,6 +26,22 @@ const STRAT_KINDS = ["A.crypto", "A.tw_idx_fut", "A.tw_stk_fut", "A.tw_stock", "
 const PBN_PROPS = { kind: ["charge_failed", "first_grace", "stop_cancel", "await_act", "delete_soon", "renew_due", "trial_ending", "terminated", "plan_ended"],
   stage: ["ended", "grace", "final", "stopped", "7d", "3d", "1d", "d1", "d4", "d7", "d11", "other"], level: ["P1", "P2"],
   action: ["update_card", "pay_due_usdt", "pay_next_usdt", "resume", "activate", "view_plan"] };   // 方案狀態橫幅三個事件共用(見 EVENTS 的 pbn_*)
+/* 自動下單的系統通知種類(main.js notifWatch 給的原名)→ 送出去的短名;prop 欄 16 字,最長 11 + "." + 分級 4。
+   隱私頁寫不含交易所,所以只有一家會有的併進通用的那一類(停損紀錄、查詢用完、停損沒帶過來、抵銷後補不回、兩家的金鑰、API 錢包到期),存進金庫沒有同類、記 other。新加的型別也要先問這一題。
+   併成一則的(p1Merge)記 more,被併掉的不算 */
+const NOTIF_KIND = {
+  halt: "halt", halt_remind: "halt_again", unreach: "unreach", unreach_back: "back", order_error: "order_error", execution_interrupted: "exec_cut", execution_stuck: "exec_stuck",
+  machine_restart_stopped: "restart", reconciler_hang_halted: "hang", accounts_runtime_missing: "acct_off", venue_stops_missing: "stops", protect_not_resized: "stops",
+  stop_records_unread: "rec_unread", stop_records_read: "back", order_unconfirmed: "unsure", order_unconfirmed_released: "late_fill", manual_close_required: "close_self",
+  close_unconfirmed: "close_wait", close_quota_out: "close_wait", close_seen_filled: "close_seen", close_book_unclear: "close_book", position_left_open: "left_open", exit_leftover: "leftover",
+  ledger_short: "book_short", ledger_short_unsure: "book_unsure", ledger_back: "book_back", netted_writeoff: "book_short", book_unplaced: "book_place", order_records_unread: "rec_unread",
+  hand_close_unread: "rec_unread", hand_close_broken: "hand_broken", clock_skew_hold: "clock_skew", tw_entry_hold: "entry_hold", tw_clock_unchecked: "clock_read", data_gap_exposed: "data_gap", strategy_failed: "data_gap",
+  hl_vault_deposit: "other", broker_cert_expiring_live: "login", venue_login_blocked: "login", hl_key: "login", binance_key: "login", machine_woke: "woke", more: "more",
+  boot: "boot", hidden: "hidden", paused: "paused", phone_halt: "phone_pause",
+};
+// 分級:[至少幾則, 名字],大的在前
+const NOTIF_BUCKETS = [[21, "21"], [6, "6_20"], [2, "2_5"], [1, "1"]];
+const NOTIF_DAYS = 7;   // 沒網路時最多留這麼多天還沒送的
 const EVENTS = {
   app_first_open: null,
   app_open: null,            // 每次啟動送一則;api 以「每安裝每 UTC 日」去重(留存、版本觸及率靠它)
@@ -57,7 +74,9 @@ const EVENTS = {
   engine_setup: { result: ["first_done", "first_net", "first_other", "first_timeout", "upd_done", "upd_net", "upd_other", "upd_timeout", "first_abort"] },
   engine_opt_fail: { result: ["us_net", "us_other", "us_timeout", "codex_net", "codex_disk", "codex_checksum", "codex_other", "codex_http",
     // 0.1.70 達錢行情的選用組(main.js OPTIONAL_DEPS tc = pyzmq;api 白名單要先上)
-    "tc_net", "tc_other", "tc_timeout"] },
+    "tc_net", "tc_other", "tc_timeout",
+    // 0.2.12 MultiCharts 歷史資料的選用組(mc = pyppmd;api 白名單要先上)
+    "mc_net", "mc_other", "mc_timeout"] },
   // 策略庫轉換(0.1.13;spec-0.1.13-library-conversion §8,renderer 送):本機「用這支」回合跑起來時那支的資料需求(未標 = unknown;雲端不送)、
   // 找點子框送出成功時從哪個入口來。匿名使用不加屬性:看 user_id 有無、同一 install_id 之後有沒有 login_done
   lib_pick: { data: ["none", "required", "unknown"] },
@@ -117,6 +136,10 @@ const EVENTS = {
   // 0.1.66 回測資料來源(spec agent-no-synthetic-klines §6;主行程收 runtime 的 bt_flagged chunk 後送,api 白名單同一份、要先上):
   // no_source = 回測沒有一筆成功且非空的公開 lib fetch;nomatch = 交易價有值不在這次抓到的同商品 lib 價格裡。只記不擋,不帶策略與標的
   bt_flagged: { why: ["no_source", "nomatch"] },
+  // 0.2.12 搬 MultiCharts 策略(spec multicharts-import-2026-12-23 §5;主行程收 runtime 的同名 chunk 後送,api 白名單同一份、要先上):底稿與原始碼、
+  // 歷史資料讀到什麼,一輪各最多一則。不帶策略名、商品、檔名、路徑
+  mc_import: { r: ["read", "partial", "unread"] },
+  mc_data: { r: ["ok", "none", "refused"] },
   /* 方案狀態橫幅(renderer/planbanner.js;設計 plan-notice-inapp-2026-12-01,api desktop_telemetry 同順序接在 bt_flagged 後、要先上):畫出來、按了鈕、按了關閉。
      同網頁 GA4 plan_banner_view／_click／_dismiss(名字放不進 16 字);kind 是 prop 那一格,三個值縮寫(first_period_grace、stopped_cancelled、
      awaiting_activation 超過 16 字),stage／level／action 在 api 是 EXTRA_PROPS(只進去重鍵)。不帶金額、時刻、期別 */
@@ -166,7 +189,7 @@ const EVENTS = {
   // 第一個回覆、做出策略照舊看 first_reply_done／strat_created,用 install_id 接這一列分組
   ab_first_reply: { g: ["a", "b"] },
   // 用了哪個功能:名字是白名單(每個名字的說明在 api/openclaw/desktop_telemetry_registry.json;api 端 desktop_telemetry.EVENTS 同一份),
-  // api 每安裝每 name 每 UTC 日去重(chat_sent、tv_draw_sent 另分 src,見 FEATURE_EXTRA)——回答「誰、哪天、用過哪些功能」,不做逐點擊計數。library_* 的送出點在 renderer/library.js(libTrack),
+  // api 每安裝每 name 每 UTC 日去重(chat_sent、tv_draw_sent 另分 src、clarify_* 另分屬性,見 FEATURE_EXTRA)——回答「誰、哪天、用過哪些功能」,不做逐點擊計數。library_* 的送出點在 renderer/library.js(libTrack),
   // reports_* 在 renderer/reports.js、strategy_new 在 renderer/newstrategy.js(都經 libTrack)。
   // library_comm:0.1.6 起沒有送出點(社群段平鋪了),但 0.1.5 舊外殼還在送、api 端要繼續收,兩端順序又要一致——等 0.1.5 退場再拿掉
   // settings_datasrc:0.1.71 起停送(設定 › 資料來源那一類拿掉,金鑰搬進資料頁);0.1.70 以前的外殼還在送,同 library_comm 留著
@@ -540,9 +563,22 @@ const EVENTS = {
     "cx_signup",
     // Hyperliquid 的 Blave 費(0.2.9;api 白名單要先上,接在 cx_signup 後):總覽那條邀請出現、按連結、按 ✕;設定 › 帳戶的連結。同意那一步在簽章頁
     "hl_fee_shown", "hl_fee_open", "hl_fee_close", "hl_fee_set",
+    // 0.2.12 點了開機提醒(autostart_nclick)之後,啟動確認框真的開了(spec live-order-errors-2026-12-22 §B2;renderer/trade.js trBootCheck,api 白名單先上)
+    "autostart_nbox",
+    // agent 自己出題的表單(spec clarify-form-v2 C9;接在 autostart_nbox 後,同 api 順序,api 先上):runtime done.form_bad 有值時送,原因在 FEATURE_EXTRA
+    "clarify_bad",
+    // 富邦期貨連接框(renderer/fubon.js,旗標關著;spec fubon-futures-venue-2026-12-23 §8.6,api 白名單先上):本機打開憑證過了進清單、確認登入過了／沒過
+    // (沒過帶失敗類別 why,見 FEATURE_EXTRA)、下單程式起來、〔重新登入〕後確認登入過了。按〔到富邦建金鑰〕沿用 cx_key_page
+    "fubf_form_saved", "fubf_probe_ok", "fubf_probe_fail", "fubf_ready", "fubf_relogin",
     // 用戶自己畫的線(spec tv-embedded-drawing-2026-12-24 §9-4;renderer/tv-draw.js、app.js,api 白名單先上):〔TradingView〕開了圖表、
     // 送出時帶著貼進來的線(src=paste)。不帶標的、週期、座標
-    "tv_open", "tv_draw_sent"] },
+    "tv_open", "tv_draw_sent",
+    // 0.2.12 群益密碼被鎖時按〔到群益解鎖〕(外開群益官網):cap_ = 雲端視角、capl_ = 這台電腦;每開一次框最多一次。同 api 順序,api 先上
+    "cap_unlock_open", "capl_unlock_open",
+    // 0.2.12 這台電腦接了兩個以上帳戶:總覽全部帳戶那一頁,按「組合績效」旁的鈕到有記錄的那個帳戶(renderer/trade.js trOvRecGo;api 先上)。不帶帳戶、交易所
+    "ov_perf_acct",
+    // 0.2.12 首頁〔畫線回測〕按下(renderer/welcome.js,api 白名單先上);圖表真的打開另記 tv_open
+    "wf_tv_open"] },
   // 用戶要的標的或週期 Blave 沒有資料(同一份 spec §6.2;lib/drawings.py 寫檔、datagaps.js 讀、主行程送,api 先上):只有分類,不帶標的代號。
   // market 要在第一格:api 的表只有一欄,其餘三格進去重鍵
   data_gap: { market: ["crypto", "us_stock", "tw_stock", "tw_futures", "hk_stock", "cn_stock", "jp_stock", "futures", "forex", "index", "other"],
@@ -550,6 +586,11 @@ const EVENTS = {
   // agent 對用戶開著的那一頁做了什麼(同一份 spec §9-4;browser/index.js outcome,主行程送,api 先上):看了、動了、用戶一碰就停手、那一下留給用戶、整頁不看。
   // site = 圖表網站或其他。不帶網址、標題、按鈕名稱
   user_tab: { act: ["read", "act", "stopped", "refused", "hidden"], site: ["tv", "other"] },
+  // 開 app 時已經知道有新版等著裝:這次裝了沒、為什麼沒裝、上次怎麼關閉(spec win-update-after-shutdown-2026-12-25 B;主行程 bootupdate.js 判,api 先上)。
+  // g_trading 含「有部位」與「狀態還讀不到」,分不出是哪一種;不帶版號、交易所、部位
+  upd_boot: { r: ["mac", "off", "failed", "go", "later", "sig", "slow_net", "slow_dl", "g_trading", "g_halt", "g_report", "g_ui", "g_other"], was: ["os", "quit", "kill", "unk"] },
+  // 自動下單的系統通知:跳了哪一種、那一天幾則(spec notification-balance-2026-12-27 §5 第 10 條;主行程送,api 先上):型別.分級。不帶內容、標的、帳戶、交易所;種類見 NOTIF_KIND
+  sys_notif: { k: [...new Set(Object.values(NOTIF_KIND))].flatMap((k) => NOTIF_BUCKETS.map((b) => k + "." + b[1])) },
   // 0.1.69 舊資料句真的進到視窗(策略頁 rpt、自動下單頁 trade;renderer 送,每安裝每值每 UTC 日一則;api 先上)。曝光事件獨立,不放 feature_used
   // 0.1.70 k = 手動 man／腳本 sc
   ud_stale_shown: { at: ["rpt", "trade"], k: ["man", "sc"] },
@@ -594,6 +635,9 @@ const EVENTS = {
   fr_resume: { r: ["login", "pay"].flatMap((k) => ["done", "cancel", "timeout", "fail", "held"].map((r) => k + "." + r)) },
   fr_backtest: { src: ["official", "web", "scratch"] },
   fr_dock: { via: ["open", "nav", "lib", "web"] },
+  // 第二段(§8):按了第幾顆改法鈕;typed = 鈕還在時送了別的一句,問問題、道謝也算。兩版並排卡的判定。renderer/firstrun.js 送
+  fr_change: { n: ["1", "2", "typed"] },
+  fr_compare: { r: ["better", "worse", "same", "mixed"] },
   // 0.2.5 多帳戶(spec desktop-multi-account-2026-12-17 §7;值與順序 = api desktop_telemetry.py 那六列):視角 l_(本機)／c_(雲端視角)跟值合成一格。
   // 不帶帳戶名、id、金額、交易所名;renderer/trade.js 送
   macct_scope: { to: ["l_all", "l_one", "c_all", "c_one"] },
@@ -606,6 +650,8 @@ const EVENTS = {
   macct_alloc: { env: ["l", "c"] },
   // 總覽帳戶表的列尾鈕(spec multi-account-manage §11);視角_動作,換金鑰／重新測試／繼續／重新登入都算 rekey
   macct_row: { act: ["l", "c"].flatMap((e) => ["start", "pause", "amt", "rekey", "confirm"].map((k) => e + "_" + k)) },
+  // 0.2.12 連接交易所被金鑰檢查擋下(renderer/trade.js cxRefusedTrack;值與順序同 api,api 先上)。視角_碼;不帶交易所名與原因原文
+  cx_refused: { code: ["l", "c"].flatMap((e) => ["IP_OR_KEY", "REJECTED", "NETWORK", "LIB_BROKEN", "PAIR", "KEY_FORMAT", "SECRET", "TRADING_OFF", "MODE", "CLOCK", "RATE", "NO_CHECK", "HOST", "UNKNOWN"].map((k) => e + "_" + k)) },
 };
 // macct_refused 的縮碼(= api desktop_telemetry.MACCT_REFUSED_SHORT;拒收碼超過 16 字的);表外的碼送 UNKNOWN(api 同一格也是本機金鑰閘讀不到淨值的碼)
 const MACCT_REFUSED_SHORT = { ACCOUNT_ID_UNREADABLE: "ID_UNREADABLE", MULTI_ACCOUNT_UNAVAILABLE: "MULTI_UNAVAIL", NOT_MULTI_ACCOUNT: "NOT_MULTI" };
@@ -619,7 +665,7 @@ const ONCE = ["app_first_open", "first_backtest_done", "first_reply_done", "ab_f
 const DAILY = ["feature_used", "acct_card_shown", "acct_card_click", "acct_card_back", "turn_failed", "connect_failed",
   "plan_start_res", "update_failed", "lib_blocked", "heartbeat", "engine_setup", "engine_opt_fail", "lib_pick", "idea_sent", "detect_fail",
   "device_type", "reply_notif", "auth_fail", "cli_auth", "key_verify", "lib_sort", "lib_bindbuy", "lib_bindplan", "lib_cardplan", "lib_login_go",
-  "data_card_shown", "app_quit", "app_crash", "engine_fail", "turn_fail_why", "lib_buy_result", "mkt_q", "mkt_set", "acct_card_alt", "acct_card_alt_click", "free_low_shown", "ai_credit_line", "plan_box", "plan_box_res", "plan_bind_res", "addon_res", "addon_pick", "auto_resume", "auto_iter_done", "auto_iter_rounds", "bt_flagged", "answer_shown", "answer_sent", "answer_missed", "answer_undo", "lib_mkt", "lib_use_mkt", "wd_mkt", "plan_cycle_toggle", "fault_shown", "fault_act", "fault_again", "fault_recover", "pbn_shown", "pbn_click", "pbn_close", "ud_stale_shown", "ud_gate_shown", "ud_sc_card_shown", "ud_sc_bad_shown", "ud_sc_run", "ud_xfer_blocked", "ud_key_saved", "pick_auto_block", "pick_auto_retry", "live_venue", "fr_click", "fr_resume", "macct_scope", "macct_added", "macct_refused", "macct_removed", "macct_pause", "macct_alloc", "macct_row", "sfolder_agent", "data_gap", "user_tab"];
+  "data_card_shown", "app_quit", "app_crash", "engine_fail", "turn_fail_why", "lib_buy_result", "mkt_q", "mkt_set", "acct_card_alt", "acct_card_alt_click", "free_low_shown", "ai_credit_line", "plan_box", "plan_box_res", "plan_bind_res", "addon_res", "addon_pick", "auto_resume", "auto_iter_done", "auto_iter_rounds", "bt_flagged", "mc_import", "mc_data", "answer_shown", "answer_sent", "answer_missed", "answer_undo", "lib_mkt", "lib_use_mkt", "wd_mkt", "plan_cycle_toggle", "fault_shown", "fault_act", "fault_again", "fault_recover", "pbn_shown", "pbn_click", "pbn_close", "ud_stale_shown", "ud_gate_shown", "ud_sc_card_shown", "ud_sc_bad_shown", "ud_sc_run", "ud_xfer_blocked", "ud_key_saved", "pick_auto_block", "pick_auto_retry", "live_venue", "fr_click", "fr_resume", "fr_change", "fr_compare", "macct_scope", "macct_added", "macct_refused", "macct_removed", "macct_pause", "macct_alloc", "macct_row", "cx_refused", "sfolder_agent", "data_gap", "user_tab", "upd_boot", "sys_notif"];
 // 每日一則、不分屬性值:心跳一天只要一列(live 記當天第一次送出那一刻的),下單中途開關不多送
 const DAILY_ONE = ["heartbeat"];
 // live_venue 要送的值(spec desktop-live-venue-telemetry §2)。report = 狀態檔的 report,ready = main.js 的 venueReady(原本那個帳戶四格都在才算)。
@@ -649,15 +695,19 @@ function startsNone(report, result) {
 function runState(st, live) {
   if (live) return "live";
   const r = st && st.report && typeof st.report === "object" ? st.report : null;
-  if (r && r.halt && r.halt.halted === true) return "off:halt";
+  if (TT.paused(r)) return "off:halt";
   const rc = r && r.daemon && r.daemon.reconciler;
   if (st && (st.running === false || (rc && rc.running === false))) return "off:proc";
   return "unknown";
 }
-// heartbeat 的 live:HALT 掛著先講;maybeLive = main.js tradeMaybeLive 的真假,readFailing = TT.localLine 是 readFailing
+// 停的那一份暫停:整台的;每個帳戶各自停著時拿最後停的那個帳戶的(停下來是那一下造成的)
+function stopHalt(st) {
+  return TT.pausedHalts(st && st.report).reduce((a, h) => (!a || String(h.at || "") > String(a.at || "") ? h : a), null);   // at 是 ISO 字串
+}
+// heartbeat 的 live:HALT 掛著先講(整台的,或每個帳戶都各自暫停);maybeLive = main.js tradeMaybeLive 的真假,readFailing = TT.localLine 是 readFailing
 function heartbeatLive(st, maybeLive, readFailing) {
   const r = st && st.report && typeof st.report === "object" ? st.report : null;
-  if (r && r.halt && r.halt.halted === true) return "halt";
+  if (TT.pausedHalts(r).some((h) => h.halted === true)) return "halt";
   return !maybeLive ? "off" : readFailing ? "retry" : "on";
 }
 // HALT 的 source 是自動來源:照 source、不看指令(換綁後帳戶守門自己掛的 reconciler HALT 不是用戶解綁)。
@@ -750,10 +800,10 @@ function createTradeStop(o) {
         return old;
       }
       if (!m || m.boot || s === "unknown") return null;
-      if (!pending) { pending = { first: s, at: now(), halt: s === "off:halt" ? st.report.halt : null }; return null; }
+      if (!pending) { pending = { first: s, at: now(), halt: s === "off:halt" ? stopHalt(st) : null }; return null; }
       // HALT 多等一輪(closing 與指令的 ack 落地);off:proc 滿 120 秒。大類照第一輪鎖住的
       if (pending.first === "off:halt" || now() - pending.at >= STOP_PROC_MS) {
-        const h = s === "off:halt" ? st.report.halt : pending.halt;
+        const h = s === "off:halt" ? stopHalt(st) : pending.halt;
         return finish(stopWhy({ halt: h, lastCmd: o.lastCmd(), nowMs: now(), first: pending.first }));
       }
       return null;
@@ -765,8 +815,8 @@ function createTradeStop(o) {
       if (!m || m.boot) return null;
       let why;
       if (confirmed === "quit" || confirmed === "update") why = confirmed;
-      else if (pending) why = stopWhy({ halt: pending.first === "off:halt" ? (runState(st, live) === "off:halt" ? st.report.halt : pending.halt) : null, lastCmd: o.lastCmd(), nowMs: now(), first: pending.first });
-      else if (runState(st, live) === "off:halt") why = stopWhy({ halt: st.report.halt, lastCmd: o.lastCmd(), nowMs: now(), first: "off:halt" });
+      else if (pending) why = stopWhy({ halt: pending.first === "off:halt" ? (runState(st, live) === "off:halt" ? stopHalt(st) : pending.halt) : null, lastCmd: o.lastCmd(), nowMs: now(), first: pending.first });
+      else if (runState(st, live) === "off:halt") why = stopWhy({ halt: stopHalt(st), lastCmd: o.lastCmd(), nowMs: now(), first: "off:halt" });
       else why = "other";
       return finish(why);
     },
@@ -790,11 +840,17 @@ const EXTRA = { update_failed: { loc: ["apps", "volume", "translocated", "other_
 /* feature_used 單一 name 的第二格。api 收在 EXTRA_PROPS["feature_used:<name>"],值同一份(tests 比對)。選填:不對就不帶、事件照送。
    跟 EXTRA 不同,這格進每日去重鍵:chat_sent 每個 src 每天各送一則,不然當天先代送了,之後自己打字就量不到。
    src 的值由 renderer 各送出點給(submitMessage opts.src),意思見 api 登記 JSON 的 chat_sent */
-const FEATURE_EXTRA = { chat_sent: { src: ["input", "button", "form", "resend", "auto", "other"] }, tv_draw_sent: { src: ["paste"] } };
+const FEATURE_EXTRA = { chat_sent: { src: ["input", "button", "form", "resend", "auto", "other"] },
+  // agent 出題的表單(spec clarify-form-v2 C9):n 題數;own 有沒有送自打的字;chg 有沒有改建議;why = runtime done.form_bad。clarify_click 三格全對才帶
+  clarify_shown: { n: ["1", "2", "3", "4", "5"] },
+  clarify_click: { own: ["yes", "no"], n: ["1", "2", "3", "4", "5"], chg: ["kept", "changed"] },
+  clarify_bad: { why: ["count", "len", "char", "dup", "shape", "act", "gone", "again"] },
+  fubf_probe_fail: { why: ["no_futures", "multi_account", "not_signed", "sdk_log", "version", "timeout", "read", "unknown"] },   // = runtime fubon_connect.LOGIN_STATES 的值;不帶券商訊息
+  tv_draw_sent: { src: ["paste"] } };
 const SID_RE = /^[0-9a-f]{16}$/;
 const SID_KEY_RE = /^[0-9a-f]{64}$/;
 // 畫面(track-event)只准送這幾個;里程碑(app_first_open、login_done…)與主行程自己判的(plan_start_res、update_failed)不收
-const FROM_RENDERER = ["acct_card_shown", "acct_card_click", "acct_card_back", "turn_failed", "connect_failed", "first_reply_done", "lib_blocked", "lib_pick", "idea_sent", "detect_fail", "auth_fail", "cli_auth", "key_verify", "lib_sort", "lib_bindbuy", "lib_bindplan", "lib_cardplan", "lib_login_go", "data_card_shown", "turn_fail_why", "lib_buy_result", "mkt_q", "mkt_set", "acct_card_alt", "acct_card_alt_click", "free_low_shown", "ai_credit_line", "plan_box", "plan_box_res", "plan_bind_res", "addon_res", "addon_pick", "auto_resume", "answer_shown", "answer_sent", "answer_missed", "answer_undo", "lib_mkt", "lib_use_mkt", "wd_mkt", "plan_cycle_toggle", "fault_shown", "fault_act", "fault_again", "fault_recover", "ab_first_reply", "pbn_shown", "pbn_click", "pbn_close", "ud_stale_shown", "ud_gate_shown", "ud_sc_card_shown", "ud_sc_bad_shown", "ud_xfer_blocked", "ud_key_saved", "team_action", "team_join_confirmed", "team_member_removed", "team_ai_payer_empty", "pick_auto_block", "pick_auto_retry", "fr_shown", "fr_click", "fr_resume", "fr_dock", "macct_scope", "macct_added", "macct_refused", "macct_removed", "macct_pause", "macct_alloc", "macct_row"];
+const FROM_RENDERER = ["acct_card_shown", "acct_card_click", "acct_card_back", "turn_failed", "connect_failed", "first_reply_done", "lib_blocked", "lib_pick", "idea_sent", "detect_fail", "auth_fail", "cli_auth", "key_verify", "lib_sort", "lib_bindbuy", "lib_bindplan", "lib_cardplan", "lib_login_go", "data_card_shown", "turn_fail_why", "lib_buy_result", "mkt_q", "mkt_set", "acct_card_alt", "acct_card_alt_click", "free_low_shown", "ai_credit_line", "plan_box", "plan_box_res", "plan_bind_res", "addon_res", "addon_pick", "auto_resume", "answer_shown", "answer_sent", "answer_missed", "answer_undo", "lib_mkt", "lib_use_mkt", "wd_mkt", "plan_cycle_toggle", "fault_shown", "fault_act", "fault_again", "fault_recover", "ab_first_reply", "pbn_shown", "pbn_click", "pbn_close", "ud_stale_shown", "ud_gate_shown", "ud_sc_card_shown", "ud_sc_bad_shown", "ud_xfer_blocked", "ud_key_saved", "team_action", "team_join_confirmed", "team_member_removed", "team_ai_payer_empty", "pick_auto_block", "pick_auto_retry", "fr_shown", "fr_click", "fr_resume", "fr_dock", "fr_change", "fr_compare", "macct_scope", "macct_added", "macct_refused", "macct_removed", "macct_pause", "macct_alloc", "macct_row", "cx_refused"];
 const DAY_RE = /^[0-9]{8}$/;
 const DEFAULT_ON = true;   // Wei 2026-09-21:預設開、照實告知、可關
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -821,6 +877,9 @@ function createTelemetry(opts) {
   const inflight = new Set();   // 只送一次 / 每日一次的事件:送出中不重送(記帳在 2xx 之後,中間那段靠它;同一秒連點兩下就是這裡擋)
   const nowMs = () => (typeof opts.now === "function" ? opts.now() : Date.now());
   const today = () => new Date(nowMs()).toISOString().slice(0, 10).replace(/-/g, "");
+  // 還沒送的通知則數:[{ day, at: 那天最後一則的時間, n: { 短名: 幾則 } }];讀不懂的丟掉
+  const notifOf = (raw) => (Array.isArray(raw) ? raw : []).filter((d) => d && typeof d === "object" && DAY_RE.test(d.day) && Number.isSafeInteger(d.at) && d.n && typeof d.n === "object" && !Array.isArray(d.n))
+    .map((d) => ({ day: d.day, at: d.at, n: Object.fromEntries(Object.entries(d.n).filter(([, v]) => Number.isSafeInteger(v) && v > 0)) })).slice(-NOTIF_DAYS);
   // 狀態檔裡的 daily 讀不出形狀(舊版沒有、被改壞)= 當今天什麼都還沒送:最壞是多送一則,api 會去重
   const dailyOf = (raw) => raw && typeof raw === "object" && DAY_RE.test(raw.day) && Array.isArray(raw.keys)
     ? { day: raw.day, keys: raw.keys.filter((k) => typeof k === "string") } : { day: today(), keys: [] };
@@ -837,9 +896,9 @@ function createTelemetry(opts) {
     // 沒檔 = 真新安裝、不可能有存量:策略三步從空的開始,不 seed——seed 只給升級(有檔沒 strat),
     // 否則引擎一裝好 agent 就寫出的第一支會在第一次 tick 被當成存量吞掉
     st = ok ? { install_id: raw.install_id, enabled: raw.enabled !== false && (raw.enabled === true || DEFAULT_ON),
-        sent: Array.isArray(raw.sent) ? raw.sent.filter((e) => ONCE.indexOf(e) >= 0) : [], daily: dailyOf(raw.daily), strat: stratOf(raw.strat),
+        sent: Array.isArray(raw.sent) ? raw.sent.filter((e) => ONCE.indexOf(e) >= 0) : [], daily: dailyOf(raw.daily), strat: stratOf(raw.strat), notif: notifOf(raw.notif),
         sid_key: typeof raw.sid_key === "string" && SID_KEY_RE.test(raw.sid_key) ? raw.sid_key : null }
-      : { install_id: crypto.randomUUID(), enabled: exists ? false : DEFAULT_ON, sent: [], daily: dailyOf(null),
+      : { install_id: crypto.randomUUID(), enabled: exists ? false : DEFAULT_ON, sent: [], daily: dailyOf(null), notif: [],
         strat: exists ? null : { created: [], backtested: [], deployed: [] }, sid_key: null };
     if (!ok) save();
     return st;
@@ -847,7 +906,7 @@ function createTelemetry(opts) {
   function save() {
     try {   // tmp + rename:寫到一半當機不會留下壞檔
       const tmp = file + ".tmp";
-      fs.writeFileSync(tmp, JSON.stringify({ install_id: st.install_id, enabled: st.enabled, sent: st.sent, daily: st.daily, strat: st.strat, sid_key: st.sid_key }), { mode: 0o600 });
+      fs.writeFileSync(tmp, JSON.stringify({ install_id: st.install_id, enabled: st.enabled, sent: st.sent, daily: st.daily, strat: st.strat, notif: st.notif, sid_key: st.sid_key }), { mode: 0o600 });
       fs.renameSync(tmp, file);
     } catch (_) { /* 記不住=下次多送一則,api 會去重 */ }
   }
@@ -864,8 +923,8 @@ function createTelemetry(opts) {
     if (typeof tok === "string" && tok) b.token = tok;
     return b;
   }
-  // done(r):只有真的排出門的那則才會叫,r = post 的回應(送不出去是 null)。給 strategySteps 記帳用
-  function track(event, props, done) {
+  // done(r):只有真的排出門的那則才會叫,r = post 的回應(送不出去是 null)。給 strategySteps、notifFlush 記帳用;at = 事情發生的時間,沒給就是現在
+  function track(event, props, done, at) {
     try {
       const s = load();
       if (!s.enabled) return false;
@@ -873,6 +932,7 @@ function createTelemetry(opts) {
       if (once && (s.sent.indexOf(event) >= 0 || inflight.has(event))) return false;
       const b = body(event, props);
       if (!b) return false;
+      if (at) b.client_ts = at;
       const fx = event === "feature_used" ? FEATURE_EXTRA[b.props.name] : null;
       if (fx && props && Object.keys(fx).every((k) => typeof props[k] === "string" && fx[k].indexOf(props[k]) >= 0)) for (const k of Object.keys(fx)) b.props[k] = props[k];
       // 每日一次的事件:鍵 = 事件 + 那一格屬性值(白名單驗過的那個,不是呼叫端給的原字);今天送過 / 送出中都不再出門
@@ -955,6 +1015,30 @@ function createTelemetry(opts) {
       return went;
     } catch (_) { return 0; }   // 追蹤永遠不能炸
   }
+  /* 系統通知跳了幾則:當天只在本機數,過了那一天(UTC)每種送一列。關著的時候不數。送到了(2xx,或 api 不收的 4xx)才從本機拿掉;
+     今天已經送過同一種同一級的(補前幾天的時候會撞到),留到明天——api 一天一列,同一天送第二列會不見 */
+  function notif(type) {
+    try {
+      const s = load();
+      if (!s.enabled || !type) return;   // 沒給 type 的不是自動下單的(回覆好了、瀏覽器要驗證、手機對話),不數
+      const k = Object.prototype.hasOwnProperty.call(NOTIF_KIND, type) ? NOTIF_KIND[type] : "other", day = today();
+      let d = s.notif.find((x) => x.day === day);
+      if (!d) { d = { day, at: 0, n: {} }; s.notif = s.notif.concat(d).slice(-NOTIF_DAYS); }
+      d.n[k] = (d.n[k] || 0) + 1; d.at = nowMs();
+      save(); notifFlush();
+    } catch (_) { /* 追蹤永遠不能炸 */ }
+  }
+  function notifFlush() {
+    for (const d of load().notif.filter((x) => x.day !== today())) {
+      for (const k of Object.keys(d.n)) {
+        track("sys_notif", { k: k + "." + (NOTIF_BUCKETS.find((b) => d.n[k] >= b[0]) || [])[1] }, (r) => {
+          if (!r || !r.status || r.status === 429 || r.status >= 500) return;
+          delete d.n[k]; if (!Object.keys(d.n).length) st.notif = st.notif.filter((x) => x !== d);
+          save();
+        }, d.at);
+      }
+    }
+  }
   let stratTimer = null;
   function stratStart() {
     if (stratTimer || typeof opts.strategies !== "function") return;
@@ -967,18 +1051,19 @@ function createTelemetry(opts) {
     // 先看關了沒、今天送過沒:heartbeat() 要同步讀下單狀態檔,一天 144 輪只有一輪會出門
     beat = setInterval(() => {
       try { if (load().enabled && dailyKeys().indexOf("heartbeat") < 0 && !inflight.has("heartbeat")) track("heartbeat", opts.heartbeat()); } catch (_) { /* 追蹤永遠不能炸 */ }
+      try { notifFlush(); } catch (_) { /* 追蹤永遠不能炸 */ }
       try { const k = typeof opts.deviceType === "function" ? opts.deviceType() : null; if (k) track("device_type", { kind: k }); } catch (_) { /* 追蹤永遠不能炸 */ }
     }, opts.heartbeatMs || HEARTBEAT_MS);
     if (beat.unref) beat.unref();
   }
   return {
-    track,
+    track, notif,
     sentOnce: (ev) => ONCE.indexOf(ev) >= 0 && load().sent.indexOf(ev) >= 0,
-    start() { track("app_first_open"); track("app_open"); beatStart(); stratStart(); },   // 關掉 / 已送過:track 自己會擋;心跳與策略三步的計時器各只排一次
+    start() { track("app_first_open"); track("app_open"); try { notifFlush(); } catch (_) { /* 追蹤永遠不能炸 */ } beatStart(); stratStart(); },   // 關掉 / 已送過:track 自己會擋;心跳與策略三步的計時器各只排一次
     strategySteps,
     isEnabled: () => load().enabled,
     // 重新打開立即恢復:這次啟動的那兩則補送(app_open 由 api 每日去重;app_first_open 送過就不會再送)
-    setEnabled(on) { const was = load().enabled; st.enabled = !!on; save(); if (st.enabled && !was) this.start(); },
+    setEnabled(on) { const was = load().enabled; st.enabled = !!on; if (!st.enabled) st.notif = []; save(); if (st.enabled && !was) this.start(); },
     installId: () => load().install_id,
     // 這個每日事件今天(任一值)送過或正在送:主行程拿來決定要不要為了它開子行程(cli_auth 開 app 那一則)
     sentToday(event) {
@@ -1030,11 +1115,11 @@ function createCrashWatch(o) {
 }
 /* unclean_exit:啟動時把 session 檔寫成 clean:false、正常結束(will-quit)寫回 true。下次開 app 讀到 false = 上次沒正常結束
    (主行程原生當掉、被強制結束;只有這個方法抓得到)。沒有檔、讀不出來 = 當成正常(新安裝、舊版升上來不誤報) */
-function sessionMark(file, clean) {
+function sessionMark(file, clean, how) {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const tmp = file + ".tmp";
-    fs.writeFileSync(tmp, JSON.stringify({ clean }));
+    fs.writeFileSync(tmp, JSON.stringify(how ? { clean, how } : { clean }));
     fs.renameSync(tmp, file);
   } catch (_) { /* 記不了 = 下次少報或多報一則 */ }
 }
@@ -1044,7 +1129,12 @@ function sessionOpen(file) {
   sessionMark(file, false);
   return unclean;
 }
-const sessionClose = (file) => sessionMark(file, true);
+// 上次怎麼結束(upd_boot 的 was):os 關機或登出、quit 正常關閉、kill 沒正常結束、unk 分不出來(沒有檔、舊版寫的沒有 how)
+function sessionEnd(file) {
+  try { const o = JSON.parse(fs.readFileSync(file, "utf8")); return o.clean === false ? "kill" : o.clean === true && (o.how === "os" || o.how === "quit") ? o.how : "unk"; } catch (_) { return "unk"; }
+}
+// 關機時 session-end 之後 will-quit 可能也跑到:先記的 os 留著
+const sessionClose = (file, how) => sessionMark(file, true, how && sessionEnd(file) === "os" ? "os" : how);
 
 module.exports = { createTelemetry, EVENTS, EXTRA, MACCT_REFUSED_SHORT, FEATURE_EXTRA, FROM_RENDERER, STRAT_KINDS, STRAT_MARKETS, statusHeaders, anyBacktest, cliAuthHow,
-  liveVenues, startsNone, runState, heartbeatLive, stopWhy, durBucket, createTradeStop, STOP_BOOT_MS, rendGoneKind, createCrashWatch, sessionOpen, sessionClose };
+  liveVenues, startsNone, runState, heartbeatLive, stopWhy, durBucket, createTradeStop, STOP_BOOT_MS, rendGoneKind, createCrashWatch, sessionOpen, sessionClose, sessionEnd };

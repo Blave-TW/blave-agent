@@ -1,6 +1,7 @@
 // 自動下單每分鐘自己重畫,正在看下面的人不能被拉回上面(12-29 Wei 實機)。假節點量不到捲動,所以在真的 Chromium 裡量(看不見的視窗)。
 // 根因:總覽邊清空邊接,接到一半為了記號的字寬量了一次版面,捲動位置被夾到還沒接完的高度。
-//   總覽與其他分頁:重畫後留在原處,捲到一半與捲到底都是
+//   總覽:重畫、權益／績效讀不到、讀回來,捲到一半與捲到底都留在原處,整頁高度也不變;連著讀不到滿 3 分鐘才在圖下面講;換期間就不留上一份
+//   其他分頁:重畫後留在原處
 // 跑法:BLAVE_TEST_WINDOW=1 node tests/check_shell_ov_scroll.js(沒設就 SKIP)
 const fs = require("fs"), path = require("path"), os = require("os");
 const SHELL = path.join(__dirname, "..", "shell");
@@ -36,15 +37,17 @@ function page() {
     tradeEvents: async () => ({ code: "OK", events: Array.from({ length: 12 }, (_, i) => ({ id: i + 1, ts: NOW - 3600 * (i + 1), type: i % 2 ? "halt" : "resume", venue: null, payload: { source: "web" } })) }) };
   let box = null;
   window.T = { X,
-    async open(env, multi, tab) {
-      Object.assign(X, { eq: "ok", pf: "ok" }); ENV.cur = env; TR = TR_BAGS[env]; Object.assign(TR.api, api); TR.open = true; TR.view = "tr"; TR.tab = tab; TR.scope = null; TR.sig = {}; TR.list = [{ name: "a", displayName: "a" }]; TR.listLoaded = true;
+    async open(env, multi, tab, scope) {
+      Object.assign(X, { eq: "ok", pf: "ok" }); ENV.cur = env; TR = TR_BAGS[env]; Object.assign(TR.api, api); TR.open = true; TR.view = "tr"; TR.tab = tab; TR.scope = scope || null; TR.sig = {}; TR.list = [{ name: "a", displayName: "a" }]; TR.listLoaded = true;
       TR.st = { running: true, alive: true, report: report(multi), cloud: { code: "OK", epoch: 1, machine: { state: "running" }, strategies: [] } };
-      Object.assign(TR.ov, { days: 30, at: Date.now(), auth: trOvAuthSig(), curve: null, perf: null, more: false, gate: null });
+      Object.assign(TR.ov, { days: 30, at: Date.now(), auth: trOvAuthSig(), curve: null, perf: null, got: null, more: false, gate: null });
       for (const id of ["main-empty", "rp"]) $(id).hidden = true; $("tr").hidden = false; for (const x of ["over", "pos", "assets", "hist", "set"]) $("tr-" + x).hidden = x !== tab;
       box = $("tr-" + tab); if (tab === "over") await trLoadCurve(); else trPaintTab(); box.scrollTop = 0; return box.scrollHeight - box.clientHeight; },
     async load(eq, pf) { Object.assign(X, { eq, pf }); await trLoadCurve(); return this.at(); },
+    async days(n) { TR.ov.days = n; return this.load("bad", "bad"); },
     paint() { TR.sig = {}; trPaintTab(); return this.at(); },
     to(y) { box.scrollTop = y; return this.at(); },
+    late() { for (const k in TR.ov.got) TR.ov.got[k].at -= 180000; },
     // [捲到哪, 整頁多高, 還有沒有曲線, 「讀不到」講了幾句]
     at: () => [Math.round(box.scrollTop), box.scrollHeight, box.querySelectorAll(".ov-frame").length, [...box.querySelectorAll(".pf-state, .pf-foot")].filter((x) => /讀不到/.test(x.textContent)).length] };
 }
@@ -54,13 +57,16 @@ app.whenReady().then(async () => {
   await w.loadFile(path.join(SHELL, "renderer", "index.html")); await new Promise((r) => setTimeout(r, 1000));
   const js = (s) => w.webContents.executeJavaScript(s, true).catch((e) => { throw new Error(s.slice(0, 80) + ": " + e.message); }), J = JSON.stringify;
   await js("(" + page + ")()");
-  for (const [env, multi] of [["cloud", false], ["cloud", true], ["local", false], ["local", true]]) {
-    const n = (env === "cloud" ? "雲端" : "這台電腦") + (multi ? "、全部帳戶" : "、單帳戶"), max = await js(`T.open(${J(env)}, ${multi}, "over")`);
+  for (const [env, multi, scope] of [["cloud", false], ["cloud", true], ["local", false], ["local", true, "okx"]]) {
+    const n = (env === "cloud" ? "雲端" : "這台電腦") + (multi ? scope ? "、多帳戶看一個" : "、全部帳戶" : "、單帳戶"), max = await js(`T.open(${J(env)}, ${multi}, "over", ${J(scope || null)})`);
     for (const [say, y] of [["捲到一半", 370], ["捲到底", max]]) {
       const was = await js(`T.to(${y})`), got = {};
-      for (const [k, s] of [["重畫", "T.paint()"], ["重讀", 'T.load("ok", "ok")']]) got[k] = await js(s);
+      for (const [k, s] of [["重畫", "T.paint()"], ["權益讀不到", 'T.load("bad", "ok")'], ["權益讀回來", 'T.load("ok", "ok")'], ["績效讀不到", 'T.load("ok", "bad")'], ["績效讀回來", 'T.load("ok", "ok")'], ["兩份都斷線", 'T.load("throw", "throw")'], ["又一輪", 'T.load("throw", "throw")'], ["都讀回來", 'T.load("ok", "ok")']]) got[k] = await js(s);
       ok(`${n} ${say}:${Object.keys(got).join("、")},位置與整頁高度都不變`, max > 400 && was[0] === y && was[2] === 1 && Object.values(got).every((g) => J(g) === J(was)), { max, was, got });
     }
+    await js("T.to(370)"); await js("T.late()"); const late = await js('T.load("bad", "bad")'), back = await js('T.load("ok", "ok")');
+    ok(`${n} 連著 3 分鐘讀不到:曲線還在、位置不變,績效與曲線下面各講一句;讀回來就收掉`, late[0] === 370 && late[2] === 1 && late[3] === 2 && back[0] === 370 && back[3] === 0, [late, back]);
+    const other = await js("T.days(7)"); ok(`${n} 換了期間又讀不到:不拿上一個期間的來畫`, other[2] === 0 && other[3] === 2, other);
   }
   for (const env of ["cloud", "local"]) for (const multi of [false, true]) for (const tab of ["pos", "assets", "hist", "set"]) {
     w.setContentSize(1280, tab === "hist" ? 640 : 300); await new Promise((r) => setTimeout(r, 150));

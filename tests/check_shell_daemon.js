@@ -85,6 +85,10 @@ const host = createDaemonHost({ python: PY, script: path.join(ROOT, "runtime", "
     && [true, false, "true", 1, null].every((v) => !argsOk("credentials", { env: { PAPER_API_KEY: "paper", PAPER_SECRET_KEY: "paper", PAPER_BOUND_TS: "1789920000" }, clear_book: v }))
     && [false, "true", 1, null].every((v) => !argsOk("credentials_remove", { env: ["PAPER_API_KEY"], clear_book: v })
       && !argsOk("close_then_unbind", { env: ["PAPER_API_KEY"], clear_book: v })));
+  t("平倉後解除收 close_state: true(兩種形狀),其他值拒;直接解除不收",
+    argsOk("close_then_unbind", { env: ["PAPER_API_KEY"], request_id: "r1", clear_book: true, close_state: true }) && argsOk("close_then_unbind", { account: "okx__a2", request_id: "r1", close_state: true })
+    && [false, "true", 1, null].every((v) => !argsOk("close_then_unbind", { env: ["PAPER_API_KEY"], close_state: v }) && !argsOk("close_then_unbind", { account: "okx__a2", close_state: v }))
+    && !argsOk("credentials_remove", { env: ["PAPER_API_KEY"], close_state: true }) && !argsOk("credentials_remove", { account: "okx__a2", close_state: true }));
   t("amounts:名字、有限非負數、上限", argsOk("amounts", { amounts: { a_b: 1000, c: 0 } }) && !argsOk("amounts", { amounts: { a: -1 } })
     && !argsOk("amounts", { amounts: { a: 1e12 } }) && !argsOk("amounts", { amounts: { "../x": 1 } }) && !argsOk("amounts", { amounts: { a: "1" } }));
   // 台指期換執行合約(txf-contract-switch §1):contracts 選填、整份;值只收三個家族代號原字、名字要在這次的 amounts 裡
@@ -198,6 +202,35 @@ const host = createDaemonHost({ python: PY, script: path.join(ROOT, "runtime", "
       t(c + " 整台:一筆、不帶帳戶(結果的 accounts= 只是順便解掉的那幾個)", await did(c, {}, w + " accounts=okx__a2 kept=okx; reconciler already running") === JSON.stringify([[c, ""]]) && await did(c, two, "看不懂") === JSON.stringify([[c, "okx", "okx"], [c, ...A2]]));
     }
     t("綁定的 account 可以是 new:不當帳戶記", await did("credentials", { env: { OKX_API_KEY: "k-123456", OKX_SECRET_KEY: "s-123456", OKX_PASSPHRASE: "p-123456" }, venue: "okx", account: "new" }, "ok", { trusted: true }) === '[["venue_connected",""]]' && !/new/.test(fs.readFileSync(uf, "utf8")));
+    /* 解除帳戶與曲線、「已連接」寫哪一家:OKX 是有記錄的那一個,旁邊加開 Binance */
+    { const eqh = path.join(S2, "equity_history.jsonl"), sec = Math.floor(Date.now() / 1000), on = { credentials: true, account: true }, K = { OKX_API_KEY: "k-123456", OKX_SECRET_KEY: "s-123456", OKX_PASSPHRASE: "p-123456" };
+      const two = (v, ids) => fs.writeFileSync(rep, JSON.stringify({ venues: v, trade_accounts: ids.map((id) => ({ id, bound: true })), account: { venues: { okx: { ok: true, equity: 3, currency: "USDT" }, binance__a2: { ok: true, equity: 5, currency: "USDT" } } } }));
+      const seed = () => { fs.writeFileSync(eqh, [7200, 3600].map((ago, i) => JSON.stringify({ ts: sec - ago, venue: "okx", equity: 300 + i, currency: "USDT" }) + "\n").join("")); two({ okx: on, binance__a2: { credentials: true, account: false } }, ["binance__a2", "okx"]); };
+      const cut = async (args) => { seed(); const sent = did("credentials_remove", args, "removed"); if (args.account === "okx") two({ binance__a2: { credentials: true, account: false } }, ["binance__a2"]);   // 回報比回覆先換:它已經不在上面
+        await sent; two({ okx: on, binance__a2: { credentials: true, account: false } }, ["binance__a2", "okx"]); const e = h2.equity({ days: "all" }); return [e.curve.length, e.baseline_ts === sec - 7200]; };
+      const other = await cut({ account: "binance__a2" }), self = await cut({ account: "okx" }), whole = await cut({ env: ["OKX_API_KEY"] });
+      t("解除別的帳戶:有記錄的那一個的曲線與起算點都留著;解除它自己、單帳戶的解除照舊重新起算", JSON.stringify([other, self, whole]) === "[[2,true],[0,false],[0,false]]");
+      // 平倉並解除:機器平完、回報裡不見了才算。okx 與加開的都解除後再綁 OKX 的另一個帳戶,代號又是 okx
+      const gone = async (account, left) => { await did("close_then_unbind", { account }, "x"); two(left.okx ? { okx: on } : left, Object.keys(left)); h2.status(); };
+      const next = () => { fs.appendFileSync(eqh, JSON.stringify({ ts: sec, venue: "okx", equity: 5000, currency: "USDT" }) + "\n"); two({ okx: on }, ["okx"]); const e = h2.equity({ days: "all" }); return [e.curve.map((x) => x.equity), e.baseline_ts === sec]; };
+      seed(); await gone("binance__a2", { okx: on }); const keep = h2.equity({ days: "all" }).curve.length;
+      seed(); await gone("okx", { binance__a2: { credentials: true, account: false } }); await gone("binance__a2", {}); const fresh = next();
+      t("平倉並解除:別的帳戶不動有記錄的那條曲線;有記錄的那一個解除後,同一家另一個帳戶從它自己的第一點開始", JSON.stringify([keep, fresh]) === "[2,[[5000],true]]");
+      // 逾時之後才讀到的成功也算:解除帳戶兩條路都重新起算
+      const late = async (cmd) => { for (let i = 0; i < 40; i++) { seed(); fs.writeFileSync(says, "x"); const r = await h2.send(cmd, { account: "okx" }, { timeoutMs: 60 }); if (!r.ok) continue; two({}, []); h2.status(); return next(); } return null; };
+      const l1 = await late("credentials_remove"), l2 = await late("close_then_unbind");
+      t("解除在逾時之後才讀到成功:曲線一樣重新起算", JSON.stringify([l1, l2]) === "[[[5000],true],[[5000],true]]");
+      // 台灣四家期貨商加開的帳戶:回報的 venues 寫交易所名、帳戶清單寫代號。還在上面就還沒解除;讀不到 .env 的那一輪不算
+      const resets = () => fs.readFileSync(eqh, "utf8").split("\n").filter((l) => /"reset"/.test(l)).length, saw = () => { h2.status(); return [h2.events({ days: 1 }).map((e) => [e.type, e.account]), resets()]; }, off = [];
+      for (const b of ["president", "capital", "sinopac", "fubon"]) { const id = b + "__a2", gone = (e) => JSON.stringify(e) === JSON.stringify([[["venue_disconnected", id]], 1]), still = (e) => JSON.stringify(e) === "[[],0]";
+        seed(); two({ [b]: on }, [id]);
+        for (const say of ["started", "already_running", "held", "flatten_busy", "key_rejected", "market_closed", "unconfirmed"]) { await did("close_then_unbind", { account: id }, "close_then_unbind=" + say); if (!still(saw())) off.push([b, say, saw()]); }
+        fs.writeFileSync(rep, JSON.stringify({ venues: {}, venues_unread: true })); if (!still(saw())) off.push([b, "unread", saw()]);
+        two({ okx: on }, ["okx"]); if (!gone(saw())) off.push([b, "gone", saw()]); }
+      t("平倉並解除台灣期貨商加開的帳戶:平倉中、停住、沒平成、讀不到設定時都不算解除;真的不見了才記一次、曲線重新起算", !off.length); if (off.length) console.log(JSON.stringify(off));
+      const venue = async (cmd, args, opt) => { await did(cmd, args, "ok", opt); return h2.events({ days: 1 }).map((e) => e.venue); };
+      two({ binance__a2: { credentials: true, account: false } }, ["binance__a2"]); const okx = await venue("credentials", { env: K, venue: "okx", account: "new" }, { trusted: true }), halt = await venue("halt", {});
+      t("加開帳戶:「已連接」寫這次連的那一家;整台的事件寫交易所名,不是帳戶代號", JSON.stringify([okx, halt]) === '[["okx"],["binance"]]'); }
     fs.writeFileSync(uf, ["OKX", "okx__a2222", "../x", 3, null, { a: 1 }, "okx__a2"].map((account) => JSON.stringify({ ts: Math.floor(Date.now() / 1000), type: "resume", venue: "okx", account })).join("\n") + "\n");
     t("讀事件:帳戶形狀不對的拿掉那一欄,事件照列(當整台的)", JSON.stringify(h2.events({ days: 1 }).map((e) => ("account" in e ? e.account : "-"))) === '["-","-","-","-","-","-","okx__a2"]');
     await h2.stop(); fs.rmSync(B2, { recursive: true, force: true }); }

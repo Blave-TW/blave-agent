@@ -24,7 +24,7 @@ const EXEMPT = [
 ];
 
 // 官方產品名照原名(canon 介面標點 13)
-const NAME_OK = ["憑證e總管"];
+const NAME_OK = ["憑證e總管", "富邦e點通"];
 
 const HAN = "一-鿿";
 // [規則名, regex, 怎麼改, 看哪一層] 層:raw＝原文;text＝標籤換成佔位字元(不是刪,刪了會造出假空格或假相鄰)

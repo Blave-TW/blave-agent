@@ -109,10 +109,12 @@ function createPresident({ userData, home, platform = process.platform, seal, ho
   const storePath = path.join(userData, "president.bin");
   const tcemDir = path.join(userData, "president"), tcemPath = path.join(tcemDir, "TCEM.exe");
   const certDir = path.join(home || "", "PSCCA");
-  let picked = null, lastResend = 0, tcemBusy = false;
+  let picked = null, lastResend = 0, tcemBusy = false, typed = false;   // typed = 這次開 app 存了新打的帳密、還沒綁上
 
-  /* 存:{kind, account, password, ca_password?, live}。live = 這個帳號現在在哪個環境(新帳號 false = 測試主機;切正式由 host 那一步改),
-   daemon 重起時跟帳密一起交回去。kind 標記擋掉「把別的 safeStorage 密文換進來」(密文本身沒有完整性保護) */
+  /* 存:{kind, account, password, ca_password?, live, sealed_acct?, sealed_ca?, prev?}。live = 這個帳號現在在哪個環境(新帳號 false = 測試主機;
+   切正式由 host 那一步改),daemon 重起時跟帳密一起交回去。
+   prev = 還沒確定換成之前,原本綁著的那一整組。憑證那一步:成功 → 丟掉 prev;失敗 → 整份還原成 prev(settle);回條沒來(SENT)、app 中途關掉
+   → 兩組都留著,問 daemon .env 綁的是哪一組再定(resync、step)。sealed_ca = 交出去、還沒確定的那個憑證密碼。kind 標記擋掉「把別的 safeStorage 密文換進來」(密文本身沒有完整性保護) */
   function load() {
     try {
       if (!seal.available()) return null;
@@ -137,6 +139,14 @@ function createPresident({ userData, home, platform = process.platform, seal, ho
   /* daemon 手上的帳號是不是存著的這個:憑證那一步交過這個帳號(sealed_acct;回條 SENT 時憑證密碼還沒存)或憑證密碼在。
      改帳號存了新的、還沒重綁 = false:daemon 記憶體裡還是舊帳號,這時送登入會拿舊帳號真的登一次(統一三次鎖帳號) */
   const rebound = (d) => d.ca_password !== undefined || d.sealed_acct === d.account;
+  // 留下 good 那一組、其他都丟掉
+  function settle(good, over) {
+    typed = false;
+    const d = Object.assign({ account: good.account, password: good.password, live: good.live === true }, good.ca_password !== undefined ? { ca_password: good.ca_password } : {},
+      good.sealed_acct !== undefined ? { sealed_acct: good.sealed_acct } : {}, over || {});
+    return write(d);
+  }
+  const caOf = (d) => (d.sealed_ca !== undefined ? d.sealed_ca : d.ca_password);
   function saveCreds(a) {
     const account = a && typeof a.account === "string" ? a.account.trim() : "", password = a && typeof a.password === "string" ? a.password : "";
     if (!ACCOUNT_RE.test(account)) return { code: "BAD_ACCOUNT" };
@@ -145,10 +155,21 @@ function createPresident({ userData, home, platform = process.platform, seal, ho
     const old = load();
     // 同一個帳號改密碼(被統一擋下之後):憑證沒換,憑證密碼照留;換帳號就要重選憑證
     const same = !!old && old.account === account;
-    const keep = Object.assign(same && old.ca_password !== undefined ? { ca_password: old.ca_password } : {}, { live: same && old.live === true });
-    return write(Object.assign({ account, password }, keep)) ? { code: "OK" } : { code: "NO_SEAL" };
+    // 綁著的那一組;還沒綁過 = 沒有可還原的。上一次交出去還沒確定的(sealed_ca)整份接著留,連它自己的 prev
+    const base = old && (old.sealed_ca !== undefined ? old : old.prev || (old.ca_password !== undefined ? old : null));
+    const keep = Object.assign(same && old.ca_password !== undefined ? { ca_password: old.ca_password } : {}, { live: same && old.live === true },
+      base ? { prev: base } : {});
+    if (!write(Object.assign({ account, password }, keep))) return { code: "NO_SEAL" };
+    typed = true; return { code: "OK" };
   }
-  function forget() { picked = null; try { fs.unlinkSync(storePath); } catch (_) {} return true; }
+  /* 存檔的時間(毫秒),沒存過 = null(main.js forgetReplaced)。帳密在選憑證之前就先存,中間可能去申請憑證:還沒綁上過的、
+     這次開 app 剛打的、正在換憑證的都回 null,這時不清 */
+  function savedAt() {
+    if (typed || certBusy) return null;
+    let at; try { at = fs.statSync(storePath).mtimeMs; } catch (_) { return null; }
+    const d = load(); return d && (d.ca_password !== undefined || d.prev) ? at : null;
+  }
+  function forget() { picked = null; typed = false; try { fs.unlinkSync(storePath); } catch (_) {} return true; }
 
   // PSCCA 裡的 .pfx(只看這一層;Dirent.isFile() 對連結是 false)
   function listCerts() {
@@ -253,8 +274,20 @@ function createPresident({ userData, home, platform = process.platform, seal, ho
   function bundle(d, extra) {
     return Object.assign({ account: d.account, password: d.password, ca_password: d.ca_password === undefined ? "" : d.ca_password, live: d.live === true }, extra || {});
   }
-  /* 選好憑證:找到的那張(PSCCA 最新)或「選別的檔案」那張 + 憑證密碼 → cert。成功才把憑證密碼存起來 */
+  /* 選好憑證:找到的那張(PSCCA 最新)或「選別的檔案」那張 + 憑證密碼 → cert。成功才把憑證密碼存起來;失敗 = daemon 還握著原本那組,
+     存著的也還原成那一組(沒送出去的失敗也是),要換的由畫面重試時再交一次 */
+  let certBusy = false;
   async function certUse(a) {
+    if (certBusy) return { code: "BUSY" };
+    certBusy = true;
+    try {
+      const was = load(), r = await certSend(a);
+      // 打了還沒交的(prev 在、sealed_ca 沒有)→ 退回綁著的那組;其他 → 送出前的樣子(上一次還沒確定的照舊沒確定)
+      if (r.code !== "OK" && r.code !== "SENT" && was) { const back = was.prev && was.sealed_ca === undefined; if (back) typed = false; write(back ? was.prev : was); }
+      return r;
+    } finally { certBusy = false; }
+  }
+  async function certSend(a) {
     const d = load(); if (!d) return { code: "NO_CREDS" };
     // null = 沿用存著的那組(改交易密碼後用同一張憑證重綁)
     const caPw = a && typeof a.caPassword === "string" ? a.caPassword : d.ca_password;
@@ -262,13 +295,17 @@ function createPresident({ userData, home, platform = process.platform, seal, ho
     const src = a && a.source === "picked" ? picked : (listCerts()[0] || {}).p;
     if (!src) return { code: "PFX_NONE_FOUND" };
     const h = host(); if (!h || typeof h.sealPresident !== "function") return { code: "DAEMON_DOWN" };
-    const sealed = h.sealPresident(bundle(d, { ca_password: caPw, src }));
+    // resume:開通過、同一個帳號,機器綁好之後自己確認登入、接回下單程式(runtime president_connect._resume_job);舊 runtime 不認得、照舊由畫面送
+    const sealed = h.sealPresident(bundle(d, { ca_password: caPw, src, resume: true }));
     if (!sealed) return { code: "DAEMON_DOWN" };
     // 新帳號 daemon 一律從測試主機開始(回條的 env 為準)
     const own = typeof h.brokerAccount === "function" ? h.brokerAccount("president") : null;   // 多帳戶才有:它自己的帳戶 id
+    // 送出前先記下交出去的是哪一組:等回條那幾秒 app 被關掉,下次開起來才知道兩組都要問
+    const at = d.sealed_ca !== undefined ? Object.assign({}, d, { prev: d }) : d;   // 上一次的憑證密碼也還沒確定:不蓋掉它
+    if (!write(Object.assign({}, at, { sealed_ca: caPw }))) return { code: "NO_SEAL" };
     const r = await send("cert", own ? { sealed, account: own } : { sealed }, 30000);
-    if (r.code === "OK") write(Object.assign({}, d, { ca_password: caPw, sealed_acct: d.account }, r.result && r.result.env ? { live: r.result.env === "live" } : {}));
-    else if (r.code === "SENT") write(Object.assign({}, d, { sealed_acct: d.account }));
+    if (r.code === "OK") settle(d, Object.assign({ ca_password: caPw, sealed_acct: d.account }, r.result && r.result.env ? { live: r.result.env === "live" } : {}));
+    else if (r.code === "SENT") write(Object.assign({}, at, { sealed_ca: caPw, sealed_acct: d.account }));
     return r;
   }
   /* host:{env:"test"|"live"} 或 {url:信上的網址}(一定是測試主機;正式只用 env)。daemon 收下就記住要去的環境——
@@ -291,20 +328,34 @@ function createPresident({ userData, home, platform = process.platform, seal, ho
       extra = Object.assign(extra, { expect });
     }
     const r = await send(name, extra, name === "stop" ? 10000 : DEFERRED_WAIT_MS);
+    if (r.code === "SECRETS_STALE") { const d = load(); if (d && d.prev) write(d.prev); }   // daemon 手上不是這一組 = 憑證那一步沒換成:還原
     if (name === "host" && (r.code === "OK" || r.code === "SENT")) { const d = load(); if (d) write(Object.assign({}, d, { live: extra.env === "live" })); }
     return r;
   }
-  /* daemon 每次起來都是空手:存著的那組要再交一次(.env 已經綁的是這一組才會收,不然回 REBOUND)。主行程的 5 秒輪詢叫 */
+  /* daemon 每次起來都是空手:存著的那組要再交一次(.env 已經綁的是這一組才會收,不然回 REBOUND)。主行程的 5 秒輪詢叫。
+     換到一半的(兩組都在)也在這裡定案:先交新的,REBOUND 再交前一組,收了哪一組就留哪一組。daemon 還在做那一步會回 BUSY,下一輪再問 */
   async function resync(report) {
     const pl = report && report.president_local, v = report && report.venues && report.venues.president;
-    if (!pl || pl.secrets || !(v && v.credentials)) return null;
+    if (!pl || certBusy || !(v && v.credentials)) return null;
     if (now() - lastResend < RESEND_EVERY_MS) return null;
-    const d = load(); if (!d || d.ca_password === undefined) return null;
+    const d = load(), pc = report.president_connect;
+    // 舊的 runtime 重綁到一半不會回 BUSY:看回報的 busy,別在那時問
+    if (!d || (pl.secrets && (d.sealed_ca === undefined || (pc && pc.busy)))) return null;
     const h = host(); if (!h || typeof h.sealPresident !== "function") return null;
-    const sealed = h.sealPresident(bundle(d)); if (!sealed) return null;
-    lastResend = now();
-    return send("secrets", { sealed }, 10000);
+    // 從新的往舊的問,REBOUND 才換下一組;同一組帳密換過憑證的,新舊兩個憑證密碼都問
+    const sets = [];
+    for (let x = d; x; x = x.prev) for (const ca of new Set([x.sealed_ca, x.ca_password])) if (ca !== undefined) sets.push(Object.assign({}, x, { ca_password: ca }));
+    let r = null;
+    for (const x of sets) {
+      const sealed = h.sealPresident(bundle(x)); if (!sealed) return r;
+      lastResend = now();
+      r = await send("secrets", { sealed }, 10000);
+      if (r.code === "REBOUND") continue;
+      if (r.code === "OK" && caOf(d) !== undefined && (d.prev || d.sealed_ca !== undefined)) settle(x, { sealed_acct: x.account });   // 改帳號存了、還沒選憑證的留著讓人接著做
+      return r;
+    }
+    return r;
   }
-  return { info, saveCreds, forget, scan, pickOther, openTcem, certUse, step, resync, heldLots, _load: load };
+  return { info, savedAt, saveCreds, forget, scan, pickOther, openTcem, certUse, step, resync, heldLots, _load: load };
 }
 module.exports = { createPresident, sealFor, expiryFromName, heldLots, twHeld, TW_READ_STALE_S, parseDn, tcemSignerOk, PS_HOLD, TCEM_HASHES, TCEM_OLD, TCEM_VERIFY_MS, CERT_CENTER_URL };

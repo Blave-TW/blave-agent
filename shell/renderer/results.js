@@ -80,6 +80,8 @@ function resTypeText(item, f) {
   const ty = (item.facts || {}).type;
   return typeof ty === "string" && Object.prototype.hasOwnProperty.call(RES_TYPE_KEYS, ty) ? f.t(RES_TYPE_KEYS[ty]) : "";
 }
+// 首開改版那一輪:並排卡已經畫了 name 那一支(firstrun.js frChangeEnd)→ 它的結果卡不畫;其他產出照畫
+const resHidden = (name, it) => !!name && it.kind === "strategy" && it.env === "local" && it.ref === name;
 const resSame = (a, b) => a.kind === b.kind && a.env === b.env && a.ref === b.ref;
 // 依產出時間由舊到新(報告與策略混排,跟回覆敘事的先後一致);同時間照原順序
 function resOrder(items) { return items.map((x, i) => [x, i]).sort((p, q) => (p[0].at - q[0].at) || (p[1] - q[1])).map((p) => p[0]); }
@@ -207,6 +209,7 @@ async function resTurnParts(rt, reportsP) {
   items = items.concat(reps);
   if (typeof udResItems === "function") { try { items = items.concat(await udResItems(rt.udSnapP, rt.sid, rt.env, rt.at)); } catch (_) { /* 讀不到就不出那張卡 */ } }
   await rt.ready;
+  if (rt.cmp) rt.hide = await rt.cmp;   // 等並排卡有結果再決定,不先畫再收
   for (const it of items) if (it.sub === "scan") await resScanFacts(it);   // 格數與落點要掃描本體:只對掃描卡讀
   resAdd(rt, items);
   if (rt.cloud) resCloudWatch(rt);
@@ -263,10 +266,12 @@ function resAdd(rt, items) {
   if (!add.length) return;
   rt.items = resOrder(rt.items.concat(add));
   try { window.blave.saveTurnResults(rt.sid, { ts: rt.ts, items: add }).catch(() => {}); } catch (_) { /* 存不了:這一輪照畫,重開不回來 */ }
+  const show = rt.items.filter((it) => !resHidden(rt.hide, it));   // 紀錄照存(上一行):重開之後靠結果卡找回那一支
+  if (!show.length) return;
   const host = resHostFor(rt);
   if (!host) return;
-  const prev = host._res, states = prev ? rt.items.map((it) => { const i = prev.items.findIndex((x) => resSame(x, it)); return i >= 0 ? prev.states[i] : "ok"; }) : null;
-  resPaint(host, rt.items, states, add, rt.ts);
+  const prev = host._res, states = prev ? show.map((it) => { const i = prev.items.findIndex((x) => resSame(x, it)); return i >= 0 ? prev.states[i] : "ok"; }) : null;
+  resPaint(host, show, states, add, rt.ts);
 }
 
 /* ── 畫 ── */
@@ -325,8 +330,7 @@ function resGone(it, card) {
 
 /* ── 按了之後(spec §5)── */
 async function resGo(it, card) {
-  // 展開層蓋在中欄最上層,它自己只在「藏著的畫面冒出來」時才收——目標畫面本來就開著時看不到變化,這裡先收
-  if (typeof BR !== "undefined" && BR.exp && typeof brCollapse === "function") brCollapse(false);
+  brYield();
   const now = typeof ENV !== "undefined" ? ENV.cur : "local";
   if (it.env !== now && !envSwitchGuarded(it.env)) return;   // 別的框開著 / 選字中:切不了就不動
   if (it.kind === "userdata") { const r = await resOpenUd(it); if (r === false) resGone(it, card); return; }

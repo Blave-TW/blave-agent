@@ -87,6 +87,8 @@ const view = (tr, panes, c = cs) => T.tradeView(tr, [fig([S1], "resistance"), ..
 }
 { const name = (figure, own) => T.figureName({ figure, own });
   ok("① 圖形名:用戶畫的那筆加「你畫的」,英文接在後面的小寫、專有名詞不動;前高前低不加", name("resistance", true) === "tr.fig.own(tr.fig.resistance)" && name("fib", true) === "tr.fig.own(tr.fig.fib)" && name("priorHigh", true) === "tr.fig.priorHigh" && name("flag", false) === "tr.fig.flag");
+  { const off = (figure) => T.figureName({ figure, own: true, shape: { off: true } }), got = T.sanitizePanes([{ name: "Entry line", overlay: true, points: [[1, 1], [2, 2]], breaks: [], figure: "triangle", shapes: [{ at: 2, live: "break", off: true, lines: [[[1, 1], [2, 2]]] }, { at: 2, own: true, off: "yes", lines: [[[1, 1], [2, 2]]] }] }])[0].shapes;
+    ok("① 是他畫的那一段、線卻差到看得出來:寫圖形名,不寫「你畫的」;只認 true", off("triangle") === "tr.fig.triangle" && off("channel") === "tr.fig.channel" && got[0].off === true && got[0].live === true && !("off" in got[1]), J(got)); }
   ok("① 標記:他標的那一筆是「你標記的位置」,別筆不寫字", name("mark", true) === "tr.fig.mark" && name("mark", false) === "");
   const mp = (o) => T.sanitizePanes([Object.assign({ name: "Marked bars", overlay: true, points: [[1050, 5]], breaks: [], figure: "mark", shapes: [{ at: 1049, own: true, lines: [[[1049, 103], [1049, 97]]] }] }, o)]);
   ok("① 標記那一欄只有一個點、甚至沒有點也收(沒有線,只有圖形);沒有圖形的線照舊要兩個點", mp({}).length === 1 && mp({ points: [] })[0].shapes.length === 1 && mp({ shapes: undefined }).length === 0);
@@ -182,11 +184,16 @@ const view = (tr, panes, c = cs) => T.tradeView(tr, [fig([S1], "resistance"), ..
     const gone = draw(true, 400); ok("③ 這筆捲出畫面,別筆的線照畫", gone.strokes.length === 1 && gone.texts.length === 0, J(gone));
     const at3 = (x, y) => on.art.pastAt(x, y); ok("③ 點淡線認得是哪一筆:6px 內算,太遠、或線已經收掉都不算", at3(12, 325) === 0 && at3(400, 311) === 3 && at3(12, 330) === -1 && at3(200, 318) === -1 && off.art.pastAt(12, 320) === -1, J([at3(12, 325), at3(400, 311), at3(12, 330), at3(200, 318)])); }
   { const f = (idx, a, at2) => ({ idx, at: at2, from: a, lines: [[{ time: a, value: 90 }, { time: at2, value: 90 }]] }), o = run(v, 5, 0, cs, (q) => { q.setPast([f(0, 1000, 1002), f(1, 1000, 1008), f(3, 1000, 1090)]); q.pastOn = true; }).art;
-    ok("③ 幾筆共用同一條線:重疊的那段是較早的那筆,往後只有較晚的有線的那段是較晚的", o.pastAt(5, 320) === 0 && o.pastAt(30, 322) === 1 && o.pastAt(300, 320) === 3 && o.pastAt(10, 326) === -1, J([o.pastAt(5, 320), o.pastAt(30, 322), o.pastAt(300, 320)])); }
-  // 現在看的這筆(進場 1050,線在 102)跟較晚的一筆共用同一條線:點粗線還是這筆,不會跳走;線的後半段只有較晚那筆有,照常換過去;別筆更近就是別筆
+    ok("③ 幾筆共用同一條線:重疊的那段是較早的那筆,往後只有較晚的有線的那段是較晚的;整條穿過現在這筆的不算", o.pastAt(5, 320) === 0 && o.pastAt(30, 322) === 1 && o.pastAt(300, 320) === -1 && o.pastAt(10, 326) === -1, J([o.pastAt(5, 320), o.pastAt(30, 322), o.pastAt(300, 320)])); }
+  // 較晚的一筆,線從現在這筆(圖形 1010 起、進場 1050、出場 1070)裡面開始:沒有字,會被當成這筆的 → 不畫也點不到,箭頭還在;出場之後才開始的照畫
   { const own = (p2, o) => run(o || v, 5, 0, cs, (q) => { q.setPast([{ idx: 4, at: 1050, from: 1010, lines: v.shape.lines }, { idx: 5, at: 1090, from: 1010, lines: [[{ time: 1010, value: p2 }, { time: 1090, value: p2 }]] }]); q.pastOn = true; }).art, same = own(102), nearBy = own(101), y = 500 - 102 * 2;
     const live = own(102, Object.assign({}, v, { track: null, live: true, entered: false, exited: false, closed: false, levels: [], word: null, pct: null }));
-    ok("③ 點自己那條線還是這筆,就算較晚的一筆也用同一條;只有較晚那筆有線的那段才換", same.pastAt(200, y) === 4 && same.pastAt(200, y + 5) === 4 && same.pastAt(420, y) === 5 && nearBy.pastAt(200, y + 2) === 5 && nearBy.pastAt(200, y) === 4, J([same.pastAt(200, y), same.pastAt(420, y), nearBy.pastAt(200, y + 2), nearBy.pastAt(200, y)]));
+    ok("③ 點自己那條線是這筆;較晚那筆疊在上面的線不畫,點它的位置也不會換過去", same.pastAt(200, y) === 4 && same.pastAt(200, y + 5) === 4 && same.pastAt(420, y) === -1 && nearBy.pastAt(200, y + 2) === 4 && nearBy.pastAt(420, y + 2) === -1, J([same.pastAt(200, y), same.pastAt(420, y), nearBy.pastAt(200, y + 2), nearBy.pastAt(420, y + 2)]));
+    const thin = (from) => run(v, 5, 0, cs, (q) => { q.setPast([{ idx: 5, at: 1090, from, lines: [[{ time: from, value: 91 }, { time: 1090, value: 91 }]] }]); q.pastOn = true; }).strokes.filter((q) => q.w === 1).length;
+    ok("③ …線從圖形裡、持倉中、出場那根開始的都不畫;出場之後才開始的畫", J([1010, 1030, 1060, 1070, 1071].map(thin)) === "[0,0,0,0,1]", J([1010, 1030, 1060, 1070, 1071].map(thin))); }
+  { const mk = run(T.tradeView(long(1050, 1070, 100, 96), [fig([{ at: 1049, own: true, lines: [[[1050, 106], [1050, 94]]] }], "mark")], cs), 5, 0, cs, (q) => { q.setPast([{ idx: 0, at: 1005, from: 1005, lines: [[{ time: 1005, value: 106 }, { time: 1005, value: 94 }]] }]); q.pastOn = true; });
+    ok("③ 標記:只畫他標的那根,別筆的短線不畫(箭頭就在旁邊)", mk.strokes.length === 2 && mk.strokes.every((q) => q.w !== 1) && mk.art.pastAt(25, 300) === -1, J(mk.strokes));
+    const own = (p2, o) => run(o || v, 5, 0, cs, (q) => { q.setPast([{ idx: 4, at: 1050, from: 1010, lines: v.shape.lines }, { idx: 5, at: 1090, from: 1010, lines: [[{ time: 1010, value: p2 }, { time: 1090, value: p2 }]] }]); q.pastOn = true; }).art, y = 500 - 102 * 2, live = own(102, Object.assign({}, v, { track: null, live: true, entered: false, exited: false, closed: false, levels: [], word: null, pct: null }));
     ok("③ 停在還沒突破的圖形:點它自己的線不會換到別筆", live.pastAt(200, y) === -1, live.pastAt(200, y)); }
   const nameAt = (figure, tr, lines) => { const w = T.tradeView(tr, [fig([{ at: 1049, lines }], figure)], cs); return run(w).texts.find((q) => q.s === "tr.fig." + figure).y; }, seg = (p, q) => [[1010, p], [1049, q]], L0 = long(1050, 1070, 100, 104), S0 = short(1050, 1070, 100, 96);
   ok("③ 斐波那契的名字在整段那條的起點外側,不壓在線上:做多在底下、做空在上面", nameAt("fib", L0, [seg(80, 130), seg(105, 105)]) === line(80) + 11 && nameAt("fib", S0, [seg(120, 70), seg(95, 95)]) === line(120) - 11, J([nameAt("fib", L0, [seg(80, 130), seg(105, 105)]), nameAt("fib", S0, [seg(120, 70), seg(95, 95)])]));
@@ -198,8 +205,13 @@ const view = (tr, panes, c = cs) => T.tradeView(tr, [fig([S1], "resistance"), ..
   const quick = run(view(long(1050, 1052, 100, 96), [level("Stop", flat(1050, 1051, 95)), level("Target", flat(1050, 1051, 110))]), 5);
   ok("③ 只抱兩根:那條線短到被箭頭蓋住,不寫名字", !say(quick).includes("tr.mark.target") && quick.texts.filter((q) => q.s === "tr.mark.stop").length === 0, say(quick));
   const lv = run(T.liveView(fig([{ at: 1099, live: "break", lines: [[[1010, 102], [1099, 102]]] }]).shapes[0], [fig([S1], "flag")], cs)); ok("③ 還沒突破的圖形:只有線與名字,名字是「你畫的」", say(lv) === "tr.fig.own(tr.fig.flag)" && J(lv.strokes.map((q) => q.c)) === J(["card", "why"]), say(lv));
-  { const inside = run(T.liveView(fig([{ at: 1099, live: "break", lines: [[[1010, 102], [1099, 102]]] }]).shapes[0], [fig([S1], "flag")], cs), 5, 0, cs, (q) => { q.setPast([{ idx: 2, at: 1060, from: 1020, lines: [[{ time: 1020, value: 91 }, { time: 1060, value: 91 }]] }]); q.pastOn = true; });
-    ok("③ 停在還沒突破的圖形:那一段裡的別筆線也畫,細、在用戶那條底下、不寫字,點得到", J(inside.strokes.map((q) => [q.c, q.w])) === J([["why", 1], ["card", 4], ["why", 2]]) && J(inside.strokes[0].p) === J([[100, 318], [300, 318]]) && say(inside) === say(lv) && inside.art.pastAt(200, 318) === 2 && inside.art.pastAt(200, 296) === -1, J(inside.strokes)); }
+  // 還沒突破:跟那一段重疊的別筆線整條不畫、不寫線名、點不到(箭頭還在:② 與 ④);不重疊的照舊
+  { const lines = (from, at2, p, q) => [[{ time: from, value: p }, { time: at2, value: q === undefined ? p : q }]], live2 = (o) => T.liveView(fig([Object.assign({ at: 1099, live: "break", lines: [[[1010, 102], [1099, 102]]] }, o)]).shapes[0], [fig([S1], "flag")], cs);
+    const beside = (view, ...list) => run(view, 5, 0, cs, (q) => { q.setPast(list.map(([from, at2, p, w], k) => ({ idx: k + 2, at: at2, from, lines: lines(from, at2, p, w) }))); q.pastOn = true; }), thin = (o) => o.strokes.filter((q) => q.w === 1).flatMap((q) => q.p);
+    const over = beside(live2(), [1020, 1060, 91], [1010, 1070, 102, 91], [1000, 1012, 91]);
+    ok("③ 停在還沒突破的圖形:跟那一段重疊的別筆線不畫、不寫線名、點不到,只剩用戶那條與它的名字", thin(over).length === 0 && over.strokes.length === 2 && say(over) === "tr.fig.own(tr.fig.flag)" && [[200, 318], [300, 318], [20, 318]].every(([x, y]) => over.art.pastAt(x, y) === -1), J([over.strokes, over.texts]));
+    const left = beside(live2({ at: 1040, past: true, lines: [[[1010, 102], [1040, 102]]] }), [1000, 1006, 91], [1060, 1080, 91], [1045, 1080, 92]);
+    ok("③ …不重疊的(那一段之前、之後)照畫,細線、不寫字、點得到", J(thin(left).map((q) => q[0])) === "[0,30,300,400]" && say(left) === "tr.fig.own(tr.fig.flag)" && left.art.pastAt(15, 318) === 2 && left.art.pastAt(350, 318) === 3 && left.art.pastAt(350, 316) === 3, J([left.strokes, left.texts])); }
   const old = run(T.tradeView(long(1020, 1070, 100, 101), [fig([{ at: 1019, lines: [[[980, 102], [1019, 102]]] }])], cs)); ok("③ 圖形起點比載進來的 K 線早:線往左推出去,名字留在看得到的那一頭", old.strokes[1].p[0][0] === -100 && old.texts.some((q) => q.s === "tr.fig.none" && q.x === 4), J(old));
 }
 
@@ -250,13 +262,14 @@ const view = (tr, panes, c = cs) => T.tradeView(tr, [fig([S1], "resistance"), ..
   // 用戶畫的那一段裡,規則從別條線進場:有一筆已經出場、一筆還抱著
   { const s = stats([S(50), S(250), S(280), { at: ts(N - 1), live: "break", lines: [[[ts(200), 105], [ts(N - 1), 105]]] }]); s.trades = trades.concat([tr(280, 1, 100, 1)]);
     const w2 = world(SRC), box = w2.node(); w2.BR.renderTrades(box, s); const c2 = w2.charts[0], home0 = () => J(w2.log.filter((q) => q[0] === "range").pop()[1]), X = (c2.ts.timeToCoordinate = (t) => t / 1800);
+    c2.series[0].priceToCoordinate = (p) => (110 - p) * 20;
     const at = (size) => c2.markers.filter((m) => m.size === size).map((m) => m.time / 3600 - 1).join(), hit = (p) => c2.click(Object.assign({ paneIndex: 0, logical: 0 }, p)), rows2 = all(box, (n) => /tr-row/.test(n.className || "")), row = (i) => rows2[i]["on:click"].forEach((f) => f({ target: rows2[i], currentTarget: rows2[i] }));
     const home2 = home0(), isHome = () => at(1) === "" && at(0.6) === "50,60,150,170,250,255,280" && home0() === home2, arrow = (id) => hit({ point: { x: 1, y: 0 }, hoveredObjectId: id }), line = (k, y) => hit({ point: { x: X(ts(k)), y } });
     const got = [isHome()], step = (go, want) => { go(); got.push(want === "home" ? isHome() : at(1) === want); };
     ok("④ 還沒突破、那一段裡有別筆:箭頭都在,還抱著的那筆也在", got[0], J([at(1), at(0.6)]));
     step(() => arrow("p2_0"), "250,255"); step(() => arrow("p2_0"), "home"); step(() => arrow("p3_0"), "280"); step(() => row(0), "home");
-    step(() => line(245, 102), "250,255"); step(() => line(245, 102), "home"); step(() => line(245, 105), "home");
-    ok("④ …點它的箭頭或線換過去,再點同一筆的箭頭、列或線就回到用戶那段;點用戶那條線不變", got.every(Boolean), J(got)); }
+    step(() => line(245, 160), "home"); step(() => line(245, 100), "home");
+    ok("④ …點它的箭頭換過去,再點同一筆的箭頭或列就回到用戶那段;它的線沒有畫、點那裡不變,點用戶那條線也不變", got.every(Boolean), J(got)); }
   // 最後一筆在載進來的 K 線之前:那筆不在圖上,打開看最近 130 根(跟沒有圖形的策略一樣)
   { const early = Object.assign(stats([S(50)]), { trades: [tr(-30, 1, 100, 1), tr(-20, -1, 104, 0)].map((q) => Object.assign(q, { ts: 3600 * 0.5 + q.ts / 1e6 })) }), run = (s) => { const w = world(SRC); w.BR.renderTrades(w.node(), s); return w.log.filter((q) => q[0] === "range")[0][1]; };
     const r = run(early); ok("④ 最後一筆比載進來的 K 線早:打開看最近 130 根", r.from === N - 130 && r.to > N - 1 && J(r) === J(run(Object.assign({}, early, { panes: [] }))), J(r)); }

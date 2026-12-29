@@ -293,8 +293,8 @@ process.on("beforeExit", () => { if (spDone) return; console.log("FAIL  非同�
     /let msg = \$\("sp-foot-msg"\);\n  if \(view === "f" && SP\.rekey && !SP\.kc\) \{ if \(!msg\) \{ msg = trEl\("span", "foot-msg"\); msg\.id = "sp-foot-msg"; go\.parentNode\.insertBefore\(msg, go\.parentNode\.firstChild\); \} msg\.textContent = t\("sp\.rekeyNote"\); \}\n  else if \(msg\) msg\.remove\(\);/.test(foot)
     && /SP\.busy \? t\("cx\.connecting"\) : SP\.rekey \? t\("cx\.changeKey"\) : t\("cx\.connect"\)/.test(foot)
     && !/rekeyNote/.test(body("spFormBody")) && (src.match(/sp\.rekeyNote/g) || []).length === 1);
-  ok("換金鑰路徑的表單標題是 cx.changeKey(換金鑰／Replace Key);驗證碼那一步是 cx.kc.title;首次開通與其他態照舊 sp.title",
-    /\$\("cx-title"\)\.textContent = t\(SP\.kc \? "cx\.kc\.title" : view === "f" && SP\.rekey \? "cx\.changeKey" : "sp\.title"\);/.test(body("spPaint"))
+  ok("換金鑰路徑的表單標題是 cx.changeKey(換金鑰／Replace Key);驗證碼那一步是 kcTitle(輸入驗證碼／無法驗證);首次開通與其他態照舊 sp.title",
+    /\$\("cx-title"\)\.textContent = SP\.kc \? kcTitle\(SP\.kc\) : t\(view === "f" && SP\.rekey \? "cx\.changeKey" : "sp\.title"\);/.test(body("spPaint"))
     && (src.match(/"cx-title"\)\.textContent/g) || []).length === 1);
   // 雲端改金鑰驗證碼那一步(同 capital.js:框換成 kcStep、取消／✕／Esc 退回表單、主鈕〔確認〕、碼只在 SP.kc、開框／關框歸零)
   { const tr = fs.readFileSync(path.join(R, "trade.js"), "utf8"), dis = (/\nfunction cxDismiss\(\) \{[\s\S]*?\n\}/.exec(tr) || [""])[0];
@@ -353,10 +353,11 @@ process.on("beforeExit", () => { if (spDone) return; console.log("FAIL  非同�
     ok("換金鑰路徑才標 rekey(本機帶 spAsk true、一般開框 false、雲端帶了也 false、空白狀態 false)",
       a.rekey === true && b.rekey === false && c.rekey === false && c.ask === null && ctx.spBlank().rekey === false, [a, b, c]);
     const row = (() => { const i = trade.indexOf("function trPaintSet("); return trade.slice(i, trade.indexOf("\n}\n", i)); })();
-    ok("設定 › 帳戶那一列:永豐、這台電腦、已連接或串接中才有〔換金鑰〕(開通中、登入停了、重試中、串接失敗、雲端都不出),開框走 spRekeyOpen;解除中停用;排在〔解除連接〕前",
-      /if \(id === "sinopac" && SINOPAC_LOCAL_ON && !ro && !spW && !spLogin && !spRetry && !failed && !headRelogin && typeof spRekeyOpen === "function"\) \{\n    const k = trEl\("button", "pf-act", t\("cx\.changeKey"\)\); k\.type = "button"; k\.id = "sp-rekey";\n    k\.disabled = !!TR\.unbinding \|\| unbindingClose; k\.addEventListener\("click", \(\) => spRekeyOpen\(k\)\);/.test(row)
-      && row.indexOf('k.id = "sp-rekey"') < row.indexOf('ub.id = "tr-unbind"') && row.indexOf('k.id = "sp-rekey"') > 0
-      && row.indexOf("const failed = ") >= 0 && row.indexOf("const failed = ") < row.indexOf('k.id = "sp-rekey"'));
+    ok("設定 › 帳戶那一列〔換金鑰〕:照 trTwRekeyOk(哪些狀態給由 check_shell_tw_restart.js 真的跑),串接失敗、頁首已有〔重新登入〕不出;永豐開框走 spRekeyOpen;解除中停用;排在〔解除連接〕前",
+      /if \(trTwRekeyOk\(r, id\) && !failed && !headRelogin\) \{\n    const k = trEl\("button", "pf-act", t\(trTwRekeyKey\(id\)\)\); k\.type = "button"; k\.id = "tw-rekey";\n    k\.disabled = !!TR\.unbinding \|\| unbindingClose; k\.addEventListener\("click", \(\) => trTwRekeyOpen\(k, id\)\);/.test(row)
+      && /function trTwRekeyOpen\(opener, venue\) \{[^\n]*"sinopac"[^\n]*spRekeyOpen\(opener\); else if \(venue === "president"\) presRekeyOpen\(opener\); else caplRekeyOpen\(opener\);/.test(trade)
+      && row.indexOf('k.id = "tw-rekey"') < row.indexOf('ub.id = "tr-unbind"') && row.indexOf('k.id = "tw-rekey"') > 0
+      && row.indexOf("const failed = ") >= 0 && row.indexOf("const failed = ") < row.indexOf('k.id = "tw-rekey"'));
     spDone = true; console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);
   })();
 }

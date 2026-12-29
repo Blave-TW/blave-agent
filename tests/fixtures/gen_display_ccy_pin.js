@@ -25,7 +25,7 @@ new Function("require", "fs", "path", "vm", "oldT", "out", pre + "\n" + grid + `
 // mg test 的 world 照抄原文,舊 portfolio.js 多切舊的 mpsCcy／mpsFundCcy／mgSzCcy
 const M = fs.readFileSync(path.join(T, "check_shell_mg_fund_unit.js"), "utf8");
 const mpre = M.slice(M.indexOf("const R = "), M.indexOf("/* ── §7-4 預設幣")).replace(/__dirname/g, JSON.stringify(T))
-  .replace('"mgApply", "mgFocusBack"];', '"mgApply", "mgFocusBack", "mpsCcy", "mpsFundCcy", "mgSzCcy", "mgSzFundCcy"];');
+  .replace('"mgApply", "mgFocusBack"];', '"mgApply", "mgFocusBack", "mpsCcy", "mpsFundCcy", "mgSzCcy", "mgSzFundCcy", "mgLegacyCcy", "mgFundCcyFreeze"];');
 new Function("require", "fs", "path", "vm", "oldP", "out", mpre + `
   const WS = [{ btc: 1 }, { btc: 0.6, eth: 0.4 }, { tw: 1 }, { txf: 1 }, { tw: 0.4, txf: 0.6 }, { btc: 0.5, tw: 0.5 }, { btc: 0.3, sol: 0.3, tw: 0.2, txf: 0.2 }, { sol: 0.5, tw: 0.5 }];
   const FX = [{ USD: 1, USDT: 1, USDC: 0.999, TWD: 32 }, null], cases = [];

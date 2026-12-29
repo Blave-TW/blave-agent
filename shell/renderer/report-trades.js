@@ -131,6 +131,7 @@
       if (!lines.length) return;
       const shape = { at: g.at, lines: lines };
       if (g.own === true) shape.own = true;
+      if (g.off === true) shape.off = true;   // 是他畫的那一段,但線跟他畫的差到看得出來
       if (typeof g.live === "string") { shape.live = true; if (/ down$/.test(g.live)) shape.down = true; }
       out.push(shape);
     });
@@ -537,7 +538,7 @@
     const near = (2 * (home.to - home.from)) / plotWidth;
     return !!r && Math.abs(r.from - home.from) <= near && Math.abs(r.to - home.to) <= near;
   }
-  // 圖上的箭頭:這筆的進場與出場,加上別筆的(淡、小)。別筆落在這筆的圖形起點到出場之間的不畫,要看就點清單;
+  // 圖上的箭頭:這筆的進場與出場,加上別筆的(淡、小;別筆的線見 _pastNow)。別筆落在這筆的圖形起點到出場之間的不畫,要看就點清單;
   // 停在還沒突破的圖形時沒有「這筆」,那一段裡的別筆照畫
   // 太密才收,看畫面裡平均每一個佔多寬:先收線、再收箭頭。[不到這麼寬就收, 回到這麼寬才再出現(卡在邊界上縮放不會閃)]
   const PAST_ROOM = [20, 24];   // 每一筆的圖形
@@ -1247,13 +1248,16 @@
     this.pastSpan = past.reduce(function (m, g) { return Math.max(m, g.at - g.from); }, 0);
     this.redraw();
   };
-  // 畫面裡別筆的圖形;進場落在這筆的圖形起點到出場之間的不畫(同別筆的箭頭)。只算畫面裡的,一萬筆也只掃看得到的那幾筆
+  // 畫面裡別筆的圖形。跟現在看的這段重疊的整條不畫(會被當成這段的),看箭頭或清單;標記只有一根短線,別筆的箭頭就在旁邊,也不畫。
+  // 只算畫面裡的,一萬筆也只掃看得到的那幾筆
   TradeArt.prototype._pastNow = function () {
     const r = this.pastOn && this.view ? this._chart.timeScale().getVisibleRange() : null;
     if (!r) return [];
     const v = this.view, c = this._candles;
-    return pastIn(this.past, this.pastSpan, r.from, r.to).filter(function (g) { return !inOwnSpan(v, c, g.at); });
+    if (v.figure === "mark") return [];
+    return pastIn(this.past, this.pastSpan, r.from, r.to).filter(function (g) { return !besideOwn(v, c, g); });
   };
+  function besideOwn(v, candles, g) { return g.at >= candles[v.start].time && g.from <= candles[v.b].time; }
   TradeArt.prototype._xy = function (line) {
     const self = this, xy = line.map(function (q) { return [self._x(q.time), self._series.priceToCoordinate(q.value)]; });
     return xy.some(function (q) { return q[0] === null || q[1] === null; }) ? null : xy;
@@ -1272,6 +1276,13 @@
     ctx.stroke();
     ctx.restore();
   };
+  function haloText(ctx, text, x, y, color, card) {
+    ctx.strokeStyle = card;
+    ctx.lineWidth = 4;
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = color;
+    ctx.fillText(text, x, y);
+  }
   // 點到這幾條線的距離(px)
   TradeArt.prototype._dist = function (lines, x, y) {
     const self = this;
@@ -1346,11 +1357,7 @@
       taken.push({ x: x, y: to, w: w, gap: LABEL_STEP });
       parts.forEach(function (q) {
         ctx.font = q[2];
-        ctx.strokeStyle = c.card;
-        ctx.lineWidth = 4;
-        ctx.strokeText(q[0], x, to);
-        ctx.fillStyle = q[1];
-        ctx.fillText(q[0], x, to);
+        haloText(ctx, q[0], x, to, q[1], c.card);
         x += ctx.measureText(q[0]).width;
       });
     };
@@ -1430,11 +1437,11 @@
     return lines.reduce(function (best, q) { return (q[0].value - best[0].value) * dir > 0 ? q : best; });
   }
   function fmtPct(v) { return (v < 0 ? "\u2212" : "+") + Math.abs(v).toFixed(2) + "%"; }
-  // 用戶自己畫的那一筆(還沒突破的也是)前面加「你畫的」;前高、前低是規則找的,不是他畫的
+  // 用戶自己畫的那一筆(還沒突破的也是)前面加「你畫的」;前高、前低是規則找的,跟他畫的差得看得出來的(off)是規則的線,都不加
   function figureName(v) {
     if (v.figure === "mark" && !v.own) return "";   // 別筆的標記只有線,不寫字
     const name = t(FIG_KEY + v.figure);
-    if (!v.own || v.figure === "mark" || v.figure === "priorHigh" || v.figure === "priorLow") return name;
+    if (!v.own || (v.shape && v.shape.off) || v.figure === "mark" || v.figure === "priorHigh" || v.figure === "priorLow") return name;
     return t("tr.fig.own", { name: v.figure === "fib" ? name : name.charAt(0).toLowerCase() + name.slice(1) });
   }
 

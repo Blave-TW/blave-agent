@@ -57,6 +57,7 @@ async function udMenuGo() {
   const gate = typeof envGated === "function" ? envGated() : null;
   if ((gate || (typeof ENV !== "undefined" && ENV.cur === "cloud")) && !envSwitchGuarded("local")) return;   // 這一批只在這台電腦:先切回來,切不了就不動
   if (UD.open && !$("ud").hidden) { sideReclick(() => udLeave(), UD.id ? udBackToList : null); return; }
+  brYield();
   if (await udOpen(null)) trackFeature("side_menu_data");
 }
 function udOn() { return UD.on === true; }

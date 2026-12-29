@@ -49,7 +49,7 @@ const EXCHANGE_BACKEND_SEGMENTS = new Set([
 ]);
 // 【工具層】D3 券商、銀行、金流:整個網域擋(公開頁價值低,後台與公開頁混在一起)。台灣券商 / 銀行清單待數據研究員補。
 const BROKERS = [
-  "capital.com.tw", "capitalfutures.com.tw", "pscnet.com.tw", "pfcf.com.tw", "pfctrade.com", "yuanta.com.tw", "yuantafutures.com.tw", "sinotrade.com.tw", "fubon.com",
+  "capital.com.tw", "capitalfutures.com.tw", "pscnet.com.tw", "pfcf.com.tw", "pfctrade.com", "yuanta.com.tw", "yuantafutures.com.tw", "sinotrade.com.tw", "fubon.com", "fbs.com.tw",
   "kgi.com.tw", "kgieworld.com.tw", "cathaysec.com.tw", "masterlink.com.tw", "concords.com.tw", "tssco.com.tw", "jihsun.com.tw",
   "president.com.tw", "entrust.com.tw", "firstrade.com", "interactivebrokers.com", "schwab.com", "fidelity.com", "robinhood.com",
   "webull.com", "futuhk.com", "moomoo.com", "tdameritrade.com", "etrade.com",
@@ -356,9 +356,61 @@ const IDP_HOSTS = ["accounts.google.com", "login.microsoftonline.com", "login.li
 // 【工具層】IdP 的帳戶面(稽核 B-P1-1,Wei 拍板):OAuth 子視窗登入後,IdP session cookie 留在
 // agent 的 partition——信箱/雲端硬碟/帳戶設定從此都是登入態,agent 導覽一律擋。
 // 只擋 agent(工具層):用戶自己接手要去哪都行;OAuth 子視窗不走 agent(),也不受此擋。
-const IDP_ACCOUNT_HOSTS = ["mail.google.com", "myaccount.google.com", "drive.google.com", "contacts.google.com", "calendar.google.com",
-  "icloud.com", "outlook.office.com", "outlook.live.com", "accountscenter.facebook.com"];
-const IDP_ACCOUNT_PATHS = [["facebook.com", /^\/settings(\/|$)/]];
+const IDP_ACCOUNT_HOSTS = [
+  // Google(各國網域先換成 google.com 再比)
+  "mail.google.com", "inbox.google.com", "myaccount.google.com", "drive.google.com", "drive.usercontent.google.com", "contacts.google.com", "calendar.google.com",
+  "photos.google.com", "keep.google.com", "takeout.google.com", "passwords.google.com", "chat.google.com", "hangouts.google.com", "tasks.google.com", "voice.google.com",
+  "messages.google.com", "recorder.google.com", "assistant.google.com", "gemini.google.com", "notebooklm.google.com", "aistudio.google.com", "script.google.com", "classroom.google.com",
+  "myactivity.google.com", "history.google.com", "timeline.google.com", "adssettings.google.com", "families.google.com", "home.google.com", "fit.google.com", "fi.google.com", "one.google.com",
+  "wallet.google.com", "pay.google.com", "payments.google.com", "admin.google.com", "analytics.google.com", "ads.google.com", "adsense.google.com", "admob.google.com", "merchants.google.com",
+  "tagmanager.google.com", "business.google.com", "cloudsearch.google.com", "vids.google.com", "search.google.com", "console.cloud.google.com", "console.firebase.google.com", "studio.youtube.com", "blogger.com",
+  // Microsoft、Apple
+  "cloud.microsoft", "outlook.office.com", "outlook.live.com", "outlook.office365.com", "www.office.com", "delve.office.com", "tasks.office.com", "to-do.office.com", "microsoft365.com",
+  "onedrive.com", "onedrive.live.com", "photos.live.com", "office.live.com", "calendar.live.com", "mail.live.com", "people.live.com", "lists.live.com", "to-do.live.com", "teams.live.com", "account.live.com",
+  "sharepoint.com", "teams.microsoft.com", "to-do.microsoft.com", "loop.microsoft.com", "whiteboard.microsoft.com", "account.microsoft.com", "myaccount.microsoft.com",
+  "mysignins.microsoft.com", "myapps.microsoft.com", "myapplications.microsoft.com", "admin.microsoft.com", "entra.microsoft.com", "security.microsoft.com", "copilot.microsoft.com", "portal.azure.com", "account.xbox.com",
+  "icloud.com", "icloud.com.cn", "account.apple.com", "privacy.apple.com", "reportaproblem.apple.com", "appstoreconnect.apple.com",
+  // Yahoo、LINE、社群
+  "mail.yahoo.com", "mail.yahoo.co.jp", "calendar.yahoo.com", "account.yahoo.com", "chat.line.biz", "manager.line.biz", "account.line.biz", "line.worksmobile.com",
+  "messenger.com", "web.whatsapp.com", "business.facebook.com", "adsmanager.facebook.com", "accountscenter.facebook.com", "accountscenter.instagram.com", "chat.reddit.com", "chat.x.com", "ads.x.com",
+];
+// 同一個網域又有公開頁的:只擋私人那幾條路徑。比的是解碼、轉小寫、併掉重複斜線之後的路徑(privatePage),每一條都要比到斜線或結尾
+const priv = (d, ...paths) => [d, new RegExp("^/(" + paths.join("|") + ")(/|$)")];
+const X_PRIVATE = ["messages", "notifications", "settings", "bookmarks", "i/(chat|messages|bookmarks|grok)"], THREADS_PRIVATE = ["messages", "activity", "saved", "liked", "settings", "insights"];
+const IDP_ACCOUNT_PATHS = [
+  priv("www.google.com", "(u/\\d+/)?(save|interests/saved|bookmarks|collections|searchhistory|alerts(?!/feeds)|finance/portfolio|travel/(trips|saves)|android/find|calendar|contacts|adsense)", "(u/\\d+/)?maps/(u/\\d+/)?(timeline|saved)"), priv("maps.google.com", "maps/(u/\\d+/)?(timeline|saved)"),
+  priv("news.google.com", "foryou", "my"), priv("translate.google.com", "history", "saved"), priv("groups.google.com", "my-groups"), priv("store.google.com", "orderhistory", "account"), priv("workspace.google.com", "dashboard"),
+  priv("play.google.com", "console", "apps/publish", "library", "store/(account|library|paymentmethods)"),
+  priv("youtube.com", "account(_\\w+)?", "paid_memberships", "purchases", "reporthistory", "feed/(history|library|you|subscriptions|playlists|channels|downloads|notifications)"),
+  priv("music.youtube.com", "library", "history"),
+  priv("onenote.com", "notebooks"), priv("developer.apple.com", "account"), priv("apple.com", "(\\w\\w(-\\w\\w)?/)?shop/(order|account)"),
+  priv("finance.yahoo.com", "portfolios?"), priv("tw.stock.yahoo.com", "portfolio"),
+  priv("facebook.com", "settings", "messages", "notifications", "saved", "memories", "friends", "dyi", "your_information", "ads/manager", "adsmanager", "marketplace/(inbox|you)", "[^/]+/allactivity"),
+  priv("instagram.com", "direct", "your_activity", "accounts(?!/(login|emailsignup))", "[^/]+/saved"),
+  priv("threads.com", ...THREADS_PRIVATE), priv("threads.net", ...THREADS_PRIVATE), priv("x.com", ...X_PRIVATE), priv("twitter.com", ...X_PRIVATE),
+  priv("reddit.com", "message", "chat", "settings", "prefs", "notifications", "(user|u)/me", "(user|u)/[^/]+/(saved|upvoted|downvoted|hidden)"),
+  priv("linkedin.com", "messaging", "notifications", "my-items", "mynetwork", "mypreferences", "psettings"),
+  priv("discord.com", "channels/@me"), priv("discordapp.com", "channels/@me"), priv("tiktok.com", "messages", "setting"), priv("bsky.app", "messages", "notifications", "settings"),
+];
+// Google 文件、Looker Studio:放行某一份(d/<編號>、reporting/<編號>),首頁、清單、新增等其餘都擋
+const REPORT = /^\/(u\/\d+\/)?(embed\/)?(u\/\d+\/)?reporting\/[\w-]{20,}(\/|$)/;
+const SHARED_ONE = [["docs.google.com", /^\/(a\/[\w.-]+\/)?(document|spreadsheets|presentation|forms|drawings)\/(u\/\d+\/)?d\/(?!(u|create)(\/|$))(e\/)?[\w-]+(\/|$)/], ["lookerstudio.google.com", REPORT], ["datastudio.google.com", REPORT]];
+/** 登入後才看得到的私人頁。只問網址,不管現在有沒有登入 */
+function privatePage(u) {
+  let h = lc(u.hostname), p = u.pathname;
+  if (GOOGLE_HOST.test(h)) h = h.replace(/google\.[a-z.]+$/, "google.com");   // www.google.com.tw、www.google.co.jp 是同一個服務
+  if (h === "google.com") h = "www.google.com";   // 只認主站:support.google.com/calendar 是說明頁
+  if (IDP_ACCOUNT_HOSTS.some((d) => hostOn(h, d))) return true;
+  const rules = IDP_ACCOUNT_PATHS.filter(([d]) => hostOn(h, d));
+  try { p = decodeURIComponent(p); } catch (_) { if (rules.length) return true; }   // 解不開 = 看不出是哪一頁:有私人頁的網域一律擋
+  p = p.replace(/[\/\\]+/g, "/").replace(/;[^/]*/g, "").toLowerCase();
+  if (hostOn(h, "reddit.com")) p = p.replace(/\.[\w-]+(\/?)$/, "$1");   // 同一頁的 .json、.rss 寫法
+  if (rules.some(([, re]) => re.test(p))) return true;
+  if (hostOn(h, "youtube.com") && u.searchParams.getAll("list").some((x) => /^(WL|LL|LM)$/i.test(x))) return true;   // 稍後觀看、喜歡的影片與音樂
+  if (hostOn(h, "facebook.com") && u.searchParams.getAll("sk").some((x) => /^allactivity$/i.test(x))) return true;
+  const one = SHARED_ONE.find(([d]) => hostOn(h, d));
+  return !!one && (/%2f|%5c|%2e/i.test(u.pathname) || !one[1].test(u.pathname));
+}
 const IDP_PATHS = [["github.com", /^\/login(\/|$)/], ["x.com", /^\/i\/oauth2/], ["twitter.com", /^\/i\/oauth2/], ["api.twitter.com", /^\/oauth/], ["api.x.com", /^\/oauth/],
   ["www.facebook.com", /^\/(v[\d.]+\/)?dialog\/oauth/], ["discord.com", /^\/oauth2/], ["www.linkedin.com", /^\/oauth/], ["www.reddit.com", /^\/api\/v1\/authorize/]];
 /** OAuth / OIDC 授權請求:IdP 的登入授權頁,或任何網站上帶 client_id + (redirect_uri | response_type) 的網址。 */
@@ -382,8 +434,7 @@ function agent(raw) {
   if (hostOn(h, "blave.org")) return { reason: "blave", host: h };
   if (AGENT_BLOCKLIST.some((d) => hostOn(h, d))) return { reason: "blocklist", host: h };
   if (oauthPage(u)) return { reason: "oauth", host: h };
-  if (IDP_ACCOUNT_HOSTS.some((d) => hostOn(h, d))) return { reason: "sensitive_domain", host: h };
-  if (IDP_ACCOUNT_PATHS.some(([d, re]) => hostOn(h, d) && re.test(u.pathname))) return { reason: "sensitive_domain", host: h };
+  if (privatePage(u)) return { reason: "sensitive_domain", host: h };
   if (BANKS.some((d) => hostOn(h, d)) || BROKERS.some((d) => hostOn(h, d)) || PAYMENTS.some((d) => hostOn(h, d))) return { reason: "sensitive_domain", host: h };
   if (EXCHANGES.some((d) => hostOn(h, d)) && !exchangePublic(u)) return { reason: "sensitive_domain", host: h };
   return null;

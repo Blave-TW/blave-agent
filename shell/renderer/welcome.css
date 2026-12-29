@@ -9,7 +9,9 @@
 .wc-fin { margin: auto; display: flex; flex-direction: column; align-items: center; gap: var(--space-24); padding-bottom: var(--space-48); }
 .wc-fin-mark { width: 104px; height: auto; flex: none; color: var(--color-watermark); }
 .fin-grp { display: flex; flex-direction: column; align-items: center; gap: var(--space-8); }
-.wc-fin-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-8); }
+/* 放不下時每一行的鈕數要平均,最後一顆不單獨掉一行:只有行內排版有 balance,所以不用 flex。間距 8 = 鈕自己的 margin 4,外框用負 margin 收回;字級 0 去掉鈕之間的空白 */
+.wc-fin-acts { margin: calc(-1 * var(--space-4)); text-align: center; text-wrap: balance; font-size: 0; }
+.wc-fin-acts > button { margin: var(--space-4); vertical-align: top; }
 /* 資料清單在置中的首頁裡:摺疊鈕跟籤同一條中線;展開的清單寬度照中欄(cqw = .main-empty 內容寬),最寬 760,同原本步驟清單那一欄 */
 .fin-grp .wl-fold { align-self: center; }
 .fin-grp .wl { width: min(760px, 100cqw); }

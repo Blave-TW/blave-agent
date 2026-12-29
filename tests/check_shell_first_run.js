@@ -39,10 +39,49 @@ t("fr_backtest 的值是旗標種類", FRM.kindOf("official:102") === "official"
 
 /* ── 主行程接線(main.js) ── */
 const main = read(path.join(SH, "main.js"));
-t("送出:runTurn 只在 firstRunArg 給值時帶 --first-run=<值>,判斷在 spawn 前", /const firstRun = firstRunArg\(rec, sessionId, viewing\);/.test(main) && /\.\.\.\(firstRun \? \["--first-run=" \+ firstRun\] : \[\]\),/.test(main)
-  && main.indexOf("const firstRun = firstRunArg(") < main.indexOf('"--iter-tier", iterTier,'));
+t("送出:runTurn 只在 firstRunArg 給值時帶 --first-run=<值>,判斷在 spawn 前", /const firstRun = firstChange \? null : firstRunArg\(rec, sessionId, viewing\);/.test(main) && /\.\.\.\(firstRun \? \["--first-run=" \+ firstRun\] : \[\]\),/.test(main)
+  && main.indexOf("const firstRun = ") < main.indexOf('"--iter-tier", iterTier,'));
 t("回測出現那一刻送 fr_backtest 再清(跟 first_backtest_done 同一處)", /tm\(\)\.track\("first_backtest_done"\);[^\n]*\n\s*firstRunBacktest\(\);/.test(main)
   && /tm\(\)\.track\("fr_backtest", \{ src: FR\.kindOf\(f\.value\) \}\);\s*try \{ uiPrefsPatch\(\{ firstRun: null \}\); \}/.test(main));
+t("第二段:改法鈕那一輪帶 --first-change=<驗過的值>,跟 --first-run 不同時帶;並排走 first-compare",
+  /const firstChange = require\("\.\/firstrun"\)\.changeArg\(rawChange, \{ origin: rec\.origin, cloud: !!viewing && viewing\.env === "cloud" \}\);/.test(main)
+  && /\.\.\.\(firstChange \? \["--first-change=" \+ firstChange\] : \[\]\),/.test(main) && main.includes('handle("first-compare"'));
+{ const o = { origin: "desktop", cloud: false }, ca = FRM.changeArg;
+  t("changeArg:合法值照帶;怪值、手機來的、雲端視角不帶", ca("official:102:1", o) === "official:102:1" && ca("web:2", o) === "web:2"
+    && [null, undefined, 1, "", "web", "web:0", "web:3", "web:1\n", "official:102", "official:0:1", "official:102:3", "scratch:crypto:1", "web:1 --x"].every((v) => ca(v, o) === null)
+    && ca("web:1", { ...o, origin: "mobile" }) === null && ca("web:1", { ...o, cloud: true }) === null);
+  const V = (r0, m0, r1, m1) => FRM.verdictOf({ ret: r0, mdd: m0 }, { ret: r1, mdd: m1 }), J = JSON.stringify;
+  t("判定表九格(spec §8;差不到 1 個百分點 = 持平)", J([V(10, -20, 10.9, -20.9), V(10, -20, 12, -15), V(10, -20, 12, -20.5), V(10, -20, 10.5, -15), V(10, -20, 12, -25), V(10, -20, 5, -15), V(10, -20, 5, -20.5), V(10, -20, 10.5, -25), V(10, -20, 5, -25)])
+    === J([["same", "same"], ["hs", "better"], ["hf", "better"], ["fs", "better"], ["hd", "mixed"], ["ls", "mixed"], ["lf", "worse"], ["fd", "worse"], ["ld", "worse"]]));
+  t("判定:正好差 1 個百分點不算持平;有一個數字算不出來 = 不判", V(10, -20, 11, -20)[0] === "hf" && V(null, -20, 5, -20) === null && V(10, NaN, 5, -20) === null);
+  // 每日報酬固定的假版本:n 天、每天 r
+  let vary = 0;   // 每份的程式碼都不同:一樣的兩份本來就不出卡(下面另驗)
+  const blob = (start, n, r, x) => { const t0 = Date.parse(start), f = typeof r === "function" ? r : () => r; return { daily_dates: Array.from({ length: n }, (_, i) => new Date(t0 + i * 86400000).toISOString().slice(0, 10)), daily_returns: Array.from({ length: n }, (_, i) => f(i)),
+    code: 'SYMBOL = "SOLUSDT"\nINTERVAL = "1d"\nK = ' + ++vary + "\n", ret: 50, mdd: -20, ...x }; };
+  const near = (a, b) => Math.abs(a - b) < 1e-6;
+  { const d = FRM.compareOf(blob("2022-01-01", 800, 0.001), blob("2022-01-01", 800, 0.002, { ret: 80, mdd: 30 }));
+    t("同一段、同週期:用回測自己的總報酬與最大回撤(跟結果卡同一個數字)", near(d.orig.mdd, -20) && near(d.mine.mdd, -30) && near(d.mine.ret, (Math.pow(1.8, 365.25 / 799) - 1) * 100) && d.key === "hd" && d.r === "mixed" && !d.short, d); }
+  { const d = FRM.compareOf(blob("2020-01-01", 1500, 0.001), blob("2022-01-01", 1200, 0.002, { ret: -99, mdd: -99 }));
+    t("只比重疊那一段:起訖取交集、數字從每日報酬算,不拿整段的來比", d.from === "2022-01-01" && d.to === "2024-02-08" && near(d.orig.mdd, 0) && d.mine.ret > d.orig.ret && d.orig.ret > 0 && d.key === "hf", { from: d.from, to: d.to, o: d.orig.ret, m: d.mine.ret }); }
+  { const w = (i) => (i === 10 ? -0.5 : 0.001), d = FRM.compareOf(blob("2022-01-01", 500, 0.001, { code: 'INTERVAL = "1h"' }), blob("2022-01-01", 500, w, { mdd: -1 }));
+    t("週期不同:兩邊都從每日報酬算最大回撤,口徑一致", near(d.mine.mdd, -50) && near(d.orig.mdd, 0), d.mine); }
+  { const d = FRM.compareOf(blob("2024-01-01", 200, 0.001, { ret: 10 }), blob("2024-01-01", 200, 0.001, { ret: 20 }));
+    t("重疊不到一年:比總報酬、不年化", d.short === true && d.orig.ret === 10 && d.mine.ret === 20, d.orig); }
+  t("沒有重疊、讀不出每日報酬、日期不遞增 → null(不出卡)", FRM.compareOf(blob("2020-01-01", 100, 0.001), blob("2023-01-01", 100, 0.001)) === null
+    && [null, {}, { daily_dates: ["2024-01-01"], daily_returns: [0] }, blob("2024-01-01", 5, NaN), { daily_dates: ["2024-01-02", "2024-01-01"], daily_returns: [0, 0] }].every((x) => FRM.compareOf(x, blob("2024-01-01", 400, 0.001)) === null));
+  { const d = FRM.compareOf(blob("2022-01-01", 500, 0.001), blob("2022-01-01", 500, 0)); t("改的那版那段沒有交易 → flat = mine、不判", d.flat === "mine" && d.key === null && d.r === null);
+    const o = FRM.compareOf(blob("2022-01-01", 500, 0), blob("2022-01-01", 500, 0.001)), two = FRM.compareOf(blob("2022-01-01", 500, 0), blob("2022-01-01", 500, 0));
+    t("原版沒有交易 → flat = orig;兩版都沒有 → mine;都有 → false", o.flat === "orig" && o.r === null && two.flat === "mine" && FRM.compareOf(blob("2022-01-01", 500, 0.001), blob("2022-01-01", 500, 0.001)).flat === false); }
+  { const d = FRM.compareOf(blob("2022-01-01", 500, -0.001, { ret: -30 }), blob("2022-01-01", 500, -0.002, { ret: -50, code: 'SYMBOL = "BTCUSDT"\nINTERVAL = "1d"' })); t("兩版都虧、標的不同都標得出來", d.loss && d.sym && d.r === "worse"); }
+  { const cmp = (a, b) => FRM.compareOf(blob("2022-01-01", 500, 0.001, { code: a }), blob("2022-01-01", 500, 0.001, { code: b }));
+    const o = '# Strategy: a\n"""doc\nx"""\nSTRATEGY_NAME = "a"\nDISPLAY_NAME  = \'A\'  # hi\nDESCRIPTION = ("x (1)"\n  "y")\nK = 3  # n\n\ndef f(): return "DISPLAY_NAME"\n';
+    const c = '"""other"""\r\nSTRATEGY_NAME = "b_btc"\r\nDISPLAY_NAME = "我的版本：x"\r\nDESCRIPTION = "z"\r\nK = 3  # n\r\ndef f(): return "DISPLAY_NAME"\r\n';
+    t("兩份程式碼只差名稱、說明、註解 → null(沒改到的複本不出「兩版差不多」);改了一個值就照出", cmp(o, c) === null && cmp(o, c.replace("K = 3", "K = 4")) !== null && cmp(o, c.replace("def f(): return", "def f(): return 1 or")) !== null && cmp(null, null) !== null);
+    const w = (note, logic, k) => o.replace("K = 3", 'VERSION_NOTE  = "' + note + '"   # one line\nLOGIC = """\n' + logic + '\n"""\nK = ' + k);
+    t("版本說明與規則說明(多行)不同、規則沒變 → null;說明不同又改了值 → 照出", cmp(w("a", "- one\n# K = 1", 3), w("b (x)", "- two\n\n- K = 9", 3)) === null && cmp(o, w("a", "- one", 3)) === null
+      && cmp(w("a", "- one", 3), w("b", "- two", 4)) !== null); }
+  { const d = FRM.compareOf(blob("2016-01-01", 3000, 0.001), blob("2016-01-01", 3000, 0.001)); t("曲線抽樣:點數有上限,頭尾都在", d.mine.line.length <= 162 && d.mine.line[0][0] === 0 && d.mine.line[d.mine.line.length - 1][0] === 1, d.mine.line.length); }
+}
 t("IPC 三支、開發版可用 BLAVE_FIRST_RUN 蓋開關(發佈版不看)", ['handle("first-run-info"', 'handle("first-run-conf"', 'handle("first-run-set"'].every((x) => main.includes(x))
   && /const dev = app\.isPackaged && require\("\.\/package\.json"\)\.blaveRelease \? null : process\.env\.BLAVE_FIRST_RUN;/.test(main));
 t("打包清單有 firstrun.js(不然打包版 require 不到)", /"firstrun\.js"/.test(read(path.join(SH, "electron-builder.config.js"))));
@@ -51,7 +90,7 @@ t("清單帶 min_agent_version(出卡前比 workspace VERSION)", /min_agent_vers
 /* ── renderer 純邏輯 ── */
 const rsrc = read(path.join(R, "firstrun.js"));
 const a = rsrc.indexOf("/* ── 純邏輯"), b = rsrc.indexOf("/* ── 純邏輯到此 ── */");
-const P = new Function(rsrc.slice(a, b) + "\nreturn { frLocal, frVerOk, frEligible, frBtn, frYears, frPlot, frHoldName, frLayoutOf, frDecide, frInstallMsg, FR_MKTS, FR_TTL_MS, FR_ASK_MS };")();
+const P = new Function(rsrc.slice(a, b) + "\nreturn { frLocal, frVerOk, frEligible, frBtn, frYears, frPlot, frHoldName, frLayoutOf, frDecide, frInstallMsg, frChangeOf, frCmpKeys, frCmpLine, frCmpBad, frPlot2, FR_MKTS, FR_TTL_MS, FR_ASK_MS };")();
 const info = { fresh: true, turn: false };
 const L = (o) => P.frLocal({ env: "local", info, mkt: "crypto", rpLoaded: true, rpN: 0, ...o });
 t("出現條件:新裝、沒送過、本機沒有策略、選了四個市場之一、本機視角 → ok", L({}) === "ok" && ["twstock", "usstock", "txf"].every((m) => L({ mkt: m }) === "ok"));
@@ -127,7 +166,22 @@ t("第一次對話框:等卡定案時不彈(introDecide first_run)", /if \(o\.fr
 const rpts = read(path.join(R, "reports.js"));
 t("版面判斷只在一處:envShowMain 兩個分支都以 rptShowMain 收尾、它最後叫 frLayout;網頁層開(先排版)與收都叫", /rptPaint\(\); if \(was\) rptLoad\(libEnv\(\), false\); \}[^\n]*\n  if \(typeof frLayout === "function"\) frLayout\(\);[^\n]*\n\}/.test(rpts) && !/frLayout/.test(trade)
   && ["async function brExpand(id, reopened) {\n  if (typeof frLayout === \"function\") frLayout(true);", "function brWall(b) {\n  if (typeof frLayout === \"function\") frLayout(true);", "async function brSnap(s, block) {\n  if (typeof frLayout === \"function\") frLayout(true);"].every((x) => br.includes(x))
-  && /tvRepaintSlots\(\);\n  if \(typeof frLayout === "function"\) frLayout\(\);[^\n]*\n\}\n\/\* Esc = 收回展開層/.test(br) && (rsrc.match(/document\.documentElement\.classList\.toggle\("fr-solo"/g) || []).length === 1);
+  && /tvRepaintSlots\(\);\n  if \(!keepLayout && typeof frLayout === "function"\) frLayout\(\);[^\n]*\n\}\n\/\* Esc = 收回展開層/.test(br) && (rsrc.match(/document\.documentElement\.classList\.toggle\("fr-solo"/g) || []).length === 1);
+/* 首開置中、圖表蓋著時從側欄開東西(browser.js brYield):收圖到新頁出來之間不准先跳回置中再跳開。真的 brYield／brCollapse／frLayout,只記 fr-solo 換了幾次 */
+let laidRan = 0;
+{ const fnIn = (s, n) => { const i = s.indexOf("function " + n + "("); let d = 0, k = s.indexOf("{", i); for (; k < s.length; k++) { if (s[k] === "{") d++; else if (s[k] === "}" && --d === 0) break; } return s.slice(i, k + 1); };
+  const run = async (strat, open) => {
+    const S = { solo: false, flips: [], empty: false, FR: { layout: "solo", conf: { on: true }, docked: true }, BR: { exp: { mode: "one" }, blocks: [], tabs: new Map(), bw: null }, RP: { list: strat ? [1] : [] } };
+    const document = { documentElement: { classList: { contains: () => S.solo, toggle: (_, on) => { S.solo = on; S.flips.push(on); } } }, querySelectorAll: () => [] };
+    const y = new Function("S", "document", "window", `const { FR, BR, RP } = S; let brLastBounds = ""; const $ = () => ({ hidden: S.empty }), frEnvLocal = () => true, frChatX = () => 0, frSlide = () => {}, frVia = () => "", trackEvent = () => {}, trackFeature = () => {}, brPaintHead = () => {}, brPaintTile = () => {}, brObserve = () => {};
+      ${rsrc.match(/const frMainBusy = [^\n]*/)[0]}\n${["frLayoutOf", "frSolo", "frLayout"].map((n) => fnIn(rsrc, n)).join("\n")}\n${["brYield", "brCollapse"].map((n) => fnIn(br, n)).join("\n")}\n return brYield;`)(S, document, { blave: { browserCollapse() {}, firstRunSet: async () => {} } });
+    S.lay = () => new Function("S", "document", "window", `const { FR, BR, RP } = S; const $ = () => ({ hidden: S.empty }), frEnvLocal = () => true, frChatX = () => 0, frSlide = () => {}, frVia = () => "", trackEvent = () => {};
+      ${rsrc.match(/const frMainBusy = [^\n]*/)[0]}\n${["frLayoutOf", "frSolo", "frLayout"].map((n) => fnIn(rsrc, n)).join("\n")}\n frLayout();`)(S, document, { blave: { firstRunSet: async () => {} } });
+    y(); await open(S); await new Promise((r) => setTimeout(r, 40)); return { flips: S.flips.join(), layout: S.FR.layout, over: !!S.BR.exp }; };
+  const page = async (S) => { await null; await null; S.empty = true; S.lay(); }, load = async (S) => { await new Promise((r) => setTimeout(r, 15)); S.empty = true; S.lay(); };
+  Promise.all([run(false, page), run(true, load), run(false, async () => {})]).then((r) => { laidRan = 1;
+    t("首開置中、圖表蓋著時開別頁:版面不先跳回置中(策略庫這種馬上開的、第一支策略要等讀檔的都是)", r[0].flips === "" && !r[0].over && r[1].flips === "" && r[1].layout === "docked", r);
+    t("…頁沒開成、中央是空的:才回置中,只換一次", r[2].flips === "true" && r[2].layout === "solo", r[2]); }); }
 t("置中時對話欄不收合、不寫 ws_layout", /function paneToggle\(key, off\) \{\n  if \(key === "chat" && typeof frSolo === "function" && frSolo\(\)\) return;/.test(app));
 t("付款接續:成功的兩個點都通知、付款頁開與收、結果出來都接(不另帶 cu,框照一般畫)", (p3.match(/if \(typeof frPlanPaid === "function"\) frPlanPaid\(\);/g) || []).length === 2
   && /p3WaitCard\(card\);\n  if \(typeof frPayWait === "function"\) frPayWait\(card\);/.test(p3) && /if \(typeof frPayDrop === "function"\) frPayDrop\(\); \}/.test(p3)
@@ -146,7 +200,7 @@ t("<first-run-none/> 串流中先藏、收尾剝掉", /"<first-run-none\/>", "<a
 t("開關開著:第二步不分 A／B 用 B 組題目與次鈕,尾註換 fr.foot", /const MKT_FR_COPY = \{ "cn-mkt-q": "abfr\.q", "cn-mkt-foot": "fr\.foot", "cn-mkt-skip": "abfr\.type" \};/.test(market));
 t("重新打開付款頁叫 p3Reopen、不付了叫 p3WaitDrop,不重開框", /p3Reopen\(e\.currentTarget\)/.test(rsrc) && /p3WaitDrop\(\)/.test(rsrc) && (rsrc.match(/p3OpenAgent\(/g) || []).length === 1);
 t("web:* 對話不出綁卡卡片(外殼那道;runtime 另擋兩個來源)", /if \(typeof frNoDataCard === "function" && frNoDataCard\(\)\) return;/.test(app) && app.indexOf("frNoDataCard()") > app.indexOf("function maybeDataCard"));
-t("first_run_none chunk:先收著,回合結束畫兩顆", /c\.type === "first_run_none"[\s\S]{0,80}frNoneChunk\(\)/.test(app) && /if \(typeof frTurnEnd === "function"\) frTurnEnd\(!stopped && !faulted\);/.test(app));
+t("first_run_none chunk:先收著,回合結束畫兩顆", /c\.type === "first_run_none"[\s\S]{0,80}frNoneChunk\(\)/.test(app) && /if \(typeof frTurnEnd === "function"\) frTurnEnd\(!stopped && !faulted, rt\);/.test(app));
 t("送出的那一句是泡泡全文;官方帶 official:<id> 與退回句(lib.msgLocal 只在這裡)、上網找帶 web:<市場> 不帶退回句", /frSend\(t\("fr\.me", \{ name: s\.title \}\), "official:" \+ id, resumed, plain\)/.test(rsrc)
   && /const plain = libMsg\(s, t\("lib\.msgLocal"\)\);/.test(rsrc) && (rsrc.match(/lib\.msgLocal/g) || []).length === 1 && /frSend\(t\("fr\.webMsg\." \+ mkt\), "web:" \+ mkt, false\)/.test(rsrc));
 t("旗標先寫再送;送不出去就清", /if \(!plain\) \{ if \(\(await frFlagSet\(value\)\) !== true\) \{ await frFlagSet\(null\); return false; \} \}\n  else \{[\s\S]{0,300}\n  \}\n  FR\.sending = true;[\s\S]{0,200}submitMessage[\s\S]{0,200}if \(!ok\) \{ await frFlagSet\(null\);/.test(rsrc));
@@ -166,9 +220,10 @@ const fnOf = (name) => {
   throw new Error("unbalanced " + name);
 };
 const lineOf = (re) => { const m = rsrc.match(re); if (!m) throw new Error("no " + re); return m[0]; };
-const PAY_FNS = ["frPayShow", "frPayClear", "frPayBoxClosed", "frPayWait", "frPayDrop", "frPayResult", "frSent", "frAuthTick", "frAuthNew", "frSend", "frPlanPaid", "frWebGo", "frRepaint"];
+const PAY_FNS = ["frPayShow", "frPayClear", "frPayBoxClosed", "frPayWait", "frPayDrop", "frPayResult", "frSent", "frChangeSent", "frChangeShown", "frPhSync", "frAuthTick", "frAuthNew", "frSend", "frPlanPaid", "frWebGo", "frRepaint"];
 const payKit = () => new Function("frInstallMsg", `
   let FR, P3, sessionId, hasToken, RP, CS, scrimOpen = false, flagOk = true, running = false, csTitle = "";
+  let trk = []; const trackEvent = (e, p) => trk.push([e, p]);
   const ev = [], flags = [], sent = [], sids = [], flagSids = [], told = [], timers = [];
   const FR_INTENT_MS = 30 * 60000, FR_PAY_POLL_MS = 5000, FR_PAY_WAIT_MS = 60000;
   const window = { blave: { accountStatus: () => new Promise(() => {}), trackEvent: () => {} } }, hasData = () => false, acctSet = () => {};
@@ -184,7 +239,7 @@ const payKit = () => new Function("frInstallMsg", `
   ${PAY_FNS.map(fnOf).join("\n")}
   const step = () => timers.splice(0).forEach((f) => f()), run = () => { for (let i = 0; i < 20 && timers.length; i++) step(); };
   return { ev, flags, sent, sids, flagSids, told, run, step,
-    init(o) { FR = o.FR; P3 = o.P3; sessionId = o.sid || null; hasToken = o.tok !== false; RP = o.RP || { list: [] }; CS = o.CS || null; scrimOpen = !!o.scrim; flagOk = o.flagOk !== false; },
+    init(o) { FR = o.FR; P3 = o.P3; sessionId = o.sid || null; hasToken = o.tok !== false; RP = o.RP || { list: [] }; CS = o.CS || null; scrimOpen = !!o.scrim; flagOk = o.flagOk !== false; trk = o.track || []; },
     set(k, v) { if (k === "running") running = v; if (k === "title") csTitle = v; if (k === "scrim") scrimOpen = v; if (k === "tok") hasToken = v; if (k === "sid") sessionId = v; },
     get FR() { return FR; }, ${PAY_FNS.join(", ")} };`)(P.frInstallMsg);
 const frSt = (o) => ({ phase: "shown", sid: "s1", gen: 0, tok: true, sending: false, login: null, flag: null, payT: 0, pay: { id: 102, sid: "s1", gen: 0, at: Date.now(), wait: false }, ...o });
@@ -266,32 +321,97 @@ t("滑動用 --motion-travel、減少動態直接到位", /transform var\(--moti
 const TM = require(path.join(SH, "telemetry.js")), tmSrc = read(path.join(SH, "telemetry.js"));
 const FRE = { fr_shown: ["k", ["crypto", "twstock", "usstock", "txf"].flatMap((m) => ["install", "login", "trial", "plan", "repay", "pending"].map((x) => m + "." + x))],
   fr_click: ["at", ["main", "web", "own"]], fr_resume: ["r", ["login", "pay"].flatMap((k) => ["done", "cancel", "timeout", "fail", "held"].map((x) => k + "." + x))],
-  fr_backtest: ["src", ["official", "web", "scratch"]], fr_dock: ["via", ["open", "nav", "lib", "web"]] };
-t("五個 fr_*:一個屬性、值逐序照 spec §12、16 字以內、不用 :", Object.keys(FRE).every((e) => JSON.stringify(TM.EVENTS[e]) === JSON.stringify({ [FRE[e][0]]: FRE[e][1] }) && FRE[e][1].every((v) => v.length <= 16 && !v.includes(":"))));
-t("ONCE:fr_shown／fr_backtest／fr_dock;DAILY:fr_click／fr_resume", ["fr_shown", "fr_backtest", "fr_dock"].every((e) => new RegExp('const ONCE = \\[[^\\]]*"' + e + '"').test(tmSrc)) && ["fr_click", "fr_resume"].every((e) => new RegExp('const DAILY = \\[[^\\]]*"' + e + '"').test(tmSrc)));
-t("畫面送四個、fr_backtest 只有主行程送", ["fr_shown", "fr_click", "fr_resume", "fr_dock"].every((e) => TM.FROM_RENDERER.includes(e)) && !TM.FROM_RENDERER.includes("fr_backtest") && !/trackEvent\("fr_backtest"/.test(rsrc));
+  fr_backtest: ["src", ["official", "web", "scratch"]], fr_dock: ["via", ["open", "nav", "lib", "web"]],
+  fr_change: ["n", ["1", "2", "typed"]], fr_compare: ["r", ["better", "worse", "same", "mixed"]] };
+t("七個 fr_*:一個屬性、值逐序照 spec §12、16 字以內、不用 :", Object.keys(FRE).every((e) => JSON.stringify(TM.EVENTS[e]) === JSON.stringify({ [FRE[e][0]]: FRE[e][1] }) && FRE[e][1].every((v) => v.length <= 16 && !v.includes(":"))));
+t("ONCE:fr_shown／fr_backtest／fr_dock;DAILY:fr_click／fr_resume／fr_change／fr_compare", ["fr_shown", "fr_backtest", "fr_dock"].every((e) => new RegExp('const ONCE = \\[[^\\]]*"' + e + '"').test(tmSrc)) && ["fr_click", "fr_resume", "fr_change", "fr_compare"].every((e) => new RegExp('const DAILY = \\[[^\\]]*"' + e + '"').test(tmSrc)));
+t("畫面送六個、fr_backtest 只有主行程送", ["fr_shown", "fr_click", "fr_resume", "fr_dock", "fr_change", "fr_compare"].every((e) => TM.FROM_RENDERER.includes(e)) && !TM.FROM_RENDERER.includes("fr_backtest") && !/trackEvent\("fr_backtest"/.test(rsrc));
 t("idea_sent 加 first_run、plan_box 加 first_run", TM.EVENTS.idea_sent.from.includes("first_run") && TM.EVENTS.plan_box.from.includes("first_run"));
 { const apiPy = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "desktop_telemetry.py");
   if (!fs.existsSync(apiPy)) console.log("SKIP  api 端 fr_* 比對(BLAVE_API_DIR 沒指到 api)");
   else { const api = read(apiPy);
     const vals = (ev) => { const i = api.indexOf('"' + ev + '": {"props"'); return i < 0 ? null : api.slice(i, api.indexOf("\n", i)); };
-    t("api 的 fr_click／fr_backtest／fr_dock 值逐序同外殼、once 對", ["fr_click", "fr_backtest", "fr_dock"].every((e) => { const l = vals(e); return !!l && l.includes("(" + FRE[e][1].map((v) => '"' + v + '"').join(", ") + ")") && l.includes('"once": ' + (e === "fr_click" ? "False" : "True")); }));
+    t("api 的 fr_click／fr_backtest／fr_dock／fr_change／fr_compare 值逐序同外殼、once 對", ["fr_click", "fr_backtest", "fr_dock", "fr_change", "fr_compare"].every((e) => { const l = vals(e); return !!l && l.includes("(" + FRE[e][1].map((v) => '"' + v + '"').join(", ") + ")") && l.includes('"once": ' + (["fr_backtest", "fr_dock"].includes(e) ? "True" : "False")); }));
     t("api 的 fr_shown／fr_resume 用同一組市場×狀態、接續×結果展開", /"fr_shown": \{"props": \{"k": tuple\(f"\{m\}\.\{b\}" for m in \("crypto", "twstock", "usstock", "txf"\)\s*for b in \("install", "login", "trial", "plan", "repay", "pending"\)\)\}, "once": True\}/.test(api)
       && /"fr_resume": \{"props": \{"r": tuple\(f"\{k\}\.\{r\}" for k in \("login", "pay"\) for r in \("done", "cancel", "timeout", "fail", "held"\)\)\}, "once": False\}/.test(api)); } }
 
 /* ── 字串 ── */
 const po = (lang) => { const m = new Map(); const s = read(path.join(SH, "i18n", lang + ".po")); for (const x of s.matchAll(/^msgid "([^"]+)"\nmsgstr "((?:[^"\\]|\\.)*)"/gm)) m.set(x[1], x[2]); return m; };
 const zh = po("zh"), en = po("en"), used = [...new Set([...rsrc.matchAll(/t\("(fr\.[a-zA-Z.]+)"/g)].map((m) => m[1]))];
-const dyn = ["fr.webMsg.crypto", "fr.webMsg.twstock", "fr.webMsg.txf", "fr.scratchMsg.crypto", "fr.scratchMsg.twstock", "fr.scratchMsg.txf", "fr.needOutNoNum", "fr.trialNoNum", "fr.trial", "fr.needOut", "fr.need", "fr.goIn", "fr.plan", "fr.pending", "fr.foot"];
+const CMP_KEYS = ["same", "hs", "hf", "fs", "hd", "ls", "lf", "fd", "ld", "xlf", "xfd", "xld", "flat", "loss", "sym"].map((k) => "fr.cmp." + k).concat("fr.ph");
+const dyn = ["fr.webMsg.crypto", "fr.webMsg.twstock", "fr.webMsg.txf", "fr.scratchMsg.crypto", "fr.scratchMsg.twstock", "fr.scratchMsg.txf", "fr.needOutNoNum", "fr.trialNoNum", "fr.trial", "fr.needOut", "fr.need", "fr.goIn", "fr.plan", "fr.pending", "fr.foot", "fr.ask", "fr.ask2", "fr.ask3", ...CMP_KEYS];
 const all = [...new Set(used.concat(dyn))].filter((k) => !k.endsWith("."));
 t("fr.* 兩語都有(含組出來的 key)", all.every((k) => zh.has(k) && en.has(k)), all.filter((k) => !zh.has(k) || !en.has(k)));
 const BANNED = ["好策略", "推薦你用", "精選", "已驗證", "保證", "免費", "馬上", "幾秒", "改得更好", "AI 幫你挑", "下單不經 AI", "Supertrend", "FinMind", "TradingView"];
 t("fr.* 不出現 §15 的禁字", [...zh].filter(([k]) => k.startsWith("fr.")).every(([, v]) => BANNED.every((w) => !v.includes(w))));
 t("上網找的三句逐字照 spec §6 表", zh.get("fr.webMsg.crypto") === "我想做加密貨幣策略，上網幫我找 3 個只看 K 線的點子。" && en.get("fr.webMsg.txf") === "I want a TAIEX futures strategy. Find me 3 ideas online using daily bars only, no day trading.");
-t("隱私清單多一句 step.7(fr_*)", /\["step", 7\]/.test(app) && zh.has("priv.c.step.7") && en.has("priv.c.step.7"));
+{ const say = (d, v, a) => P.frCmpKeys(d).map((k) => zh.get(k).split("{v}").join(v).split("{a}").join(a)).join(""), Y = zh.get("fr.cmp.you");
+  t("並排那句逐字照 spec §8:持平、較好、互有高低、改差了", say({ key: "same", r: "same" }, Y, "年化") === "兩版差不多。" && say({ key: "hs", r: "better" }, Y, "年化") === "你的版本年化較高，最大回撤也較淺。"
+    && say({ key: "ls", r: "mixed" }, Y, "年化") === "你的版本最大回撤較淺，但年化較低。" && say({ key: "ld", r: "worse" }, Y, "年化") === "這次改差了：年化較低，最大回撤也較深。");
+  t("並排那句:不到一年寫報酬、兩版都虧補一句、沒有交易另一句、算不出來不寫句子", say({ key: "lf", r: "worse", loss: true }, Y, "報酬") === "這次改差了：報酬較低，最大回撤差不多。兩版都是虧的。"
+    && say({ key: null, r: null }, Y, "年化") === "");
+  const T2 = (m) => (k, vars) => Object.entries(vars || {}).reduce((x, [n, v]) => x.split("{" + n + "}").join(v), m.get(k)), V21 = { v: "v2", v0: "v1" };
+  t("沒有交易:點名是哪一版(改的那版／原版／同一支的 v2、v1),中英都對", P.frCmpLine({ flat: "mine", sym: true }, null, T2(zh), "") === "你的版本這段期間沒有交易，沒辦法比。" && P.frCmpLine({ flat: "orig" }, null, T2(zh), "") === "原版這段期間沒有交易，沒辦法比。"
+    && P.frCmpLine({ flat: "mine" }, V21, T2(zh), "") === "v2 這段期間沒有交易，沒辦法比。" && P.frCmpLine({ flat: "orig" }, V21, T2(zh), "") === "v1 這段期間沒有交易，沒辦法比。"
+    && P.frCmpLine({ flat: "orig" }, null, T2(en), " ") === "The original made no trades in this period, so there's nothing to compare.");
+  t("換個改法？與文字鈕:改差了、或改的那版沒交易;原版沒交易不算", P.frCmpBad({ r: "worse", flat: false }) && P.frCmpBad({ r: null, flat: "mine" }) && !P.frCmpBad({ r: null, flat: "orig" }) && !P.frCmpBad({ r: "mixed", flat: false }));
+  t("標的不同的英文(designer 定稿)", en.get("fr.cmp.sym") === "Different symbols, so this is only a rough comparison.");
+  t("換了標的:不寫「改差了」、補「標的不同，只能參考。」", ["lf", "fd", "ld"].every((k) => { const s = say({ key: k, r: "worse", sym: true }, Y, "年化"); return !s.includes("改差") && s.startsWith("你的版本") && s.endsWith("標的不同，只能參考。"); })
+    && ["lf", "fd", "ld"].every((k) => !/worse/.test(en.get("fr.cmp.x" + k))));
+  t("並排的字不說進步、更好的策略", [...zh].filter(([k]) => k.startsWith("fr.cmp.")).every(([, v]) => !/進步|更好/.test(v)) && [...en].filter(([k]) => k.startsWith("fr.cmp.")).every(([, v]) => !/improve|better/i.test(v))); }
+{ const c = { src: "official:102", strategy: "sol", version: 1 }, it2 = ["換成 BTC", "只做多，不做空"];
+  t("改法鈕的 chunk:剛好兩句、來源與版號合法才收", !!P.frChangeOf(c, it2, "s1") && P.frChangeOf(c, null, "s1") === null && P.frChangeOf(c, ["a"], "s1") === null && P.frChangeOf({ ...c, src: "x" }, it2, "s1") === null
+    && P.frChangeOf({ ...c, version: "1" }, it2, "s1") === null && P.frChangeOf({ ...c, strategy: 1 }, it2, "s1") === null);
+  { const take = (conf) => { const FR = { conf, chP: undefined, cmpP: undefined };
+      new Function("FR", "c", "it2", `const sessionId = "s1", ansPick = () => it2, frChangeOf = () => "kept"; ${fnOf("frChangeChunk")}\n frChangeChunk({ ...c, type: "first_change" });`)(FR, c, it2); return FR.chP; };
+    t("開關關掉之後:還帶著首開旗標的人也不畫改法鈕;開著、問不到照畫", take({ on: false }) === null && take({ on: true }) === "kept" && take(null) === "kept" && take(undefined) === "kept"); }
+  const p2 = P.frPlot2([[0, 1], [1, 2]], [[0, 1], [0.5, 4], [1, 0.5]], 300, 96);
+  t("兩條曲線共用縱軸、橫軸照日期;有非正值 → null", p2.pts[0].split(" ").length === 2 && p2.pts[1].split(" ")[2] === "300,92" && p2.pts[0].split(" ")[0] === "0," + p2.one && p2.pts[1].split(" ")[1] === "150,4" && P.frPlot2([[0, 1], [1, 0]], [[0, 1], [1, 1]], 300, 96) === null, p2); }
+{ const K = payKit(), ev = [], c = { sid: "s1", src: "official:102", n: 0, el: { hidden: false, gone: false, remove() { this.gone = true; } } };
+  K.init({ FR: frSt({ phase: "sent", ch: c }), P3: {}, sid: "s1", track: ev });
+  K.frSent("official:102:2");
+  t("按改法鈕:記第幾顆、鈕先藏著", c.n === 2 && c.el.hidden && !c.el.gone && K.FR.ch === c && JSON.stringify(ev) === '[["fr_change",{"n":"2"}]]', ev);
+  c.n = 0; K.set("sid", "s2"); K.frSent(); t("別條對話送出:不動", K.FR.ch === c && ev.length === 1);
+  K.set("sid", "s1"); K.frSent(); t("送了別的一句:記 typed、整組收掉", K.FR.ch === null && c.el.gone && JSON.stringify(ev[1]) === '["fr_change",{"n":"typed"}]', ev); }
+{ const app2 = read(path.join(R, "app.js"));
+  t("app.js:旗標只跟著那顆鈕(與它的〔再送一次〕)走,兩個 chunk 都接", /\.\.\.\(opts && opts\.firstChange \? \{ firstChange: opts\.firstChange \} : \{\}\)/.test(app2) && /frSent\(opts && opts\.firstChange\)/.test(app2)
+    && /rec\.firstChange \? \{ firstChange: rec\.firstChange \} : \{\}/.test(app2) && /c\.type === "first_change" \|\| c\.type === "first_compare"/.test(app2)); }
+/* 改版那一輪只留並排卡:真的 resTurnParts／resAdd 切出來跑,DOM 換成記錄 */
+{ const rs = read(path.join(R, "results.js")), cut = (n) => { let i = rs.indexOf("function " + n + "("); if (rs.slice(i - 6, i) === "async ") i -= 6; return rs.slice(i, rs.indexOf("\n}", i) + 2); };
+  const kit = (items) => new Function("items", `const saved = [], painted = [], RP = { list: [] }, host = {}, window = { blave: { saveTurnResults: (sid, x) => { saved.push(...x.items.map((i) => i.ref)); return Promise.resolve(); } } };
+    const resStratItems = () => items, resScanFacts = async () => {}, resHostFor = () => host, resPaint = (h, l) => painted.push(l.map((i) => i.ref));
+    ${rs.match(/const resHidden = [^\n]*/)[0]}\n${rs.match(/const resSame = [^\n]*/)[0]}\n${cut("resOrder")}\n${cut("resAdd")}\n${cut("resTurnParts")}
+    return { saved, painted, resTurnParts };`)(items);
+  const it = (ref, kind) => ({ kind: kind || "strategy", env: "local", ref, at: 1 }), rtOf = (cmp) => ({ sid: "s1", ts: 1, items: [], snapP: null, snap: new Map(), ready: null, cmp });
+  const run = (name, list, cmp, painted, saved) => { const K = kit(list); K.resTurnParts(rtOf(cmp), Promise.resolve([it("rep", "report")].slice(0, list.length > 1 ? 1 : 0))).then(() => { asyncRan++; t(name, JSON.stringify(K.painted) === JSON.stringify(painted) && K.saved.join() === saved, { p: K.painted, s: K.saved }); }); };
+  run("並排卡畫出來:那一支的結果卡不畫、別支與報告照畫、紀錄照存", [it("mine"), it("other")], Promise.resolve("mine"), [["other", "rep"]], "mine,other,rep");
+  run("並排卡畫出來、這一輪只有那一支:一張都不畫、紀錄照存", [it("mine")], Promise.resolve("mine"), [], "mine");
+  run("並排卡沒畫出來:結果卡照出", [it("mine")], Promise.resolve(null), [["mine"]], "mine");
+  run("沒有並排卡的回合(第一張回測、一般回合):結果卡照舊", [it("mine")], undefined, [["mine"]], "mine"); }
+/* frChangeEnd 交給結果卡的那個答案、「打開 v2」選到卡上那一版 */
+{ const kit = (d, throws) => { const log = [], host = { isConnected: true, parentNode: {}, appendChild: (x) => log.push(x) };
+    const K = new Function("log", "host", "d", "throws", `const FR = { chP: null, cmpP: { sid: "s1", strategy: "mine", version: 1 }, ch: { sid: "s1", src: "official:102", n: 1, used: [], el: null, base: { strategy: "o", version: 1 } } };
+      const sessionId = "s1", turnAiBubbles = [host], window = { blave: { firstCompare: async () => d } }, trackEvent = () => {}, scrollChat = () => {}, frPhSync = () => {};
+      const frCmpBad = ${rsrc.match(/const frCmpBad = ([^\n]*);/)[1]}; const frCmpCard = () => { if (throws) throw new Error("x"); return "card"; }, frChangePut = (h, k) => log.push(k);
+      ${fnOf("frChangeEnd")}\n return { frChangeEnd };`)(log, host, d, throws), rt = {}; K.frChangeEnd(true, rt); return { log, rt }; };
+  const run = (name, d, throws, want, log) => { const K = kit(d, throws); K.rt.cmp.then((x) => { asyncRan++; t(name, x === want && K.log.join() === log, { x, log: K.log }); }); };
+  run("改完:並排卡畫出來 → 告訴結果卡是哪一支;改差了問「換個改法？」", { r: "worse", flat: false }, false, "mine", "card,fr.ask3");
+  run("比不出來(null)→ 結果卡照出、照樣問還想改哪裡", null, false, null, "fr.ask2");
+  run("並排卡畫的時候出錯 → 結果卡照出", { r: "better", flat: false }, true, null, "fr.ask2");
+  const open = (n, S, opened) => { const picks = []; return new Function("picks", "S", "opened", `const brYield = () => {}, VS = { local: S }, frEnvLocal = () => true, resOpenStrat = async () => opened, verEntry = (s, n) => s.items.includes(n), verPick = (n) => picks.push(n);
+      ${fnOf("frCmpOpen")}\n return frCmpOpen;`)(picks, S, opened)("web_st", n).then((r) => ({ r, picks })); };
+  const S3 = { name: "web_st", data: { current: 3 }, items: [1, 2, 3] };
+  Promise.all([open(2, S3, true), open(3, S3, true), open(null, S3, true), open(2, { ...S3, items: [3] }, true), open(2, S3, false)]).then((x) => { asyncRan++;
+    t("〔打開 v2〕:目前是 v3 就選到 v2;就是目前版、官方另存的、那版已清掉、策略不在了都不選", JSON.stringify(x.map((y) => y.picks)) === "[[2],[],[],[],[]]" && x[4].r === false, x); }); }
+{ const K = payKit(), c = { sid: "s1", el: { hidden: false, isConnected: true } }; K.init({ FR: frSt({ ch: c }), P3: {}, sid: "s1", CS: { cur: { sid: "s1" } } });
+  const on = K.frChangeShown(); c.el.hidden = true; const hid = K.frChangeShown(); c.el.hidden = false; c.sid = "s2"; const other = K.frChangeShown(); K.FR.ch = null;
+  t("提示字:眼前這條的改法鈕看得到才換;按下去、別條對話、收掉了都不換", on && !hid && !other && !K.frChangeShown());
+  t("提示字只在 trade.js 的 phKey 決定,firstrun.js 不自己寫 placeholder;切對話時重算", /const phKey = !cloud \? \(typeof frChangeShown === "function" && frChangeShown\(\) \? "fr\.ph" : "ws\.placeholder"\) :/.test(read(path.join(R, "trade.js")))
+    && !/\.placeholder/.test(rsrc) && /FR\.ch\) frPhSync\(\);/.test(read(path.join(R, "chattabs.js")))); }
+t("隱私清單:首開兩句 step.7(卡片)、step.8(改法鈕與兩版比較)", /\["step", 8\]/.test(app) && ["priv.c.step.7", "priv.c.step.8"].every((k) => zh.has(k) && en.has(k)));
 
 setTimeout(() => {
-  t("非同步那幾條都有跑到(promise 卡住不會靜默略過)", asyncRan === 8, asyncRan);
+  t("非同步那幾條都有跑到(promise 卡住不會靜默略過)", asyncRan === 16 && laidRan === 1, [asyncRan, laidRan]);
   if (fails) { console.log(`\n${fails} FAILED`); process.exit(1); }
   console.log("\nall ok");
-}, 0);
+}, 200);

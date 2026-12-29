@@ -13,6 +13,7 @@
 // 跑法:node tests/check_shell_errreport.js
 "use strict";
 const fs = require("fs"), path = require("path"), os = require("os");
+require("./_own_tmp.js")();
 const E = require(path.join(__dirname, "..", "shell", "errreport.js"));
 let red = 0; const ok = (n, c, d) => { console.log((c ? "PASS  " : "FAIL  ") + n + (c ? "" : "  " + JSON.stringify(d))); if (!c) red++; };
 

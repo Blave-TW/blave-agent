@@ -155,7 +155,7 @@ for (const lang of ["zh", "en"]) {
 // ── 雲端停機主鈕實按:扣款失敗 → 重新付款;切換前低餘額 → 加值;取消到期、自己停 → 雲端主機頁(planHostGo 真函式);鈕字照停機原因 ──
 { const go = (k) => { const seen = [], win = { blave: { openExternal: (u) => seen.push("ext:" + u) } };
     const planHostGo = new Function("window", "planWebUrl", cut(app, "planHostGo") + "\nreturn planHostGo;")(win, () => "https://blave.org/agent/zh");
-    const r = new Function("TR", "envCloudKind", "planStopKind", "planRepay", "bindGo", "planHostGo", "planWebGo", cut(trade, "trGoClick") + "\nreturn trGoClick;")(
+    const r = new Function("TR", "envCloudKind", "planStopKind", "planRepay", "bindGo", "planHostGo", "planWebGo", cut(trade, "trGoClick") + "\nfunction trBootDrop() {}\nreturn trGoClick;")(
       { env: "cloud", st: {} }, () => "stopped", () => k, () => seen.push("repay"), (n) => seen.push("bind:" + n), planHostGo, () => seen.push("webgo"))({});
     return r + "|" + seen.join(); };
   const H = "ext:https://blave.org/agent/zh?from=desktop#box_instance";

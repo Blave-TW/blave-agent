@@ -190,7 +190,7 @@ const ok = (name, cond, detail) => { console.log((cond ? "ok    " : "FAIL  ") + 
   const lit = (re) => { const m = re.exec(main); return m ? m[1] : null; };
   const DEPS = vm.runInNewContext(lit(/const WORKSPACE_DEPS = (\[[\s\S]*?\]);/)), OPT = vm.runInNewContext(lit(/const OPTIONAL_DEPS = (\[[\s\S]*?\]);\n/));
   const locks = fs.readdirSync(RT).filter((f) => /^sdk-lock/.test(f));
-  ok("4 pyzmq==27.3.0 排在清單最後、是選用組 tc(裝不起來不擋引擎)", DEPS[DEPS.length - 1] === "pyzmq==27.3.0" && OPT.some((g) => g.id === "tc" && g.names.join() === "pyzmq"));
+  ok("4 pyzmq==27.3.0 排在美股那組後面(後面只有 0.2.9 的 pyppmd)、是選用組 tc(裝不起來不擋引擎)", DEPS.slice(-2).join() === "pyzmq==27.3.0,pyppmd==1.3.3" && OPT.some((g) => g.id === "tc" && g.names.join() === "pyzmq"));
   const LOCK = vm.runInNewContext(lit(/const WORKSPACE_LOCK = (\[[\s\S]*?\]);/));
   ok("4 鎖檔只為 pyzmq 換 key、內容不動(稽核 12-03 S3):沒有 pyzmq、python-dateutil 仍是 3.x、soupsieve 仍是 3.x、six 還在(要升請另開一顆 commit 跑全套 lib 測試)",
     !LOCK.some((l) => /^pyzmq==/.test(l)) && LOCK.includes("python-dateutil==3.0.0") && LOCK.includes("soupsieve==3.0.4") && LOCK.includes("six==1.17.0"), LOCK.filter((l) => /dateutil|soupsieve|six/.test(l)));

@@ -42,26 +42,30 @@ const noCmt = (x) => x.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
 { const html = read(path.join(R, "index.html")), css = read(path.join(R, "welcome.css"));
   const wf = html.slice(html.indexOf('id="wf"'), html.indexOf("</section>", html.indexOf('id="wf"')));
   const S0 = new Function(read(path.join(R, "strings.js")) + "\nreturn STRINGS;")();
-  ok("② #main-empty 裡只有 #wf(預設 hidden):記號 → .fin-grp(停機那一行 → 籤列:實心〔加到策略組合〕#wf-po(po.add、預設 hidden)、找點子、策略庫、新增策略 → 資料摺疊 #wl-fold → #wl)",
+  ok("② #main-empty 裡只有 #wf(預設 hidden):記號 → .fin-grp(停機那一行 → 籤列:實心〔加到策略組合〕#wf-po(po.add、預設 hidden)、找點子、畫線回測、策略庫、新增策略 → 資料摺疊 #wl-fold → #wl)",
     /<div class="main-empty" id="main-empty">\s*(<!--[^]*?-->\s*)?<div class="wc-fin" id="wf" hidden>/.test(html)
     && /<button class="btn-fill" id="wf-po" type="button" data-i18n="po\.add" hidden><\/button>/.test(wf)
-    && ['class="wc-fin-mark"', 'class="fin-grp"', 'id="wf-alert"', 'id="wf-po"', 'id="wf-idea"', 'id="wf-lib"', 'id="wf-ns"', 'id="wl-fold"', 'id="wl"', 'id="wl-seg"', 'id="wl-all"'].every((x, i, a) => wf.includes(x) && (i === 0 || wf.indexOf(a[i - 1]) < wf.indexOf(x)))
+    && ['class="wc-fin-mark"', 'class="fin-grp"', 'id="wf-alert"', 'id="wf-po"', 'id="wf-idea"', 'id="wf-draw"', 'id="wf-lib"', 'id="wf-ns"', 'id="wl-fold"', 'id="wl"', 'id="wl-seg"', 'id="wl-all"'].every((x, i, a) => wf.includes(x) && (i === 0 || wf.indexOf(a[i - 1]) < wf.indexOf(x)))
     && wf.indexOf('class="wc-fin-acts"') < wf.indexOf('id="wf-po"') && wf.indexOf('id="wl"') < wf.lastIndexOf("</div>"));
   ok("② 「都設好了」那一行整個拿掉(Wei):畫面節點、畫面碼、樣式、兩語字串都沒有", !html.includes("onb-fin") && !/onb-fin|V\.fin|"fin"/.test(src) && !/onb-fin/.test(css) && !("onb.fin" in S0.zh) && !("onb.fin" in S0.en));
   ok("② .fin-grp 置中(間距 8);資料摺疊鈕跟籤同一條中線、展開的清單寬照中欄、最寬 760(cqw = .main-empty 內容寬)",
     /\.fin-grp \{ display: flex; flex-direction: column; align-items: center; gap: var\(--space-8\); \}/.test(css)
     && /\.fin-grp \.wl-fold \{ align-self: center; \}/.test(css) && /\.fin-grp \.wl \{ width: min\(760px, 100cqw\); \}/.test(css) && /\.main-empty \{ container-type: inline-size; \}/.test(css)); }
+// 籤列放不下時最後一顆不單獨掉一行(設計師 12-28):行內排版 + balance;flex 沒有 balance,改回去就紅
+{ const css = noCmt(read(path.join(R, "welcome.css"))), box = (/\.wc-fin-acts \{([^}]*)\}/.exec(css) || [])[1] || "", kid = (/\.wc-fin-acts > button \{([^}]*)\}/.exec(css) || [])[1] || "";
+  ok("② 籤列換行平均分(text-wrap: balance、不是 flex),間距由鈕自己的 margin 出,字級 0 不留空白", /text-wrap: balance/.test(box) && /text-align: center/.test(box) && /font-size: 0/.test(box) && !/flex/.test(box) && /margin: var\(--space-4\)/.test(kid) && /vertical-align: top/.test(kid), box + "|" + kid); }
 // onbData × onbPaint 原文接假 DOM:真值表、雲端、指紋
+let mkHome;
 { const el = (id) => ({ id, hidden: true, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; } });
   const mk = (o) => {
-    const els = {}; ["wf", "wf-po", "wl-fold", "wl"].forEach((id) => { els[id] = el(id); }); els["wl-fold"].hidden = false;
+    const els = {}; ["wf", "wf-po", "wf-draw", "wl-fold", "wl"].forEach((id) => { els[id] = el(id); }); els["wl-fold"].hidden = false;
     const log = [];
     const C = { $: (id) => els[id], LANG: "zh", JSON, Object, Number, WC: { shown: o.shown !== false, key: null }, ENVNOW: "local", onbEnv: () => C.ENVNOW, wcPaint: () => log.push("wcPaint"), wlPin: (on) => log.push("pin:" + on),
       RP: { list: [{ name: "a", hasBacktest: !!o.bt }] }, trExecState: () => "idle", trWith: (L, f) => f(), trStored: () => C.STORED, trZDraft: () => !!o.draft, STORED: o.stored || {},
       TR_BAGS: { local: { st: o.known === false ? { report: null } : { report: {} } }, cloud: { st: { report: {} }, list: [{ name: "c", hasBacktest: !!o.cbt }], listLoaded: o.cloaded !== false } } };
     vm.createContext(C); vm.runInContext(cutFn(src, "onbData") + "\n" + cutFn(src, "onbPaint"), C);
     return { C, els, log };
-  };
+  }; mkHome = mk;
   const show = (o) => { const x = mk(o); x.C.onbPaint(); return x.els.wf.hidden ? "wf-hidden" : x.els["wf-po"].hidden ? "off" : "on"; };
   const T = { base: show({ bt: true }), noBt: show({ bt: false }), notKnown: show({ bt: true, known: false }), funded: show({ bt: true, stored: { a: 5 } }),
     zero: show({ bt: true, stored: { a: 0 } }), draft: show({ bt: true, draft: true }), notShown: show({ bt: true, shown: false }) };
@@ -85,6 +89,16 @@ const noCmt = (x) => x.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
     const C = { $: (id) => ({ addEventListener(e, f) { C.fire = f; } }), trackFeature: (n) => log.push("track:" + n), poPick: (...a) => log.push("poPick:" + a.length) };
     vm.createContext(C); if (line) vm.runInContext(line[0], C); if (C.fire) C.fire();
     ok("② 〔加到策略組合〕按下:記 wf_po_add、走 poPick 不帶參數(到策略組合頁開選擇策略框,不替用戶勾、不經 poAdd)", !!line && log.join() === "track:wf_po_add,poPick:0" && !/poAdd\(/.test(src), log.join()); } }
+// 〔畫線回測〕:跟左下選單〔TradingView〕同一個條件,條件變了那一輪就跟著;按下記 wf_tv_open、開圖表
+{ const seen = [], x = mkHome({ bt: true }), at = (can, env) => { x.C.CAN = can; x.C.ENVNOW = env || "local"; x.C.onbPaint(); seen.push(x.els["wf-draw"].hidden); };
+  x.C.tdCan = () => x.C.CAN && x.C.ENVNOW === "local"; at(true); at(false); at(true); at(true, "cloud"); at(true);
+  const y = mkHome({ bt: true }); y.C.onbPaint();
+  ok("② 〔畫線回測〕:入口開著、在這台電腦才出;設定關掉、切到雲端就收,切回來再出;tv-draw.js 還沒載入不出", JSON.stringify(seen) === "[false,true,false,true,false]" && y.els["wf-draw"].hidden === true, JSON.stringify(seen));
+  const line = /^\$\("wf-draw"\)\.addEventListener\("click", [^\n]*\n/m.exec(src), log = [], C = { $: () => ({ addEventListener(e, f) { C.fire = f; } }), trackFeature: (n) => log.push("track:" + n), tdOpen: (...a) => log.push("tdOpen:" + a.length) };
+  vm.createContext(C); if (line) vm.runInContext(line[0], C); if (C.fire) C.fire();
+  const S0 = new Function(read(path.join(R, "strings.js")) + "\nreturn STRINGS;")(), pine = read(path.join(R, "pine-install.js"));
+  ok("② 〔畫線回測〕按下:記 wf_tv_open、直接開圖表;外框鈕、兩語字串;設定裡切內建瀏覽器後重畫首頁", log.join() === "track:wf_tv_open,tdOpen:0" && /<button class="wc-chip" id="wf-draw" type="button" data-i18n="wf\.draw" hidden><\/button>/.test(read(path.join(R, "index.html")))
+    && S0.zh["wf.draw"] === "畫線回測" && !!S0.en["wf.draw"] && /onbPaint\(\)/.test(cutFn(pine, "tvPrefs")), log.join()); }
 // 雲端停機／過時那一行(wcAlert 只畫 #wf-alert)與 wcPaint
 { const seen = [];
   const mkEl = (tag, cls, txt) => ({ tag, className: cls || "", kids: [], attrs: {}, text: txt == null ? "" : String(txt), on: {}, append(...x) { this.kids.push(...x); }, appendChild(x) { this.kids.push(x); return x; }, setAttribute(k, v) { this.attrs[k] = v; }, addEventListener(k, f) { this.on[k] = f; } });
@@ -167,12 +181,12 @@ const noCmt = (x) => x.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
 function rest() {
 let signupLate = null;
 // ── ② 連接框(0.1.52 案一,spec connect-account-plan1)──
-{ const open = (venue, bound) => {
+{ const open = (venue, bound, env = "local") => {
     const log = [], el = () => ({ hidden: true, classList: { add() {}, remove() {}, toggle() {} }, focus() { log.push("focus"); }, querySelector: () => null });
     const els = { "cx-scrim": el(), "view-ws": el(), "cx-body": el(), "cx-close": el(), "cx-cancel": el() };
-    const C = { ENV: { cur: "local" }, TR: { env: "local" }, TR_BAGS: { local: { sig: {} }, cloud: {} }, PAPER: "paper", CAPITAL: "capital", CX_VENUES: { binance: {}, okx: {} },
+    const C = { ENV: { cur: env }, TR: { env }, TR_BAGS: { local: { sig: {} }, cloud: {} }, trOwnerEp: () => null, PAPER: "paper", CAPITAL: "capital", CX_VENUES: { binance: {}, okx: {} },
       CXF: { env: "local", venue: null, ip: "1.2.3.4" }, cxForget() {}, cxBag: () => C.TR_BAGS.local, trVenueIds: () => (Array.isArray(bound) ? bound : bound ? [bound] : []), trSetupOnly: () => false, envCloudKind: () => "running",
-      trackFeature: (n) => log.push(n), $: (id) => els[id] || null, requestAnimationFrame: (f) => f(), cxModalPaint() {}, capResume() {}, cxIpLookup() {}, cxFocusStart: () => log.push("focusStart"), cxOpener: null, CXW: { cb: null }, trPresLoginHeld: () => false, cxAcctMode: (a) => a || null, trAcctVenue: (id) => id, HYPERLIQUID: "hyperliquid", cxSignupLoad: () => log.push("signup") };
+      trackFeature: (n) => log.push(n), $: (id) => els[id] || null, requestAnimationFrame: (f) => f(), cxModalPaint() {}, capResume() {}, cxIpLookup() {}, cxFocusStart: () => log.push("focusStart"), cxOpener: null, CXW: { cb: null }, trTwFutVenue: (id) => ["capital", "president", "sinopac"].includes(id), SINOPAC_LOCAL_ON: true, cxAcctMode: (a) => a || null, trAcctVenue: (id) => id, HYPERLIQUID: "hyperliquid", cxSignupLoad: () => log.push("signup") };
     C.t = (k) => k;
     vm.createContext(C); vm.runInContext(cutFn(trade, "cxModalOpen").replace("function cxModalOpen", "var cxModalOpen = function"), C);
     C.cxModalOpen(null, venue); return { venue: C.CXF.venue, bound: C.CXF.bound, paperBound: C.CXF.paperBound, log: log.join() }; };
@@ -184,16 +198,20 @@ let signupLate = null;
     e.venue === "okx" && e.bound === true && e.paperBound === false && f.venue === null && f.bound === false && f.paperBound === true, JSON.stringify([e, f]));
   { const g = open(null, ["paper", "president"]);
     ok("③ 模擬跟統一同綁(paper 排第一):算綁著真實帳戶、停在統一,不出「取代模擬」那一態(連上別家會把統一一起擠掉)", g.bound === true && g.paperBound === false && g.venue === "president", JSON.stringify(g)); }
+  { const got = ["sinopac", "capital", "president"].map((v) => open(v, ["binance", "capital", "president", "sinopac"], "cloud").venue);
+    ok("③ 雲端視角、第一家不是它:從那一列開的永豐、群益是它自己的框;統一在這裡沒有框,照舊停在第一家", JSON.stringify(got) === JSON.stringify(["sinopac", "capital", "binance"]), JSON.stringify(got)); }
+  { const got = ["sinopac", "president", "capital"].map((v) => [open(v, ["binance", "capital", "president", "sinopac"]), open(v, ["binance"])]);
+    ok("③ 多帳戶、第一家不是它:從那一列按的〔繼續〕〔重新登入〕〔換金鑰〕開在那一家,不是第一家(Binance)的框;那一家沒綁就照舊停在綁著的", got.every(([a, b], i) => a.venue === ["sinopac", "president", "capital"][i] && a.bound === true && b.venue === "binance"), JSON.stringify(got)); }
   { const paint = cutFn(trade, "cxModalPaint"), conn = cutFn(trade, "cxConnect"), pg = cutFn(trade, "cxPaperGo"), vf = cutFn(trade, "cxVenueField");
     ok("③ 磚那一態沒有主鈕、Enter 不送;框腳模擬綁著任何一種都不出、驗證碼那一步不出、送出中停用;綁著真實帳戶主鈕寫「換金鑰」、沒有「換一家」;帳戶模式(新增帳戶)框腳沒有模擬、主鈕寫「連接帳戶」",
-      /go\.hidden = !kc && !picked;/.test(paint) && /^function cxConnect\(\) \{\n  if \(!CXF\.venue\) return;/.test(conn)
+      /go\.hidden = kc \? kc\.view\.dead : !picked;/.test(paint) && /^function cxConnect\(\) \{\n  if \(!CXF\.venue\) return;/.test(conn)
       && /pb\.hidden = !!kc \|\| CXF\.bound \|\| CXF\.paperBound \|\| !!CXF\.acct; pb\.disabled = !!L\.cx\.busy \|\| down;/.test(paint)
       && /CXF\.bound \? t\("cx\.changeKey"\) : CXF\.acct \? t\("macct\.addOk"\) : t\("cx\.connect"\)/.test(paint) && /if \(!CXF\.bound\) \{ const b = trEl\("button", "btn-quiet", t\("cx\.change"\)\)/.test(vf)
       && /if \(L\.cx\.busy \|\| CXF\.bound \|\| CXF\.paperBound \|\| CXF\.kc \|\| CXF\.acct\) return;\n  CXF\.venue = PAPER;/.test(pg)); }
   // 純邏輯:期貨磚、建金鑰網址、權限句、被拒時帶 IP
   { const C = { CAPITAL: "capital", BINANCE: "binance", PRES_LOCAL_ON: true, CAPL_LOCAL_ON: true, SINOPAC_LOCAL_ON: false, CXF: { venue: null } };   // 永豐旗標關(0.1.58 隨附、旗標關著)
     vm.createContext(C);
-    vm.runInContext([/const CX_VENUES = \{[\s\S]*?\};\n/.exec(trade)[0].replace("const CX_VENUES", "var CX_VENUES"), "var BITGET_VERIFIED_MODES = [];", /const BITUNIX_VERIFIED_MODES = [^\n]*\n/.exec(trade)[0].replace("const ", "var "),
+    vm.runInContext([/const CX_VENUES = \{[\s\S]*?\};\n/.exec(trade)[0].replace("const CX_VENUES", "var CX_VENUES"), "var BITGET_VERIFIED_MODES = [];", /const BITUNIX_VERIFIED_MODES = [^\n]*\n/.exec(trade)[0].replace("const ", "var "), /const COINW_VERIFIED_MODES = [^\n]*\n/.exec(trade)[0].replace("const ", "var "),
       /const cxPresListed = [^\n]*\n/.exec(trade)[0].replace("const ", "var "), /const cxCaplListed = [^\n]*\n/.exec(trade)[0].replace("const ", "var "),
       /const cxPermKey = [^\n]*\n/.exec(trade)[0].replace("const ", "var "), /const CX_IPADD_SKIP = [^\n]*\n/.exec(trade)[0].replace("const ", "var "),
       ...["cxTwTiles", "cxKeyUrl", "cxIpAddFor", "trHlTag", "trErrToken"].map((n) => cutFn(trade, n))].join("\n"), C);
@@ -202,12 +220,23 @@ let signupLate = null;
       C.cxTwTiles("local", "darwin") === null && C.cxTwTiles("local", "linux") === null && J(C.cxTwTiles("local", "win32")) === J([["capital", "cap.venue"], ["president", "pres.venue"]])
       && J(C.cxTwTiles("cloud", "darwin")) === J([["capital", "cap.venue"]]), J([C.cxTwTiles("local", "win32"), C.cxTwTiles("cloud", "darwin")]));
     const order = JSON.parse(/^const CX_TILE_ORDER = (\[[^\]]*\]);/m.exec(trade)[1]);
-    ok("③ 磚的順序 = OKX、Binance、Hyperliquid、Bybit、BingX、Gate.io、Bitget、StockCoin、Bitunix(同網頁);表上每一家都排到、沒有多的",
-      J(order) === J(["okx", "binance", "hyperliquid", "bybit", "bingx", "gateio", "bitget", "stockcoin", "bitunix"]) && J([...order].sort()) === J(Object.keys(C.CX_VENUES).concat("hyperliquid").sort()));
-    ok("③ 建金鑰網址:Binance、BingX、OKX、Gate.io、Bybit、Bitunix 有不帶語系段的 https keyUrl;Bitget(待 Wei 定)、StockCoin 沒有(不出鈕)",
-      J(Object.keys(C.CX_VENUES).filter((id) => C.cxKeyUrl(id))) === J(["binance", "bingx", "okx", "gateio", "bybit", "bitunix"])
+    ok("③ 磚的順序 = OKX、Binance、Hyperliquid、Bybit、BingX、Gate.io、Bitget、StockCoin、Bitunix、CoinW(同網頁);表上每一家都排到、沒有多的",
+      J(order) === J(["okx", "binance", "hyperliquid", "bybit", "bingx", "gateio", "bitget", "stockcoin", "bitunix", "coinw"]) && J([...order].sort()) === J(Object.keys(C.CX_VENUES).concat("hyperliquid").sort()));
+    ok("③ 建金鑰網址:Binance、BingX、OKX、Gate.io、Bybit、Bitunix、CoinW 有不帶語系段的 https keyUrl;Bitget(待 Wei 定)、StockCoin 沒有(不出鈕)",
+      J(Object.keys(C.CX_VENUES).filter((id) => C.cxKeyUrl(id))) === J(["binance", "bingx", "okx", "gateio", "bybit", "bitunix", "coinw"])
       && Object.keys(C.CX_VENUES).every((id) => !C.cxKeyUrl(id) || (/^https:\/\//.test(C.cxKeyUrl(id)) && !/\/(zh|en)[-_/]/i.test(C.cxKeyUrl(id)))) && C.cxKeyUrl("nope") === null);
-    ok("③ 權限句:Binance、Gate.io 講合約交易,其他講交易", C.cxPermKey("binance") === "cx.perm.futures" && C.cxPermKey("gateio") === "cx.perm.futures" && ["okx", "bingx", "bybit", "bitget", "stockcoin", "bitunix"].every((v) => C.cxPermKey(v) === "cx.perm"));
+    ok("③ 權限句:Binance、Gate.io 講合約交易,CoinW 講建好後再編輯,其他講交易", C.cxPermKey("binance") === "cx.perm.futures" && C.cxPermKey("gateio") === "cx.perm.futures" && C.cxPermKey("coinw") === "cx.perm.coinw" && ["okx", "bingx", "bybit", "bitget", "stockcoin", "bitunix"].every((v) => C.cxPermKey(v) === "cx.perm"));
+    { // 第 1 步(designer connect-step1):有事可以做才留。每個節點簡化成 class 與字
+      const el = (tag, cls, txt) => ({ tag, cls: cls || "", txt: txt || "", kids: [], attr: {}, setAttribute(k, v) { this.attr[k] = v; }, appendChild(x) { this.kids.push(x); return x; }, append(...x) { this.kids.push(...x); }, get lastChild() { return this.kids[this.kids.length - 1]; } });
+      const D = { t: (k) => k, trEl: el, BINANCE: "binance", cxPermKey: C.cxPermKey, cxKeyUrl: (v) => (v === "coinw" ? "https://example.test/api" : C.cxKeyUrl(v)), cxKeyPageBtn: (v) => el("button", "KEY:" + v), cxIpSlot: () => el("div", "IP"), cxJoin: (a, b) => a + "+" + b };
+      vm.createContext(D); vm.runInContext(["cxStep", "cxKeySteps"].map((n) => cutFn(trade, n)).join("\n"), D);
+      const see = (v, cloud) => { const s = D.cxKeySteps(v, cloud, null), n1 = s.nodes[0]; return { n: s.nodes.map((n) => n.cls), no: s.nodes.map((n) => (n.kids[0] || {}).txt || ""), first: s.nodes.length === 2 ? n1.lastChild.kids.map((k) => k.txt || k.cls) : null, in: s.fields === (s.nodes.length === 2 ? s.nodes[1].lastChild : n1), perm: s.perm }; };
+      const bare = (v) => J(see(v, false)) === J({ n: ["cx-nostep"], no: [""], first: null, in: true, perm: "cx.perm" }), two = (v, cloud, first) => J(see(v, cloud)) === J({ n: ["cx-step", "cx-step"], no: ["1", "2"], first, in: true, perm: null });
+      ok("③ 這台電腦的 Bitget、StockCoin 沒有建金鑰鈕:不編號、欄位直接放,權限句交給 API Key 欄位", bare("bitget") && bare("stockcoin"), J([see("bitget", false), see("stockcoin", false)]));
+      ok("③ 有建金鑰鈕的照舊兩步(CoinW 有網址後也是);Binance 的 IP 常駐不動", two("okx", false, ["KEY:okx", "cx.perm"]) && two("gateio", false, ["KEY:gateio", "cx.perm.futures"]) && two("coinw", false, ["KEY:coinw", "cx.perm.coinw"]) && two("binance", false, ["KEY:binance", "cx.perm.futures+cx.ip.line", "IP"]));
+      ok("③ 雲端每一家都留編號(第 1 步有主機 IP 可以複製)", two("bitget", true, ["cx.perm+cx.ip.lineCloud", "IP"]) && two("stockcoin", true, ["cx.perm+cx.ip.lineCloud", "IP"]) && two("coinw", true, ["KEY:coinw", "cx.perm.coinw+cx.ip.lineCloud", "IP"]));
+      const paint = cutFn(trade, "cxModalPaint");
+      ok("③ 權限句接到 API Key 欄位(aria-describedby 指到它),只有這一格用較深的字色", /fld\("cx-api", t\("cx\.apiKey"\), "apiKey", ks\.perm, true\);/.test(paint) && /h\.id = id \+ "-hint"; i\.setAttribute\("aria-describedby", h\.id\);/.test(paint) && (paint.match(/, true\); fld\(/g) || []).length === 1); }
     const r = (code, reason) => ({ code, detail: { reason } });
     ok("③ 被拒時帶 IP(只有這台電腦):Binance 一律不帶(IP 在步驟 1);其他家 IP_OR_KEY／TRADING_DISABLED／REJECTED 帶,REJECTED 已講真原因的三種不帶;雲端每一家都不帶(IP 常駐步驟 1);其他錯不帶",
       ["IP_OR_KEY", "REJECTED", "TRADING_DISABLED"].every((c) => !C.cxIpAddFor(r(c, "x"), "binance", false))

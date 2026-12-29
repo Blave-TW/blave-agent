@@ -81,6 +81,7 @@ const DEPS = E.depGroups(MAIN_DEPS, OPT)[0].pins;   // 核心那組
 const US_IN_MAIN = (E.depGroups(MAIN_DEPS, OPT).find((g) => g.id === "us") || { pins: [] }).pins;
 // 0.1.70 達錢行情那組(tc = pyzmq):下面美股那幾段的清單不含它(各組的行為一樣,美股那組代表);它自己在「第二個選用組」那段測
 const TC_IN_MAIN = (E.depGroups(MAIN_DEPS, OPT).find((g) => g.id === "tc") || { pins: [] }).pins;
+const MC_IN_MAIN = (E.depGroups(MAIN_DEPS, OPT).find((g) => g.id === "mc") || { pins: [] }).pins;   // 0.2.9 MultiCharts 歷史資料(mc = pyppmd)
 // 美股那組:美股線合進來之後就是 main.js 那一份;還沒合時用 OPTIONAL_DEPS 點名的名字湊一份(版本是假的,只用在假的 pip 上)
 const US = US_IN_MAIN.length ? US_IN_MAIN : OPT[0].names.map((n) => n + "==0.0.1");
 const DEPS17 = [...DEPS, ...US], N = DEPS17.length, NC = DEPS.length, NU = US.length;
@@ -324,20 +325,21 @@ const venvDir = (r) => path.join(r.base, "venv");
   { const pn = (x) => String(x).split("==")[0].toLowerCase().replace(/[-_.]+/g, "-");
     const hit = OPT.flatMap((g) => g.names).filter((n) => MAIN_DEPS.some((p) => pn(p) === pn(n)));
     ok("main.js 的 OPTIONAL_DEPS 每個名字都對得到 WORKSPACE_DEPS 的一個 pin(合併前一個都沒有也算對;只對到一部分 = 打錯字)", hit.length === 0 || hit.length === OPT.flatMap((g) => g.names).length, { hit, names: OPT.flatMap((g) => g.names) });
-    ok("核心那組不是空的、OPTIONAL_DEPS 依序是 us、tc 兩組(0.1.70 達錢行情 = pyzmq)", DEPS.length > 0 && OPT.length === 2 && OPT[0].id === "us" && OPT[1].id === "tc"
-      && OPT[1].names.join() === "pyzmq" && TC_IN_MAIN.length === 1 && /^pyzmq==/.test(TC_IN_MAIN[0]) && MAIN_DEPS[MAIN_DEPS.length - 1] === TC_IN_MAIN[0]);
+    ok("核心那組不是空的、OPTIONAL_DEPS 依序是 us、tc、mc 三組(0.1.70 達錢行情 = pyzmq;0.2.9 MultiCharts 歷史資料 = pyppmd)", DEPS.length > 0 && OPT.length === 3 && OPT[0].id === "us" && OPT[1].id === "tc" && OPT[2].id === "mc"
+      && OPT[1].names.join() === "pyzmq" && TC_IN_MAIN.length === 1 && /^pyzmq==/.test(TC_IN_MAIN[0])
+      && OPT[2].names.join() === "pyppmd" && MC_IN_MAIN.join() === "pyppmd==1.3.3" && MAIN_DEPS.slice(-2).join() === [TC_IN_MAIN[0], MC_IN_MAIN[0]].join());
     // 選用那組排在清單最後、連續:OPTIONAL_DEPS 漏點一個名字(那個 pin 會靜靜變成核心)時,它夾在選用的中間或後面,這裡就紅
     const firstOpt = MAIN_DEPS.findIndex((p) => !DEPS.includes(p));
     ok("WORKSPACE_DEPS 的排法:核心在前、選用的連續排在最後(漏點名字會被抓到)", firstOpt === -1 || MAIN_DEPS.slice(firstOpt).every((p) => !DEPS.includes(p)), MAIN_DEPS.slice(firstOpt)); }
 
-  // ── 第一次要下載多少:依平台(稽核 0.1.12 P2-1 實測 209 / 217 / 224 / 235 / 227 MB,各自往上取到 10 MB)──
+  // ── 第一次要下載多少:依平台(SDK 0.2.201 實測 270 / 274 / 284 / 292 / 286 MB,各自往上取到 10 MB)──
   { const i = MAIN_SRC.indexOf("function firstRunMB("), j = MAIN_SRC.indexOf("\n}\n", i);
     const f = new Function("os", MAIN_SRC.slice(i, j + 2) + "; return firstRunMB;")({ release: () => "24.0.0" });
-    ok("firstRunMB:macOS 14+ Apple 晶片 210、Intel 220;macOS 12/13(Darwin < 23)Apple 晶片 230、Intel 240;Windows 230",
-      f("darwin", "arm64", 24) === 210 && f("darwin", "x64", 23) === 220 && f("darwin", "arm64", 22) === 230 && f("darwin", "x64", 21) === 240 && f("win32", "x64", 0) === 230 && f("darwin", "arm64") === 210,
+    ok("firstRunMB:macOS 14+ Apple 晶片 270、Intel 280;macOS 12/13(Darwin < 23)Apple 晶片 290、Intel 300;Windows 290",
+      f("darwin", "arm64", 24) === 270 && f("darwin", "x64", 23) === 280 && f("darwin", "arm64", 22) === 290 && f("darwin", "x64", 21) === 300 && f("win32", "x64", 0) === 290 && f("darwin", "arm64") === 270,
       [f("darwin", "arm64", 24), f("darwin", "x64", 23), f("darwin", "arm64", 22), f("darwin", "x64", 21), f("win32", "x64", 0)]);
-    ok("main.js 把 firstRunMB() 交給 enginesetup、兩道停的上限:SDK 那條 45 分鐘、套件一組一條 90 分鐘(0.1.28)、2 分鐘沒資料就停", /firstRunMB: firstRunMB\(\)/.test(MAIN_SRC) && /idleMs: PIP_IDLE_MS/.test(MAIN_SRC)
-      && /const ENGINE_PIP_MS = 2700000, PKG_PIP_MS = 5400000, PIP_IDLE_MS = 120000, VENV_MS = 300000;/.test(MAIN_SRC) && !/105 KB\/s/.test(MAIN_SRC)); }
+    ok("main.js 把 firstRunMB() 交給 enginesetup、兩道停的上限:SDK 那條 75 分鐘、套件一組一條 90 分鐘(0.1.28)、2 分鐘沒資料就停", /firstRunMB: firstRunMB\(\)/.test(MAIN_SRC) && /idleMs: PIP_IDLE_MS/.test(MAIN_SRC)
+      && /const ENGINE_PIP_MS = 4500000, PKG_PIP_MS = 5400000, PIP_IDLE_MS = 120000, VENV_MS = 300000;/.test(MAIN_SRC) && !/105 KB\/s/.test(MAIN_SRC)); }
 
   // ── 關 app / 為了更新重開:收掉正在跑的 pip(稽核 0.1.12 P1-1)──
   { const a = rig({ behave: (bin, args) => (args.includes(pin("pandas")) ? { hang: true, out: ["Downloading pandas-3.0.6-cp312-cp312-macosx_11_0_arm64.whl (10.1 MB)"] } : { code: 0 }) });
@@ -587,13 +589,13 @@ const venvDir = (r) => path.join(r.base, "venv");
     ok("….force 裡沒釘版本的行(舊格式 kiwisolver)不帶進重試,只帶 name==version 的", !lb.includes("kiwisolver") && !lb.some((x) => /^kiwisolver/.test(x)) && lb.length === DEPS.length, lb); }
   // 複核 P2-9:SDK 那條也有半裝保護(.blave-sdk.force)
   { const sdkForce = (r) => path.join(venvDir(r), ".blave-sdk.force");
-    const SINST = ["Downloading anyio-4.15.1-py3-none-any.whl (113 kB)", "Downloading claude_agent_sdk-0.2.159-py3-none-macosx_11_0_arm64.whl (93.1 MB)", "Using cached cryptography-48.0.1-cp39-abi3-macosx_10_9_universal2.whl (7.1 MB)",
+    const SINST = ["Downloading anyio-4.15.1-py3-none-any.whl (113 kB)", "Downloading claude_agent_sdk-0.2.201-py3-none-macosx_11_0_arm64.whl (151.4 MB)", "Using cached cryptography-48.0.1-cp39-abi3-macosx_10_9_universal2.whl (7.1 MB)",
       "Installing collected packages: anyio, cryptography, claude-agent-sdk"];
     const sc = rig({ behave: (bin, args) => (args.includes("pip") && args.includes(SDKP[0]) ? { hang: true, out: SINST } : { code: 0 }) });
     sc.S.ensure().catch(() => {});
     for (let k = 0; k < 2000 && !(sc.S.busy() && sc.S.snapshot().dl.installing); k++) await new Promise((x) => setTimeout(x, 2));
     const sd = fs.existsSync(sdkForce(sc)) ? fs.readFileSync(sdkForce(sc), "utf8") : null;
-    ok("SDK 那條進了安裝階段就寫 .blave-sdk.force(名字釘版本)", sd === "anyio==4.15.1\ncryptography==48.0.1\nclaude-agent-sdk==0.2.159", sd);
+    ok("SDK 那條進了安裝階段就寫 .blave-sdk.force(名字釘版本)", sd === "anyio==4.15.1\ncryptography==48.0.1\nclaude-agent-sdk==0.2.201", sd);
     const sc2 = rig({ base: sc.base }); await sc2.S.ensure(); await sc2.settle();
     const sa = pipCalls(sc2)[0].args, sb = batchOf({ args: sa });
     ok("SDK 那條當掉之後重開:--force-reinstall --no-deps、SDK_PINS 照帶、加上 anyio==4.15.1(SDK 與 cryptography 不重複)、成功後 .force 收掉",
@@ -615,7 +617,7 @@ const venvDir = (r) => path.join(r.base, "venv");
       && pipCalls(plain).every((c) => !c.args.includes("--cache-dir")) && batches(cd).join("|") === batches(plain).join("|"));
     ok("接線:main.js 只在開發版、絕對路徑時把 BLAVE_PIP_CACHE_DIR 交給 enginesetup;分段條的每組預估 MB(PKG_MB)也交進去",
       /pipCacheDir: !app\.isPackaged && path\.isAbsolute\(process\.env\.BLAVE_PIP_CACHE_DIR \|\| ""\) \? process\.env\.BLAVE_PIP_CACHE_DIR : null,/.test(MAIN_SRC)
-      && /groupMB: PKG_MB,/.test(MAIN_SRC) && /const PKG_MB = \{ core: firstRunMB\(\) - 105, us: 13, tc: 1 \};/.test(MAIN_SRC)); }
+      && /groupMB: PKG_MB,/.test(MAIN_SRC) && /const PKG_MB = \{ core: firstRunMB\(\) - 165, us: 13, tc: 1, mc: 0\.1 \};/.test(MAIN_SRC)); }
 
   // 開發版:每次都重拷官方檔(改了 lib/ 重啟就生效)
   { let copies = 0; const d = rig(); await d.S.ensure();

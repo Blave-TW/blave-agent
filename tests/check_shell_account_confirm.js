@@ -59,23 +59,25 @@ app.whenReady().then(async () => {
   const setReport = (r) => run(`window.__st = { alive: true, report: ${J(r)} }; window.__over.tradeStatus = async () => window.__st`);
   const poll = async () => { await js(`trPoll().then(() => 0)`); await wait(150); };
   const head = () => js(`({ go: $("tr-go") ? $("tr-go").textContent : null, aria: $("tr-go") ? $("tr-go").getAttribute("aria-disabled") : null, dis: $("tr-go") ? $("tr-go").disabled : null,
-    rel: !!$("tr-go-rel"), desc: $("tr-desc").textContent, title: $("tr-desc").title, top: $("tr-tb-txt").textContent, alert: ($("tr-alert") && !$("tr-alert").hidden) ? $("tr-alert").textContent : "" })`);
+    rel: !!$("tr-go-rel"), desc: $("tr-desc").textContent, title: $("tr-desc").title, top: $("tr-tb-txt").textContent, mark: (document.querySelector("#env-local i") || {}).className || "", alert: ($("tr-alert") && !$("tr-alert").hidden) ? $("tr-alert").textContent : "" })`);
+  const RED = (x) => /(^| )dot bad( |$)/.test(x.mark);
+  const OKX = await js(`trPadLatin("OKX")`);   // 中文句子不留空格,英文交易所名補上
   const T = (k, v) => js(`t(${J(k)}${v ? ", " + J(v) : ""})`);
 
   await setReport(report({}));
   await run(`envSwitch("local"); trOpen()`); await poll();
   let h = await head();
-  // spec-paused 0.1.61:狀態詞在頂列(自動下單頁也出),標題下只講原因;title 照整句
+  // 停著的時候頂列不寫字,切換器那格出紅短劃;標題下只講原因;title 照整句
   // 頁首簡化(spec trade-header-simplify §3,0.2.3):要確認帳戶那一態標題下是一行 tr.head.acct(trHeadSimple),長句 tr.acct.reason 留給讀屏與確認框
-  ok("② 頂列「已暫停」(env.st.autoPaused);標題下是 tr.head.acct 那一行(「已暫停，停損也不執行 · 認不出是不是原來的帳戶」);title 帶整句(不出英文 reason)", h.top === (await T("env.st.autoPaused")) && h.desc.startsWith(await T("tr.head.acct"))
+  ok("② 頂列不寫字、切換器這台電腦那格是紅短劃;標題下是 tr.head.acct 那一行(「已暫停，停損也不執行 · 認不出是不是原來的帳戶」);title 帶整句(不出英文 reason)", h.top === "" && RED(h) && h.desc.startsWith(await T("tr.head.acct"))
     && h.title.startsWith(await T("tr.head.acct")) && !/unreadable/.test(h.title));
   ok("② 主鈕是「確認帳戶」、按得到;沒有「解除暫停」", h.go === (await T("tr.acct.btn")) && h.aria === "false" && !h.dis && !h.rel);
   await js(`$("tr-go").click()`); await wait(200);
   const box = await js(`({ open: !$("del-scrim").hidden, title: $("del-title").textContent, ok: $("del-ok").textContent, alt: $("del-alt").hidden ? null : $("del-alt").textContent,
     danger: $("del-alt").classList.contains("cf-alt-danger"), focus: document.activeElement && document.activeElement.id, body: $("del-body").textContent })`);
-  ok("② 確認框:標題、主鈕「同一個帳戶」、次鈕「不同帳戶」", box.open && box.title === (await T("tr.acct.title", { v: "OKX" })) && box.ok === (await T("tr.acct.same")) && box.alt === (await T("tr.acct.diff")));
+  ok("② 確認框:標題、主鈕「同一個帳戶」、次鈕「不同帳戶」", box.open && box.title === (await T("tr.acct.title", { v: OKX })) && box.ok === (await T("tr.acct.same")) && box.alt === (await T("tr.acct.diff")));
   ok("② 次鈕不是紅的、預設焦點在取消", !box.danger && box.focus === "del-cancel");
-  ok("② 內文三段(為什麼問、同一個的後果、不同的後果)", [await T("tr.acct.body", { v: "OKX" }), await T("tr.acct.ifSame", { v: "OKX" }), await T("tr.acct.ifDiff", { v: "OKX" })].every((x) => box.body.includes(x)));
+  ok("② 內文三段(為什麼問、同一個的後果、不同的後果)", [await T("tr.acct.body", { v: OKX }), await T("tr.acct.ifSame", { v: OKX }), await T("tr.acct.ifDiff", { v: OKX })].every((x) => box.body.includes(x)));
   await run(`window.__calls.length = 0; window.__over.tradeSend = async () => ({ ok: true, result: { venue: "okx", same: false, outcome: "reset" } })`);
   await js(`$("del-alt").click()`); await wait(300);
   const sends = await js(`window.__calls.filter((c) => c[0] === "tradeSend").map((c) => [c[1][0], c[1][1]])`);
@@ -84,8 +86,8 @@ app.whenReady().then(async () => {
   ok("② 報告還帶著 book_hold:主鈕「確認中…」、停用(aria)、狀態行不講執行中", h.go === (await T("tr.acct.confirming")) && h.aria === "true" && !h.desc.includes(await T("tr.autoOn")));
   await setReport(report({ account_guard: { venue: "okx", book_hold: null }, halt: { halted: true, source: "reconciler", holds_all: false } })); await poll();
   h = await head();
-  ok("② book_hold 不見了才收斂:主鈕回「啟動下單」,HALT 照舊", h.go === (await T("tr.start")) && h.aria === "false" && h.top === (await T("tr.halted")) && h.title.startsWith(await T("tr.halted")) && !h.desc.startsWith(await T("tr.halted")));
-  ok("② 答完那一句(不同帳戶 = 從零開始,會在這個帳戶重新開部位)", h.desc.includes(await T("tr.acct.doneDiff", { v: "OKX" })));
+  ok("② book_hold 不見了才收斂:主鈕回「啟動下單」,HALT 照舊", h.go === (await T("tr.start")) && h.aria === "false" && h.top === "" && RED(h) && h.title.startsWith(await T("tr.halted")) && h.desc.startsWith((await T("tr.halted")) + " · "));   // 頂列不寫,狀態詞由標題下這句講
+  ok("② 答完那一句(不同帳戶 = 從零開始,會在這個帳戶重新開部位)", h.desc.includes((await T("tr.acct.doneDiff", { v: OKX })).trim()));
 
   // ③ 還沒確認時的啟動:機器回 held
   await setReport(report({ account_guard: { venue: "okx", book_hold: null }, halt: { halted: true, source: "reconciler", holds_all: false } })); await poll();
@@ -95,9 +97,9 @@ app.whenReady().then(async () => {
   h = await head();
   const cmds = await js(`window.__calls.filter((c) => c[0] === "tradeSend").map((c) => c[1][0])`);
   ok("③ 啟動被 held:送了 resume、沒有補 restart_reconciler", J(cmds) === J(["resume"]));
-  ok("③ …當場收掉「啟動中…」(不等逾時)、停在已暫停、不講執行中,也不出「沒送到」那種錯", !(await js(`!!TR.pending`)) && h.top === (await T("tr.halted")) && h.title.startsWith(await T("tr.halted"))
+  ok("③ …當場收掉「啟動中…」(不等逾時)、停在已暫停(頂列空著、切換器紅短劃)、不講執行中,也不出「沒送到」那種錯", !(await js(`!!TR.pending`)) && h.top === "" && RED(h) && h.title.startsWith(await T("tr.halted"))
     && !h.desc.includes(await T("tr.autoOn")) && !h.desc.includes(await T("tr.starting")) && h.alert === "");
-  ok("③ …讀屏唸那一題(tr.acct.reason,live region #sr-live),不另造新句子", (await js(`$("sr-live").textContent`)) === (await T("tr.acct.reason", { v: "OKX" })));
+  ok("③ …讀屏唸那一題(tr.acct.reason,live region #sr-live),不另造新句子", (await js(`$("sr-live").textContent`)) === (await T("tr.acct.reason", { v: OKX })));
   // 機器拒絕回答(ok:false,"ValueError: …"):過場收掉、講機器的原因(去掉 ValueError: 前綴)
   await setReport(report({})); await poll();
   await run(`window.__over.tradeSend = async () => ({ ok: false, error: "ValueError: this workspace lib keeps no per-account book — update the workspace" })`);
@@ -111,7 +113,7 @@ app.whenReady().then(async () => {
   await run(`TR.acctDone = null; trAlert("")`);
   await setReport(report({ account_guard: { venue: "okx", book_hold: { venue: "okx", reason: "net", since: now, ask: false, halted: true } } })); await poll();
   h = await head();
-  ok("④ ask:false(網路類):不問——主鈕是啟動下單、狀態行不出那一題", h.go === (await T("tr.start")) && !h.desc.includes(await T("tr.acct.reason", { v: "OKX" })) && !h.desc.includes(await T("tr.head.acct")));
+  ok("④ ask:false(網路類):不問——主鈕是啟動下單、狀態行不出那一題", h.go === (await T("tr.start")) && !h.desc.includes(await T("tr.acct.reason", { v: OKX })) && !h.desc.includes(await T("tr.head.acct")));
   await setReport(report({ account_guard: { venue: "okx", book_hold: { venue: "okx", reason: "x", since: now } } })); await poll();
   h = await head();
   ok("④ 今天 reporter 送的形狀(只有 venue / reason / since,沒有 ask)照樣問:主鈕「確認帳戶」、狀態行出那一題(tr.head.acct)", h.go === (await T("tr.acct.btn")) && h.desc.includes(await T("tr.head.acct")));

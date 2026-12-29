@@ -275,10 +275,13 @@ let store = [], sigOut = REAL_SIG, keyOut = "ok", acp = "    ACP    REG_SZ    95
       return JSON.parse(Buffer.concat([d.update(raw.subarray(12, raw.length - 16)), d.final()]).toString("utf8")); };
     ok("7 身分證格式不對 / 密碼有換行 → 不送、不存", (await c7.connect({ id: "A12345", pw: "x" })).code === "BAD_ID" && (await c7.connect({ id: "A123456789", pw: "a\nb" })).code === "BAD_PW"
       && sent.length === 0 && !fs.existsSync(path.join(ud7, "capital.bin")));
+    reply = { ok: true, result: { bind: "ok", resume: true } };
+    ok("7 bind 回 resume(機器自己接著確認帳密)→ 帶給畫面;沒回的(舊 runtime、第一次開通)不帶", (await c7.connect({ id: "a123456789", pw: "first-pw" })).resume === true);
+    reply = { ok: true, result: { bind: "ok" } };
     const r7 = await c7.connect({ id: "a123456789", pw: "trade-pw" });
     const b7 = sent[sent.length - 1];
-    ok("7 bind:主行程限定(trusted)、封包打得開、身分證轉大寫", r7.code === "OK" && b7.cmd === "capital_local" && b7.args.op === "bind" && b7.o.trusted === true
-      && JSON.stringify(openC(b7.args.sealed, "capital-local-seal-v1", "capital-local-v1")) === JSON.stringify({ id: "A123456789", pw: "trade-pw" }));
+    ok("7 bind:主行程限定(trusted)、封包打得開、身分證轉大寫", r7.code === "OK" && !("resume" in r7) && b7.cmd === "capital_local" && b7.args.op === "bind" && b7.o.trusted === true
+      && JSON.stringify(openC(b7.args.sealed, "capital-local-seal-v1", "capital-local-v1")) === JSON.stringify({ id: "A123456789", pw: "trade-pw", resume: true }));
     let cross = "opened"; try { openC(b7.args.sealed, "president-local-seal-v1", "president-local-v1"); } catch (_) { cross = "refused"; }
     ok("7 群益的密文用統一的金鑰打不開(反過來也一樣)", cross === "refused" && (() => { try { openC(P.sealFor(SECRET, { a: 1 }), "capital-local-seal-v1", "capital-local-v1"); return false; } catch (_) { return true; } })());
     ok("7 指令與存檔裡都沒有明文;畫面拿得到的只有存了沒有", !JSON.stringify(b7.args).includes("A123456789") && !JSON.stringify(b7.args).includes("trade-pw")
@@ -286,8 +289,37 @@ let store = [], sigOut = REAL_SIG, keyOut = "ok", acp = "    ACP    REG_SZ    95
     reply = { ok: false, error: "ValueError: LIB_OUTDATED: update" };
     ok("7 bind 被拒 → 代號原樣、存著的那組不變", (await c7.connect({ id: "B223456789", pw: "other" })).code === "LIB_OUTDATED" && c7._load().id === "A123456789");
     reply = { ok: true, result: {} };
+    { const rep = (on) => ({ capital_local: { secrets: true }, venues: on ? { capital: { credentials: true } } : {} }), n7 = sent.length;
+      await c7.resync(rep(true)); const no = await c7.connect({ id: "B223456789", pw: "other" }), kept = c7._load().id, quiet = sent.length === n7;
+      const same = await c7.connect({ id: "a123456789", pw: "trade-pw" });
+      ok("7 綁著的時候換成另一個身分證 → ID_CHANGED,不送、存著的不變;同一個照收", no.code === "ID_CHANGED" && quiet && kept === "A123456789" && same.code === "OK", [no, quiet, kept, same]);
+      const un = mk({ userData: path.join(tmp, "ud7-un"), seal: fakeSeal, host: () => host });
+      await un.connect({ id: "A123456789", pw: "x" }); await un.resync(rep(true)); await un.resync(rep(false));
+      ok("7 解除之後(回報裡沒有綁著)別的身分證照收", (await un.connect({ id: "B223456789", pw: "y" })).code === "OK" && un._load().id === "B223456789"); }
+    { // daemon 剛重起、還沒補交:bind 回 ID_UNREADABLE → 先交存著的、再綁一次;交不進去的不綁
+      const ud = path.join(tmp, "ud7-late"), ops = []; let had = true, hand = { ok: true, result: { secrets: "ok" } };
+      const hl = { sealCapital: (o) => L.sealFor(SECRET, o), send: async (cmd, a) => { ops.push(a.op);
+        if (a.op === "secrets") { if (hand.ok) had = true; return hand; }
+        return had ? { ok: true, result: { bind: "ok" } } : { ok: false, error: "ValueError: ID_UNREADABLE: x" }; } };
+      const cl = mk({ userData: ud, seal: fakeSeal, host: () => hl }), rep = { capital_local: { secrets: true }, venues: { capital: { credentials: true } } };
+      await cl.connect({ id: "A123456789", pw: "p1" }); await cl.resync(rep);
+      had = false; ops.length = 0;
+      const ok1 = await cl.connect({ id: null, pw: "p2" });
+      ok("7 daemon 還沒拿到存著的那組時改密碼 → 先交再綁,成功", ok1.code === "OK" && ops.join() === "bind,secrets,bind" && cl._load().pw === "p2", [ok1, ops]);
+      for (const [err, code] of [["REBOUND", "ID_UNREADABLE"], ["BUSY", "BUSY"]]) {
+        had = false; ops.length = 0; hand = { ok: false, error: `ValueError: ${err}: x` };
+        const no = await cl.connect({ id: null, pw: "p3" });
+        ok(`7 …存著的交不進去(${err})→ ${code},不再綁、存著的不變`, no.code === code && ops.join() === "bind,secrets" && cl._load().pw === "p2", [no, ops]);
+      }
+      fs.writeFileSync(path.join(ud, "capital.bin"), "broken"); ops.length = 0;
+      const gone = await cl.connect({ id: null, pw: "p4" });
+      ok("7 綁著、存檔讀不出來時改密碼 → ID_UNREADABLE,什麼都不送", gone.code === "ID_UNREADABLE" && ops.length === 0, [gone, ops]);
+      const typed = await cl.connect({ id: "A123456789", pw: "p4" });
+      ok("7 …填了身分證也由機器決定,不當成沒綁過", typed.code === "ID_UNREADABLE" && ops.join() === "bind", [typed, ops]);
+      cl.unbound(); await cl.resync({ capital_local: {}, venues: {} }); had = true;
+      ok("7 …解除照樣走得通,之後重新連接照收", (await cl.connect({ id: "B223456789", pw: "p5" })).code === "OK"); }
     await c7.connect({ id: null, pw: "new-pw" });
-    ok("7 改交易密碼(id null)→ 用存著的身分證", JSON.stringify(openC(sent[sent.length - 1].args.sealed, "capital-local-seal-v1", "capital-local-v1")) === JSON.stringify({ id: "A123456789", pw: "new-pw" }));
+    ok("7 改交易密碼(id null)→ 用存著的身分證", JSON.stringify(openC(sent[sent.length - 1].args.sealed, "capital-local-seal-v1", "capital-local-v1")) === JSON.stringify({ id: "A123456789", pw: "new-pw", resume: true }));
     await c7.step("probe", { afterUnlock: true }); await c7.step("start");
     ok("7 step:probe 只多 after_unlock:true;start 只有 op;亂的名字 / bind 不收", JSON.stringify(sent[sent.length - 2].args) === JSON.stringify({ op: "probe", after_unlock: true })
       && JSON.stringify(sent[sent.length - 1].args) === JSON.stringify({ op: "start" }) && (await c7.step("bind")).code === "BAD_ARGS" && (await c7.step("rm")).code === "BAD_ARGS");
@@ -301,7 +333,26 @@ let store = [], sigOut = REAL_SIG, keyOut = "ok", acp = "    ACP    REG_SZ    95
     ok("7 補交:已經有了 / .env 沒綁群益 → 不送", sent.length === n7);
     await c7b.resync({ capital_local: { secrets: false }, venues: { capital: { credentials: true } } });
     await c7b.resync({ capital_local: { secrets: false }, venues: { capital: { credentials: true } } });
-    ok("7 daemon 空手 → 補交 secrets 一次、30 秒內不重送", sent.length === n7 + 1 && sent[n7].args.op === "secrets" && openC(sent[n7].args.sealed, "capital-local-seal-v1", "capital-local-v1").pw === "new-pw");
+    { // 換金鑰:兩組都留到確定為止
+      const ID = "A123456789", OKR = { ok: true, result: { bind: "ok" } }, NO = (c) => ({ ok: false, error: "ValueError: " + c + ": x" }), LOST = { ok: false, error: "UNKNOWN_RESULT" }, J = JSON.stringify;
+      let k = 0, t8 = Date.now(), answer = OKR, out = [];
+      const pwOf = (a) => openC(a.sealed, "capital-local-seal-v1", "capital-local-v1").pw, h8 = { send: async (cmd, a) => { out.push(a); return typeof answer === "function" ? answer(a) : answer; }, sealCapital: (o) => L.sealFor(SECRET, o) };
+      const fresh = async () => { answer = OKR; const c = mk({ userData: path.join(tmp, "swap" + k++), seal: fakeSeal, host: () => h8, now: () => t8 }); await c.connect({ id: ID, pw: "old-pw" }); t8 += 60000; out = []; return c; };
+      const one = (c, pw) => { const d = c._load(); return !!d && d.pw === pw && !d.sent && !d.prev; }, rep = (secrets, busy) => ({ capital_local: { secrets }, capital_local_connect: { busy: busy || null }, venues: { capital: { credentials: true } } });
+      let c = await fresh(); await c.connect({ id: null, pw: "new-pw" }); ok("7b 綁上了:只留新的", one(c, "new-pw"));
+      c = await fresh(); answer = NO("BUSY"); await c.connect({ id: null, pw: "new-pw" }); ok("7b 沒綁上:還原成原本那組", one(c, "old-pw"));
+      answer = NO("BUSY"); c = mk({ userData: path.join(tmp, "swap-first"), seal: fakeSeal, host: () => h8, now: () => t8 }); await c.connect({ id: ID, pw: "x" }); ok("7b 第一次開通沒綁上:什麼都不存", c.info().saved === false);
+      const half = async () => { const q = await fresh(); answer = LOST; const r = await q.connect({ id: null, pw: "new-pw" }); t8 += 60000; out = []; return [q, r]; };
+      { const [q, r] = await half(); ok("7b 回條沒來:兩組都留著", r.code === "SENT" && q._load().pw === "new-pw" && q._load().prev.pw === "old-pw");
+        await q.resync(rep(true, "capital_local:bind")); const n = out.length; answer = OKR; await q.resync(rep(true));
+        ok("7b …還在綁的時候不問;綁好了機器收新的 → 只留新的", n === 0 && out.map(pwOf).join() === "new-pw" && one(q, "new-pw"), [n, out.length]); }
+      { const [q] = await half(); answer = (a) => (pwOf(a) === "new-pw" ? NO("REBOUND") : OKR); await q.resync(rep(true));
+        ok("7b …機器說綁的不是新的 → 問原本那組,收了就還原", out.map(pwOf).join() === "new-pw,old-pw" && one(q, "old-pw"), out.map(pwOf)); }
+      { const [q] = await half(); answer = NO("BUSY"); await q.resync(rep(true)); ok("7b …機器忙:不定案", out.length === 1 && q._load().prev.pw === "old-pw"); }
+      { const [q] = await half(); answer = NO("BUSY"); await q.connect({ id: null, pw: "third-pw" }); t8 += 60000; out = []; answer = (a) => (pwOf(a) === "new-pw" ? OKR : NO("REBOUND")); await q.resync(rep(true));
+        ok("7b …沒確定時又換一次、那次沒綁上:第一次那組照樣問得到", out.map(pwOf).join() === "new-pw" && one(q, "new-pw"), out.map(pwOf)); }
+      { const c1 = await fresh(); await c1.resync(rep(true)); ok("7b 已經確定的、機器手上也有:不送", out.length === 0); } }
+    ok("7 daemon 空手 → 補交 secrets 一次、30 秒內不重送", sent.length === n7 + 1 && sent[n7].args.op === "secrets" && JSON.stringify(openC(sent[n7].args.sealed, "capital-local-seal-v1", "capital-local-v1")) === JSON.stringify({ id: "A123456789", pw: "new-pw" }));
     ok("7 daemon.js:capital_local 只有主行程送得出、形狀(bind／secrets 帶密文、probe 只多 after_unlock、其他只有 op)",
       D.MAIN_ONLY_COMMANDS.has("capital_local") && !D.UI_COMMANDS.has("capital_local") && D.argsOk("capital_local", { op: "bind", sealed: "QUJD" }, true)
       && !D.argsOk("capital_local", { op: "bind" }, true) && !D.argsOk("capital_local", { op: "bind", sealed: "not base64!" }, true) && D.argsOk("capital_local", { op: "probe", after_unlock: true }, true)

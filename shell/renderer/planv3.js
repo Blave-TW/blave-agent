@@ -546,12 +546,22 @@ function p3RestartAsk(job, opener) {
     p3After(r, r && r.body && r.body.error_code, () => p3JobBox(job, opener, "p3.repriced"), () => p3JobBox(job, opener), null, job.cu || null);
   } });
 }
+/* 有一筆 USDT 還在確認(409 ORDER_PENDING):這次沒有扣款。換掉整個付款框,不留付款鈕,不然會再付一次;帶得到那張單才給〔回到付款頁〕。
+   seen = 鏈上已經看到他的轉帳:換一句、不再帶他去付款;kept = 那張單他放棄過:錢先進錢包,到帳後方案還沒付就回來用錢包付(扣款失敗的可能已自動付掉),
+   方案照常會自動續扣的人不用回來(續扣先扣錢包)。字同網頁 ap_e_pending_*。策略庫也用這一支 */
+function p3UsdtKey(seen, kept) { return !seen ? "p3.usdt.pending" : !kept ? "p3.usdt.seen" : planAutoRenew() ? "p3.usdt.seenKeptAuto" : "p3.usdt.seenKept"; }
+function p3UsdtBox(url, opener, seen, kept) {
+  if (seen) url = null;
+  confirmBox({ title: t("p3.usdt.title"), lines: [t(p3UsdtKey(seen, kept))], ok: t(url ? "p3.usdt.back" : "cdel.gotIt"), single: !url, cancel: url ? t("set.close") : undefined, opener,
+    onOk: url ? () => window.blave.openExternal(url) : () => {} });
+}
 /* 送出後的錯誤分流(三個框共用)。reprice = 用伺服器現價重開框(帶頂上那句);reopen = 狀態變了、照新身分重開;restart = 上一張付款頁還開著;
    cu = 這張單的試用沒開成參數(PLAN_ALREADY_ACTIVE 當付了叫它的 onPaid;沒給 = 框上那組);prorated = 這一筆是補差額(換算 ÷ 匯率) */
 function p3After(r, c, reprice, reopen, restart, cu, prorated) {
   const st = r ? r.status : 0, b = (r && r.body) || {};
   if (c === "PLAN_CONFIRM_REQUIRED" || c === "SOURCE_CHANGED") { reprice(); return; }
   if (c === "BIND_PLAN_IN_PROGRESS" && restart) { restart(true); return; }
+  if (c === "ORDER_PENDING") { p3UsdtBox(b.invoice_url || null, typeof delCtx !== "undefined" && delCtx ? delCtx.opener : null, b.payment_seen === true, b.abandoned === true); return; }
   if (["CARD_ALREADY_BOUND", "NOT_ELIGIBLE", "USE_TRIAL", "NO_CARD", "HAS_SERVER", "TRIAL_TIER_LOCKED"].includes(c)) { acctCheck(); reopen(); return; }
   if (c === "PLAN_ALREADY_ACTIVE") { p3CuBoxPaid(cu); delClose(false); acctCheck(); const k = p3Card(); k.set(sysLz(() => ({ calm: true, text: t("p3.err.active") }))); return; }
   if (c === "DAILY_LAUNCH_LIMIT") { if (P3.q) P3.q.paid_launch_left_today = 0; reopen(true); return; }
@@ -824,7 +834,7 @@ async function p3FreeCardPaint(card, where, s) {
     const offer = p3El("div", "p3-offer"), act = p3El("div", "p3-act"), mk = (o, cls) => { const b = p3El("button", cls, o.label); b.type = "button"; b.addEventListener("click", o.on); return b; };
     if (v.head === "paper") { offer.append(p3El("h4", "", t("p3.c.paperH")), p3El("p", "", p3T("p3.c.recent", { name: bt.displayName || bt.name }))); }
     else offer.appendChild(p3El("h4", "", t(v.head === "trial" ? (s.trial_ai_credit_boost === true ? "p3.c.trialHBoost" : "p3.c.trialHNoNum") : "p3.c.planHNoNum")));   // 不寫額度的 TWD 數字(Wei 11-20)
-    const main = v.main === "see" ? { label: t("p3.c.see"), on: () => { trackEvent("acct_card_alt_click", { card: where === "pre" ? "pre_free" : "turn_free" }); stratSelect(bt.name); } } : v.main === "trial" ? trialBtn() : planBtn();
+    const main = v.main === "see" ? { label: t("p3.c.see"), on: () => { trackEvent("acct_card_alt_click", { card: where === "pre" ? "pre_free" : "turn_free" }); brYield(); stratSelect(bt.name); } } : v.main === "trial" ? trialBtn() : planBtn();
     const second = v.second === "trial" ? trialBtn() : v.second === "plan" ? planBtn() : v.second === "local" ? { label: t("acct.useLocal"), on: () => laiOpen(card) } : null;
     act.append(mk(main, "btn-fill")); if (second) act.append(mk(second, "btn-quiet")); offer.appendChild(act);
     const text = (where === "pre" ? t("acct.freeUpNoNum") : t("fault.freeUpNoNum")) + (live ? (LANG === "zh" ? "" : " ") + t("p3.c.running") : "");

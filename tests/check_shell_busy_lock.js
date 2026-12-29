@@ -83,7 +83,7 @@ ok("② 雲端策略列 ✕ 回合中照畫(canDel 不看 running),畫出來就�
 ok("② 對話清單(0.1.37 分頁):切換別條、新對話不再上鎖;只有回覆中那條自己的刪除是鎖＋原因(帶那條的 sid,〔停止〕停它)",
   !/busyTell\(csWhy\(\), "switch"\)/.test(fnSrc(appSrc, "csRow")) && /busyLock\(del, csTabRunning\(m\.id\)\); del\.onBusy = \(\) => busyTell\(csWhy\(\), "chatDel", m\.id\);/.test(fnSrc(appSrc, "csRow"))
   && !/busyTell\(csWhy\(\), "new"\)/.test(fnSrc(appSrc, "csNewClick")) && /\$\("cs-new"\)\.addEventListener\("click", csNewClick\);/.test(appSrc) && !/cs-newrow/.test(appSrc));
-ok("② 更新三處(更新膠囊與細軌圓鈕、關於列的重新啟動以完成更新、更新雲端主機):回合中 aria-disabled、點了講原因", /if \(busyLocked\(btn\)\) \{ upPillBusy\(btn\); return; \}/.test(fnSrc(appSrc, "upPillClick")) && /busyTell\(busySlot\("up-pill-why", anchor\), "update"\)/.test(fnSrc(appSrc, "upPillBusy")) && /busyLock\(b, p\.kind === "busy"\)/.test(fnSrc(appSrc, "upPillPaint")) && /busyTell\(busySlot\("set-up-why", b\.parentNode\), "update"\)/.test(appSrc)
+ok("② 更新三處(更新膠囊與細軌圓鈕、關於列的重新啟動以完成更新、更新雲端主機):回合中 aria-disabled、點了講原因", /if \(busyLocked\(btn\)\) \{ upPillBusy\(btn\); return; \}/.test(fnSrc(appSrc, "upPillClick")) && /^function upPillBusy\(btn, kind = "update", still = false\) \{/.test(fnSrc(appSrc, "upPillBusy")) && /busyTell\(busySlot\("up-pill-why", anchor\), kind\)/.test(fnSrc(appSrc, "upPillBusy")) && /busyLock\(b, p\.kind === "busy"\)/.test(fnSrc(appSrc, "upPillPaint")) && /busyTell\(busySlot\("set-up-why", b\.parentNode\), "update"\)/.test(appSrc)
   && /const cloudSid = upDirect\(TR_BAGS\.cloud\.st\) \? null : upCloudTurn\(\);[^\n]*\n  if \(cloudSid\) \{ if \(before\) before\(\); busyTell\(busySlot\("upc-why"[^\n]*"cloudUpd", cloudSid\); return; \}/.test(fnSrc(appSrc, "upCloudUpdate")) && /busyLock\(btn, upBusy\)/.test(fnSrc(appSrc, "upPaint")) && /busyLock\(cbtn, cBusy\)/.test(fnSrc(appSrc, "upPaint")));
 const flips = appSrc.split("\n").filter((l) => /(^\s*|[;{]\s*)running = (true|false);/.test(l) && !/^let running/.test(l));
 ok("② 每一個改 running 的地方都叫 turnUiSync(它叫 busySync;鎖態與原因句跟著回合走)", flips.length >= 3 && flips.every((l) => /turnUiSync\(\)/.test(l)) && /function turnUiSync\(\) \{[\s\S]{0,120}busySync\(\)/.test(read(path.join(R, "chattabs.js"))), flips.filter((l) => !/turnUiSync\(\)/.test(l)).map((l) => l.trim().slice(0, 80)));
@@ -144,7 +144,8 @@ ok("③ 按「查看」:關設定、收清單、展開聊天欄、捲到底、�
 const want = { update: "lock_update", rerun: "lock_perf", restore: "lock_restore", del: "lock_del", chatDel: "lock_chat_del", cloudUpd: "lock_send", send: "lock_send" };   // switch／new／sendAway 0.1.37 起拿掉(對話分頁:切換、新對話、從別處送一句話不再上鎖)
 const FEATURES = require(path.join(SH, "telemetry.js")).EVENTS.feature_used.name;
 ok("③ 每一把鎖都有字(zh / en)、都對到 spec §4 的埋點名,名字都在白名單上;刪策略(del)只記埋點、沒有字(Wei 10-24)",
-  JSON.stringify(Object.keys(B.BUSY).sort()) === JSON.stringify(Object.keys(want).filter((k) => k !== "del").sort()) && Object.keys(want).every((k) => B.BUSY_FEATURE[k] === want[k] && (k === "del" || (STR.zh[B.BUSY[k].key] && STR.en[B.BUSY[k].key])))
+  JSON.stringify(Object.keys(B.BUSY).sort()) === JSON.stringify(Object.keys(want).filter((k) => k !== "del").concat("updateTrade", "updateUnsure").sort())
+  && JSON.stringify(Object.keys(B.BUSY_FEATURE).sort()) === JSON.stringify(Object.keys(want).sort()) && B.BUSY.updateTrade.fix === null && B.BUSY.updateUnsure.fix === null && Object.keys(want).every((k) => B.BUSY_FEATURE[k] === want[k] && (k === "del" || (STR.zh[B.BUSY[k].key] && STR.en[B.BUSY[k].key])))
   && !("busy.del" in STR.zh) && !("busy.del" in STR.en)
   && ["lock_update", "lock_perf", "lock_chat_del", "lock_switch", "lock_send", "lock_fix", "lock_restore", "lock_del"].every((n) => FEATURES.includes(n)));
 const borrowed = $("rp-ho-note"); B.busyTell(borrowed, "send");

@@ -115,7 +115,7 @@ const presetsFor = (url) => ({ deepseek: { ...relayMod.PRESETS.deepseek, origin:
 
   // ── ④ 型錄 ──
   { const fn = cut(main, "function apikeyModels()", "\n}\n") + "\n}";
-    const run = (k) => new Function("loadLlmKey", "require", "DEEPSEEK_EFFORTS", fn + "; return apikeyModels();")(() => k, () => relayMod, ["low", "high", "max"]);
+    const run = (k) => new Function("loadLlmKey", "require", "DEEPSEEK_EFFORTS", main.match(/^const defaultEffortOf = .*$/m)[0] + "\n" + fn + "; return apikeyModels();")(() => k, () => relayMod, ["low", "high", "max"]);
     const o = run({ preset: "deepseek", key: SECRET });
     t("型錄:DeepSeek V4 Pro / Flash,預設 Pro", o.models.map((m) => m.id).join() === "deepseek-v4-pro,deepseek-v4-flash" && o.defaultModel === "deepseek-v4-pro" && o.models[0].name === "DeepSeek V4 Pro" && o.provider === "DeepSeek");
     t("思考深度 low / high / max、預設 high,沒有關閉(none / off / disabled)那一格", o.models.every((m) => m.efforts.join() === "low,high,max" && m.defaultEffort === "high"));

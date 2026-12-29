@@ -149,7 +149,7 @@ ok("新增的句子不提哪個市場不能自動下單(Wei 10-16 更正:不擋�
   // 狀態段:lead 是 trStateParts 給的開頭狀態詞;Z 在跑那一句用 trLeadCut 切(跟 production 同一支)
   const Pt = (lead, tail, x) => ({ top: "w", lead: lead || null, tail: tail || "", fail: null, bad: false, ...x });
   const ns = (tail) => Pt(z["tr.notStarted"], tail), zRun = (x) => { const [lead, tail] = vm.runInContext(`trLeadCut(${J(z["tr.runningZ"])})`, ctx); return Pt(lead, tail, { z: true, ...x }); };
-  const HP = (state, parts, report, zg) => { ctx.ST = parts; ctx.REP = report; vm.runInContext("trStateParts = () => ST; trReport = () => REP", ctx); ctx.ZG = zg; return vm.runInContext(`trHeadParts(${J(state)}, ZG)`, ctx); };
+  const HP = (state, parts, report, zg) => { ctx.ST = parts; ctx.REP = report; vm.runInContext("trStateParts = () => ST; trReport = () => REP; trDeafAll = () => null; TR = { st: { alive: true } }", ctx); ctx.ZG = zg; return vm.runInContext(`trHeadParts(${J(state)}, ZG)`, ctx); };
   const H = (...a) => vm.runInContext("trStateJoin", ctx)(HP(...a));
   ctx.ROWS = [{ name: "a", locked: false }];
   const pickDead = H("dead", ns(), empty, G({ zc: "pick", pure: true, dead: true, tab: "over" }));

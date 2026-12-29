@@ -1,8 +1,9 @@
-/* 聊天裡的澄清表單(renderer/form.js;spec agent-clarify-form-2026-10-31 §2.2,mockup 畫面 1 的 .cf)。
+/* 聊天裡的設定表單(renderer/form.js;spec agent-clarify-form-2026-10-31 §2.2 的殼,clarify-form-v2 C5 的選項列,mockup 畫面 1 的 .cf)。
    class 用 cform-:確認框已經用掉 .cf-opts／.cf-opt／.cf-note(app.css),同名會吃到它的格線與底色。
    殼 = 聊天結果卡(results.css .res)同一組:bg-body 落在聊天欄的 surface-card 上、md 角、內距 12、離本文 12;
    dark 改 outlined(底透明、1px --border-frame,Wei 拍 A)——1px 框在 light 是透明的,算在內距裡,內容離外緣仍 12。
-   題 = fieldset＋legend;選項 = canon Checkbox / Radio(18px 圓、--check-*),整列 label 可點、每列 44 熱區、橫排放不下自己折。 */
+   題 = fieldset＋legend;選項 = canon Checkbox / Radio(18px 圓、--check-*),整列 label 可點、每列 44 熱區、橫排放不下自己折。
+   選項是 agent 寫的字(最長 32 字),會折兩行:上緣對齊,圓鈕跟第一行;單行時上下內距讓字落在 44 的正中,看起來跟置中一樣;圓鈕 18 跟一行字高 18.2 等高,不另外推(spec C5)。 */
 .msg.ai .cform {
   margin: var(--space-12) 0 0; padding: calc(var(--space-12) - 1px); border-radius: var(--radius-md);
   background: var(--cf-bg); border: 1px solid var(--cf-border);
@@ -12,7 +13,11 @@
 .cform fieldset + fieldset { margin-top: var(--space-24); }   /* 組間 24:選項一折行,組內列距約 26,16 時組間只多 3px、看不出折下來那列屬於哪一題(設計稽核) */
 .cform legend { padding: 0; font-size: 12px; font-weight: 600; line-height: 18px; color: var(--ink-2); }
 .cform-opts { display: flex; flex-wrap: wrap; column-gap: var(--space-16); row-gap: 0; }
-.cform-opt { display: flex; align-items: center; gap: var(--space-8); min-height: 44px; cursor: pointer; color: var(--ink); font-size: 13px; line-height: 1.4; }
+.cform-opt {
+  display: flex; align-items: flex-start; gap: var(--space-8); box-sizing: border-box; min-height: 44px; padding: calc((44px - 1.4em) / 2) 0;
+  min-width: 0; cursor: pointer; color: var(--ink); font-size: 13px; line-height: 1.4;
+}
+.cform-opt span { min-width: 0; overflow-wrap: anywhere; }
 .cform-opt input {
   appearance: none; -webkit-appearance: none; flex: none; width: 18px; height: 18px; margin: 0; border-radius: var(--radius-pill);
   background: var(--check-bg) center / contain no-repeat; border: 1px solid var(--check-border); cursor: pointer;
@@ -20,17 +25,14 @@
 }
 .cform-opt input:checked { background-color: var(--check-on-bg); border-color: var(--check-on-bg); background-image: var(--check-on-radio); }
 .cform-opt input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }   /* 全域 :focus-visible 只管 button／a／[tabindex] */
-/* 一個事實講一次:三個分 K 共用一句,放在週期那題底下。要讀到才做得了決定,用 ink-2 不用 ink-3 */
-.cform-note { margin: 0; font-size: 12px; line-height: 1.5; color: var(--ink-2); }
 .cform-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-16); margin-top: var(--space-16); }
-/* 「其他，自己描述」的文字欄(spec clarify-form-v2 B2):canon Input 的欄位底與框、md 角、內距 12;最低 68、最高 148,再長自己捲。
+/* 「其他，自己描述」的文字欄(spec clarify-form-v2 B2;C5 不放 placeholder):canon Input 的欄位底與框、md 角、內距 12;最低 68、最高 148,再長自己捲。
    ≤768 與觸控 16px(iOS 小於 16 會放大畫面)。錯誤:框與欄下 12px 紅階字(redText light 4.69:1、dark 5.25:1);狀態句在主鈕右邊 */
 .cform-own {
   display: block; box-sizing: border-box; width: 100%; min-height: 68px; max-height: 148px; margin: var(--space-4) 0 0; padding: var(--space-12);
   resize: none; overflow-y: auto; border: 1px solid var(--border-field); border-radius: var(--radius-md); background: var(--surface-field);
   color: var(--ink); font: inherit; font-size: 13px; line-height: 1.6;
 }
-.cform-own::placeholder { color: var(--ink-3); }
 .cform-own:focus { outline: none; border-color: var(--ink); }
 .cform-own[aria-invalid="true"], .cform-own[aria-invalid="true"]:focus { border-color: var(--color-redText); }
 .cform-err { margin: var(--space-8) 0 0; font-size: 12px; line-height: 1.5; color: var(--color-redText); }

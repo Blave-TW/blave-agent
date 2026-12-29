@@ -12,7 +12,12 @@
 const HO = { on: false, pending: null, jobs: new Map(), cards: new Map() };
 // 策略名 → 用不用到這台電腦的手動資料(主行程 transfer-up-check 回的;畫〔送上雲端〕鈕時問)。hoAsk 同步讀,問不到 = 照開框
 const HO_UD = new Map();
-function hoUdAsk(id) { Promise.resolve().then(() => window.blave.transferUpCheck(id)).then((u) => { HO_UD.set(id, !!(u && u.error === "USES_USERDATA")); }).catch(() => { HO_UD.delete(id); }); }
+const HO_LB = new Map();   // 同一次問到的:下單走只有這台電腦連得上的券商(富邦;USES_LOCAL_BROKER)
+function hoUdAsk(id) {
+  const lb = typeof HO_LB !== "undefined" ? HO_LB : new Map();
+  Promise.resolve().then(() => window.blave.transferUpCheck(id)).then((u) => { HO_UD.set(id, !!(u && u.error === "USES_USERDATA")); lb.set(id, !!(u && u.error === "USES_LOCAL_BROKER")); })
+    .catch(() => { HO_UD.delete(id); lb.delete(id); });
+}
 // 名字閘門 = shell/transfer.js NAME_RE = runtime strategy_transfer.NAME_RE(含 Windows 保留名;tests/check_transfer_parity.py 用同一批名字比三邊)
 const HO_ID_RE = /^(?!(?:[cC][oO][nN]|[pP][rR][nN]|[aA][uU][xX]|[nN][uU][lL]|[cC][oO][mM][0-9]|[lL][pP][tT][0-9])(?:\.|$))[A-Za-z0-9_-]{1,64}$/;
 const HO_ICONS = { up: ["M12 13v8", "M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242", "m8 17 4-4 4 4"], down: ["M12 13v8l-4-4", "m12 21 4-4", "M4.393 15.269A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.436 8.284"] };
@@ -106,7 +111,7 @@ function hoCell(k, v) {
    (runtime _run_deferred／local_daemon 都是 f"{type(e).__name__}: {e}",搬家的拒絕類別是 strategy_transfer.Refused);
    "unknown" = 送出了沒收到回條;"undelivered" = 沒送出去,畫面走 trSendError(key "$send")。detail 只會是檔名或模組名 */
 const HO_REFUSE = { NOT_PORTABLE: "ho.err.portable", NAME_MISMATCH: "ho.err.name", NO_STRATEGY_NAME: "ho.err.nameOnce", TOO_LARGE: "ho.err.files",
-  BAD_FILES: "ho.err.files", NOT_UTF8: "ho.err.files", NO_SOURCE: "ho.err.noSource", USES_USERDATA: "ho.err.userdata" };
+  BAD_FILES: "ho.err.files", NOT_UTF8: "ho.err.files", NO_SOURCE: "ho.err.noSource", USES_USERDATA: "ho.err.userdata", USES_LOCAL_BROKER: "ho.err.localBroker" };
 /* NO_STRATEGY_NAME 的 detail = "<why>: <檔名, 檔名>"(runtime strategy_transfer.check_name):依原因各一句,{x} 只放檔名。
    1.1.159 以前的雲端 runtime 送英文句子:照它的字樣歸到同三類、檔名從括號或句尾取 */
 const HO_NAME_WHY = { helpers: "ho.err.nameOnce", wildcard: "ho.err.nameStar", literal: "ho.err.nameLiteral" };
@@ -141,8 +146,8 @@ function hoProgOf(p) {
   return { data: p.data, i: p.i, n: p.n, left: p.left };
 }
 /* 拉回送出成功、這台電腦開始跑之後,自動切到這台電腦打開存成的那一支(dest)。只在拉回、而且還在跑或已跑完時切;
-   人送出後已經離開來源那一頁(cur／viewing 不是雲端的那一支)就不搶。typing = 人正在打字(hoTyping):
-   切過去會換掉下一句送出的對象、搶走焦點,改由〔到這台電腦看〕讓人自己按 */
+   人送出後已經離開來源那一頁(cur／viewing 不是雲端的那一支)就不搶。typing = 人正在打字(chatTyping)或中欄開著網頁:
+   切過去會換掉下一句送出的對象、搶走焦點、收掉網頁,改由〔到這台電腦看〕讓人自己按 */
 function hoAutoSwitch(job, cur, viewing, typing) {
   return !!job && job.dir === "down" && (job.phase === "run" || job.phase === "done") && typeof job.dest === "string" && HO_ID_RE.test(job.dest)
     && cur === "cloud" && viewing === job.id && !typing;
@@ -293,6 +298,7 @@ function hoAsk(dir, id, opener) {
   if (dir === "up") { HO.pending = null; hoNote(null); }
   // 用到這台電腦的手動資料:不開確認框,講那一句(畫鈕時先問好的;還沒問到就照開,主行程 transfer-up 另外再擋一次)
   if (dir === "up" && typeof HO_UD !== "undefined" && HO_UD.get(id) === true) { hoNoteOnly("ho.err.userdata"); trackEvent("ud_xfer_blocked", {}); return; }
+  if (dir === "up" && typeof HO_LB !== "undefined" && HO_LB.get(id) === true) { hoNoteOnly("ho.err.localBroker"); return; }
   // 來源在它那一邊的下單設定裡(判準同雲端刪除 cdelInUse,金額 0 也算)照樣能搬(Wei 09-27):搬的只有程式碼與 DATA_ 金鑰,
   // 金額與下單狀態不搬,目的地那份要用戶在那邊給金額才會下單——所以只多講一句,不擋
   const srcSt = dir === "up" ? TR_BAGS.local.st : TR_BAGS.cloud.st;
@@ -364,8 +370,8 @@ async function hoRun(dir, id, to, typeB, srcData, own) {
   // 新的那支出現在這台電腦的清單(切過去時側欄那一列要在);讀清單失敗不能卡住搬家那一行與輪詢
   if (dir === "down") { try { await stratRefresh(false); } catch (_) { /* next stratRefresh catches up */ } }
   if (HO.jobs.get(key) !== job) return;
-  // 切過去之後搬家那一行在這台電腦那一頁照畫(hoJobOwns 認 dest),雲端那一頁切回去也還在;正在打字就不切、改給〔到這台電腦看〕
-  const typing = typeof chatTyping === "function" && chatTyping();
+  // 切過去之後搬家那一行在這台電腦那一頁照畫(hoJobOwns 認 dest),雲端那一頁切回去也還在;正在打字、或中欄開著網頁(切過去會收掉它)就不切、改給〔到這台電腦看〕
+  const typing = (typeof chatTyping === "function" && chatTyping()) || (typeof BR !== "undefined" && !!BR.exp);
   if (!hoAutoSwitch(job, ENV.cur, RPC.name, typing) && typing && hoAutoSwitch(job, ENV.cur, RPC.name, false)) job.offerGo = true;
   hoJobPaint();
   if (hoAutoSwitch(job, ENV.cur, RPC.name, typing)) hoGoDest(job);
@@ -447,7 +453,7 @@ function hoJobView(j, here) {
     if (c.state !== "none") { out.cmp = c; out.acts.push("cmp"); }
   }
   if (j.left.length) { const l = sep + t("ho.left", { x: j.left.join(", ") }); if (out.tail) out.after = l; else out.text += l; }
-  if ((end || j.offerGo) && j.dest && !here) out.acts.push("dest");   // here = 人就在存成的那一支上,〔到這台電腦看〕多餘;offerGo = 因為在打字沒自動切
+  if ((end || j.offerGo) && j.dest && !here) out.acts.push("dest");   // here = 人就在存成的那一支上,〔到這台電腦看〕多餘;offerGo = 因為在打字或開著網頁沒自動切
   if (end) out.acts.push("dismiss");
   return out;
 }
@@ -516,6 +522,7 @@ function hoCmpTable(j, c) {
 // 結果句尾〔去看 {dest}〕:切到目的地那一邊、選中那一支
 async function hoGoDest(j) {
   if (!envCanSwitch()) return;
+  brYield();
   if (j.dir === "up") { if (ENV.cur !== "cloud" && !envSwitchGuarded("cloud")) return; await rpCloudSelect(j.dest); }
   else { if (ENV.cur !== "local" && !envSwitchGuarded("local")) return; await stratSelect(j.dest); }
   const h = $("rp-name"); if (h && h.offsetParent) h.focus();
@@ -541,6 +548,7 @@ function hoMenuDir(cloudList, name) {
 /* 選單列與對話卡共用:先落到那一支的報告頁(確認框要讀它的程式碼判 Type B、進度也畫在那一頁),再開同一個確認框 */
 async function hoGo(dir, id, opener, ev) {
   if (!HO.on || !HO_ID_RE.test(String(id)) || !envCanSwitch()) return;
+  brYield();
   if (ev === "menu") trackFeature("handoff_menu"); else if (ev === "card") trackFeature("handoff_card");
   if (dir === "up") {
     if (ENV.cur !== "local" && !envSwitchGuarded("local")) return;

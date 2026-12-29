@@ -24,6 +24,10 @@ contextBridge.exposeInMainWorld("blave", {
   // 開機自動開啟(設定 › 一般):{ supported, on },on 是系統實際狀態
   autostart: () => ipcRenderer.invoke("autostart"),
   autostartSet: (on) => ipcRenderer.invoke("autostart-set", on === true),
+  onLoginClick: (fn) => ipcRenderer.on("login-click", () => fn()),   // 點了開機提醒「自動下單還沒恢復」
+  onNoticeClick: (fn) => ipcRenderer.on("notice-click", () => fn()),   // 點了「還有 N 個標的」那則
+  noticeClickTake: () => ipcRenderer.invoke("notice-click-take"),
+  loginClickTake: () => ipcRenderer.invoke("login-click-take"),   // 點的那一刻(毫秒);沒有 = 0,拿一次就沒了
   keepAwake: () => ipcRenderer.invoke("keep-awake"),
   keepAwakeSet: (on) => ipcRenderer.invoke("keep-awake-set", on === true),
   // 回覆好了通知我(設定 › 一般):開關與「系統通知已關閉」那一行;reply-cue 是回合結束時交給主行程判斷要不要發系統通知
@@ -53,6 +57,7 @@ contextBridge.exposeInMainWorld("blave", {
   firstRunConf: () => ipcRenderer.invoke("first-run-conf"),   // public_tiers 的 desktop.first_run(驗過)或 null(問不到)
   signupLinks: () => ipcRenderer.invoke("signup-links"),   // 連接框的開戶連結 [{ venue, url }];問不到 = []
   firstRunSet: (p) => ipcRenderer.invoke("first-run-set", p && "firstLayout" in p ? { firstLayout: p.firstLayout } : { firstRun: p ? p.firstRun : undefined }),   // 一次寫一格
+  firstCompare: (p) => ipcRenderer.invoke("first-compare", p),   // 首開第二段:{ orig, mine } 各 { strategy, version } → 兩版重疊那一段的數字與判定,或 null
   stratPrefs: () => ipcRenderer.invoke("strat-prefs"),
   stratPrefsSet: (p) => ipcRenderer.invoke("strat-prefs-set", { stratOrder: p && p.stratOrder, stratFlags: p && p.stratFlags, stratGroups: p && p.stratGroups, stratGroupsCollapsed: p && p.stratGroupsCollapsed }),
   // agent 改資料夾的往返(renderer/stratflags.js sgAgentOn):主行程問 begin／push,畫面回 { ok } / { applied }
@@ -126,6 +131,7 @@ contextBridge.exposeInMainWorld("blave", {
   transferUp: (name, to, requestId, owner) => ipcRenderer.invoke("transfer-up", name, to, requestId, owner),
   transferUpCheck: (name) => ipcRenderer.invoke("transfer-up-check", name),
   transferDown: (name, to, owner) => ipcRenderer.invoke("transfer-down", name, to, owner),
+  cloudAck: (id) => ipcRenderer.invoke("cloud-ack", id),   // 沒等到回條的暫停、平倉後來怎麼了(cloudcmd.js ackOf)
   // 雲端連交易所:金鑰只走這一支(cloud-send 拒收 credentials);回應只有 { ok, code, detail },沒有金鑰值
   cloudConnect: (a, owner) => ipcRenderer.invoke("cloud-connect", { venue: a && a.venue, apiKey: a && a.apiKey, secret: a && a.secret, passphrase: a && a.passphrase, keyChangeCode: a && a.keyChangeCode, lang: a && a.lang, account: a && a.account, name: a && a.name }, owner),
   // 雲端群益開通(cloud_capital.js):憑證檔由主行程開對話框讀進記憶體,這裡只拿得到檔名與代號
@@ -167,6 +173,13 @@ contextBridge.exposeInMainWorld("blave", {
   sinopacStep: (name) => ipcRenderer.invoke("sinopac-step", name),
   sinopacClose: () => ipcRenderer.invoke("sinopac-close"),
   sinopacUnbind: (o) => ipcRenderer.invoke("sinopac-unbind", o || {}),
+  // 富邦本機開通(fubon_local.js):同永豐那組,拿得回來的只有代號與到期日;沒有雲端那一組
+  fubonInfo: () => ipcRenderer.invoke("fubon-info"),
+  fubonPick: () => ipcRenderer.invoke("fubon-pick"),
+  fubonBind: (a) => ipcRenderer.invoke("fubon-bind", a || {}),
+  fubonStep: (name) => ipcRenderer.invoke("fubon-step", name),
+  fubonClose: () => ipcRenderer.invoke("fubon-close"),
+  fubonUnbind: (o) => ipcRenderer.invoke("fubon-unbind", o || {}),
   // 雲端主機的永豐開通(cloud_sinopac.js):同上,只回代號
   sinopacCloudPick: () => ipcRenderer.invoke("sinopac-cloud-pick"),
   sinopacCloudUpload: (a, owner) => ipcRenderer.invoke("sinopac-cloud-upload", a || {}, owner),
@@ -184,16 +197,21 @@ contextBridge.exposeInMainWorld("blave", {
   updateAskGet: () => ipcRenderer.invoke("update-ask-get"),
   updateAskAnswer: (id, ok) => ipcRenderer.invoke("update-ask-answer", id, ok === true),
   onUpdateAsk: (fn) => ipcRenderer.on("update-ask", () => fn()),
+  onUpdateTradeBusy: (fn) => ipcRenderer.on("update-trade-busy", (_e, code) => fn(code)),   // 選單列／系統匣按更新,被還沒做完的交易擋下
   onUpdateAskClose: (fn) => ipcRenderer.on("update-ask-close", (_e, id) => fn(id)),
   updateNotes: () => ipcRenderer.invoke("update-notes"),   // { v, zh, en } | null:不在 update-state 廣播裡
   updateAuto: () => ipcRenderer.invoke("update-auto"),
   updateAutoSet: (on) => ipcRenderer.invoke("update-auto-set", on === true),
   updateShowBackup: () => ipcRenderer.invoke("update-show-backup"),   // 換版時備份的資料夾:主行程開 Finder(路徑不經畫面)
+  tradeCloseNot: () => ipcRenderer.invoke("trade-close-not"),   // 換版時按的平倉沒有送出(重開後補講):[{ acct, at }],acct null = 整台
+  tradeCloseNotAck: (accts) => ipcRenderer.invoke("trade-close-not-ack", accts),   // 部位都沒了,或按了〔知道了〕
+  updateBootCancel: () => ipcRenderer.send("update-boot-cancel"),   // 剛開 app 那一則更新提示:只能取消、或在游標移上去時按住(計時在主行程)
+  updateBootHold: (on) => ipcRenderer.send("update-boot-hold", on === true),
   onUpdateState: (fn) => ipcRenderer.on("update-state", (_e, st) => fn(st)),
   telemetryGet: () => ipcRenderer.invoke("telemetry-get"),
   telemetrySet: (on) => ipcRenderer.invoke("telemetry-set", on),
   telemetryInstallId: () => ipcRenderer.invoke("telemetry-install-id"),
-  trackFeature: (name, props) => ipcRenderer.send("track-feature", name, props),   // 功能被使用:只有白名單裡的名字會落表(主行程驗);props 目前只有 chat_sent 的 src
+  trackFeature: (name, props) => ipcRenderer.send("track-feature", name, props),   // 功能被使用:只有白名單裡的名字會落表(主行程驗);props 只有 telemetry.js FEATURE_EXTRA 點名的才帶得出去
   trackEvent: (ev, props) => ipcRenderer.send("track-event", ev, props),   // 卡在哪一步:事件與屬性值都由主行程對白名單驗
   featureFlags: () => ipcRenderer.invoke("feature-flags"),
   // 自帶資料來源:金鑰的值只經過 dataSrcSave／dataSrcSaveMany 一次;其餘三支只有名稱
@@ -282,6 +300,7 @@ contextBridge.exposeInMainWorld("blave", {
   libraryCardCheckout: (id, o) => ipcRenderer.invoke("library-card-checkout", id, o),
   libraryInstalled: (patch) => ipcRenderer.invoke("library-installed", patch),
   libraryPurchases: () => ipcRenderer.invoke("library-purchases"),
+  libraryDelisted: (lang) => ipcRenderer.invoke("library-delisted", lang),
   libraryOwnedOpened: (id) => ipcRenderer.invoke("library-owned-opened", id),
   libraryDownload: (id) => ipcRenderer.invoke("library-download", id),
   // 本機報告(renderer/reports.js):信封清單 / 一份本體 + sidecar 圖(data URI);renderer 不碰 fs
