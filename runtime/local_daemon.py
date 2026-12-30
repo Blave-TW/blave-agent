@@ -2450,6 +2450,12 @@ class Daemon:
             self.capl.startup_sweep()
         except Exception as e:
             _log(f"capital log sweep failed: {type(e).__name__}")
+        # a connect step the last daemon died in: ended now, before the first report the app reads (永豐's in its reap_orphan)
+        for mod in (self.pc, self.capl):
+            try:
+                mod.sweep_at_start()
+            except Exception as e:
+                _log(f"{mod.__name__} interrupted step not swept: {type(e).__name__}")
         cl._send_ack = self.write_ack  # the transport swap, ack side
         cl._ON_APPLIED = cl._ON_PROGRESS = self.dirty.set
         cl._resume_mgmt_watch()

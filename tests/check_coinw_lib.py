@@ -161,6 +161,18 @@ check(orders(OPEN)[-1]["leverage"] == 12, "a contract with a position keeps that
 fake.update(SX, lambda st: st["accounts"][KEY]["legs"][0].update(lev=9))
 e = raised(lambda: order.place_market_order(ENV, "BTCUSDT", "long", 0.001))
 check(isinstance(e, acct.CoinwError) and "不同槓桿" in str(e) and len(orders(OPEN)) == 1, "two leverages: no entry", e)
+fresh()
+fake.manual(SX, KEY, "short", 4, lev=50)
+for lang, said in ((None, "CoinW 的 BTC 目前是 50 倍槓桿，超過 20 倍 Blave 不開新倉：請先在 CoinW 調低。平倉照常"),
+                   ("cn", "CoinW 的 BTC 目前是 50 倍槓桿，超過 20 倍 Blave 不開新倉：請先在 CoinW 調低。平倉照常"),
+                   ("en", "BTCUSDT is at 50x leverage, and Blave opens nothing new above 20x. Lower it on CoinW first. Exits still run")):
+    if lang:
+        os.makedirs("state", exist_ok=True)
+        with open("state/reply_lang", "w") as f:
+            f.write(lang)
+    e = raised(lambda: order.place_market_order(ENV, "BTCUSDT", "long", 0.001))
+    check(isinstance(e, acct.CoinwError) and str(e) == said and not orders(OPEN), f"above 20x: no entry, said in the machine's language ({lang or 'none set'})", e)
+os.remove("state/reply_lang")
 real_answer = fake.answer
 for kind, reply, goes in (("moveStopProfitLoss", None, True), ("plan", None, False), ("planTrigger", None, False),
                           ("moveStopProfitLoss", {"nextId": 0}, False), ("moveStopProfitLoss", [], False)):

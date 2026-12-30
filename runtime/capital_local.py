@@ -140,6 +140,11 @@ _status_lock = threading.Lock()
 _LOCAL = {"key": None, "secrets": None, "pending": None, "worker": None, "on_secrets": None,
           "on_ready": None, "resume": False}   # resume: the step that just ran hands its lock to _resume_job
 RESUME_STEP = "capital_local:resume"  # = shell/renderer/capital_local.js CAPL_BUSY_STEP
+CUT = "interrupted"         # probe.state of a login cut off by a restart: no answer, the user's press goes on (= shell CAPL_PROBE_VIEW)
+SWEEP_RETRY_S, SWEEP_FOR_S = 2, 300   # = president_connect: a clean-up at start that could not be written is tried again
+RESUME_WAIT_S = 300         # after a daemon start, a key change left half way waits this long for the hand-over
+RESUME_REBOUND_S = 30       # … and this long after one that did not fit: the app tries the pair before it next
+_RESUME = {"by": None}      # epoch s: past it, that key change is ended (sweep_at_start, local_tick)
 
 
 def _paths():
@@ -510,6 +515,7 @@ def local_tick():
     w.tick()
     _kick_on_first_snapshot(w)
     _retry_purge(time.time())
+    _drop_late_resume(time.time())
 
 
 def _kick_on_first_snapshot(w):
@@ -1060,6 +1066,8 @@ def _name_stop():
     try:
         _update("worker", create=False, error="LOGIN_FAILED:" + state,
                 when=lambda w: w.get("status") == "failed" and w.get("error") == "LOGIN_FAILED:unknown")
+        # the login a restart cut off was answered after the sweep looked
+        _update("probe", create=False, error=None, state=state, code=cc.pw_blocked(), when=lambda p: p.get("state") == CUT)
     except (OSError, ValueError) as e:
         print(f"[capital_local] login stop not named ({type(e).__name__})", file=sys.stderr)
 
@@ -1069,6 +1077,7 @@ def _take_up_resume():
     step = ((read_status() or {}).get("worker") or {}).get("resume")
     if not step:
         return False
+    _RESUME["by"] = None
     _sweep_interrupted()
     if step == "asked":   # its answer is lost and the next one might be the third: the user's press
         _resume_failed("LOGIN_FAILED:unknown")
@@ -1183,7 +1192,8 @@ def _end_and_release():
 
 
 def _sweep_interrupted():
-    """A daemon that died mid-step leaves `busy` and a section at running."""
+    """A daemon that died mid-step leaves `busy` and a section at running. A section that was not
+    running keeps its `at`: a worker's moved forward would have the app's box log in again."""
     if not _busy.acquire(blocking=False):
         return
     try:
@@ -1192,11 +1202,84 @@ def _sweep_interrupted():
             return
         cc._close_unlock_window()
         for sec in _SECTIONS:
-            if (st.get(sec) or {}).get("status") == "running":
+            s = st.get(sec) if isinstance(st.get(sec), dict) else {}
+            if sec == "probe" and (s.get("status") == "running"
+                                   or st["busy"] == "capital_local:bind" and s.get("status") == "idle"):
+                _update(sec, **_cut_login(s))   # idle: the bind's end was cut, its first login is the user's press too
+            elif s.get("status") == "running":
                 _update(sec, status="failed", error="INTERRUPTED")
         _update(busy=None)
     finally:
         _busy.release()
+
+
+def _cut_login(probe):
+    """The probe section of a login nobody waited for. That login may have had 群益's answer all the
+    same (its process outlives this one and writes the block itself): then that, else no answer."""
+    state = cc.block_state()
+    if state in cc.PW_BLOCK_STATES:
+        return {"status": "failed", "error": None, "state": state, "code": cc.pw_blocked()}
+    return {"status": "failed", "error": "INTERRUPTED", "state": CUT, "code": None, "cut_at": probe.get("at")}
+
+
+def sweep_at_start():
+    """local_daemon, before its first report and command. A key change left half way is not ended yet:
+    the hand-over goes on with it (_take_up_resume)."""
+    if ((read_status() or {}).get("worker") or {}).get("resume"):
+        _RESUME["by"] = time.time() + RESUME_WAIT_S
+        return
+    try:
+        _sweep_interrupted()
+    except OSError as e:
+        print(f"[capital_local] interrupted step not swept ({type(e).__name__}); retrying", file=sys.stderr)
+        threading.Thread(target=_sweep_until_written, daemon=True, name="capital-sweep").start()
+
+
+def _sweep_until_written():
+    """= president_connect._sweep_until_written: until it lands or a newer step owns the lock."""
+    deadline = time.monotonic() + SWEEP_FOR_S
+    while time.monotonic() < deadline:
+        time.sleep(SWEEP_RETRY_S)
+        try:
+            _sweep_interrupted()
+        except OSError:
+            continue
+        st = read_status()   # None = unreadable right now, not "cleared"
+        if _busy.locked() or (isinstance(st, dict) and not st.get("busy")):
+            return
+    print("[capital_local] gave up clearing busy in the status file", file=sys.stderr)
+
+
+def _drop_late_resume(now):
+    """local_tick: a key change left half way whose credentials never came back ends like any other cut
+    step. The worker section is amended without moving its `at` (see _sweep_interrupted)."""
+    if _RESUME["by"] is None or now < _RESUME["by"]:
+        return
+    if not _busy.acquire(blocking=False):
+        return
+    try:
+        _RESUME["by"] = None
+        cc._close_unlock_window()
+        with _status_lock:
+            st = read_status()
+            w = (st or {}).get("worker")
+            if not isinstance(w, dict) or not w.get("resume"):
+                return
+            step, probe, t = w.pop("resume"), st.get("probe") if isinstance(st.get("probe"), dict) else {}, int(now)
+            if step != "start":
+                probe.update(_cut_login(probe), at=t)
+            st["probe"] = probe
+            w.update(status="failed", error="INTERRUPTED" if step == "start" else "LOGIN_FAILED:unknown", wanted=False)
+            st.update(busy=None, updated_at=t)
+            with atomic_file.replacing(_paths()["status"], encoding="utf-8") as f:
+                json.dump(st, f)
+    except (OSError, ValueError) as e:
+        _RESUME["by"] = now + RESUME_REBOUND_S
+        print(f"[capital_local] key change left half way not ended ({type(e).__name__})", file=sys.stderr)
+        return
+    finally:
+        _busy.release()
+    _ready()
 
 
 def _need_secrets():
@@ -1233,6 +1316,8 @@ def local_dispatch(args, deferred_cls, push=None):
         if _busy.locked() and (read_status() or {}).get("busy") in ("capital_local:bind", RESUME_STEP):
             _refuse("BUSY", "a key change is running")   # which pair .env ends up with is not settled yet
         if not _env_bound_to(b):
+            if _RESUME["by"] is not None:
+                _RESUME["by"] = min(_RESUME["by"], time.time() + RESUME_REBOUND_S)
             _refuse("REBOUND", "this computer's .env is bound to other 群益 credentials")
         if _LOCAL["secrets"] != b:   # the app also asks which pair is bound: the same one respawns nothing
             _set_secrets(b)

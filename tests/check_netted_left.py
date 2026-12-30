@@ -760,7 +760,7 @@ for label, kw, sent, off in (("closes the 2, gives nothing back, says so", {}, -
     shutil.rmtree(os.path.join(ws, "strategies"))   # it refuses while a strategy trades the symbol
     put(ws, "manager/portfolio_config.json", {"self_ledger": True, "exchanges": {}, "amounts": {}})
     r = subprocess.run([sys.executable, "manager/close_symbol.py", "--venue", "binance", "--symbol", "BTCUSDT", "--side", "long",
-                        "--key-name", "BINANCE_API_KEY", "--secret-name", "BINANCE_SECRET_KEY"], cwd=ws,
+                        "--key-name", "BINANCE_API_KEY", "--secret-name", "BINANCE_SECRET_KEY", "--share", "all"], cwd=ws,
                        env={**ENV, "BLAVE_AGENT_WORKSPACE": ws}, capture_output=True, text=True)
     got = run(ws, "")
     check(got == 0 and seen(ws) == [[[sent, True]], 0.0, off, 0], f"C close_symbol {label}", (got, seen(ws), errs(ws), r.stdout[-500:], r.stderr[-300:]))
@@ -770,7 +770,7 @@ ws = world(user=1.0, bot=3.0, position=1.0, account=-1.0)
 shutil.rmtree(os.path.join(ws, "strategies"))
 put(ws, "manager/portfolio_config.json", {"self_ledger": True, "exchanges": {}, "amounts": {}})
 r = subprocess.run([sys.executable, "manager/close_symbol.py", "--venue", "binance", "--symbol", "BTCUSDT", "--side", "long",
-                    "--key-name", "BINANCE_API_KEY", "--secret-name", "BINANCE_SECRET_KEY"], cwd=ws,
+                    "--key-name", "BINANCE_API_KEY", "--secret-name", "BINANCE_SECRET_KEY", "--share", "all"], cwd=ws,
                    env={**ENV, "BLAVE_AGENT_WORKSPACE": ws}, capture_output=True, text=True)
 check("REFUSED" in r.stdout + r.stderr and run(ws, "") == 3.0 and seen(ws) == [[], -1.0, [], 0], "C close_symbol, only the user's side is there: refused, nothing sent, the book as it was",
       (r.returncode, seen(ws), r.stdout[-300:], r.stderr[-300:]))
@@ -790,7 +790,7 @@ for user, bot, account, cid, want in ((1.0, 3.0, -1.0, "all", [LEDGER(3.0)]), (1
         with open(os.path.join(ws, "lib", "order_binance.py"), "a") as f:
             f.write("_whole = close_position_partial\ndef close_position_partial(env, symbol, direction, qty, **k):\n    return _whole(env, symbol, direction, float(qty) / 2, **k)\n")
     r = subprocess.run([sys.executable, "manager/close_symbol.py", "--venue", "binance", "--symbol", "BTCUSDT", "--side", "short",
-                        "--key-name", "BINANCE_API_KEY", "--secret-name", "BINANCE_SECRET_KEY"], cwd=ws,
+                        "--key-name", "BINANCE_API_KEY", "--secret-name", "BINANCE_SECRET_KEY", "--share", "all"], cwd=ws,
                        env={**ENV, "BLAVE_AGENT_WORKSPACE": ws}, capture_output=True, text=True)
     sent = -account / (2 if cid == "half" else 1)
     label = f"C close_symbol of the user's own short ({user:g} / {bot:g}, {-account:g} there, {cid})"
@@ -806,7 +806,7 @@ def close_side(ws, side, body=""):
     shutil.rmtree(os.path.join(ws, "strategies"))
     put(ws, "manager/portfolio_config.json", {"self_ledger": True, "exchanges": {}, "amounts": {}})
     return subprocess.run([sys.executable, "-c", "import os, sys\nsys.path[:0] = ['.', 'manager']\nimport close_symbol as c\n" + body + f"""
-sys.exit(c.main(['--venue', 'binance', '--symbol', 'BTCUSDT', '--side', {side!r}, '--key-name', 'BINANCE_API_KEY', '--secret-name', 'BINANCE_SECRET_KEY']))"""],
+sys.exit(c.main(['--venue', 'binance', '--symbol', 'BTCUSDT', '--side', {side!r}, '--key-name', 'BINANCE_API_KEY', '--secret-name', 'BINANCE_SECRET_KEY', '--share', 'all']))"""],
                           cwd=ws, env={**ENV, "BLAVE_AGENT_WORKSPACE": ws}, capture_output=True, text=True)
 
 
@@ -815,8 +815,8 @@ UNREAD = """import time
 time.sleep = lambda s: None
 real, n = c._own_book, [0]
 def _own_book(ctx):
-    n[0] += 1
-    if n[0] <= %d:
+    n[0] += 'orders_sent' in open('sim/binance.json').read()   # once the close is out: before it, nothing is sent
+    if 0 < n[0] <= %d:
         raise OSError('locked')
     return real(ctx)
 c._own_book = _own_book

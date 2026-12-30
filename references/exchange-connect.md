@@ -284,6 +284,21 @@ do not assume casing or invent names.
 8. **Done = the two files exist and rule 5 passed.** The machine's portfolio
    reporter detects the files and the web page flips the venue to ready on its
    own — no extra reporting step.
+   **`bind()` returned `paused: true`** (the machine's first real account, and strategies
+   that order by themselves are already on a schedule: trading was paused before the key
+   was saved, stop-losses included). Say so in the same reply:
+   - First read each one's `strategy.py` for whether it places orders (the list goes by the
+     schedule alone): one that never does, an alert or a stock list, places none and was only
+     counted in — say that, not that it orders by itself.
+   - Name each one in `paused_strategies` and how often it runs (from its schedule line).
+     An empty list = the schedule could not be read: say the names could not be read.
+   - Ask the user to type 「讓 <名稱> 開始下單」 themselves when they want it to trade. Never ask
+     this with a form: an answer to a form cannot release the pause.
+   - They only answer 「開始」: ask which one. The release is for the whole machine, so before
+     running it say what else starts with it (`references/portfolio-steps.md`,
+     the exception for resuming).
+     A strategy with an amount set: the release is refused, and pressing 「啟動下單」 starts
+     trading, the scheduled ones too.
 
 ## Hyperliquid
 

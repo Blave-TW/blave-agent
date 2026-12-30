@@ -728,6 +728,8 @@ SITES = {   # (file, source, reason expression, keyword fields) → (class, samp
         (LIFT, ["close binance__a2: .env unreadable — the whole machine is paused, nothing closed"]),
     ("runtime/command_listener.py", "'web'", "f\"venue rebind ({'/'.join(sorted(evicted_ids))} evicted)\"", ()):
         (LIFT, ["venue rebind (paper evicted)"]),
+    ("runtime/command_listener.py", "'web'", "f'{FIRST_BIND_REASON} ({venue})'", ()):
+        (LIFT, ["first bind with self-ordering schedules (okx)"]),
     ("runtime/local_daemon.py", "hang_watch.HALT_SOURCE", "hang_watch.HALT_REASON", ()): (LIFT, ["reconciler hung"]),
 }
 COUNTS = {("manager/reconciler.py", "'reconciler'", "msg", ()): 5, ("manager/flatten.py", "'flatten'", "'close all positions'", ()): 2}

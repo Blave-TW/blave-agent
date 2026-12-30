@@ -285,5 +285,31 @@ check(isinstance(good, dict) and good.get("TMF"), "台指期、設定檔好的:�
 check(months(HALF) == good, "台指期、設定檔半份:一樣說得出,不改用行事曆猜", (months(HALF), good))
 check(months(HALF, last=[1]) is None, "台指期、沒有東西證明帳本可信:照舊不說", months(HALF, last=[1]))
 
+# ── the notice of an unreadable file names the 全部平倉 button only where it closes (lib/portfolio._closes_by_hand) ──
+def by_hand(ws, account=None):
+    r = subprocess.run([sys.executable, "-c", "import json, lib.portfolio as p; print(json.dumps(p._closes_by_hand(p.book_venue())))"], cwd=ws,
+                       env={**ENV, "BLAVE_AGENT_WORKSPACE": ws, **({"BLAVE_ACCOUNT": account} if account else {})}, capture_output=True, text=True)
+    return json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 else r.stderr[-300:]
+
+
+WHOLE = {k: v for k, v in ROUND.items() if k != "own_only"}
+for accounts in ((B,), (B, O, A2)):
+    for name, kw, closes in (("上一輪對過帳本", {}, True), ("沒有上一輪、基準有記號", {"last": None, "mark": True}, True), ("上一輪是整個帳戶都管的、基準有記號", {"last": WHOLE, "mark": True}, True),
+                             ("沒有上一輪", {"last": None}, False), ("上一輪是整個帳戶都管的", {"last": WHOLE}, False), ("沒有基準", {"seed": False}, False)):
+        ws = world(accounts=accounts, **kw)
+        ask = [by_hand(ws, a if len(accounts) > 1 else None) for a in accounts]
+        press(ws)
+        held = [left(ws, a) for a in accounts]
+        check(ask == [not closes] * len(accounts) and held == [3 if closes else 5] * len(accounts), f"{name}、{len(accounts)} 個帳戶:叫不叫自己平,跟按下去的結果同一套", (ask, held, said(ws)))
+for name, accounts, closes in (("三家", T3, False), ("只綁一家", (B,), True)):
+    ws = world(accounts=accounts)
+    os.remove(os.path.join(ws, "manager/orders.jsonl"))
+    put(ws, "manager/ledger_seed.json", {**get(ws, "manager/ledger_seed.json"), "symbols": {"BTCUSDT": {"size": 200.0, "qty": 2.0, "ts": "2026-11-02T00:00:00"}}})
+    had = get(ws, "manager/ledger_seed.json")
+    ask = by_hand(ws)
+    check(ask is True and get(ws, "manager/ledger_seed.json") == had, f"帳本有一列沒寫交易所,{name}:叫用戶自己平,問的時候不改帳本", ask)
+    press(ws)
+    check((left(ws, B) == 3) is closes, "…那顆鈕按下去" + ("平得掉(偏向安全的那一句)" if closes else "真的不平"), said(ws))
+
 print("\n" + (f"{fails} FAIL" if fails else "ALL PASS"))
 sys.exit(1 if fails else 0)

@@ -1340,9 +1340,13 @@ def _own_stops(env, vsym, side):
             and guard.OWN_CID_RE.fullmatch(str(o.get("clientOrderId") or ""))]
 
 
+def own_stop_ids(env, symbol, side):
+    return [str(o.get("orderId") or "") for o in _own_stops(env, venue_symbol(symbol), _side(side, True))]
+
+
 def own_stops_standing(env, symbol, side):
     """Is a STOP Blave placed still open on this leg (venue_traits: stop_ids)?"""
-    return bool(_own_stops(env, venue_symbol(symbol), _side(side, True)))
+    return bool(own_stop_ids(env, symbol, side))
 
 
 # every status word seen on a STOP row (live); ORDER_NEW = still open

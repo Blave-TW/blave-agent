@@ -64,7 +64,7 @@ ALLOWED = {
     ("lib/portfolio.py", "account_config"): "the per-account view itself: the legacy account's drops members "
                                             "routed to another venue (coexist spec §2.2 (3))",
     ("manager/reconciler.py", "_funded"): _RECONCILER,
-    ("manager/close_symbol.py", "portfolio_members"): "the legacy route when there is no `allocations`; with it, lib.accounts.venues",
+    ("manager/close_symbol.py", "portfolio_members"): "the legacy route when there is no `allocations`; with it, the accounts it has a cell on, not a sum",
     ("lib/execute.py", "portfolio_execution"): "weights add every account's allocations (copy of runtime/exec_style)",
     ("runtime/exec_style.py", "portfolio_execution"): "weights add every account's allocations (copy of lib/execute)",
     ("runtime/agent_turn.py", "_trading_amounts"): "adds every account's allocations (the runtime cannot import lib)",

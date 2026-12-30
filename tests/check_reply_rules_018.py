@@ -238,44 +238,78 @@ t("第九批 #3 這一段在每輪都會帶的規則最尾端(web 與電腦版�
   re.search(r"^WEB_FORMATTING_RULE = \(.*?\+ _SUGGEST_RULE\n    \+ _AWAIT_RULE\n\)", turn_src, re.M | re.S) is not None and rule.rstrip().endswith(last))
 t("第九批 #3 規則裡沒有叫模型「說明沒有建議」的句子", not re.search(r"(說明|註明|寫出|回報)[^。\n]{0,12}沒有(建議|提議)", rule))
 
-# 研究題直接出報告(Wei 核准):29026 實測對話回合只讀 AGENTS.md,觸發與資料檢查必須在 AGENTS › Reports
+# 問「會不會賺」先做回測,報告只在用戶要的時候才出(Wei 12-28;spec backtest-before-report)。雲端主機實測:對話回合只讀 AGENTS.md,分流必須在 AGENTS › Reports
 reports_sec = section(agents, "## Reports")
-direct = [l for l in reports_sec.splitlines() if "A research question goes straight to a report" in l]
-check_ = [l for l in reports_sec.splitlines() if "For a research question, check the data first" in l]
-t("研究題 AGENTS › Reports:觸發(多期歷史分析腳本/事件研究/條件報酬/比較期間或群組/用戶要一份新的研究報告;研究、分析單獨不觸發)、開跑一句、不加確認回合、其餘留對話",
-  len(direct) == 1 and all(m in direct[0] for m in (
-      "an analysis script over multi-period history", "event study", "conditional returns",
-      "comparing periods or groups", "the user asks for a new research report", "研究 or 分析 alone does not trigger it",
-      "「這題會直接做成報告，約 N 分鐘」", "no confirmation round", "one number, a current reading or a follow-up stays in chat")))
-t("研究題 AGENTS › Reports:限研究題、先查資料(期間/條件/段數 B9);改題或段數少 → 對話(要了報告也一樣)、說改了什麼、提議改後題目的報告、接受=同意;沒接受的改題永不發佈",
-  len(check_) == 1 and all(m in check_[0] for m in (
-      "period covered", "condition present", "independent segments (B9)",
-      "Question must change or few segments → answer in chat, report asked for or not",
-      "say what changed, offer a report on the new question (「用前 10% 門檻做成報告」)", "taking it is consent",
-      "**Never publish a report on a substitution the user did not accept**")))
-t("研究題:觸發字不是「研究／分析」也不是裸的「報告」(會誤中現在讀數、範本報告與 edit_report)",
-  "研究／分析／報告" not in agents and "(報告, 研究報告, 做成報告)" not in agents)
-t("研究題這兩條是 Reports 節的頭兩條(先決定要不要出報告)",
-  bool(direct and check_) and reports_sec.index(direct[0]) < reports_sec.index(check_[0])
-  < reports_sec.index("Every report but a backtest report searches the web first"))
-rq = " ".join(rep[rep.index("### Research questions — straight to a report"):rep.index("### Research scripts")].split())
-t("研究題 reports.md §1b:資料檢查在搜尋與腳本之前、8–12 分鐘、不加確認回合、改題第一句講、明說要報告也走同一條、提議帶改後條件、Telegram 一句文字、接受=同意且照改後題目寫、沒接受永不發佈、反例",
-  all(m in rq for m in ("before the web search and before the analysis script", "about 8–12 minutes", "No confirmation round",
-                        "Say in the first sentence what was asked and what you answered instead",
-                        "also when the user asked for a report outright (the 新增報告 box included)",
-                        "never publish the changed one before the user accepts it",
-                        "Offer the report **on the changed question**", "「用前 10% 門檻做成報告」",
-                        "Web / desktop: a `<suggest>` line — an answered research question not yet made a report is one of the suggestion milestones", "Telegram has no `<suggest>`: one plain sentence",
-                        "**Taking the offer is the user's consent to the change:**", "answer it — not the original",
-                        "**Never publish a report on a substitution the user did not accept.**",
-                        "A template brief (台股收盤報告 …), a backtest report or a change to an existing report is not this rule",
-                        "funding above 0.05% for three days", "研究 or 分析 on its own is not", "「幫我分析現在 BTC 的資金費率」",
-                        "top-10% threshold")))
+bullets = [l for l in reports_sec.splitlines() if l.startswith("- ")]
+asked, earns, other = (bullets + [""] * 3)[:3]
+t("分流 AGENTS › Reports 第一條:要報告才出報告、什麼題目都一樣;開跑一句;探測沒過 → 對話、提議改後題目的報告、接受=同意;沒接受的改題永不發佈",
+  asked.startswith("- **A report only when asked for one**") and all(m in asked for m in (
+      "「做成報告」", "whatever its topic", "「這題會做成報告，約 N 分鐘」", "Probe (below) fails → chat",
+      "offer it on the new question (「用前 10% 門檻做成報告」)", "taking it is consent",
+      "**Never publish a report on a substitution the user did not accept**", "`references/reports.md` §1b")))
+t("分流第二條:「這樣做會賺嗎」→ 新策略;探測、pin、照常見讀法回測;只問推不出的市場、講自己定的數字;問手上那支就看那支;例外指到 §1b 的表",
+  earns.startswith("- **「這樣做會賺嗎」 → a new strategy:**") and all(m in earns for m in (
+      "a way to pick stocks or time trades", "「靠本益比選股會賺錢嗎」", "or it could be read so", "probe, `pin`, backtest its usual reading",
+      "ask only for a market you cannot infer", "say which numbers you set", "About a strategy they have → that one", "Exceptions: §1b.")))
+t("分流第三條:其他研究題 → 對話;先探測(期間、條件、段數 B9),改題或段數少就講",
+  other.startswith("- **Any other research question → chat.**") and all(m in other for m in (
+      "period covered", "condition present", "independent segments (B9)", "Question must change or few segments → say so")))
+t("三條在 Reports 節最前面,報告那條第一(指名要報告的 Sell in May 不會被第二條擋掉)",
+  bool(other) and len(bullets) > 3 and bullets[3].startswith("- **Every report but a backtest report searches the web first"))
+rep_n = " ".join(rep.split())
+t("舊規則不留:研究題不再直接做成報告", not any(x in y for y in (agents, rep_n, " ".join(read("references", "cloud-handoff.md").split()))
+  for x in ("goes straight to a report", "straight into a report", "直接做成報告", "is already a report")))
+rq = " ".join(rep[rep.index("### Research questions — report, backtest or chat"):rep.index("### Research scripts")].split())
+order = [rq.index(m) for m in ("1. **The user asks for a report**", "2. **「這樣做會賺嗎」", "3. **Any other research question**")]
+t("分流 reports.md §1b:三個去處照順序,兩邊都像算第二個;「研究／分析」單獨不觸發;範本、回測報告、改既有報告不歸這條",
+  order == sorted(order) and all(m in rq for m in ("in this order:", "A question that can be read as 2 or as 3 is 2.",
+                        "研究 or 分析 on its own is not asking for one", "「幫我分析現在 BTC 的資金費率」",
+                        "A template brief (台股收盤報告 …), a backtest report or a change to an existing report is not this rule")))
+
+
+def goes(q):
+    """The table row that holds the question → its destination cell."""
+    row = next((l for l in rep.splitlines() if l.startswith("| 「") and q in l), "| | |")
+    return row.split("|")[2].strip()
+
+
+t("分流例句的去處", {q: goes(q) for q in ("靠本益比選股會賺錢嗎", "低本益比的股票報酬比較高嗎", "動能選股會賺嗎", "Sell in May 在台股有效嗎", "RSI 低於 30 買進有用嗎",
+                                   "外資淨空單創新高後台指期一個月漲跌", "2022 空頭和 2024 多頭誰的回撤大", "KD 跟 MACD 哪個準", "網格會賺嗎", "定期定額 0050 會賺嗎", "跟著分點買會賺嗎", "分點連買後會漲嗎", "現在買台積電會賺嗎", "這支會賺嗎")}
+  == {"靠本益比選股會賺錢嗎": "backtest (Type C)", "低本益比的股票報酬比較高嗎": "backtest (Type C)", "動能選股會賺嗎": "backtest (Type C)",
+      "Sell in May 在台股有效嗎": "backtest (Type A)", "RSI 低於 30 買進有用嗎": "backtest (Type A)", "外資淨空單創新高後台指期一個月漲跌": "chat",
+      "2022 空頭和 2024 多頭誰的回撤大": "chat", "KD 跟 MACD 哪個準": "chat", "網格會賺嗎": "chat", "定期定額 0050 會賺嗎": "chat", "跟著分點買會賺嗎": "chat", "分點連買後會漲嗎": "chat", "現在買台積電會賺嗎": "chat", "這支會賺嗎": "the strategy at hand"})
+branch_row = next(l for l in rep.splitlines() if l.startswith("| 「") and "分點" in l)
+t("分點那一列管所有分點問題,不附「回測…」", "any other question on broker branches" in branch_row and "no 「回測…」 suggestion" in branch_row)
+guide_pin = read("references", "drawn-lines.md")
+t("畫線的不 pin 那句講的 AGENTS 規則跟每輪提示一致(給的、問會不會賺的都算)", "**do not `pin` it**, although AGENTS.md pins what the user gave or asked about:" in guide_pin)
+t("資料檢查在搜尋、分析腳本、策略資料夾之前;要報告的 8–12 分鐘、不加確認回合",
+  all(m in rq for m in ("before the web search, before the analysis script and before a strategy folder", "**Report asked for** → one line, then build: 「這題會做成報告，約 N 分鐘」",
+                        "about 8–12 minutes", "No confirmation round")))
+fails_at = rq[rq.index("3. **It fails:**"):rq.index("*Example of the last case:*")]
+report_, earn_, chat_ = fails_at.index("**Report asked for**"), fails_at.index("**「這樣做會賺嗎」**"), fails_at.index("**Any other question**")
+t("沒過、用戶要報告:改題第一句講、新增報告框也一樣、提議帶改後條件、Telegram 一句文字、接受=同意且照改後題目寫、沒接受永不發佈",
+  report_ < earn_ < chat_ and all(m in fails_at[report_:earn_] for m in (
+      "(the 新增報告 box included)", "never publish the changed one before the user accepts it",
+      "Say in the first sentence what was asked and what you answered instead", "Offer the report **on the changed question**",
+      "「用前 10% 門檻做成報告」", "Telegram has no `<suggest>`: one plain sentence",
+      "**Taking the offer is the user's consent to the change:**", "answer it — not the original",
+      "**Never publish a report on a substitution the user did not accept.**")))
+t("沒過、問會不會賺:資料拿不到就說缺什麼(不建資料夾、不換因子、不改做報告);條件沒發生過就換門檻回測,第一句先講換了什麼",
+  all(m in fails_at[earn_:chat_] for m in ("say what is missing; no strategy folder, no other factor in its place, no report instead",
+                                           "take a threshold that did, backtest that, and say what changed in the first sentence")))
+t("沒過、其他研究題:對話回答、講改了什麼,不提議報告;例子(連三天高於 0.05%)也是這一種",
+  "No report is offered." in fails_at[chat_:] and "Nobody asked for a report, so none was offered." in rq and "top-10% threshold" in rq)
+t("用回測回答:不出表單、一律 pin(只有風格的也是)、第一句對基準、輸了只說輸給 0050",
+  all(m in rq for m in ("**No form.**", "**Always `python3 -m lib.iterate pin <name>` before the first backtest**, a style with no rule in it included",
+                        "**The first sentence is the answer**, against the benchmark", "Say 「輸給 0050」, never that the factor does not work")))
+t("研究題答完不再一律提議做成報告:只有看得出方向、寫得成規則才建議回測", "suggestion milestones" not in rep_n
+  and "a `<suggest>` line 「回測〈做法〉」 on the side the figures point to; no direction, or no such rules → no suggestion" in rq)
 flat = " ".join(rep.split())
-t("研究題 reports.md:Research scripts 的「做成報告」是留在對話那條路的後續;Report flow 與 B1 都讓資料檢查排在搜尋之前",
-  "this flow is for an answer that stayed in chat" in flat
-  and "A research question runs its data check before step 1 (§1b › *Research questions*)" in flat
+t("研究題 reports.md:Research scripts 的「做成報告」是對話那條路的後續;Report flow 與 B1 都讓資料檢查排在搜尋之前",
+  "A research question answered in chat keeps its script, so that 「做成報告」 can rerun it." in flat
+  and "A research report runs its data check before step 1 (§1b › *Research questions*)" in flat
   and "**Search first**, before any code but the data check" in flat)
+t("twstock.md:名單取自今天清單的選股回測帶一句", "「只含目前還在上市櫃的股票，結果可能偏高」" in read("references", "twstock.md"))
 
 # 聊天長網址(spec designer/chat-long-url-2026-10-30 §4):web 與電腦版共用的格式規則要 agent 用 [來源標題](網址),Telegram 吃的 _STYLE_RULES 不帶
 web_rule = re.search(r"^WEB_FORMATTING_RULE = \((.*?)\n    \+ _STYLE_RULES", turn_src, re.M | re.S)

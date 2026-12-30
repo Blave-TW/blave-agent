@@ -299,24 +299,41 @@ check(any(isinstance(w, ast.With) and ast.unparse(w.items[0].context_expr) == "_
           and any(isinstance(b, ast.Expr) and _is_guard_call(b.value, "check_restart_stop") for b in w.body)
           for w in _psend.body), "president: _send runs guard.check_restart_stop inside the send lock")
 
-# 富邦's: its SDK call goes out of _send, which execute() alone calls, past the gates before and again after the account
-# read (the SDK's place_order is handed to the caller thread, so it is named there and not called — any mention outside
-# _send is a second way out)
+# 富邦's: its SDK call goes out in two places, a market order (_execute → _send) and a limit order (_limit_place → _posted), each
+# called in one place, past the gates before and again after the account read (the SDK's place_order is handed to the caller
+# thread, so it is named there and not called — any mention elsewhere is another way out)
 _ft = _tree(os.path.join(ROOT, "lib", "fubon_worker.py"))
+
+
+def _fcalled(name):
+    return [n for n in ast.walk(_ft) if isinstance(n, ast.Call) and _call_name(n) == name]
+
+
+def _always(fn, name):
+    """Is `name` called by a statement of fn's own body, under no `if` and in no `try`?"""
+    return any(isinstance(b, (ast.Expr, ast.Assign)) and isinstance(b.value, ast.Call) and _call_name(b.value) == name for b in fn.body)
+
+
 _fsend = [n for n in ast.walk(_ft) if isinstance(n, ast.Attribute) and n.attr == "place_order"]
-_fcalls = [n for n in ast.walk(_ft) if isinstance(n, ast.Call) and _call_name(n) == "_send"]
 _fgates = [c for c in ast.walk(_ft) if _is_guard_call(c, "check_restart_stop")]
-_fok = len(_fsend) == 1 and _func_of(_fsend[0]).name == "_send" and len(_fcalls) == 1 and _func_of(_fcalls[0]).name == "execute"
-if _fok:
-    _at = {n: [c.lineno for c in ast.walk(_func_of(_fcalls[0])) if isinstance(c, ast.Call) and _call_name(c) == n]
-           for n in ("_check_gates", "read_positions")}
-    # the gate itself is under no `if` in _check_gates: one `with`, for the user's passes
-    _fok = (len(_fgates) == 1 and _func_of(_fgates[0]).name == "_check_gates" and len(_at["read_positions"]) == 1
-            and any(isinstance(w, ast.With) and any(isinstance(b, ast.Expr) and b.value is _fgates[0] for b in w.body)
-                    for w in _func_of(_fgates[0]).body)
-            and any(n < _at["read_positions"][0] for n in _at["_check_gates"])
-            and any(_at["read_positions"][0] < n < _fcalls[0].lineno for n in _at["_check_gates"]))
-check(_fok, "fubon_worker: place_order in _send alone, _send in execute alone, after the gates before and after the read")
+_fok = (sorted(_func_of(n).name for n in _fsend) == ["_posted", "_send"]
+        # the gate itself is under no `if` in _check_gates: one `with`, for the user's passes
+        and len(_fgates) == 1 and _func_of(_fgates[0]).name == "_check_gates"
+        and any(isinstance(w, ast.With) and any(isinstance(b, ast.Expr) and b.value is _fgates[0] for b in w.body)
+                for w in _func_of(_fgates[0]).body)
+        # what a limit request is read by asks it first, whatever the request says
+        and any(isinstance(n, ast.FunctionDef) and n.name == "_limit_request" and _always(n, "_check_gates") for n in ast.walk(_ft)))
+for _out, _by, _first in (("_send", "_execute", "_check_gates"), ("_posted", "_limit_place", "_limit_request")):
+    _fcalls = _fcalled(_out)
+    _ok = len(_fcalls) == 1 and _func_of(_fcalls[0]).name == _by
+    if _ok:
+        _at = {n: [c.lineno for c in ast.walk(_func_of(_fcalls[0])) if isinstance(c, ast.Call) and _call_name(c) == n]
+               for n in ("_check_gates", "read_positions", _first)}
+        _ok = (len(_at["read_positions"]) == 1 and any(n < _at["read_positions"][0] for n in _at[_first])
+               and any(_at["read_positions"][0] < n < _fcalls[0].lineno for n in _at["_check_gates"]))
+    _fok = _fok and _ok
+_fok = _fok and _always(_func_of(_fcalled("_posted")[0]), "_limit_request") and _always(_func_of(_fcalled("_posted")[0]), "_check_gates")
+check(_fok, "fubon_worker: place_order in _send and _posted alone, each called in one place, after the gates before and after the read")
 
 for path in sorted(glob.glob(os.path.join(ROOT, "lib", "account_*.py"))):
     name = os.path.basename(path)[:-3]

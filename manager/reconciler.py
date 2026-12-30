@@ -511,24 +511,32 @@ def _capital_get_positions(claim=False):
                 'months': {m: q for m, q in by_month[canon].items() if m and q}}
         for canon, n in net.items() if n != 0
     }
-    _note_manual_months(venue_traits.CAPITAL, manual, manual_by_root)
+    _note_manual_months(venue_traits.CAPITAL, manual, manual_by_root, lambda: _every_month(manual_by_root))
     return out
 
 
 _manual_noted = set()
 
 
-def _note_manual_months(venue, rows, by_root=None):
+def _note_manual_months(venue, rows, by_root=None, outside=None):
     """A held contract month the bot's book does not hold is the user's: left
     out of the read. Audited once per (contract, lots) per process
     (`manual_month_excluded`). notifications.md has no event type for it yet —
     a P2 candidate, so it is the audit line only. `by_root` ({root: {month:
     lots}}) also goes to lib.portfolio so a reduce leg can tell "the account
-    holds this root only in months the book does not" from a manual close."""
+    holds this root only in months the book does not" from a manual close.
+    `outside`: a function giving {root: signed lots}, of those the page shows as the user's own
+    (_every_month / _calendar_months); display only, so nothing it raises reaches the round."""
     from lib import portfolio
     note = getattr(portfolio, 'note_manual_read', None)
     if note:
         note(venue, by_root or {})
+    try:
+        note_outside = getattr(portfolio, 'note_outside_read', None)   # not in an older lib/portfolio
+        if note_outside and outside:
+            note_outside(venue, outside())
+    except Exception as e:
+        logging.warning(f"[reconciler] {venue}: the user's own lots were not noted for the page ({type(e).__name__}: {e})")
     for code, lots in rows:
         if (venue, code, lots) in _manual_noted:
             continue
@@ -536,6 +544,23 @@ def _note_manual_months(venue, rows, by_root=None):
         logging.warning(f"[reconciler] {venue} {code} {lots:+g}: a contract month the bot's book "
                         f"does not hold — the user's, left out of the read and never traded")
         guard.audit('manual_month_excluded', venue=venue, contract=code, lots=lots)
+
+
+def _every_month(by_root):
+    """群益: its account read counts every month of a root, so every month left out."""
+    return {root: sum(months.values()) for root, months in by_root.items()}
+
+
+def _calendar_months(rows):
+    """統一, 永豐, 富邦: of the rows left out, the months their account read counts by the calendar — not a far month, a
+    settled one or one that cannot be told. {} when a row does not say (an older account lib)."""
+    out = {}
+    for r in rows:
+        if 'calendar' not in r:
+            return {}
+        if r['calendar'] in ('bot', 'pending'):
+            out[r['root']] = out.get(r['root'], 0) + r['net']
+    return out
 
 
 # ── Taiwan futures session gates (lib/tw_clock) ───────────────────────────────
@@ -1554,7 +1579,8 @@ _sent_before = {}   # {park file: when the last order there went out, as this pr
 
 
 # what a park call reads of an order's result, and all of it the small file keeps: no key, no account, no strategy
-_UNPARKED_RESULT = ('symbol', 'fill_qty', 'status', 'statuscode', 'ack', 'broker_ack', 'seq', 'seq_no', 'ordno', 'orderno', 'intent', 'by_hand')
+_UNPARKED_RESULT = ('symbol', 'fill_qty', 'status', 'statuscode', 'ack', 'broker_ack', 'seq', 'seq_no', 'ordno', 'orderno', 'intent', 'by_hand',
+                    'limit_counted')
 
 
 def _by_hand(r):
@@ -2849,14 +2875,14 @@ def _row_ordernos(row):
     return [str(l.get('orderno') or l.get('seq_no')) for l in row.get('legs') or [] if l.get('orderno') or l.get('seq_no')]
 
 
-def _book_late_fill_or_halt(name, root, venue, contract, lots, park_id, ordernos=None):
+def _book_late_fill_or_halt(name, root, venue, contract, lots, park_id, ordernos=None, **more):
     """book_late_fill with the park id. Any failure (book unreadable, append refused,
     HALT file refused inside it) → HALT here (its reason is the user's P1, the platform's halt
     event), then re-raised: the park row is still on disk, so the next round books it — once, by its id."""
     from lib import portfolio
     try:
         if ordernos:
-            return portfolio.book_late_fill(root, venue, contract, lots, park_id=park_id, ordernos=ordernos)
+            return portfolio.book_late_fill(root, venue, contract, lots, park_id=park_id, ordernos=ordernos, **more)
         return portfolio.book_late_fill(root, venue, contract, lots, park_id=park_id)
     except Exception as e:
         # HALT is a full freeze; the row stays, so the round after 解除暫停 books it (once, by its park id)
@@ -2981,6 +3007,8 @@ def _claim_rows(pending, venue, nets, started, settle, root_of, path, save_file)
     save = lambda: _save_claimed(pending, venue, path=path, save=save_file)  # noqa: E731
     todo = list(pending.items())
     for key, row in todo:
+        if row.get('limit') or _limit_waits(pending, key, started):
+            continue   # _fubon_claim_limits'; what the account did says nothing of an order beside one that may still fill
         of_one = 'net_expected' in row   # 統一's: a row of one contract
         root, named = (row['root'], {'contract': key}) if of_one else (key, {})
         exp = {key: float(row['net_expected'])} if of_one else row.get('months_expected')
@@ -3168,7 +3196,7 @@ def _president_get_positions(claim=False):
     for r in manual:
         ym = account_president.contract_month(r['productid'])
         by_root.setdefault(r['root'], {})[ym] = by_root.get(r['root'], {}).get(ym, 0.0) + r['net']
-    _note_manual_months(venue_traits.PRESIDENT, [(r['productid'], r['net']) for r in manual], by_root)
+    _note_manual_months(venue_traits.PRESIDENT, [(r['productid'], r['net']) for r in manual], by_root, lambda: _calendar_months(manual))
     return {sym: {'side': p['side'], 'size': p['size'], 'exchange': venue_traits.PRESIDENT,
                   'months': {account_president.contract_month(p['productid']):
                              p['size'] if p['side'] == 'long' else -p['size']}}
@@ -3537,6 +3565,7 @@ def _month_park(venue, path, save, unreadable, root, result, requested, base, in
         legs, held, shared = _anew(row)
         row = {'root': root, 'lots': held, 'legs': legs, 'reads': [],
                **({'told': row['told']} if (row or {}).get('told') else {}),
+               **({'limit_counted': dict(result['limit_counted'])} if result.get('limit_counted') else {}),
                'months_expected': None if base is None else dict(base)}
     exp = row.get('months_expected')
     if exp is not None and filled:
@@ -3680,7 +3709,7 @@ def _sinopac_get_positions(claim=False):
     for r in manual:
         ym = acct.contract_month(r['productid'])
         by_root.setdefault(r['root'], {})[ym] = by_root.get(r['root'], {}).get(ym, 0.0) + r['net']
-    _note_manual_months(venue_traits.SINOPAC, [(r['productid'], r['net']) for r in manual], by_root)
+    _note_manual_months(venue_traits.SINOPAC, [(r['productid'], r['net']) for r in manual], by_root, lambda: _calendar_months(manual))
     return {sym: {'side': p['side'], 'size': p['size'], 'exchange': venue_traits.SINOPAC,
                   'months': {acct.contract_month(p['productid']):
                              p['size'] if p['side'] == 'long' else -p['size']}}
@@ -3895,6 +3924,8 @@ def _fubon_parked(result):
     reported in part ('filled') CLOSE_HOLD_S. An order that is over does not: cleared by the first settled read that shows nothing moved."""
     out = {k: result.get(k) for k in ('fill_qty', 'symbol', 'ordno')}
     over = result.get('status') != 'unknown' and result.get('broker_status') in _FUBON_OVER
+    if result.get('limit_counted'):
+        out['limit_counted'] = result['limit_counted']   # the limit fills its baseline has (_book_limit)
     return {**out, 'status': 'sent' if over else 'filled' if float(out['fill_qty'] or 0) else 'unknown' if _unanswered(_FUBON_ID, result) else 'sent',
             'broker_ack': not over}
 
@@ -3960,6 +3991,331 @@ def _save_fubon_pending(pending):
     _save_park_file(FUBON_PENDING_PATH, pending)
 
 
+# ── 富邦's limit orders (限價追價 for an entry; lib/order_fubon.LimitRun through lib/execute's chase) ──
+# A resting order may fill until its session closes: no wait clears it, as QUEUED_HOLD_S does a market IOC. Its row is one of its
+# own in the park file, `<root>#limit`, and holds the root's entries. What settles it: the worker's own record of the order
+# (FUBON_RESTING_PATH, by its id), else a read of the account from after that close, against what it held before the run and what
+# the book took of the root since (portfolio.lots_booked_since: a close beside it, whoever sent it). The lots booked of each order
+# are read back from orders.jsonl (portfolio.limit_lots_booked): only what is missing is booked, whoever booked the rest.
+# A record not settled whose thread is gone gets its row here.
+FUBON_RESTING_PATH = 'state/fubon_resting.json'
+FUBON_SETTLED_PATH = 'state/fubon_limits_settled.json'   # {order id: when}: those the account settled, the record still open
+FUBON_SETTLED_KEEP_S = 45 * 86400   # past lib/fubon_worker.RESTING_OPEN_KEEP_S: forgotten before its record, it would be parked again
+LIMIT_KEY = '#limit'
+CHASE_CLOSE_LEAD_S = 120   # nearer the close than this an entry is one market order
+WORKER_BEHIND_S = 600   # a worker from before an update is waited for this long before the entry fails out loud
+_behind_since = [None]
+_limits_seen = {}   # {order id: lots} found booked by this process
+_limits_settled = {}   # FUBON_SETTLED_PATH's, of this process
+
+
+def _limit_waits(pending, root, started):
+    """Is a limit order of `root` parked that may have filled after the read that started at `started`?"""
+    row = pending.get(f"{root}{LIMIT_KEY}")
+    return row is not None and started < _limit_over_at(row)
+
+
+def _limit_over_at(row):
+    from lib.fubon_vault import ORDER_SETTLE_S
+    leg = row['legs'][0]
+    return float(leg.get('ends') or float(leg['at']) + 15 * 3600) + ORDER_SETTLE_S   # no session is longer
+
+
+def _limit_records():
+    """The worker's records of its limit orders that name lots; [] when it has none. Unreadable: the worker holds the entries."""
+    try:
+        return [r for r in load_json(FUBON_RESTING_PATH, encoding='utf-8')['orders'] if r.get('rid')]
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
+        logging.warning(f"[reconciler/fubon] {FUBON_RESTING_PATH} does not read ({type(e).__name__})")
+        return []
+
+
+def _limits_closed():
+    try:
+        return {**load_json(FUBON_SETTLED_PATH, encoding='utf-8'), **_limits_settled}
+    except (OSError, ValueError, TypeError):
+        return dict(_limits_settled)   # not read: a record is parked again, and settles the same way
+
+
+def _limit_closed(rid):
+    from lib import president_vault
+    _limits_settled[rid] = time.time()
+    try:
+        president_vault.replace_json(FUBON_SETTLED_PATH, {k: v for k, v in _limits_closed().items() if time.time() - v < FUBON_SETTLED_KEEP_S})
+    except OSError as e:
+        logging.warning(f"[reconciler/fubon] {FUBON_SETTLED_PATH} not saved ({type(e).__name__})")
+
+
+def _limits_open(records):
+    """Those whose end neither 富邦's list nor the account has told; an order of a book that was reset since is the user's."""
+    left = [r for r in records if not r.get('done')]
+    if not left:
+        return []
+    from lib import portfolio
+    closed = _limits_closed()
+    return [r for r in left if r['rid'] not in closed and not portfolio._sent_before_reset(_FUBON_ID, r.get('at'))]
+
+
+def _limits_in(root, started):
+    """{order id: lots} an account read started at `started` shows of `root`'s limit orders, those with nothing left to book apart."""
+    from lib.fubon_vault import ORDER_SETTLE_S
+    return {r['rid']: max([n for at, n in r.get('steps') or [] if at + ORDER_SETTLE_S <= started], default=0)
+            for r in _limit_records() if r.get('root') == root
+            and (not r.get('done') or r.get('filled') and _limits_seen.get(r['rid']) != r['filled'])}
+
+
+def _expects(row, contract, lots):
+    if isinstance((row or {}).get('months_expected'), dict):
+        row['months_expected'][contract] = float(row['months_expected'].get(contract) or 0) + lots
+
+
+def _fubon_claim_limits(pending, started):
+    """Books what a limit order filled and no thread booked, and settles the parked ones."""
+    from lib import portfolio
+    from lib.execute import list_inflight
+    running = {str(m.get('key')).split('#')[0] for m in list_inflight()}   # before the records: one read open may end by its thread
+    records = {r['rid']: r for r in _limit_records()}
+    rows = {r['legs'][0].get('rid'): (k, r) for k, r in pending.items() if r.get('limit')}
+    lost = [r for r in _limits_open(records.values()) if r['rid'] not in rows and r['root'] not in running
+            and f"{r['root']}{LIMIT_KEY}" not in pending]
+    todo = [r for rid, r in records.items() if r.get('filled') and _limits_seen.get(rid) != r['filled'] or rid in rows]
+    if not todo and not rows and not lost:
+        return
+    booked = portfolio.limit_lots_booked()
+    save = lambda: _save_claimed(pending, _FUBON_ID, path=FUBON_PENDING_PATH, save=_save_fubon_pending)  # noqa: E731
+    for r in lost:
+        key, sign, had = f"{r['root']}{LIMIT_KEY}", 1 if r['action'] == 'buy' else -1, booked.get(r['rid'], 0)
+        row = _limit_row(r['root'], dict(r, ordno=r.get('order_no')), r['rid'], sign, r.get('held'), r.get('held_at'), had)
+        rows[r['rid']] = (key, row)
+        pending[key] = row
+        guard.audit('order_unfilled_parked', venue=_FUBON_ID, symbol=r['root'], lots=row['lots'], contract=r['contract'], limit=r['rid'])
+        logging.warning(f"[reconciler/fubon] {r['root']}: a limit order of {r['lots']} with no thread and no end known — parked")
+    if lost:
+        save()
+    for r in todo:
+        rid, root, got = r['rid'], r['root'], int(r.get('filled') or 0)
+        if root in running:
+            continue   # its thread books it
+        key, row = rows.get(rid, (None, None))
+        _book_limit(pending, root, rid, r['contract'], 1 if r['action'] == 'buy' else -1, booked.get(rid, 0), got, r.get('at'),
+                    r.get('order_no'), row, save)
+        booked[rid] = _limits_seen[rid] = max(got, booked.get(rid, 0))
+        if row is not None and r.get('done'):
+            del pending[key]
+            save()
+            _release_park(row, _park_id(f"{_FUBON_ID}:{key}", row), bool(got))
+    for rid, (key, row) in rows.items():
+        if key not in pending or row['root'] in running:
+            continue
+        if started >= _limit_over_at(row):
+            _limit_by_account(pending, key, row, rid, booked.get(rid, 0), started, save)
+        elif row.get('untold') and records.get(rid, {}).get('phase') == 'unknown':   # the worker asked, and was not told
+            _note_limit_waits(row['root'], int(abs(row['lots'])), row['legs'][0]['at'], _park_id(f"{_FUBON_ID}:{key}", row))
+            del row['untold']
+            save()
+
+
+def _book_limit(pending, root, rid, contract, sign, had, got, at, orderno, row, save):
+    """The lots of one limit order past the `had` already booked. The rows of the root expect them first, saved once: cut off in
+    between, the next round books them and moves nothing twice. `limit_counted`: the lots of each order a row's expectation has."""
+    if got <= had:
+        return
+    moved = False
+    for x in (row, pending.get(root)):
+        if x is None:
+            continue
+        was = x.setdefault('limit_counted', {}).get(rid, had)
+        if was < got:
+            _expects(x, contract, sign * (got - was))
+            x['limit_counted'][rid], moved = got, True
+    if moved:
+        save()
+    _book_late_fill_or_halt(_VENUE_WORDS[_FUBON_ID][0], root, _FUBON_ID, contract, float(sign * (got - had)),
+                            f"{_FUBON_ID}:limit:{rid}:{got}@{at}", [str(orderno or rid)], limit_orders={rid: got - had})
+    guard.audit('late_fill_adopted', venue=_FUBON_ID, symbol=root, contract=contract, lots=sign * (got - had), limit=rid)
+
+
+def _limit_by_account(pending, key, row, rid, had, started, save):
+    """Its session is over and the worker's record did not say how it ended: the account does, once no other order of the root is
+    waited for beside it."""
+    root, leg = row['root'], row['legs'][0]
+    if pending.get(root) is not None:
+        return
+    from lib import portfolio, president_contracts as contracts
+    park_id, lots = _park_id(f"{_FUBON_ID}:{key}", row), float(leg['lots'])
+    sign, exp, nets = 1 if lots > 0 else -1, row.get('months_expected'), _fubon_nets(root)
+    if isinstance(exp, dict) and row.get('base_at'):
+        exp = dict(exp)
+        for contract, n in portfolio.lots_booked_since(root, _FUBON_ID, row['base_at'], str(rid).rsplit('-', 1)[0]).items():
+            exp[contract] = float(exp.get(contract) or 0) + n
+    if row.get('halted'):
+        if not guard.halted():
+            _limit_closed(rid)
+            del pending[key]
+            save()
+            _release_park(row, park_id, False)
+        return
+    moved = {c: nets.get(c, 0.0) - float(exp.get(c, 0.0)) for c in {*nets, *exp}} if isinstance(exp, dict) else None
+    # a month settled since is gone from the account whatever this order did: cash, with nothing left to book
+    moved = moved and {c: d for c, d in moved.items() if abs(d) > 1e-9
+                       and not contracts.settled_by_time(contracts.ym(*contracts.month_of(c)))}
+    if moved is not None and (not moved or len(moved) == 1 and 0 < sum(moved.values()) * sign <= abs(lots) - had + 1e-9):
+        for contract, d in moved.items():
+            _book_limit(pending, root, rid, contract, sign, had, had + int(round(abs(d))), leg['at'], leg.get('orderno'), row, save)
+        _limit_closed(rid)
+        del pending[key]
+        save()
+        _release_park(row, park_id, bool(moved) or bool(had))
+        return
+    reads = row.setdefault('reads', [])
+    if started not in reads:
+        reads.append(started)
+    if len(reads) >= PENDING_SENT_MAX_READS:
+        name, app = _VENUE_WORDS[_FUBON_ID]
+        before = f"{sum(float(v) for v in exp.values()):g} 口" if isinstance(exp, dict) else "不明"
+        _park_unexplained(_halt_words(name, app, root, lots, len(reads), before, f"{sum(nets.values()):g} 口"), root, _FUBON_ID, park_id)
+        row['halted'] = True
+    save()
+
+
+def _limit_row(root, order, rid, sign, base, base_at, had=None):
+    """`base`: what the account holds without this order, by month, but for what the book took after `base_at`. `had`: the lots of
+    it booked already, by a row made here from the worker's record; nobody has told the user of that one."""
+    leg = {'at': order['at'], 'lots': float(sign * order['lots']), 'status': 'sent', 'intent': 'entry', 'broker_ack': True, 'rid': rid,
+           'ends': order.get('ends'), 'orderno': order.get('ordno') or None, 'contract': order.get('contract')}
+    row = {'root': root, 'limit': True, 'lots': leg['lots'], 'legs': [leg], 'reads': [], 'limit_counted': {rid: had or 0},
+           'months_expected': None if base is None else dict(base), 'base_at': base_at, **({} if had is None else {'untold': True})}
+    if had:
+        _expects(row, leg['contract'], sign * had)
+    return row
+
+
+@_one_at_a_time('FUBON_PENDING_PATH')
+def _fubon_park_limit(root, order, rid, sign, base, base_at):
+    """A limit order whose end is not known. `order`: LimitRun's; `base`, `base_at`: _limit_row's."""
+    key = f"{root}{LIMIT_KEY}"
+    row = _limit_row(root, order, rid, sign, base, base_at)
+    leg = row['legs'][0]
+    park_id = _park_id(f"{_FUBON_ID}:{key}", row)
+    guard.audit('order_unfilled_parked', venue=_FUBON_ID, symbol=root, lots=leg['lots'], contract=leg['contract'], limit=rid)
+    try:
+        pending = _parked(FUBON_PENDING_PATH)
+    except PendingUnreadable as e:   # the worker's record of the order holds the entries, and settles it
+        _note_fubon_pending_unreadable(root, e)
+        _unsaved_halt(_FUBON_ID, root)
+        return park_id
+    pending[key] = row
+    _park_saved(_save_fubon_pending, FUBON_PENDING_PATH, pending, key, _FUBON_ID, root)
+    return park_id
+
+
+def _note_limit_waits(root, lots, sent_at, park_id):
+    """The order_errors row of a parked limit order. No time is named: the entry waits until the result is in."""
+    from lib import portfolio
+    zh, cn, en = (f"富邦收了 {root} {lots} 口限價單，還不知道成交多少。{root} 新倉先停，查到結果才恢復，平倉照常。{_TILL_KNOWN}",
+                  f"富邦收了 {root} {lots} 口限价单，还不知道成交多少。{root} 新仓先停，查到结果才恢复，平仓照常。"
+                  f"有成交会自动记账，没成交会照信号再送。查到结果前不要自己买卖这个标的。",
+                  f"Fubon took a limit order for {lots} {root}, fill not known yet. {root} entries resume once it is, exits still run. "
+                  f"Fills are booked, the rest is resent per the signal. Don’t trade {root} yourself until then.")
+    return portfolio._record_order_error(root, _FUBON_ID, {'zh': zh, 'cn': cn, 'en': en}[portfolio._machine_lang()],
+                                         extra={'kind': KIND_NO_REPORT, 'sent_at': sent_at, 'entry_waits': True, 'park_id': park_id})
+
+
+def _fubon_chase(sym, requested, months, base, asset_spec, contributors):
+    """This entry by 限價追價: False = taken by the thread, or left to a later round; None = one market order, as every close is."""
+    from lib import execute, order_fubon, president_contracts, tw_clock
+    if not getattr(order_fubon, 'CHASES', False) or base is None:
+        return None
+    spec = execute.resolve_execution(contributors)
+    if spec is None:   # the settings are being written
+        return False
+    end = tw_clock.session_end()
+    if spec.get('type') != 'chase' or end is None or end - time.time() <= CHASE_CLOSE_LEAD_S:
+        return None
+    lots, sign = abs(requested), 1 if requested > 0 else -1
+    action = 'buy' if sign > 0 else 'sell'
+    run = order_fubon.LimitRun(sym, action, lots, months)
+    try:
+        run.open()   # here: what refuses it is said as for a market entry
+        _behind_since[0] = None
+    except order_fubon.WorkerBehind as e:   # not a market order instead: the setting is the user's
+        _behind_since[0] = _behind_since[0] or time.monotonic()
+        if time.monotonic() - _behind_since[0] > WORKER_BEHIND_S:
+            raise
+        logging.info(f"[reconciler/fubon] {sym}: entry of {lots} waits for the worker's restart — {e}")
+        return False
+    except (order_fubon.RunOver, order_fubon.SnapshotNotSettled) as e:
+        logging.info(f"[reconciler/fubon] {sym}: entry of {lots} waits — {e}")
+        return False
+    end = president_contracts.closes_at(run.contract)   # the month it works may stop before the session does
+    if end is None or end - time.time() <= CHASE_CLOSE_LEAD_S:
+        run.end()
+        return None
+    market = {}
+
+    def expected():
+        """What the account holds by what this run knows, whatever the snapshot of the moment shows."""
+        got = sum(o['filled'] for o in run.ended.values()) + market.get('executed_qty', 0)
+        return {**base, run.contract: float(base.get(run.contract) or 0) + sign * got}
+
+    def place(remaining, px, _tag, _buy):
+        try:
+            return {'status': 'open', 'order_id': run.place(int(round(remaining)), px, held=expected())}
+        except order_fubon.OrderNotConfirmed as e:
+            from lib.unconfirmed import OrderOutcomeUnknown
+            unknown = OrderOutcomeUnknown(str(e), venue=_FUBON_ID, venue_symbol=sym)
+            unknown.rid = e.rid
+            raise unknown from e
+
+    def said(rid):
+        done = run.ended.get(rid)
+        if done is None:
+            return None
+        return {'status': 'filled' if done['filled'] >= run.orders[rid]['lots'] else 'canceled',
+                'executed_qty': float(done['filled']), 'avg_price': done['avg']}
+
+    def cancel(rid):
+        run.cancel(rid)
+        return said(rid) or {'status': 'unknown'}
+
+    def status(rid):
+        if said(rid) is None and run.look(rid).get('ended'):
+            run.cancel(rid)   # the list says how many: a report may be missing
+        return said(rid) or {'status': 'open', 'executed_qty': 0.0, 'avg_price': 0.0}
+
+    def park(rid, why):
+        order = dict(run.orders[rid], contract=run.contract)
+        logging.warning(f"[reconciler/fubon] {sym}: limit order of {order['lots']} not settled ({why}) — parked")
+        try:
+            return bool(_note_limit_waits(sym, order['lots'], order['at'], _fubon_park_limit(sym, order, rid, sign, expected(),
+                                                                                                  run.began)))
+        except Exception as e:  # noqa: BLE001 — the worker's record of it is there either way
+            logging.error(f"[reconciler/fubon] {sym}: the limit order was not parked ({type(e).__name__}: {e})")
+            _unsaved_halt(_FUBON_ID, sym)
+            return True
+
+    def rest(remaining):
+        placed = _fubon_send(sym, action, int(round(remaining)), 'entry', months, expected(), None,
+                             {rid: o['filled'] for rid, o in run.ended.items()}, run_id=run.id) or {}
+        market.update(placed)
+        return placed
+
+    def leg():
+        filled = {rid: o['filled'] for rid, o in run.ended.items() if o['filled']}
+        total = sum(filled.values()) + market.get('executed_qty', 0)
+        nos = [str(run.orders[rid].get('ordno')) for rid in filled if run.orders[rid].get('ordno')]
+        return {'executed_qty': float(total), 'resolved_symbol': run.contract, 'sent_symbol': run.contract, 'sent_qty': lots,
+                'limit_orders': filled or None, 'orderno': market.get('orderno') or (nos[-1] if nos else None),
+                'ordernos': nos or None}
+
+    return execute.chase_lots(sym, requested, asset_spec, _FUBON_ID, contributors, {
+        'venue': _FUBON_ID, 'native_lots': True, 'bbo': run.bbo, 'place': place, 'cancel': cancel, 'status': status, 'park': park,
+        'market': rest, 'leg': leg, 'end': run.end,
+        'over': (order_fubon.RunOver, order_fubon.SnapshotNotSettled, order_fubon.SessionClosed, order_fubon.WorkerUnavailable)})
+
+
 _fubon_pending_unreadable_noted = False
 
 
@@ -3995,6 +4351,7 @@ def _fubon_claim_pending(started):
         return
     _book_filled_records(pending, FUBON_PENDING_PATH, _FUBON_ID,
                          lambda: _save_claimed(pending, _FUBON_ID, path=FUBON_PENDING_PATH, save=_save_fubon_pending))
+    _fubon_claim_limits(pending, started)
     if not pending:
         _flush_settled(pending, FUBON_PENDING_PATH, _save_fubon_pending)
         return
@@ -4023,7 +4380,7 @@ def _fubon_get_positions(claim=False):
     for r in manual:
         ym = acct.contract_month(r['productid'])
         by_root.setdefault(r['root'], {})[ym] = by_root.get(r['root'], {}).get(ym, 0.0) + r['net']
-    _note_manual_months(_FUBON_ID, [(r['productid'], r['net']) for r in manual], by_root)
+    _note_manual_months(_FUBON_ID, [(r['productid'], r['net']) for r in manual], by_root, lambda: _calendar_months(manual))
     return {sym: {'side': p['side'], 'size': p['size'], 'exchange': _FUBON_ID,
                   'months': {acct.contract_month(p['productid']):
                              p['size'] if p['side'] == 'long' else -p['size']}}
@@ -4057,7 +4414,7 @@ def _fubon_no_report_words(sym, lots, got, kind, said):
             'en': f"{head['en']}{en} Don’t trade {sym} yourself until the result is in."}[_machine_lang()]   # 200 characters is all a row takes
 
 
-def _fubon_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False):
+def _fubon_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False, contributors=None):
     """signed_diff in LOTS (> 0 buy), round-half-up, one order of at most order_fubon.max_lots(): `sent_qty` says how
     many went, the next round's diff the rest. A reduce_only leg closes the bot's own lots (Close on the book's month);
     any other leg is an entry (New, never into a month the user holds on their own)."""
@@ -4075,9 +4432,21 @@ def _fubon_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False):
     intent = 'reduce' if reduce_only else 'entry'
     owned = book_months(_FUBON_ID)  # the worker leaves the user's own months alone
     months = None if owned is None else owned.get(sym, set())
+    if getattr(order_fubon, 'CHASES', False):
+        from lib.execute import leg_waits
+        if leg_waits(sym, signed_diff, reduce_only):
+            if reduce_only:
+                _closes_deferred.add(sym)
+            return False
     unread = False
     try:
-        row = _parked(FUBON_PENDING_PATH).get(sym)
+        parked = _parked(FUBON_PENDING_PATH)
+        row = parked.get(sym)
+        if not reduce_only and row is None:
+            row = parked.get(f"{sym}{LIMIT_KEY}")
+            if row is None and any(r['root'] == sym for r in _limits_open(_limit_records())):
+                logging.info(f"[reconciler/fubon] {sym}: entry of {asked} waits — an earlier limit order is not settled")
+                return False
     except PendingUnreadable as e:
         # as 群益's (_capital_place_order)
         unread = True
@@ -4102,7 +4471,7 @@ def _fubon_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False):
             return False
         if _tw_entry_held(sym, _FUBON_ID):
             return False
-    ok, _started, _last = _fubon_acct().snapshot_caught_up()
+    ok, started, _last = _fubon_acct().snapshot_caught_up()
     if not ok:
         if reduce_only:
             _closes_deferred.add(sym)
@@ -4131,11 +4500,24 @@ def _fubon_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False):
         logging.info(f"[reconciler/fubon] {sym}: {lots} of {asked} this round — the most one order takes now")
         if reduce_only:
             _closes_deferred.add(sym)   # the flip's entry waits for the rest
+    if not reduce_only:
+        handed = _fubon_chase(sym, lots if action == 'buy' else -lots, months, base, asset_spec, contributors)
+        if handed is not None:
+            return handed
+    return _fubon_send(sym, action, lots, intent, months, base, row, _limits_in(sym, started))
+
+
+def _fubon_send(sym, action, lots, intent, months, base, row, counted, **run):
+    """One market order out, and what 富邦 has not said the end of parked against `base`, which has the limit fills `counted`
+    ({order id: lots}). `run`: run_id, the limit run it is the rest of — a refusal that ends the run is raised, and `unknown` says
+    that lots of it may still fill."""
+    from lib import order_fubon
+    reduce_only = intent == 'reduce'
     requested = lots if action == 'buy' else -lots
     began = time.time()   # as 永豐's
     try:
         result = _tw_send(sym, _FUBON_ID, lambda: order_fubon.place_futures_market_order(
-            {}, sym, action, lots, intent, book_months=months), lots if reduce_only else 0)
+            {}, sym, action, lots, intent, book_months=months, **run), lots if reduce_only else 0)
     except order_fubon.SnapshotNotSettled as e:
         # the worker saw a send under ORDER_SETTLE_S old and sent nothing: next round
         if reduce_only:
@@ -4154,6 +4536,7 @@ def _fubon_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False):
     except order_fubon.OrderNotConfirmed as e:
         # may have filled: parked, never re-sent blind
         result = {'status': 'unknown', 'fill_qty': 0.0, 'symbol': getattr(e, 'contract', None), 'error': str(e)}
+    result = {**result, 'limit_counted': counted}
     got = float(result.get('fill_qty') or 0)
     if got > lots + 1e-9:
         if _en():
@@ -4207,6 +4590,7 @@ def _fubon_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False):
         'orderno':         result.get('ordno'),
         'sent_qty':        lots,
         'sent_symbol':     result.get('symbol'),
+        **({'unknown': bool(parked['broker_ack'] and got + 1e-9 < lots)} if run else {}),
     }
 
 
@@ -4420,8 +4804,9 @@ def place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
                     route_gate = None
                 if route_gate:
                     route_gate(symbol, exchange, False, contributors, venue=venue_of(exchange))
+            who = {'contributors': contributors} if _FUBON_ID and venue_of(exchange) == _FUBON_ID else {}   # its chase's record names them
             return _hand_wired_impl(exchange)[1](symbol, signed_diff, asset_spec=asset_spec,
-                                                 reduce_only=reduce_only)
+                                                 reduce_only=reduce_only, **who)
         if _held_for_settlement(symbol, signed_diff, reduce_only):
             return False
         from lib.execute import dispatch_order
@@ -5972,6 +6357,47 @@ def _tell_missing_stops():
         logging.warning(f"[reconciler] gone stops not checked: {e}")
 
 
+_settings_stale = False   # the last look at portfolio_config.json: unreadable for so long that closes only, or nothing, may go
+_settings_say = None      # the kind of the account's row for it
+
+
+def _settings_watch():
+    """After every look at portfolio_config.json (_active_state_mtimes), one that raised too. While it has not been readable for
+    120 s (lib.portfolio.config_state): the entries still running stop, and the account's row says what goes. Returns (is the file
+    why nothing could be read, is a round due now)."""
+    global _settings_stale, _settings_say
+    pf = sys.modules.get('lib.portfolio')
+    if not callable(getattr(pf, 'config_state', None)):   # half-updated workspace
+        return False, False
+    state = pf.config_state()
+    if state == 'waiting':
+        return True, False
+    stale, (used, sends) = state != 'ok', pf.config_round()
+    # to closes only, or back; or it broke and was mended inside one round, which opened nothing
+    due = stale != _settings_stale or not stale and used
+    _settings_stale = stale
+    try:
+        if not stale:
+            _settings_say = None
+            pf.tell_config_unread()
+        else:
+            from lib import execute
+            stop = getattr(execute, 'stop_entries', None)
+            if stop:
+                stop(lambda *run: True)
+            everything = pf.KIND_CONFIG_UNREAD_ALL
+            if state == 'none':
+                _settings_say = everything
+                pf.tell_config_unread(everything, not (guard.halted() or guard.account_held(pf.book_venue())))
+            elif sends != 'paused':
+                if sends is not None or _settings_say != everything:   # a round that read no account sent nothing either: that stands
+                    _settings_say = {'closes': pf.KIND_CONFIG_UNREAD, 'nothing': everything}.get(sends)
+                pf.tell_config_unread(_settings_say, not guard.halted())
+    except Exception as e:
+        logging.warning(f"[reconciler] what the unreadable settings hold back was not told ({type(e).__name__}: {e})")
+    return stale, due
+
+
 def _wake_expired(now=None):
     """True once, when the wake window ends: the hold goes and a round is due."""
     global _wake_until
@@ -6042,6 +6468,9 @@ if __name__ == '__main__':
     except ImportError:
         pass
 
+    from lib import portfolio as _pf
+    if hasattr(_pf, 'keep_last_config'):   # half-updated workspace
+        _pf.keep_last_config()
     _round_marker(False)
     last_mtimes = {}
     last_reconcile_at = 0.0
@@ -6105,9 +6534,14 @@ if __name__ == '__main__':
             # round, not a daemon crash-loop.
             current_mtimes = _active_state_mtimes()
         except Exception as e:
-            logging.error(f"[reconciler] state scan failed: {e}")
+            unread, _due = _settings_watch()
+            force_next = force_next or _due
+            if not unread:   # lib.portfolio logs that one, once
+                logging.error(f"[reconciler] state scan failed: {e}")
             _poll_sleep()
             continue
+        if _settings_watch()[1]:
+            force_next = True
         _sync_halt_flag(current_mtimes.get('__halt__', 0) or current_mtimes.get('__halt_account__', 0))
         changed = [k for k in current_mtimes if current_mtimes[k] != last_mtimes.get(k)]
         heartbeat_due = time.time() - last_reconcile_at > RECONCILE_EVERY_S

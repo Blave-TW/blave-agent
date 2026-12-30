@@ -3503,13 +3503,21 @@ def _fetch_twstock_daily_cdn(stock_id, start, end, adjust=False):
     raw, events, file_last = _tw_cdn_stock_file(stock_id, manifest)
     entry = manifest['stocks'][stock_id]
     market = entry[0]
+    final = _tw_official_expected_day()
+    asof = manifest['asof']
+    if file_last < entry[2]:
+        asof = min(asof, file_last)   # an edge copy older than the manifest says: its own last day is what we have
+    elif file_last > asof:
+        # Around a publication the file is a day ahead of the manifest (uploaded last, re-asked
+        # every _TW_CDN_RECHECK_S). It carries that day's bar and events together, the ones served
+        # once the manifest names them: its own last day is what we have, up to the latest final.
+        # Asking the exchange or Blave for that day as well would put it in twice.
+        asof = max(asof, min(file_last, final))
     df = _tw_cdn_bars(raw, fill=False)
-    # an edge copy older than the manifest says: its own last day is what we have
-    asof = min(manifest['asof'], file_last) if file_last < entry[2] else manifest['asof']
+    df = df[df.index <= pd.Timestamp(asof)]
     ev = _tw_cdn_events_frame(events, end)
     want_to = end or datetime.now(_TPE).strftime('%Y-%m-%d')
     complete = asof
-    final = _tw_official_expected_day()
     if want_to > asof and final > asof and tw_market_public_allowed():
         tail_start = (pd.Timestamp(asof) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
         try:
@@ -3569,7 +3577,8 @@ def _tw_cdn_hashed(key, manifest, covered_from=None, spec=None, keep=False):
 
 def _tw_cdn_whole_market(ids, start, end, manifest):
     """Rows for `ids` from the whole-market year files + recent.parquet and the events table,
-    each checked against the manifest's sha256. → (rows with stock_id, events frame)."""
+    each checked against the manifest's sha256. → (rows with stock_id, events frame). Around a
+    publication the rows can reach past the manifest's asof; the caller cuts them."""
     last = min(end or manifest['asof'], manifest['asof'])
     want = [y for y in sorted(manifest['years']) if y.isdigit() and len(y) == 4 and start[:4] <= y <= last[:4]]
     frames = []
@@ -3742,8 +3751,10 @@ def _tw_cdn_whole_complete(ids, end, manifest):
     rather than every one — the probe only tells "the CDN is late" from "there was no session"."""
     asof, final = manifest['asof'], _tw_official_expected_day()
     recent_last = _tw_cdn_meta(_tw_cdn_dir() / 'recent.parquet').get('last') or asof
-    if recent_last < asof:
-        return recent_last   # an edge copy from before the publication: its own last day
+    if recent_last != asof:
+        # an edge copy from before the publication: its own last day. A copy ahead of the manifest:
+        # still the manifest's, for the events table may not have that day's events yet
+        return min(recent_last, asof)
     if (end or datetime.now(_TPE).strftime('%Y-%m-%d')) <= asof or final <= asof:
         return asof
     if not tw_market_public_allowed():
@@ -3771,6 +3782,7 @@ def _twstock_cdn_frames(on_cdn, start, end, adjust, manifest):
         try:
             rows, ev = _tw_cdn_whole_market(on_cdn, start, end, manifest)
             complete = _tw_cdn_whole_complete(on_cdn, end, manifest)
+            rows = rows[rows['date'] <= pd.Timestamp(complete)]   # a later day comes with the tail, or it is in twice
         except Exception as e:
             print(f"  ⚠️  台股 batch: Blave CDN whole-market files unavailable ({type(e).__name__}: {str(e)[:100]}) "
                   f"— fetching each id")
@@ -6346,14 +6358,13 @@ def _tw_wide_cdn(ids, start, end, fields, adjust, manifest, headers):
     # from the start year's first day, as the batch: a stock untraded on the window's first days
     # carries the price before the window in (filled first, cut to `start` after)
     lo = pa.scalar(pd.Timestamp(start[:4] + '-01-01').date())
-    hi = pa.scalar(pd.Timestamp(end).date()) if end else None
+    hi = pa.scalar(min(pd.Timestamp(end or complete), pd.Timestamp(complete)).date())   # a later day comes with the tail
     want = pa.array(ids)
     parts = []
     for p in paths:
         t = _read_table(p, columns=cols)
         keep = pc.and_(pc.is_in(t['stock_id'], value_set=want), pc.greater_equal(t['date'], lo))
-        if hi is not None:
-            keep = pc.and_(keep, pc.less_equal(t['date'], hi))
+        keep = pc.and_(keep, pc.less_equal(t['date'], hi))
         parts.append(t.filter(keep))
     days = np.unique(np.concatenate([p['date'].to_numpy() for p in parts] + [np.array([], 'datetime64[D]')]))
     present = set().union(*(pc.unique(p['stock_id']).to_pylist() for p in parts))

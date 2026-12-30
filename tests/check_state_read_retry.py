@@ -339,6 +339,8 @@ EXEMPT = [
     ('lib/strategy.py', '_shown_names', 'p', 'code', 'other strategies\' sources, DISPLAY_NAME only (rename duplicate check)'),
     ('lib/strategy.py', 'rename', 'path.read_bytes', 'code', 'the strategy source being renamed'),
     ('manager/close_symbol.py', '_read_text', 'path', 'code', 'strategy source bytes'),
+    ('manager/close_symbol.py', '_entered', 'path',
+     'helper', "the open read_retry wraps (manager/orders.jsonl: who last bought the symbol)"),
     ('manager/close_symbol.py', 'load_json', 'path',
      'helper', "the retry helper's own open, or the half-updated-workspace fallback"),
     ('manager/healthcheck.py', '_expect_minutes_from_strategy', 'f"strategies/{name}/strategy.py"',

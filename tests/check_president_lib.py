@@ -2142,7 +2142,7 @@ UNREACHED = {
     "get_spot_bbo": "spot", "get_spot_fill_fees": "spot", "format_spot_qty": "spot",
     "find_spot_limit": "spot (optional, hasattr — Gate.io's limit order known only by our text)",
     # manager/close_symbol.py refuses perp False venues before any of these
-    "cancel_all_orders": "close_symbol", "cancel_algo_order": "close_symbol",
+    "cancel_all_orders": "close_symbol", "cancel_algo_order": "close_symbol", "own_stop_ids": "close_symbol (optional, hasattr)",
     "get_open_algo_orders": "close_symbol", "cancel_protective_orders": "close_symbol",
     # flatten: only rows with unit == "contracts" (account_president sets none)
     "place_contract_market_order": "flatten lots_row (paper)",

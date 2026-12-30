@@ -14,7 +14,8 @@ Routing says). Emergency HALT is the other exception: you may always trip it.
 Resuming has one narrow exception (Wei 2026-12-15): the user explicitly asks to let their OWN
 order program trade again (their script ordering through `lib/order_*`, not a Blave strategy).
 Run `python3 -m lib.halt_release --dry-run` first and tell them what it lists: each program that
-will order again (and any other script through `lib/order_*`), and that Blave's strategies trade
+will order again (and any other script through `lib/order_*`; `programs_unreadable: true` = its
+schedule could not be read, so there may be more), and that Blave's strategies trade
 nothing now but an amount saved later trades without another 啟動下單; then run
 `python3 -m lib.halt_release` — nothing else (`references/lib.md` › lib/guard.py). It refuses on its
 own while any Blave strategy has an amount, Blave's book holds a position, an order's outcome or an

@@ -2,7 +2,8 @@
 
     cd workspace && python3 manager/stop_strategy.py <name> [--also <registry-name> ...] \\
         [--flatten --venue bingx --symbol XRPUSDT --side long \\
-         --key-name BINGX_API_KEY_XRP_V2 --secret-name BINGX_SECRET_KEY_XRP_V2 [--demo-name ...]]
+         --key-name BINGX_API_KEY_XRP_V2 --secret-name BINGX_SECRET_KEY_XRP_V2 [--demo-name ...] \\
+         [--share blave|all]]
 
 Order: (--flatten) read-only exchange preflight → trip the scoped halts
 (state/HALT_<scope>, lib.guard.trip_halt_for) for <name>, every literal slug its
@@ -27,7 +28,8 @@ Exit: 0 stopped, unregistered, (closed) and verified · 1 something is left or a
 step failed · 2 refused or the exchange preflight read failed, nothing changed ·
 3 no schedule, process or registry entry matched any name, nothing changed ·
 4 stopped and verified, but --flatten found no position on that side (nothing
-sent; leftover orders on the symbol are listed). Same codes as close_symbol.py.
+sent; leftover orders on the symbol are listed) · 5 nothing changed: the user is
+asked first how much to close (--share). Same codes as close_symbol.py.
 """
 import argparse
 import json
@@ -177,7 +179,7 @@ def _verify(names, scopes):
     return not (left_lines or left_pids or left_reg or missing)
 
 
-def stop(name, also=(), flatten=None, halt_scope=()):
+def stop(name, also=(), flatten=None, halt_scope=(), share=None):
     if platform.system() == "Windows":
         raise cs.Refused("Windows is not supported (schtasks tasks under another name can't be "
                          "matched safely) — remove the scheduled tasks by hand and tell the user")
@@ -213,6 +215,8 @@ def stop(name, also=(), flatten=None, halt_scope=()):
     registered = [n for n in names if n in read_registry(REGISTRY_PATH)]
     if not (dropped or pids or registered):
         return NOT_MATCHED
+    if ctx is not None and cs.asks_first(ctx, rows, share):   # before anything is stopped: the strategy runs until the user answers
+        return cs.ASK
 
     ok = True
     scopes = halt_scopes(name, halt_scope)
@@ -269,11 +273,13 @@ def stop(name, also=(), flatten=None, halt_scope=()):
     close_code = None
     if ctx is not None:
         try:
-            close_code = cs.run_close(ctx)
+            close_code = cs.run_close(ctx, **({"share": share} if share else {}))
         except Exception as e:  # the stop already happened — still unregister and verify
             print(f"flatten failed: {type(e).__name__}: {e}")
             ok = False
-        if close_code == cs.FAILED:
+        if close_code == cs.ASK:   # it changed since it was asked about above
+            print("the strategy is stopped, its position is NOT closed — ask the user, then close it with manager/close_symbol.py --share")
+        if close_code in (cs.FAILED, cs.ASK):
             ok = False
 
     removed = unregister(REGISTRY_PATH, names)
@@ -294,6 +300,7 @@ def main(argv=None):
     ap.add_argument("--venue")
     ap.add_argument("--symbol")
     ap.add_argument("--side", choices=("long", "short"))
+    ap.add_argument("--share", choices=("blave", "all"), help="with --flatten: what the user said to close, Blave's part or all of it")
     ap.add_argument("--account", help="with --flatten: the exchange account to close on (its venue is implied)")
     cs.add_key_args(ap)
     a = ap.parse_args(argv)
@@ -307,14 +314,14 @@ def main(argv=None):
     key_flags = (a.key_name, a.secret_name, a.passphrase_name, a.demo_name)
     if a.flatten and not (a.venue and a.symbol and a.side):
         ap.error("--flatten needs --venue, --symbol and --side")
-    if not a.flatten and (a.venue or a.symbol or a.side or any(key_flags)):
-        ap.error("--venue/--symbol/--side/key names only apply with --flatten")
+    if not a.flatten and (a.venue or a.symbol or a.side or a.share or any(key_flags)):
+        ap.error("--venue/--symbol/--side/--share/key names only apply with --flatten")
     os.chdir(ROOT)
     flatten = ({"venue": a.venue, "symbol": a.symbol, "side": a.side, "key_name": a.key_name,
                 "secret_name": a.secret_name, "passphrase_name": a.passphrase_name,
                 "demo_name": a.demo_name} if a.flatten else None)
     try:
-        code = stop(a.name, a.also, flatten, a.halt_scope)
+        code = stop(a.name, a.also, flatten, a.halt_scope, a.share)
     except cs.Refused as e:
         print(f"REFUSED: {e}")
         return cs.REFUSED

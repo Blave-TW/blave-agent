@@ -347,11 +347,14 @@ t0 = time.monotonic()
 ok, err = saved({"a_tree": 100})
 took = time.monotonic() - t0
 gpid = int(open(GRANDCHILD).read()) if os.path.exists(GRANDCHILD) else None
-try:
-    os.kill(gpid, 0) if gpid else None
-    alive = bool(gpid)
-except OSError:
-    alive = False
+# a killed process answers for some ms more, until the system has collected it (1 s at most, measured under load); left alone it would sleep 60 s
+alive, end = bool(gpid), time.monotonic() + 5
+while alive and time.monotonic() < end:
+    try:
+        os.kill(gpid, 0)
+        time.sleep(0.01)
+    except OSError:
+        alive = False
 check(ok and gpid and not alive and took < cl._VENUE_SYMBOL_BUDGET_S + 1.5,
       f"timeout: child and grandchild killed, save back in {took:.1f}s, saves ({err}, grandchild {gpid} alive={alive})")
 

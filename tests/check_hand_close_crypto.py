@@ -317,7 +317,7 @@ out = subprocess.run([sys.executable, "-c", "import json, sys\nsys.path[:0] = ['
                       "for v in ('capital', 'president', 'sinopac'):\n    say[v] = {}\n    for lang in ('zh', 'cn', 'en'):\n        p._machine_lang = lambda: lang\n        say[v][lang] = rec._hold_words(v, close)\n"
                       "print(json.dumps(say))"], cwd=ws, env={**ENV, "BLAVE_AGENT_WORKSPACE": ws}, capture_output=True, text=True)
 say = json.loads(out.stdout.strip().splitlines()[-1]) if out.returncode == 0 else {}
-check(len(say) == 12 and all(set(v) == {"zh", "cn", "en"} and len(set(v.values())) == 3 and max(map(len, v.values())) <= 200 for v in say.values()),
+check(len(say) == 14 and all(set(v) == {"zh", "cn", "en"} and len(set(v.values())) == 3 and max(map(len, v.values())) <= 200 for v in say.values()),
       "帳本這幾句三種語言都有、都在 200 字元內", out.stderr[-500:] or {k: {l: len(t) for l, t in v.items()} for k, v in say.items()})
 
 # …not to be told apart, and the signal flips: the new side nets into the missed lots on a one-way account. By the book from

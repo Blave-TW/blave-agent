@@ -378,6 +378,7 @@ cl._write_ui_cred_manifest = lambda lines: None
 cl._bind_book_accounts = lambda ids: {}
 cl._unpark_account_state = lambda ident: None
 cl._sync_strategy_crons = lambda names: None
+cl._self_ordering_strategies = lambda: (set(), False)  # reads the crontab, and Popen is a list here; tested in tests/check_first_bind_pause.py
 os.remove(os.path.join(WS, ".env"))
 cl._in_workspace(cl._cmd_credentials, {"env": dict(BIND)})
 env_text = open(os.path.join(WS, ".env")).read()

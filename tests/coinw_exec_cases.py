@@ -120,9 +120,11 @@
   all_in_doubt  all that is left of Blave's may have closed: no stop stands for it, the user is asked
   fired_short…  it fires before its size followed: said once, never that it is back on
   gone_quiet  … not told when it is back at once, nor when what is left is the user's
+  gone_unwritten, gone_unwritten_paused  … and it cannot be written down to be tried again: told by the close itself
   gone_paused … told at the end of a close run while orders are held, or 2 minutes after it when nothing runs
   flatten     close all takes only what Blave's book holds, over several rows, a copy-trade one among them, in a window
   close_one   manager/close_symbol takes the whole position, the user's part too, as it does everywhere
+  close_one_beside_rest  … only Blave's part, and an order of the user's holds the contracts: nothing goes, they are told
   takeover    a machine that ran its own CoinW lib gets this one: book kept, nothing closed, the user's stop kept
 
 No test by itself: tests/check_coinw_exec.py, _2, _3 and _4 each run every fourth one (a file may take 600 s in tests/run_all.sh).
@@ -130,6 +132,7 @@ Run: cd blave-agent && .venv/bin/python tests/check_coinw_exec.py [scenario]   (
 """
 import ast
 import copy
+import io
 import json
 import os
 import subprocess
@@ -358,9 +361,7 @@ CLOSE_BEHIND = {f"close_behind_{a}_{u}_{l}_{'stops' if s else 'rows'}{'' if k el
 # Known limits, red for now and counted apart: CoinW takes the cancel of a stop that has just fired, and what it closed is listed more than 3 s later. Neither was seen
 # on the account (2026-12-28: such a cancel was refused in 9 of 9, what closed was listed within 1.0 s in 48 of 48, all in a quiet market)
 # moved_near_unread: the user moves Blave's stop next to the price, it closes before Blave has read that, and what it closed is listed minutes late
-# closed_by_hand_blind_at_once: another class, whose the part of a position is that is left. The user closes some by hand and close-all is pressed before Blave has read the account
-# again: lib/portfolio.left_by_hand has no record of it yet. Not of this venue or of an outage: shared by the crypto venues, and older than this branch
-LIMITS = {*(f"close_behind_{a}_10_{l}_taken" for a in ("exit", "reduce", "all") for l in (5, 20, 100)), *(f"exit_fires_at_cancel_25_{m}_{a}" for m in (0, 1) for a in (0, 1)), "moved_near_unread", "closed_by_hand_blind_at_once"}
+LIMITS = {*(f"close_behind_{a}_10_{l}_taken" for a in ("exit", "reduce", "all") for l in (5, 20, 100)), *(f"exit_fires_at_cancel_25_{m}_{a}" for m in (0, 1) for a in (0, 1)), "moved_near_unread"}
 
 
 def close_first_off(case):
@@ -1809,15 +1810,18 @@ class Over(Exception):
     pass
 
 
-def main_loop(c, seconds, each):
-    """The `while` of manager/reconciler's own __main__, for that long. each() after every look, before the sleep to the next."""
+def main_loop(c, seconds, each, wait=True):
+    """The `while` of manager/reconciler's own __main__, for that long. each() after every look, before the sleep to the next.
+    wait False: not for the executions under way (a TWAP sleeps real minutes)."""
     end, nap = time.time() + seconds, c.rec._poll_sleep
     alive = lambda: any(r["thread"].is_alive() for r in list(c.ex._inflight.values()))   # noqa: E731
 
     def look_over():
-        until(lambda: not alive() or resting(c))
+        if wait:
+            until(lambda: not alive() or resting(c))
         each()
-        c.wait(5)
+        if wait:
+            c.wait(5)
         nap()
         if time.time() >= end:
             raise Over
@@ -2228,9 +2232,9 @@ def gone_entry(case, listed=False):
         c.check(len(sent()) == 1 and len(c.un.load()) == 1 and c.book() == 0 and c.legs() == {"long": theirs + 1},
                 "three days on: nothing sent again, not called unfilled, the user's not taken for Blave's", (sent(), c.un.load(), c.book(), c.legs()))
         fake.update(c.sx, lambda st: [o.pop("hidden", None) for o in st["accounts"][K1]["orders"]])
+        fake.update(c.sx, lambda st: st["marks"].update(BTC=60000.0))
         c.round()
         c.check(not c.un.load() and c.book() == 1, "  booked once it is listed", (c.un.load(), c.book()))
-        fake.update(c.sx, lambda st: st["marks"].update(BTC=60000.0))
         c.check(until(lambda: resting(c)) and resting(c)[0]["totalPiece"] == 3, "  the rest is chased", resting(c))
     else:
         slow = not direct and case in ("lost", "crossing", "leaves")
@@ -2819,7 +2823,7 @@ def unseen_first():
     c.off += c.vw.MISSING_TELL_S + 1
     c.guard.trip_halt("t", "test")
     c.vw.tell_missing_stops()
-    c.check(c.told == [("missing", "unsure")], "  two minutes on, orders held: the poll tells it may have none", c.told)
+    c.check(c.told == [("missing", "paused", "unsure")], "  two minutes on, orders held: the poll tells it may have none, and that it is placed after Start Trading", c.told)
     c.guard.clear_halt("test")
     c.off += 5
     pass_(c)
@@ -2830,7 +2834,7 @@ def unseen_first():
     pass_(c)
     c.off += 1
     pass_(c)
-    c.check(got == ["put_back"] and placed() == 2 and c.told == [("missing", "unsure")] * 2,
+    c.check(got == ["put_back"] and placed() == 2 and c.told == [("missing", "paused", "unsure"), ("missing", "unsure")],
             "the user says there is none, it is sent and lost again: told at once, not in 6 hours", (got, placed(), c.told))
     c.off += c.order.UNKNOWN_MIN_AGE_S
     c.order.stop_not_there(c.env, SYM, "long")
@@ -4361,6 +4365,7 @@ def list_empty(how):
         return c.out, c.ws
     c.check(stop_sizes(c) == ([] if how.startswith("unseen") else [8]) and c.book() == 8 and not took_off(c), "its stop stays on" if not how.startswith("unseen") else "the book stays", log)
     c.check([t[0] for t in c.told] == (["missing"] if how.startswith("unseen") else []) and (not c.told or c.told[0][-1] == "unsure"), "told that there may be none" if how.startswith("unseen") else "nothing to tell", (c.told, log))
+    c.check(all(t[4] == (how.endswith("paused") or None) for t in c.told), "  and, orders held, that it is placed after Start Trading", c.told)
     down[0] = False
     passes(c, 6)
     c.guard.clear_halt("test")
@@ -4660,6 +4665,33 @@ def press_again_soon(at, opens, rounds):
     held = c.legs()
     close_all_(c)
     c.check(held.get("long") == opens + 12 and c.legs() == ({"long": opens} if opens else {}), "what Blave bought goes, theirs stays", (held, c.legs(), c.book()))
+    return c.out, c.ws
+
+
+def press_again_then_less():
+    """press_again, the user has opened 5 of their own by then, and closes 3 ten seconds after Blave bought: whose went is not told
+    apart, so the book stays and they are asked to look, once. The exit goes by the book."""
+    c = with_stop("press-again-then-less", 4, 8)
+    change(c, fake.stops(c.sx, K1)[0]["id"], triggerStatus=2)
+    pass_(c)
+    close_all_(c)
+    pass_(c)
+    fake.manual(c.sx, K1, "long", -12)
+    quiet(c, 250)
+    fake.manual(c.sx, K1, "long", 5, lev=5)
+    c.guard.clear_halt("test")
+    c.set_target(1200)
+    c.settle(1)
+    c.check(c.legs() == {"long": 17} and "BTCUSDT" in {r["symbol"] for r in c.pf._load_hand_close()[0].values()}, "in again beside theirs, what the close-all left is still watched", (c.legs(), c.pf._load_hand_close()))
+    n = len(json.load(open("manager/order_errors.json")))
+    c.off += 9
+    fake.manual(c.sx, K1, "long", -3)
+    quiet(c, 200)
+    said = lambda: [e["kind"] for e in json.load(open("manager/order_errors.json"))[n:] if str(e.get("kind")).startswith("ledger_")]   # noqa: E731
+    c.check(c.vw.book_stop_qty(SYM, "long") == 0.012 and said() == ["ledger_short_unsure"], "the book stays, they are asked to look, once", (c.vw.book_stop_qty(SYM, "long"), c.book(), said(), c.legs()))
+    c.set_target(0)
+    c.settle(3)
+    c.check(c.legs() == {"long": 2} and c.book() == 0 and said() == ["ledger_short_unsure"], "  the exit goes by the book", (c.legs(), c.book(), said()))
     return c.out, c.ws
 
 
@@ -6563,7 +6595,7 @@ def alike(case):
     cancels B: with A gone it is the stop there is, and they hear of it when it does not fit Blave's part, and when Blave is out.
     a, b, both, apart (B, and A later): which they take off. stay: neither. restart: … and the process is another. again: a third one comes. price: Blave's was
     moved first. exit: Blave is to be out right after they took A off. fired: A fires while B stands. early: A goes before they
-    are asked. alone: all of the position is Blave's: not asked. more: Blave adds 2, and A has them. own: they close some of theirs first. newer: B is off, and A goes before
+    are asked. alone: all of the position is Blave's: not asked. more: Blave adds 2, and A has them. own: they close 2 as well: off Blave's part, as whose went is not told. newer: B is off, and A goes before
     they are asked of a third. back: Blave was out in between, and A is one it placed since. found: the first one is
     listed after they were asked, made when it was sent: that one goes, and it is still theirs to choose."""
     c = Chain(f"alike-{case}")
@@ -6653,9 +6685,20 @@ def alike(case):
         c.check([s[:2] for s in stands_at(c)] == [(a, 10), (b, 8)] and not c.told, "Blave's own is at its part: of the other one there is nothing to say", (stands_at(c), c.told))
         return c.out, c.ws
     if case == "own":
+        down = ("left_to_user", "down", "50,000", "0.008 BTC", None)
+        less = lambda: [(e["kind"], e["qty"], e["left"]) for e in json.load(open("manager/order_errors.json")) if str(e.get("kind")).startswith("ledger_")]   # noqa: E731
         fake.manual(c.sx, K1, "long", -2)
         passes(c, 3)
-        user = 3
+        c.check(c.legs() == {"long": 11} and c.book() == 6 and less() == [("ledger_short", 0.002, 0.006)], "what they closed comes off Blave's: 6, said once", (c.legs(), c.book(), less()))
+        by_app(c, int(a))
+        n = len(c.sent())
+        passes(c, 4)
+        c.check(stands_at(c) == [(b, 8, 50000.0, 0.0)] and c.told == [down] and c.shown["contracts"] == 6, "  theirs is left as it is, and they are told what to set", (stands_at(c), c.told, c.shown))
+        out()
+        c.check(c.legs() == {"long": 5} and c.book() == 0 and stands_at(c) == [(b, 8, 50000.0, 0.0)] and not c.un.load(), "  Blave is out: it stays as it was", (c.legs(), c.book(), stands_at(c), c.un.load()))
+        c.check(c.told == [down, ("left_to_user", "closed", "50,000", "0.008 BTC", None)] and less() == [("ledger_short", 0.002, 0.006)], "  and they are told so once", (c.told, less()))
+        c.check(adds() == was and stop_moves(c, n) == "", "  Blave sent nothing for any stop since", c.sent()[n:])
+        return c.out, c.ws
     if case == "price":
         moved(c, sl_price=51000)
         passes(c, 1)
@@ -9985,7 +10028,8 @@ def fired_short(how=""):
     """Blave adds beside the user's, and the old stop triggers before its size followed: no other one is placed, and the user hears
     once how much of Blave's is left without. late: its row comes after they were told there may be none — that is not 'back on'.
     halt: orders held. tp: it was a take-profit, no stop-loss is missing. told: they had heard that it does not follow.
-    exits: the strategy closes the rest in the next round, nothing is left to say."""
+    exits: the strategy is out by the next round: that one sends nothing, as how much the stop closed is not known yet, and asks for another
+    at once; that one tells of the 3 without a stop and closes them."""
     c = with_stop(f"fired-short-{how}", 5, 5)
     if how == "tp":
         c.order.cancel_protective_orders(c.env, SYM)
@@ -10014,13 +10058,22 @@ def fired_short(how=""):
         c.guard.clear_halt("test")
     elif how == "exits":
         c.set_target(0)
+        closes, kicks, kick = len(c.sent(CLOSE)), [], c.ex._touch_kick
+        c.ex._touch_kick = lambda: (kicks.append(1), kick())
+        passes(c, 1)
+        c.ex._touch_kick = kick
+        c.check(len(c.sent(CLOSE)) == closes and c.legs() == {"long": 8} and c.book() == 8 and kicks and not c.told,
+                "the first round sends nothing and asks for another at once", (c.sent(CLOSE)[closes:], c.legs(), c.book(), kicks, c.told))
+        passes(c, 1)
+        c.check([x["body"]["closeNum"] for x in c.sent(CLOSE)[closes:]] == [3] and c.legs() == {"long": 5} and c.book() == 0 and not c.un.load(),
+                "  the second closes the 3 and leaves the user's", (c.sent(CLOSE)[closes:], c.legs(), c.book(), c.un.load()))
     if listed:
         passes(c, 6)
         c.check([t[0] for t in c.told] == ["missing"] and "unsure" in c.told[0], "its row is not listed: there may be none", c.told)
         c.told.clear()
         listed()
     passes(c, 6)
-    said = [] if how in ("tp", "exits") else [("stop_short", "fired", "50,000", "0.005 BTC", None)]
+    said = [] if how == "tp" else [("stop_short", "fired", "50,000", "0.005 BTC", None)]
     c.check(c.told == said, "told once of the rest", c.told)
     c.check(not stop_sizes(c) and not c.order.owed_stops(), "  nothing is placed for it", (stop_sizes(c), c.order.owed_stops()))
     c.set_target(0)
@@ -10290,6 +10343,30 @@ def gone_quiet():
     return c.out, c.ws
 
 
+def gone_unwritten(paused):
+    """A close takes the stop off, it cannot be put back, nor written down to be tried again: told there and then, orders held or not."""
+    c = taken_off(f"gone-unwritten{'-paused' * paused}")
+    inner, save, closes = fake.answer, c.order._save, []
+
+    def answer(st, method, path, q, acct):
+        if (method, path) == ("DELETE", CLOSE):
+            closes.append(1)
+        return inner(st, method, path, q, acct)
+
+    def full(folder, pid, doc):
+        if closes and folder == c.order.TPSL_DIR:
+            raise OSError("disk full")
+        return save(folder, pid, doc)
+    fake.answer, c.order._save = answer, full
+    if paused:
+        c.guard.trip_halt("t", "test")
+        c.guard.grant_halt_closes("test")   # the user's own close (manager/close_symbol.py)
+    c.order.close_position_partial(c.env, SYM, "long", 0.006)
+    c.check(c.legs() == {"long": 4} and not stop_sizes(c) and c.told == [("missing", *(["paused"] if paused else []), "unsure")],
+            "told that there may be none" + ", and that it is placed after Start Trading" * paused, (c.legs(), stop_sizes(c), c.told))
+    return c.out, c.ws
+
+
 def gone_paused():
     c = taken_off("gone-paused")
     inner = fake.answer
@@ -10340,13 +10417,14 @@ def gone_paused():
     c.check(say() == "🚨 CoinW 上 BTCUSDT 多單目前沒有停損。停損單已經不在交易所上，Blave 還沒補掛成功。Blave 會繼續補，補上會通知你。"
             "要馬上處理，到 CoinW 平倉。"
             and "下單暫停中，按「啟動下單」之後 Blave 才會補掛。" in say(paused=True) and "會繼續補" not in say(paused=True)
-            and say(unsure=True) == say(unsure=True, paused=True)
+            and say(unsure=True)
             == "🚨 CoinW 上 BTCUSDT 多單可能沒有停損。Blave 讀不到停損單。先到 CoinW app 看有沒有，別自己掛。"
             "沒有就跟 agent 說「app 上沒有 BTCUSDT 多單的停損」，Blave 就會補掛。要馬上處理，到 CoinW 平倉。"
+            and say(unsure=True, paused=True) == say(unsure=True).replace("，Blave 就會補掛。", "。下單暫停中，按「啟動下單」之後 Blave 才會補掛。") != say(unsure=True)
             and c.vw._protect_words("coinw", SYM, "short", "resize_unseen", None)
             == "⚠️ CoinW 上 BTCUSDT 空單更改停損停利時，Blave 讀不到新掛的那張。舊的還在，現在可能有兩張。"
             "Blave 會繼續查，先別自己撤。",
-            "the machine's own line", (say(), say(paused=True), say(unsure=True)))
+            "the machine's own line", (say(), say(paused=True), say(unsure=True), say(unsure=True, paused=True)))
     stop = {"price": "62,000", "stop_qty": "0.5 BTC", "qty": "0.8 BTC", "kind": "sl"}
     left = lambda change, unsure=None, **k: c.vw._protect_words("coinw", SYM, "long", "left_to_user", change, unsure=unsure, stop={**stop, **k})   # noqa: E731
     got = [left("up"), left("up", True), left("down", qty="0.3 BTC"), left("down_all", True, qty="0.3 BTC", price="62,000/70,000", kind="both"),
@@ -10587,6 +10665,7 @@ def close_one():
     c.settle()
     c.order.place_protective_orders(c.env, SYM, "long", sl_price=50000)
     from manager import close_symbol as cs
+    import flatten  # noqa: F401  (close_symbol imports it so: chdirs to the repo root)
     import os
     os.chdir(c.ws)
     with open("manager/portfolio_config.json", "w") as f:
@@ -10595,12 +10674,34 @@ def close_one():
     after = []
     c.vw.tell_missing_stops = lambda **k: after.append((k, c.legs()))
     try:
-        got = cs.close_symbol("coinw", SYM, "long", "COINW_API_KEY", "COINW_SECRET_KEY")
+        got = cs.close_symbol("coinw", SYM, "long", "COINW_API_KEY", "COINW_SECRET_KEY", share="all")
     except Exception as e:
         got = e
     c.check(got == cs.OK and c.legs() == {} and not fake.stops(c.sx, K1) and c.book() == 0,
             "the whole position is closed under HALT, its stop with it, the book flat", (got, c.legs(), c.book()))
     c.check(after == [({"close_done": True}, {})], "  stops it took off are asked about when it is over", after)
+    return c.out, c.ws
+
+
+def close_one_beside_rest():
+    """manager/close_symbol --share blave, the user's closing order of 5 resting on the 12: CoinW refuses, and they are told to cancel it."""
+    c = with_stop("close-one-beside-rest", 2, 10)
+    fake.update(c.sx, lambda st: st["accounts"][K1]["orders"].append({
+        "id": 4243, "instrument": "BTC", "direction": "long", "totalPiece": 5, "tradePiece": 0, "avgPrice": "0", "leverage": 5, "positionModel": 1,
+        "status": "close", "source": "web", "liquidateBy": "manual", "createdDate": int(time.time() * 1000), "thirdOrderId": "", "posType": "plan",
+        "orderPrice": 70000.0, "orderStatus": "unFinish", "originalType": "plan"}))
+    from manager import close_symbol as cs
+    import contextlib, flatten, io, os  # noqa: E401,F401  (close_symbol imports flatten so: chdirs to the repo root)
+    os.chdir(c.ws)
+    with open("manager/portfolio_config.json", "w") as f:
+        json.dump({"amounts": {}, "exchanges": {}, "self_ledger": True}, f)   # the strategy is off the list
+    c.guard.trip_halt("t", "test")
+    out, was = io.StringIO(), [s[1:] for s in stands_at(c)]
+    with contextlib.redirect_stdout(out):
+        got = cs.close_symbol("coinw", SYM, "long", "COINW_API_KEY", "COINW_SECRET_KEY", share="blave")
+    c.check(got == cs.FAILED and c.legs() == {"long": 12} and c.book() == 10 and not c.un.load() and len(c.sent(CLOSE)) == 1, "nothing closed, the book as it was", (got, c.legs(), c.book(), out.getvalue()[-900:]))
+    c.check("SAY zh: 你的平倉委託占住了數量，Blave 的 0.01 沒有平。先到交易所撤掉那些委託，再跟我說一次。\n" in out.getvalue(), "  told whose order it is", out.getvalue()[-900:])
+    c.check([o["id"] for o in resting(c)] == [4243] and [s[1:] for s in stands_at(c)] == was, "  theirs is not touched, Blave's stop is on again", (resting(c), stands_at(c), was))
     return c.out, c.ws
 
 
@@ -10972,10 +11073,67 @@ def closed_as_told(how):
     return c.out, c.ws
 
 
+def exit_leaves(how):
+    """A strategy's exit takes Blave's stop off, closes its 8, and the user's own stay. theirs: told of their 5 alone, no stop of Blave's stands; short: … of a short. small: theirs is worth
+    less than 10 USDT: nothing is said. listed: CoinW's list shows the stop still: told of both. unread: that list cannot be read once the exit is done; unanswered: it shows none and the cancel
+    got no answer: whether the stop is off is not known, told of both."""
+    side = "short" if how == "short" else "long"
+    if how == "short":
+        c = Chain("exit-leaves-short")
+        fake.manual(c.sx, K1, side, 5, lev=5)
+        c.set_target(-480)
+        c.settle()
+        c.order.place_protective_orders(c.env, SYM, side, sl_price=70000)
+        c.check(c.legs() == {side: 13} and c.book() == -8 and stop_sizes(c) == [8], "Blave short 8, the user 5", (c.legs(), c.book(), stop_sizes(c)))
+    else:
+        c = with_stop(f"exit-leaves-{how}", 1 if how == "small" else 5, 8)
+    left, sid, inner, dark = c.legs()[side] - 8, fake.stops(c.sx, K1)[0]["id"], fake.answer, []
+
+    def answer(st, m, p, q, a):
+        got = inner(st, m, p, q, a)
+        return dark[0] if (m, p) == ("GET", "/v1/perpum/TPSL") and dark else got
+    fake.answer = answer
+    stay(c, how == "listed")
+    if how == "unanswered":
+        dark.append({"code": 0, "data": []})
+        for _ in range(3):
+            fake.fault(c.sx, "DELETE", OPEN, "lost")
+    c.set_target(0)
+    c.round()
+    c.wait()
+    if how == "unanswered":
+        c.check(c.legs() == {side: 13} and c.book() == 8 and not stop_sizes(c) and not fake.read(c.sx)["faults"], "the cancel took, no answer to it: nothing is closed yet", (c.legs(), c.book(), stop_sizes(c)))
+        passes(c, 14)
+    c.check(c.legs() == {side: left} and c.book() == 0 and len(stop_sizes(c)) == (how == "listed"), "out, the user's stay", (c.legs(), c.book(), stop_sizes(c)))
+    if how == "unread":
+        dark.append({"code": 500, "msg": "busy"})
+    if how in ("theirs", "short"):
+        stands = lambda: c.pf._own_stops_standing(SYM, side, "coinw")   # noqa: E731
+        seen, has = [stands()], c.vw.book_has
+
+        def broken(*a):
+            raise OSError("the book is not read")
+        for c.vw.book_has in (broken, lambda *a: None, lambda sym, d: d == side):
+            seen.append(stands())
+        c.vw.book_has = has
+        for status in (0, 2):
+            change(c, sid, triggerStatus=status)
+            seen.append(stands())
+        c.check(seen == [False, True, True, True, True, False], "none stands; not said so while the book cannot be read, is not kept or holds some of that side; one that CoinW lists after all does", seen)
+    if how == "small":
+        fake.update(c.sx, lambda st: st["marks"].update(BTC=8000.0))
+    passes(c, 6)
+    with open("manager/order_errors.json") if os.path.exists("manager/order_errors.json") else io.StringIO("[]") as f:
+        rows = json.load(f)
+    said = [(e.get("side"), e.get("rest")) for e in (rows if isinstance(rows, list) else rows["errors"]) if e.get("kind") == c.pf.KIND_EXIT_LEFTOVER]
+    c.check(said == {"theirs": [(side, "position")], "short": [(side, "position")], "small": []}.get(how, [(side, "both")]), "what is said to be left", rows)
+    return c.out, c.ws
+
+
 def closed_by_hand_blind(how):
     """Close-all while CoinW's list of stops shows none and the history does not read: it closes nothing. The user (5 beside Blave's 8) closes the 8 by hand before Blave has read the account once more, and the lists read again.
-    Paused, Blave finds out by itself: the 8 are off its book, and no stop is left to close theirs. later: … two rounds after it. again: close-all is pressed once more after that; still: … while the lists do not read. at_once: … before Blave has read the account again (a known
-    limit: whose what is left is cannot be told by then). kept: they close nothing: the stop is found again at once, nobody is told more, and nothing is read for it after."""
+    Paused, Blave finds out by itself: the 8 are off its book, and no stop is left to close theirs. later: … two rounds after it. again: close-all is pressed once more after that; still: … while the lists do not read. at_once: … before Blave has read the account again.
+    kept: they close nothing: the stop is found again at once, nobody is told more, and nothing is read for it after."""
     c = with_stop(f"closed-by-hand-blind-{how}", 5, 8)
     tells(c)
     passes(c, 3)
@@ -11027,6 +11185,84 @@ def closed_by_hand_blind(how):
     fire(c)
     rounds(2)
     c.check(c.legs() == {"long": 5} and not c.sent(CLOSE), "theirs stay", (c.legs(), c.sent(CLOSE), c.un.load()))
+    return c.out, c.ws
+
+
+def close_all_reads_again(how):
+    """Blave 8 beside the user's 5, 3 of the 13 closed by hand, then close-all. unsettled: the reads after the first do not settle it: nothing is closed, and the stop
+    is on while they are waited for, and stands after. fires: it closes all while they are. part: a stop had closed 3 of the 8 before, and 2 of 10 are closed by hand. after: 5 of the 8 are closed, and the read after it still shows more: the rest stays on the book with a stop of its size until later reads take it off."""
+    c = with_stop(f"close-all-reads-again-{how}", 5, 8)
+    from manager import flatten as fl
+    tells(c)
+    passes(c, 3)
+    if how == "part":
+        change(c, fake.stops(c.sx, K1)[0]["id"], closePiece=3, currentPiece=3)
+        fire(c)
+        passes(c, 4)
+        c.check(c.legs() == {"long": 10}, "3 of Blave's 8 closed by its stop", (c.legs(), c.book()))
+        fake.manual(c.sx, K1, "long", -2)
+        n = len(c.sent(CLOSE))
+        close_all_(c)
+        c.check(c.legs() == {"long": 5} and c.book() == 0 and not stop_sizes(c) and len(c.sent(CLOSE)) == n + 1, "the 3 that are left of it are closed",
+                (c.sent(CLOSE)[n:], c.legs(), c.book(), stop_sizes(c), c.errors()))
+        return c.out, c.ws
+    fake.manual(c.sx, K1, "long", -3)
+    there, look = [], fl._look_again
+    ask, some = how.startswith("asked"), how.endswith("_fired")
+    if how in ("unsettled", "fires") or ask:
+        def waits(*a):
+            there.extend(stop_sizes(c))
+            if how == "fires":
+                fire(c)
+            elif ask:
+                unjudged(c)
+                sid = fake.stops(c.sx, K1)[0]["id"]
+                if some:
+                    change(c, sid, closePiece=3, currentPiece=3)
+                    fire(c)
+                    late_rows(c)
+                else:
+                    by_app(c, sid)
+            if how != "unsettled":
+                yield from look(*a)
+        fl._look_again = waits
+    else:
+        real, sides = fl._still_there, fl._held_by_side
+
+        def still(*a):
+            fl._held_by_side = lambda *b: {(SYM, "long"): 0.010}
+            try:
+                return real(*a)
+            finally:
+                fl._held_by_side = sides
+        fl._still_there = still
+    ok = close_all_(c)
+    if how != "after":
+        c.check(there == [8], "its stop is on while it waits", there)
+    if how == "fires":
+        c.check(c.legs() == {"long": 2} and not c.sent(CLOSE) and c.book() == 0 and not stop_sizes(c), "the stop closed it: nothing sent besides", (ok, c.sent(CLOSE), c.legs(), c.book(), stop_sizes(c), c.errors()))
+        return c.out, c.ws
+    if ask:   # its stop went meanwhile, and CoinW's lists do not say why: the user took it off, or (_fired) it closed 3
+        fl._look_again, there, left = look, 7 if some else 10, 2 if some else 5
+        c.check(not ok and not c.sent(CLOSE) and c.legs() == {"long": there} and c.book() == 8 and len(c.un.load()) == 1 and not took_off(c), "asked about it, nothing closed",
+                (ok, c.sent(CLOSE), c.legs(), c.book(), c.un.load(), took_off(c)))
+        quiet(c, 200)
+        c.check(c.book() == 8 and not took_off(c), "  the book stands until they answer", (c.book(), took_off(c)))
+        c.un.resolve(SYM, *((0.003, 50000.0) if some else (0,)))
+        if "press" not in how:
+            quiet(c, 400)
+            c.check(c.book() == left and took_off(c) == [("long", 0.003)], "  answered: the 3 closed by hand come off the book, and they are told of those", (c.book(), took_off(c)))
+        close_all_(c)
+        quiet(c, 100)
+        c.check(c.legs() == {"long": 5} and sum(s["body"]["closeNum"] for s in c.sent(CLOSE)) == left and c.book() == 0, f"  Blave's {left} are closed, the user's 5 stay", (c.legs(), c.sent(CLOSE), c.book()))
+        c.check(took_off(c) == [("long", 0.003)] and all(e.get("close_all") is True for e in c.errors() if e.get("kind") == "ledger_short"), "  told of the 3 once", (took_off(c), c.errors()))
+        return c.out, c.ws
+    want = ([], {"long": 10}, 8, [8]) if how == "unsettled" else (1, {"long": 5}, 3, [3])
+    sent = c.sent(CLOSE)
+    c.check(not ok and (sent if how == "unsettled" else len(sent), c.legs(), c.book(), stop_sizes(c)) == want, "the book and its stop stay", (ok, sent, c.legs(), c.book(), stop_sizes(c), c.errors()))
+    if how == "after":
+        passes(c, 10)
+        c.check(c.legs() == {"long": 5} and c.book() == 0 and not stop_sizes(c), "off the book once it reads so, and its stop with it", (c.legs(), c.book(), stop_sizes(c)))
     return c.out, c.ws
 
 
@@ -11207,7 +11443,7 @@ def scenarios():
                                  "busy", "soon", "price", "restart", "more", "less", "exit", "close_all", "moved_on", "wrong", "other", "price_only")},
                              **{f"reduce_blind_{k}": lambda k=k: reduce_blind(k) for k in ("beside", "alone", "short", "set", "made")}, **{f"again_{k}": lambda k=k: again(k) for k in (
                                  "never", "late_in", "late_after", "late_made", "flat", "fired", "fired_late", "twice", "more", "less", "theirs", "gone_unsaid", "restart",
-                                 "unread", "fills_unread", "fixed", "users", "users_fires", "halted", "late_slow", "seen", "fixed_late", "late_as_sent", "judge_fills", "judge_position", "undated", "odd_price")}, "own_less_taken": own_less_taken, "change_busy_late": change_busy_late, "press_again_asked": press_again_asked, "press_again_soon": lambda: press_again_soon(80, 3, 1), "press_again_soon_unseen": lambda: press_again_soon(20, 6, 0), "gateway_page": gateway_page, "paused_long_7018": lambda: shuffled(7018, steps=45, pauses=True), "misread_after_one_over": misread_after_one_over, "misread_after_one_over_live": lambda: misread_after_one_over(True), **{f"press_again_{k}{'_halted_round' * h}": lambda k=k, h=h: press_again(k, h) for k in ("market", "twap", "chase") for h in (False, True)},
+                                 "unread", "fills_unread", "fixed", "users", "users_fires", "halted", "late_slow", "seen", "fixed_late", "late_as_sent", "judge_fills", "judge_position", "undated", "odd_price")}, "own_less_taken": own_less_taken, "change_busy_late": change_busy_late, "press_again_asked": press_again_asked, "press_again_then_less": press_again_then_less, "press_again_soon": lambda: press_again_soon(80, 3, 1), "press_again_soon_unseen": lambda: press_again_soon(20, 6, 0), "gateway_page": gateway_page, "paused_long_7018": lambda: shuffled(7018, steps=45, pauses=True), "misread_after_one_over": misread_after_one_over, "misread_after_one_over_live": lambda: misread_after_one_over(True), **{f"press_again_{k}{'_halted_round' * h}": lambda k=k, h=h: press_again(k, h) for k in ("market", "twap", "chase") for h in (False, True)},
                              **{f"words_{k}": lambda k=k: words(k) for k in ("off", "off_soon", "off_alone", "off_paused", "small", "small_alone", "small_grown")}, **{f"replaced_{k}": lambda k=k: replaced(k) for k in ("late", "soon", "bare")}, **{f"words_theirs_{k}": lambda k=k: words_theirs(k) for k in ("not_there", "there", "unlisted")},
                              **{f"closed_whole_{k}": lambda k=k: closed_whole(k) for k in CLOSED_WHOLE},
                              **{f"alike_{k}": lambda k=k: alike(k) for k in ("more", "a", "b", "both", "apart", "stay", "restart", "again", "price", "exit", "fired", "early", "alone", "own", "newer", "back", "found")}, **{f"said_why_{k}": lambda k=k: said_why(k) for k in ("refused", "slots", "unread")}, **{f"resent_{k}_{i}": lambda i=i, a=a: resent(i, *a) for i in range(int(os.environ.get("RESENT", 6))) for k, a in {"long": (), "short": ("short",), "fixed": ("long", True), "fixed_short": ("short", True)}.items()}, **{f"cap_first_{k}": lambda k=k: cap_first(k) for k in ("less", "more", "third", "fixed", "made_late")}, **{f"maybe_alone_{k}": lambda k=k: maybe_alone(k) for k in ("less", "more", "tp", "two")}, **{f"unsent_{k}": lambda k=k: unsent(k) for k in ("off", "price", "gave_up", "left", "maybe", "maybe_out", "alike", "yours")}, "gave_up_over_known": lambda: gave_up_over("known"), "gave_up_over_flat": lambda: gave_up_over("flat"), "maybe_alone_later": lambda: maybe_alone("later"), **{f"by_user_{k}": lambda k=k: by_user(k) for k in ("off", "bigger", "smaller", "held", "alone", "covers", "out", "dropped", "dropped_soon", "again", "price", "price_twice")}, **{f"stop_and_hand_2_{u}_{k}": lambda u=u, k=k: stop_and_hand(2, u, k) for u in (0, 5) for k in ("wait", "catch")}, "stop_and_hand_1_5_wait": lambda: stop_and_hand(1, 5, "wait"), **{f"gave_up_says_{k}": lambda k=k: gave_up_answer(k) for k in ("off", "on")}, **{f"gave_up_{k}": lambda k=k: gave_up(k) for k in ("grow", "behind", "price", "tp", "halted")}, **{f"lost_fires_{k}": lambda k=k: lost_fires(k) for k in ("moved", "out", "both", "both_mute", "other_first", "nameless")}, **{f"alike_fixed_{k}": lambda k=k: alike_fixed(k) for k in ("two", "alone", "less", "unlisted", "rest", "rest_rows", "rest_first")}, **{f"may_be_theirs_{k}": lambda k=k: may_be_theirs(k) for k in ("stay", "less", "more", "again", "moved", "removed", "restart", "unread", "dropped", "fires", "came", "near", "there", "not_there", "mute", "fixed", "fixed_less", "fixed_out", "unlisted", "out_unlisted", "often", "near_less", "fixed_lots", "fixed_price", "fixed_price_soon", "there_less")}, **{f"resend_cap_{k}": lambda k=k: resend_cap(k) for k in ("none", "beside", "late", "answered")}, **{"press_again_twap_during": lambda: press_again("twap", during=25)}, "edited_unseen_fired": edited_unseen_fired, **{f"like_at_once_{k}": lambda k=k: like_at_once(k) for k in ("none", "came")}, "like_at_once_edited": like_at_once_edited, **{f"listed_otherwise_{k}": lambda k=k: listed_otherwise(k) for k in ("answered", "lost", "late")}, **{f"stops_unread_wait_{k}": lambda k=k: stops_unread_wait(k) for k in ("part", "all", "all_alone", "before", "read", "catch_up")}, **{f"stops_unread_{k}": lambda k=k: stops_unread(k) for k in ("stay", "short", "exit", "twice", "paused", "restart", "flaps", "alone")}, **{f"edited_{k}": lambda k=k: edited(k) for k in ("size", "small", "price", "same", "back", "alone", "closed_since", "beside", "beside_cancelled", "beside_unread", "cancelled", "gone", "unread")},
@@ -11276,13 +11512,14 @@ def scenarios():
                                                      reduced_then_back_1, reduced_then_back_3, reduced_then_back_6, reduced_then_back_unanswered, whole_fired_unread, whole_fired_unlisted,
                                                      over_twice, misread_empty, misread_stop_kept, close_all_reduced_asked, close_all_then_fires, close_all_gone_once, close_all_gone_then_known, close_all_hand_once, took_none, took_flat, next_stop_at_once, next_stop_later, next_stop_unlisted,
                                                      old_stop_kept, old_stop_kept_late, old_stop_kept_unlisted, before_this_book, close_all_short_read, close_all_empty_read, larger_than_held, left_answered_late, left_lost_close, left_after_exit, left_whole,
-                                                     gone_quiet, gone_paused, flatten, close_one, takeover)}}
+                                                     gone_quiet, gone_paused, flatten, close_one, close_one_beside_rest, takeover)}}
     SCENARIOS.update({f"force_closed_{w}_{u}": lambda w=w, u=u: force_closed(w, u) for w in ("stepMarginClose", "unlisted") for u in (0, 4)})
     SCENARIOS["force_closed_part"] = force_closed_part
     SCENARIOS.update({k: lambda a=a: behind_list(*a) for k, a in BEHIND.items()})
     SCENARIOS["behind_list_gone"] = behind_list_gone
     SCENARIOS.update({k: lambda a=a: fired_then_short(*a) for k, a in FIRED_THEN_SHORT.items()})
     SCENARIOS.update({f"stops_unread_many_{n}": lambda n=n: stops_unread_many(n) for n in (1, 6, 8, 30, 70)})
+    SCENARIOS.update({f"gone_unwritten{'_paused' * p}": lambda p=p: gone_unwritten(p) for p in (False, True)})
     SCENARIOS.update({f"larger_paused_{k}": lambda k=k: larger_paused(k) for k in ("wait", "signal", "again", "twice", "set", "dark", "tp", "alone", "out")})
     SCENARIOS.update({f"larger_by_user_{k}": lambda k=k: larger_by_user(k) for k in LARGER_BY_USER})
     SCENARIOS.update({f"move_after_gone_{k}": lambda k=k: move_after_gone(k) for k in ("fired", "late", "part", "taken_off", "between")})
@@ -11295,7 +11532,7 @@ def scenarios():
                          **{f"unlisted_still_{a}_{m}": lambda a=a, m=m: unlisted_still(a, m) for a in ("exit", "all") for m in (1, 8)},
                          **{f"list_blank_{a}_{n}": lambda a=a, n=n: list_blank(a, n) for a in ("none", "exit", "reduce", "price", "all", "restart", "entry", "app", "halt") for n in (1, 2, 3, 5, 12, 40)},
                          **{f"lot_entry_{k}": lambda k=k: lot_entry(k) for k in ("BTCUSDT", "1000PEPEUSDT")}, **{f"lot_exit_{k}": lambda k=k: lot_exit(k) for k in ("chase", "hand", "all")},
-                         "unlisted_held": unlisted_held, **{f"closed_by_hand_blind_{h}": lambda h=h: closed_by_hand_blind(h) for h in ("wait", "later", "again", "still", "at_once", "kept")}, "list_blank_busy": list_blank_busy, **{f"list_lacks_{h}_{a}": lambda h=h, a=a: list_lacks(h, a) for h in ("other", "both", "dark", "both_dark", "then_both") for a in ("stay", "exit", "all")}, **{f"shown_waits_{h}_{t}": lambda h=h, t=t: shown_waits(h, t) for h in ("fired", "part") for t in (600, 300)}, **{f"by_the_agent_{w}{'_blank' * b}": lambda w=w, b=b: by_the_agent(w, b) for w, b in (("price", False), ("off", False), ("off", True))}, "by_the_agent_off_dark": lambda: by_the_agent("off", dark=True), "off_for_good": off_for_good, "off_for_good_alone": lambda: off_for_good(0), **{f"closed_as_told_{h}": lambda h=h: closed_as_told(h) for h in ("said", "dark", "blank", "blank_dark", "words_only")}, **{f"shown_{h}": lambda h=h: shown(h) for h in ("fired", "part", "by_hand", "all", "back")}, **{f"unlisted_long_{a}_{w}": lambda a=a, w=w: unlisted_long(a, w) for a in ("exit", "all") for w in ("lost", "blank", "gone", "unread", "blank_unread", "blind", "liquidated")},
+                         "unlisted_held": unlisted_held, **{f"closed_by_hand_blind_{h}": lambda h=h: closed_by_hand_blind(h) for h in ("wait", "later", "again", "still", "at_once", "kept")}, "list_blank_busy": list_blank_busy, **{f"close_all_reads_again_{h}": lambda h=h: close_all_reads_again(h) for h in ("unsettled", "fires", "part", "after", "asked", "asked_press", "asked_fired", "asked_press_fired")}, **{f"list_lacks_{h}_{a}": lambda h=h, a=a: list_lacks(h, a) for h in ("other", "both", "dark", "both_dark", "then_both") for a in ("stay", "exit", "all")}, **{f"shown_waits_{h}_{t}": lambda h=h, t=t: shown_waits(h, t) for h in ("fired", "part") for t in (600, 300)}, **{f"by_the_agent_{w}{'_blank' * b}": lambda w=w, b=b: by_the_agent(w, b) for w, b in (("price", False), ("off", False), ("off", True))}, "by_the_agent_off_dark": lambda: by_the_agent("off", dark=True), "off_for_good": off_for_good, "off_for_good_alone": lambda: off_for_good(0), **{f"closed_as_told_{h}": lambda h=h: closed_as_told(h) for h in ("said", "dark", "blank", "blank_dark", "words_only")}, **{f"exit_leaves_{h}": lambda h=h: exit_leaves(h) for h in ("theirs", "short", "small", "listed", "unread", "unanswered")}, **{f"shown_{h}": lambda h=h: shown(h) for h in ("fired", "part", "by_hand", "all", "back")}, **{f"unlisted_long_{a}_{w}": lambda a=a, w=w: unlisted_long(a, w) for a in ("exit", "all") for w in ("lost", "blank", "gone", "unread", "blank_unread", "blind", "liquidated")},
                          "unlisted_still_all_beside": lambda: unlisted_still("all", 1, beside=True),
                          **{f"unlisted_over_{a}": lambda a=a: unlisted_still(a, 6, over=True) for a in ("exit", "all")},
                          **{f"close_first_off_{k}": lambda k=k: close_first_off(k) for k in ("exit", "reduce", "all", "alone", "refused")},

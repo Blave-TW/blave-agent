@@ -41,6 +41,7 @@ UNVERIFIED_RESPAWN_S = 1800
 STOP_GRACE_S = 20  # a request in flight confirms within its own deadline; logout takes seconds
 SHUTDOWN_WAIT_S = 2
 WANTED_EVERY_S = 5
+SWEEP_RETRY_S, SWEEP_FOR_S = 2, 300   # = president_connect: a clean-up at start that could not be written is tried again
 LOG_MAX = 5 * 1024 * 1024
 RESUME_STEP = "sinopac_local:resume"  # = shell/renderer/sinopac.js SP_BUSY_STEP
 RESUME_WAIT_S = STOP_GRACE_S + 15     # the old worker leaves; the tick kills it past STOP_GRACE_S
@@ -246,14 +247,34 @@ def reap_orphan(pid_cmdline):
     _W.reap_orphan(pid_cmdline)
     try:
         _sweep_interrupted()
+    except OSError as e:
+        print(f"[sinopac_local] interrupted step not swept ({type(e).__name__}); retrying", file=sys.stderr)
+        threading.Thread(target=_sweep_until_written, daemon=True, name="sinopac-sweep").start()
     except Exception as e:
         print(f"[sinopac_local] interrupted step not swept ({type(e).__name__})", file=sys.stderr)
+
+
+def _sweep_until_written():
+    """= president_connect._sweep_until_written: until it lands or a newer step owns the lock."""
+    import sinopac_connect as sc
+    deadline = time.monotonic() + SWEEP_FOR_S
+    while time.monotonic() < deadline:
+        time.sleep(SWEEP_RETRY_S)
+        try:
+            _sweep_interrupted()
+        except OSError:
+            continue
+        st = sc.read_status()   # None = unreadable right now, not "cleared"
+        if sc._busy.locked() or (isinstance(st, dict) and not st.get("busy") and (st.get("sim") or {}).get("status") != "review"):
+            return
+    print("[sinopac_local] gave up clearing busy in the status file", file=sys.stderr)
 
 
 def _sweep_interrupted():
     """A daemon that died mid-step (the app quit, a runtime publish) leaves `busy` and a section at
     running in the status file: the app would wait on it for good (capital_local._sweep_interrupted).
-    Running sections → failed INTERRUPTED, busy off. A worker section left running with WANTED there
+    Running sections → failed INTERRUPTED, busy off; a signing review left behind ends whatever `busy` says
+    (an app from before took `busy` off and left it). A worker section left running with WANTED there
     (a key change's resume died inside run_finish) has its finish wait taken up again: the supervisor
     starts that worker once the app re-sends the credentials, and the page must not keep reading
     「開通中」 over a worker that trades. The lock is free only when no step runs in this process."""
@@ -263,7 +284,7 @@ def _sweep_interrupted():
     handed = False
     try:
         st = sc.read_status()
-        if not st or not st.get("busy"):
+        if not st or not (st.get("busy") or (st.get("sim") or {}).get("status") == "review"):
             return
         refinish = ((st.get("worker") or {}).get("status") == "running"
                     and os.path.exists(os.path.join(WORKSPACE, sinopac_service.WANTED)))

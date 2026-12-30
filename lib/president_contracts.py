@@ -35,7 +35,9 @@ it. Without a book (no baseline yet, a platform reader, an agent script) the
 calendar rule above decides, as before.
 """
 import calendar
+import logging
 import re
+import time
 from datetime import datetime, timedelta, timezone
 
 TAIPEI = timezone(timedelta(hours=8), "Asia/Taipei")  # no ZoneInfo: Windows has no tz database
@@ -63,6 +65,18 @@ def settlement_at(year, month):
     first = calendar.weekday(year, month, 1)  # Mon=0
     day = 1 + (calendar.WEDNESDAY - first) % 7 + 14
     return datetime(year, month, day, SETTLE_HOUR, SETTLE_MINUTE, tzinfo=TAIPEI)
+
+
+def closes_at(code, now=None):
+    """tw_clock.session_end for one month code: one that settles today stops at 13:30, and has no session after it. On this
+    machine's clock, as session_end is."""
+    from lib import tw_clock
+    now = time.time() if now is None else now
+    end = tw_clock.session_end(now)
+    if end is None:
+        return None
+    stop = settlement_at(*month_of(code)).timestamp() + (tw_clock.skew(now) or 0)
+    return min(end, stop) if stop > now else None
 
 
 def entry_roll_at(year, month):
@@ -200,3 +214,14 @@ def bot_rows(rows, listed_by_root=None, now=None, book_months=None, broker="統�
                               f"無法分辨已結算或順延,本輪跳過")
         {"settled": residue, "manual": manual}.get(kind, keep).append(r)
     return keep, residue, manual
+
+
+def with_calendar(rows, listed_by_root=None, now=None):
+    """Copies of `rows` that also say what the calendar alone makes of each month (`calendar`: classify_row's word) — for
+    the months a book leaves out, which a reader without a book would count. Display only: whatever goes wrong here is
+    logged and the rows go back as they came, so no read fails on it."""
+    try:
+        return [dict(r, calendar=classify_row(r, (listed_by_root or {}).get(r["root"]), now)) for r in rows]
+    except Exception as e:
+        logging.warning(f"[contracts] left-out months not classed for display ({type(e).__name__}: {e})")
+        return rows

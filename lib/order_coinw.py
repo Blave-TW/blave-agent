@@ -540,6 +540,19 @@ def _opened(rows, direction):
             for r in rows if str(r["direction"]).lower() == direction}
 
 
+def _too_high(vsym, lev):
+    """Why no entry goes above MAX_LEVERAGE, in the machine's reply language."""
+    try:
+        from lib.portfolio import _machine_lang
+        lang = _machine_lang()
+    except Exception:  # noqa: BLE001 — an entry is refused all the same
+        lang = "zh"
+    if lang == "en":
+        return (f"{vsym}USDT is at {lev}x leverage, and Blave opens nothing new above {MAX_LEVERAGE}x. "
+                f"Lower it on CoinW first. Exits still run")
+    return f"CoinW 的 {vsym} 目前是 {lev} 倍槓桿，超過 {MAX_LEVERAGE} 倍 Blave 不開新倉：請先在 CoinW 調低。平倉照常"
+
+
 def _entry_terms(env, vsym, rules):
     """(leverage, positionModel, {direction: _opened}) for a new entry. Raises when CoinW would refuse it, or when it
     would join a position the user runs above MAX_LEVERAGE."""
@@ -556,8 +569,7 @@ def _entry_terms(env, vsym, rules):
         if lev < 1 or lev != int(lev):
             raise CoinwError(f"coinw {vsym}: the leverage of its position or order is unreadable ({lev})")
         if lev > MAX_LEVERAGE:
-            raise CoinwError(f"CoinW 的 {vsym} 目前是 {int(lev)} 倍槓桿，超過 {MAX_LEVERAGE} 倍 Blave 不開新倉："
-                             f"請先在 CoinW 調低。平倉照常")
+            raise CoinwError(_too_high(vsym, int(lev)))
     else:
         lev = max(rules["min_leverage"], min(LEVERAGE, rules["max_leverage"] or LEVERAGE))
     return int(lev), 1 if model == acct.CROSS else 0, {d: _opened(rows, d) for d in ("long", "short")}
@@ -4114,22 +4126,30 @@ def cancel_protective_orders(env, symbol):
 
 def own_stops_standing(env, symbol, side):
     """Does a SL/TP Blave placed still stand on that side (lib.venue_wiring.own_stops_standing)? By CoinW's list of them, which reads also for a position that is not listed. One that
-    cannot be read, or shows none where one stood, does not say that it does not, unless the position is known to be over; nor does one that was sent and is not in it yet."""
+    cannot be read, or shows none where one stood, does not say that it does not, unless the position is known to be over; nor does one that was sent and is not in it yet.
+    One taken off for a close (`owed`, `closing`) once the book holds none of that side goes on again nowhere: it stands only when it is in that list."""
+    from lib import venue_wiring
     vsym = venue_symbol(symbol)
+    try:
+        out = venue_wiring.book_has(symbol, side) is False
+    except Exception as e:
+        logging.warning(f"coinw {vsym}: whether the book holds any of the {side} side not read ({e})")
+        out = False
     for pid in _names(TPSL_DIR):
         doc = _load(TPSL_DIR, pid)
         ids = {s["id"] for s in [*(doc.get("stops") or []), *(doc.get("unlisted") or {}).values()] if not s.get("guess")}
-        due = doc.get("sent") or doc.get("owed")   # sent and not recognised, or about to be put back
-        if doc.get("instrument") != vsym or doc.get("direction") != side or doc.get("over") or not (ids or due):
+        off = {s["id"] for s in doc.get("owed") or [] if out and s.get("closing")}
+        due = doc.get("sent") or any(s["id"] not in off for s in doc.get("owed") or [])   # sent and not recognised, or about to be put back
+        if doc.get("instrument") != vsym or doc.get("direction") != side or doc.get("over") or not (ids or due or off):
             continue
         try:
             rows = {r["order_id"] for r in _tpsl_rows(env, pid)}
         except Exception as e:
             logging.warning(f"coinw {vsym}: SL/TP of position {pid} not read ({e})")
-            rows = set()
-        if ids & rows:
+            rows, due = set(), True
+        if (ids | off) & rows:
             return True
-        if due or not rows:
+        if due or ids and not rows:
             live = {str(r["id"]): r for r in _legs(env, vsym)}
             if pid in live or _may_be_there(env, pid, doc, live):
                 return True
@@ -5313,8 +5333,9 @@ def _tell(symbol, direction, reason, err=None, unsure=None, stop=None, change=No
     """False = nobody was told."""
     try:
         from lib import venue_wiring
-        return venue_wiring.sent_alert(venue_wiring.detect_venue(venue_wiring.read_env()) or "coinw", symbol, direction,
-                                       reason, change, err, unsure=unsure, stop=stop)
+        vid = venue_wiring.detect_venue(venue_wiring.read_env()) or "coinw"
+        return venue_wiring.sent_alert(vid, symbol, direction, reason, change, err, unsure=unsure, stop=stop,
+                                       paused=reason == "missing" and venue_wiring.orders_paused(vid) or None)
     except Exception as e:
         logging.warning(f"coinw {symbol}: SL/TP notice not sent ({e})")
         return False

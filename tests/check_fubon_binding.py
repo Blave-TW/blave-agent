@@ -188,6 +188,49 @@ if not (OPEN or READ):
         ("lib/data.py", "_read_broker_bars", "SINOPAC"): FEED,
         ("lib/data.py", "_tw_feed_episode", "SINOPAC"): FEED,
     }
+    # these two lists themselves, once each and only under `not _local_mode()`; any other in that function is not let through
+    CLOUD = {("runtime/command_listener.py", "_cmd_credentials", text_): "runs on a cloud machine only; 富邦 is the desktop app's only"
+             for text_ in ("{'PAPER', venue_traits.SINOPAC.upper()}", "{venue_traits.SINOPAC.upper()}")}
+
+    def cloud_side(tree):
+        """The nodes in the condition or the body of an `if … and not _local_mode()`."""
+        out = set()
+        for n in ast.walk(tree):
+            if isinstance(n, ast.If) and "not _local_mode()" in [ast.unparse(v) for v in (
+                    n.test.values if isinstance(n.test, ast.BoolOp) and isinstance(n.test.op, ast.And) else [n.test])]:
+                out.update(id(x) for part in [n.test, *n.body] for x in ast.walk(part))
+        return out
+
+    def bound_in_cloud():
+        """What binds 富邦 on a cloud machine, asked of each way in; [] = nothing does."""
+        ways, env_, before_ = [], svc.bound_env("k", "A123456789"), snap()
+        os.environ.pop("BLAVE_AGENT_LOCAL")
+        try:
+            for name, call in (("credentials", lambda: cl.dispatch({"cmd": "credentials", "args": {"env": env_}})),
+                               ("credentials, added", lambda: cl.dispatch({"cmd": "credentials", "args": {"venue": "fubon", "account": "new", "env": env_}})),
+                               ("fubon_local", lambda: fl.local_dispatch({"op": "bind", "sealed": "x"}))):
+                try:
+                    call()
+                    ways.append(name)
+                except Exception as e:
+                    if not ("富邦期貨只能" in str(e) or str(e).startswith("NOT_LOCAL")):
+                        ways.append(f"{name}: {e}")
+        finally:
+            os.environ["BLAVE_AGENT_LOCAL"] = "1"
+        ways += [f"command {h}" for h in cl.HANDLERS if "fubon" in h and h != "fubon_local"]
+        for n in sorted(os.listdir(os.path.join(ROOT, "runtime"))):   # only the app's own command reaches what writes its credentials
+            if n.endswith(".py"):
+                with open(os.path.join(ROOT, "runtime", n), encoding="utf-8") as f:
+                    for x in ast.walk(ast.parse(f.read())):
+                        if (isinstance(x, (ast.Import, ast.ImportFrom)) and "fubon_connect" in ast.unparse(x) and n != "fubon_local.py"
+                                or isinstance(x, ast.Attribute) and ast.unparse(x) == "fubon_service.store" and n != "fubon_connect.py"):
+                            ways.append(f"{n}:{x.lineno}")
+        return ways + ([] if snap() == before_ else ["something was written"])
+
+    ways = bound_in_cloud()
+    check(not ways, "C 富邦 cannot be bound on a cloud machine; once it can, the two lists let through for that name it too", ways)
+    if ways:
+        CLOUD.clear()
     lacking, used = [], set()
     for top in ("runtime", "lib", "manager"):
         for n in sorted(os.listdir(os.path.join(ROOT, top))):
@@ -195,17 +238,21 @@ if not (OPEN or READ):
                 continue
             with open(os.path.join(ROOT, top, n), encoding="utf-8") as f:
                 tree = ast.parse(f.read())
+            cloud = cloud_side(tree)
             for node, got, fn in lists(tree, []):
                 got = [w for w in got if " " not in w]   # not a sentence that mentions one
                 text = " ".join(got).lower()
                 if (len(got) < 2 and "|" not in text) or not re.search("sinopac|永豐", text) or re.search("fubon|富邦", text):
                     continue
                 why = [k for k in EXEMPT if k[:2] == (f"{top}/{n}", fn) and k[2] in got]
+                here = (f"{top}/{n}", fn, ast.unparse(node))
+                if here in CLOUD and here not in used and id(node) in cloud:
+                    why.append(here)
                 used.update(why)
                 if not why:
                     lacking.append((f"{top}/{n}", fn, node.lineno, [w for w in got if re.search("sinopac|永豐", w, re.I)][:3]))
     check(not lacking, "C every list in runtime / lib / manager that names 永豐 names 富邦, or says here why not", lacking)
-    check(set(EXEMPT) == used, "C …and no reason here outlives its list", sorted(set(EXEMPT) - used))
+    check(set(EXEMPT) | set(CLOUD) == used, "C …and no reason here outlives its list", sorted((set(EXEMPT) | set(CLOUD)) - used))
     r = os.system(f'"{sys.executable}" "{os.path.abspath(__file__)}" --open')
     check(r == 0, "B (its own process) passed", r)
     r = os.system(f'"{sys.executable}" "{os.path.abspath(__file__)}" --read')

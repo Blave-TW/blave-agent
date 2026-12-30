@@ -134,6 +134,11 @@ _LOGIN_CMDS = ("president_probe", "president_host", "president_test_order", "pre
 _LOCAL = {"key": None, "secrets": None, "pending": None, "worker": None, "on_secrets": None,
           "on_ready": None, "resume": False}   # resume: the step that just ran hands its lock to _resume_job
 RESUME_STEP = "president_local:resume"  # = shell/renderer/president.js PRES_BUSY_STEP
+CUT = "interrupted"         # desktop: the state of a login / test order cut off by a restart: no answer, the user's press goes on (= president.js)
+PRESSED_ENV = "BLAVE_PRESIDENT_PRESSED_AT"   # = lib/president_vault.PRESSED_ENV
+RESUME_WAIT_S = 300         # after a daemon start, a key change left half way waits this long for the hand-over
+RESUME_REBOUND_S = 30       # … and this long after one that did not fit: the app tries the set before it next
+_RESUME = {"by": None}      # epoch s: past it, that key change is ended (sweep_at_start, local_tick)
 _busy = threading.Lock()
 _status_lock = threading.Lock()
 
@@ -150,6 +155,7 @@ def _paths():
         "status": os.path.join(WORKSPACE, "state", "president_connect.json"),
         "probe": os.path.join(WORKSPACE, "state", "president_probe.json"),
         "test_order": os.path.join(WORKSPACE, "state", "president_test_order.json"),
+        "login_stop": os.path.join(WORKSPACE, "state", "president_login_stop.json"),  # = lib/president_vault.STOP
         "snapshot": os.path.join(WORKSPACE, "state", "president_account.json"),
         "worker": os.path.join(WORKSPACE, "lib", "president_worker.py"),
         "test_order_script": os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -845,7 +851,8 @@ def _end_step(drop_pfx=False, retry=True, only_if_busy=False):
             except OSError:
                 pass
         for sec in stuck:
-            st[sec].update(status="failed", error="INTERRUPTED", at=now)
+            cut = _cut_login(st[sec].get("at")) if sec in ("probe", "test_order") and _is_local() else {}
+            st[sec].update({"status": "failed", "error": "INTERRUPTED", **cut}, at=now)
         st["busy"] = None
         st["updated_at"] = now
         with atomic_file.replacing(path, encoding="utf-8",
@@ -853,8 +860,72 @@ def _end_step(drop_pfx=False, retry=True, only_if_busy=False):
             json.dump(st, f)
 
 
+def _is_local():
+    return os.environ.get("BLAVE_AGENT_LOCAL") == "1"
+
+
+def _login_answer(since):
+    """The state of the failed login lib/president_vault recorded at `since` or later (whole seconds), else None."""
+    try:
+        stop = atomic_file.load_json(_paths()["login_stop"], encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    at = stop.get("at") if isinstance(stop, dict) else None
+    if not all(isinstance(x, (int, float)) for x in (at, since)) or at < since:
+        return None
+    return LOGIN_STATES.get(str(stop.get("kind")), "unknown")
+
+
+def _cut_login(at):
+    """What a section left at running since `at` says. Its login may have had 統一's answer all the same
+    (its process outlives this one and records the answer itself): then that, else no answer."""
+    state = _login_answer(at)
+    return {"error": None, "state": state} if state else {"state": CUT, "cut_at": at}
+
+
+def _answered(section):
+    """A login step, before it logs in: a login a restart cut off had 統一's answer after the sweep looked. That
+    answer is shown first (→ the section's fields, no login); None = nothing to show, log in. An answer no newer
+    than a login the user has already seen the end of is that login's own."""
+    st = read_status() or {}
+    probe = st.get("probe") if isinstance(st.get("probe"), dict) else {}
+    seen = 0 if probe.get("state") == CUT else (probe.get("at") or 0) + 1
+    cut = {s: _login_answer(max(st[s].get("cut_at") or 0, seen)) for s in ("probe", "test_order")
+           if isinstance(st.get(s), dict) and st[s].get("state") == CUT}
+    state = next((v for v in cut.values() if v), None)
+    if not state:
+        return None
+    out = {"state": state, "env": current_env()} if section == "probe" else {"state": state}
+    for s in {section} | {k for k, v in cut.items() if v}:
+        _update(s, status="failed", error=None, **(out if s == section else {"state": state}))
+    return out
+
+
 _SWEEPER = {"thread": None}
 _SWEEPER_LOCK = threading.Lock()
+
+
+def _sweep_later():
+    with _SWEEPER_LOCK:
+        t = _SWEEPER["thread"]
+        if t is None or not t.is_alive():
+            t = threading.Thread(target=_sweep_until_written, daemon=True, name="president-sweep")
+            _SWEEPER["thread"] = t
+            t.start()
+
+
+def sweep_at_start():
+    """local_daemon, before its first report and command. The certificate stays: on a connected machine it may
+    be the one in use, and one its password does not open is refused at the hand-over (_pfx_opens_with). A key
+    change left half way is not ended yet: the hand-over goes on with it (_take_up_resume)."""
+    if ((read_status() or {}).get("worker") or {}).get("resume"):
+        _RESUME["by"] = time.time() + RESUME_WAIT_S
+        return
+    try:
+        _sweep_interrupted(drop_pfx=False)
+    except OSError as e:
+        print(f"[president_connect] interrupted step not swept ({type(e).__name__}); retrying", file=sys.stderr)
+        _sweep_later()
 
 
 def _release_step():
@@ -873,12 +944,7 @@ def _end_and_release():
     except (OSError, ValueError) as e:
         print(f"[president_connect] status unusable at step end ({type(e).__name__}); retrying",
               file=sys.stderr)
-        with _SWEEPER_LOCK:
-            t = _SWEEPER["thread"]
-            if t is None or not t.is_alive():
-                t = threading.Thread(target=_sweep_until_written, daemon=True, name="president-sweep")
-                _SWEEPER["thread"] = t
-                t.start()
+        _sweep_later()
     finally:
         _busy.release()
 
@@ -1124,7 +1190,8 @@ def _local_run(flag, timeout, what, argv=None):
     try:
         p = subprocess.Popen([sys.executable] + (argv or [_paths()["worker"], flag]), cwd=WORKSPACE,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=os.name != "nt",
-                             env=cl._local_child_env(**_CHILD_FLAGS), **cl._child_kw(stdin=subprocess.PIPE))
+                             env=cl._local_child_env(**_CHILD_FLAGS, **{PRESSED_ENV: str(int(time.time()))}),
+                             **cl._child_kw(stdin=subprocess.PIPE))
     except OSError as e:
         raise RuntimeError(f"{what} could not start ({type(e).__name__})")
     try:
@@ -1346,6 +1413,7 @@ def local_tick():
         _update("worker", status="failed", error=f"LOGIN_FAILED:{_login_stop() or 'UNKNOWN'}", wanted=False)
     w.tick()
     _kick_on_first_snapshot(w)
+    _drop_late_resume(time.time())
 
 
 def _kick_on_first_snapshot(w):
@@ -1583,6 +1651,7 @@ def _take_up_resume():
     step = ((read_status() or {}).get("worker") or {}).get("resume")
     if not step:
         return False
+    _RESUME["by"] = None
     try:
         _sweep_interrupted()
     except OSError as e:
@@ -1592,6 +1661,52 @@ def _take_up_resume():
     elif _busy.acquire(blocking=False) and not _start_resume():
         _end_and_release()
     return True
+
+
+def _drop_late_resume(now):
+    """local_tick: a key change left half way whose credentials never came back ends like any other cut
+    step (= capital_local._drop_late_resume)."""
+    if _RESUME["by"] is None or now < _RESUME["by"]:
+        return
+    if not _busy.acquire(blocking=False):
+        return
+    try:
+        _RESUME["by"] = None
+        with _status_lock:
+            st = read_status()
+            w = (st or {}).get("worker")
+            if not isinstance(w, dict) or not w.get("resume"):
+                return
+            step, probe, t = w.pop("resume"), st.get("probe") if isinstance(st.get("probe"), dict) else {}, int(now)
+            if step != "start":
+                probe.update({"status": "failed", "error": "INTERRUPTED", **_cut_login(w.get("at"))}, at=t)   # its own login, not one from before the change
+            st["probe"] = probe
+            w.update(status="failed", error="INTERRUPTED" if step == "start" else "LOGIN_FAILED:UNKNOWN", wanted=False)
+            st.update(busy=None, updated_at=t)
+            with atomic_file.replacing(_paths()["status"], encoding="utf-8") as f:
+                json.dump(st, f)
+    except (OSError, ValueError) as e:
+        _RESUME["by"] = now + RESUME_REBOUND_S
+        print(f"[president_connect] key change left half way not ended ({type(e).__name__})", file=sys.stderr)
+        return
+    finally:
+        _busy.release()
+    _ready()
+
+
+def _hand_over_check(b):
+    """`secrets`: refused REBOUND unless this set is the one bound here. The app may hold an older one and
+    tries it next, so a key change left half way waits RESUME_REBOUND_S more."""
+    held = _LOCAL["secrets"]
+    try:
+        if not _env_bound_to(b):
+            _refuse("REBOUND", "this computer's .env is bound to other 統一 credentials")
+        if not held or held.get("ca_password") != b["ca_password"]:
+            _pfx_opens_with(b["ca_password"])   # .env's fingerprint does not cover this one
+    except ValueError:
+        if _RESUME["by"] is not None:
+            _RESUME["by"] = min(_RESUME["by"], time.time() + RESUME_REBOUND_S)
+        raise
 
 
 def _env_account():
@@ -1624,11 +1739,11 @@ def _local_host(target, push, by_env=True):
             _update("probe", reset=True, status="idle")
             return {"env": target, "url": ENV_URLS[target]}
         _update(test_skipped=False)
-        return {"env": target, "url": ENV_URLS[target], "probe": run_probe(push)}
+        return {"env": target, "url": ENV_URLS[target], "probe": _answered("probe") or run_probe(push)}
     # production before a test order = the user skipped the test section (production access already
     # open: a reinstall, a second computer); the pages grey those rows out, they stay doable
     _update(env=target, test_skipped=(st.get("test_order") or {}).get("status") != "ok")
-    return {"env": target, "url": ENV_URLS[target], "probe": run_probe(push)}
+    return {"env": target, "url": ENV_URLS[target], "probe": _answered("probe") or run_probe(push)}
 
 
 def _ready():
@@ -1737,7 +1852,7 @@ def _local_jobs(op, args):
             _refuse("NO_SECRETS", "the app has not handed over the 統一 credentials")
         if not os.path.isfile(_paths()["pfx"]):
             _refuse("CERT_MISSING", "choose the certificate first")
-        return lambda push: run_probe(push)
+        return lambda push: _answered("probe") or run_probe(push)
     if op in ("host", "test_order"):
         if _LOCAL["secrets"] is None:
             _refuse("NO_SECRETS", "the app has not handed over the 統一 credentials")
@@ -1751,7 +1866,7 @@ def _local_jobs(op, args):
         probe = (read_status() or {}).get("probe") or {}
         if probe.get("state") != "ok" or probe.get("env") != "test":
             _refuse("PROBE_NOT_OK", "log in on the test host first")
-        return lambda push: run_test_order(push)
+        return lambda push: _answered("test_order") or run_test_order(push)
     if op == "start":
         if _LOCAL["secrets"] is None:
             _refuse("NO_SECRETS", "the app has not handed over the 統一 credentials")
@@ -1785,12 +1900,8 @@ def local_dispatch(args, deferred_cls, push=None):
         b = _bundle(open_sealed(args.get("sealed")))
         if _busy.locked() and (read_status() or {}).get("busy") in ("president_local:cert", RESUME_STEP):
             _refuse("BUSY", "a key change is running")   # which pair .env ends up with is not settled yet
-        if not _env_bound_to(b):
-            _refuse("REBOUND", "this computer's .env is bound to other 統一 credentials")
-        held = _LOCAL["secrets"]
-        if not held or held.get("ca_password") != b["ca_password"]:
-            _pfx_opens_with(b["ca_password"])   # .env's fingerprint does not cover this one
-        if held != {k: b[k] for k in ("account", "password", "ca_password", "live")}:
+        _hand_over_check(b)
+        if _LOCAL["secrets"] != {k: b[k] for k in ("account", "password", "ca_password", "live")}:
             _set_secrets(b)
         if _take_up_resume():
             return {"secrets": "ok"}

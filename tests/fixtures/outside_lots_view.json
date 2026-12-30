@@ -1,0 +1,2456 @@
+{
+ "_": "台灣期貨商的「策略外」與「另有手動」:電腦版與網頁吃同一份(blave-agent tests/check_shell_own_positions.js、web tests/check_pf_own_book.js),兩個 repo 逐字相同。列 = [商品, in/out, 帳上, 差額, 小字],null = 「—。detail = 讀帳給的均價等,lines = 有寫細節的商品,foot = 表底的 [未實現, 保證金]",
+ "snap": "2026-12-29T02:00:00",
+ "cases": [
+  {
+   "name": "讀得到:兩個來源畫出來一樣",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [],
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      2,
+      null,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      2,
+      null,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "策略也要小台、帳本沒有:底下有「另有手動 +2」",
+   "venue": "president",
+   "target": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [],
+   "want": {
+    "account": [
+     [
+      "MXF",
+      "in",
+      0,
+      1,
+      "manual 2"
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "MXF",
+      "in",
+      0,
+      1,
+      "manual 2"
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "群益:同商品別的月份跟 actual 相加,不是蓋掉",
+   "venue": "capital",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "capital": {
+     "TMF": 2
+    }
+   },
+   "positions": {
+    "TM2701": 1,
+    "TM2702": 2
+   },
+   "errors": [],
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      "manual 2"
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      "manual 2"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "空單與三個商品:列的順序不隨來源變",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "TXF": 3,
+     "MXF": -2
+    }
+   },
+   "positions": {
+    "TXF": 3,
+    "TMF": 1,
+    "MXF": -2
+   },
+   "errors": [],
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      -2,
+      null,
+      ""
+     ],
+     [
+      "TXF",
+      "out",
+      3,
+      null,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      -2,
+      null,
+      ""
+     ],
+     [
+      "TXF",
+      "out",
+      3,
+      null,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "讀帳失敗:策略外的列留著寫「—」",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [],
+   "entry": {
+    "ok": false,
+    "error": {
+     "stage": "get_positions",
+     "type": "RuntimeError",
+     "msg": "x"
+    }
+   },
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      null,
+      null,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      null,
+      null,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "讀帳失敗:策略也要小台 → 不寫另有手動、帳戶實際",
+   "venue": "president",
+   "target": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [],
+   "entry": {
+    "ok": false,
+    "error": {
+     "stage": "get_positions",
+     "type": "RuntimeError",
+     "msg": "x"
+    }
+   },
+   "want": {
+    "account": [
+     [
+      "MXF",
+      "in",
+      0,
+      1,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "MXF",
+      "in",
+      0,
+      1,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "讀帳失敗:帳本還留 1 口等著平 → 只有 Blave 那一列",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "actual": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [],
+   "entry": {
+    "ok": false,
+    "error": {
+     "stage": "get_positions",
+     "type": "RuntimeError",
+     "msg": "x"
+    }
+   },
+   "want": {
+    "account": [
+     [
+      "MXF",
+      "in",
+      1,
+      -1,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "MXF",
+      "in",
+      1,
+      -1,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "等開盤:策略外的列留著寫「—」",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [],
+   "entry": {
+    "ok": false,
+    "waiting": "closed",
+    "error": {
+     "msg": "x"
+    }
+   },
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      null,
+      null,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      null,
+      null,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "等開盤:策略也要小台 → 不寫另有手動、帳戶實際",
+   "venue": "president",
+   "target": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [],
+   "entry": {
+    "ok": false,
+    "waiting": "closed",
+    "error": {
+     "msg": "x"
+    }
+   },
+   "want": {
+    "account": [
+     [
+      "MXF",
+      "in",
+      0,
+      1,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "MXF",
+      "in",
+      0,
+      1,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "等開盤:帳本還留 1 口等著平 → 只有 Blave 那一列",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "actual": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [],
+   "entry": {
+    "ok": false,
+    "waiting": "closed",
+    "error": {
+     "msg": "x"
+    }
+   },
+   "want": {
+    "account": [
+     [
+      "MXF",
+      "in",
+      1,
+      -1,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "MXF",
+      "in",
+      1,
+      -1,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "等永豐回報(SnapshotLag):策略外的列留著寫「—」",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [],
+   "entry": {
+    "ok": false,
+    "equity": 5,
+    "positions": null,
+    "error": {
+     "stage": "get_positions",
+     "type": "SnapshotLag",
+     "msg": "x"
+    }
+   },
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "in",
+      null,
+      null,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      null,
+      null,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "in",
+      null,
+      null,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      null,
+      null,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "等永豐回報(SnapshotLag):策略也要小台 → 不寫另有手動、帳戶實際",
+   "venue": "president",
+   "target": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [],
+   "entry": {
+    "ok": false,
+    "equity": 5,
+    "positions": null,
+    "error": {
+     "stage": "get_positions",
+     "type": "SnapshotLag",
+     "msg": "x"
+    }
+   },
+   "want": {
+    "account": [
+     [
+      "MXF",
+      "in",
+      null,
+      null,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      null,
+      null,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "MXF",
+      "in",
+      null,
+      null,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      null,
+      null,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "等永豐回報(SnapshotLag):帳本還留 1 口等著平 → 只有 Blave 那一列",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "actual": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [],
+   "entry": {
+    "ok": false,
+    "equity": 5,
+    "positions": null,
+    "error": {
+     "stage": "get_positions",
+     "type": "SnapshotLag",
+     "msg": "x"
+    }
+   },
+   "want": {
+    "account": [
+     [
+      "MXF",
+      "in",
+      null,
+      null,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      null,
+      null,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "MXF",
+      "in",
+      null,
+      null,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      null,
+      null,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "查無資料不可信:策略外的列留著寫「—」",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [],
+   "entry": {
+    "ok": true,
+    "equity": 5,
+    "positions": {},
+    "positions_untrusted": true
+   },
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      null,
+      null,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      null,
+      null,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "查無資料不可信:策略也要小台 → 不寫另有手動、帳戶實際",
+   "venue": "president",
+   "target": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [],
+   "entry": {
+    "ok": true,
+    "equity": 5,
+    "positions": {},
+    "positions_untrusted": true
+   },
+   "want": {
+    "account": [
+     [
+      "MXF",
+      "in",
+      0,
+      1,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "MXF",
+      "in",
+      0,
+      1,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "查無資料不可信:帳本還留 1 口等著平 → 只有 Blave 那一列",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "actual": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [],
+   "entry": {
+    "ok": true,
+    "equity": 5,
+    "positions": {},
+    "positions_untrusted": true
+   },
+   "want": {
+    "account": [
+     [
+      "MXF",
+      "in",
+      1,
+      -1,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "MXF",
+      "in",
+      1,
+      -1,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "沒有那一格:策略外的列留著寫「—」",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [],
+   "entry": null,
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      null,
+      null,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      null,
+      null,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "沒有那一格:策略也要小台 → 不寫另有手動、帳戶實際",
+   "venue": "president",
+   "target": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [],
+   "entry": null,
+   "want": {
+    "account": [
+     [
+      "MXF",
+      "in",
+      0,
+      1,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "MXF",
+      "in",
+      0,
+      1,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "沒有那一格:帳本還留 1 口等著平 → 只有 Blave 那一列",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "actual": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [],
+   "entry": null,
+   "want": {
+    "account": [
+     [
+      "MXF",
+      "in",
+      1,
+      -1,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "MXF",
+      "in",
+      1,
+      -1,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "值不是數字、是 0、認不得的商品:略過,旁邊的照畫",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": "2",
+     "TXO22000J6": 3,
+     "TMF": 0,
+     "TXF": -1
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "TXF": -1
+   },
+   "errors": [],
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "TXF",
+      "out",
+      -1,
+      null,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "TXF",
+      "out",
+      -1,
+      null,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "outside 不是物件:不出錯",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": "x",
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [],
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      2,
+      null,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "別家的 outside 不算",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "capital": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [],
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      2,
+      null,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "舊機器沒有 outside:跟以前一樣",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [],
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      2,
+      null,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "只有別的帳戶在等回報:這個帳戶照列",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [
+    {
+     "kind": "order_unconfirmed",
+     "ts": "2026-12-29T01:58:00",
+     "symbol": "MXF",
+     "exchange": "president__a2",
+     "park_id": "p1",
+     "error": "x",
+     "account": "president__a2"
+    }
+   ],
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      2,
+      null,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      2,
+      null,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "只有 close_unconfirmed:不擋",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [
+    {
+     "kind": "close_unconfirmed",
+     "ts": "2026-12-29T01:58:00",
+     "symbol": "MXF",
+     "exchange": "president",
+     "park_id": "p1",
+     "error": "x"
+    }
+   ],
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      2,
+      null,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      2,
+      null,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "等回報中、策略不要小台:沒有策略外",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [
+    {
+     "kind": "order_unconfirmed",
+     "ts": "2026-12-29T01:58:00",
+     "symbol": "MXF",
+     "exchange": "president",
+     "park_id": "p1",
+     "error": "x"
+    }
+   ],
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "等回報中、讀不到:也沒有「—」列",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [
+    {
+     "kind": "order_unconfirmed",
+     "ts": "2026-12-29T01:58:00",
+     "symbol": "MXF",
+     "exchange": "president",
+     "park_id": "p1",
+     "error": "x"
+    }
+   ],
+   "entry": {
+    "ok": false,
+    "error": {
+     "stage": "get_positions",
+     "type": "RuntimeError",
+     "msg": "x"
+    }
+   },
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "等回報中、策略要小台:沒有另有手動",
+   "venue": "president",
+   "target": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [
+    {
+     "kind": "order_unconfirmed",
+     "ts": "2026-12-29T01:58:00",
+     "symbol": "MXF",
+     "exchange": "president",
+     "park_id": "p1",
+     "error": "x"
+    }
+   ],
+   "want": {
+    "account": [
+     [
+      "MXF",
+      "in",
+      0,
+      1,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "MXF",
+      "in",
+      0,
+      1,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "等回報中、用戶另有微台:微台照列",
+   "venue": "president",
+   "target": {},
+   "ledger": {},
+   "actual": {},
+   "outside": {
+    "president": {
+     "MXF": 2,
+     "TMF": 1
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [
+    {
+     "kind": "order_unconfirmed",
+     "ts": "2026-12-29T01:58:00",
+     "symbol": "MXF",
+     "exchange": "president",
+     "park_id": "p1",
+     "error": "x"
+    }
+   ],
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "out",
+      1,
+      null,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "out",
+      1,
+      null,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "帶月份的代碼 TXFJ6 認得是大台",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "TXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "TXFJ6": 2
+   },
+   "errors": [
+    {
+     "kind": "order_unconfirmed",
+     "ts": "2026-12-29T01:58:00",
+     "symbol": "TXFJ6",
+     "exchange": "president",
+     "park_id": "p1",
+     "error": "x"
+    }
+   ],
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "已解除、比快照晚:還是擋",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [
+    {
+     "kind": "order_unconfirmed",
+     "ts": "2026-12-29T01:58:00",
+     "symbol": "MXF",
+     "exchange": "president",
+     "park_id": "p1",
+     "error": "x",
+     "released": true,
+     "released_at": "2026-12-29T02:00:30"
+    }
+   ],
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "已解除、比快照早:照列",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [
+    {
+     "kind": "order_unconfirmed",
+     "ts": "2026-12-29T01:58:00",
+     "symbol": "MXF",
+     "exchange": "president",
+     "park_id": "p1",
+     "error": "x",
+     "released": true,
+     "released_at": "2026-12-29T01:59:30"
+    }
+   ],
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      2,
+      null,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      2,
+      null,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "解除寫成另一列:照同一張單的規則配對",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [
+    {
+     "kind": "order_unconfirmed",
+     "ts": "2026-12-29T01:58:00",
+     "symbol": "MXF",
+     "exchange": "president",
+     "park_id": "p1",
+     "error": "x"
+    },
+    {
+     "kind": "order_unconfirmed",
+     "ts": "2026-12-29T01:58:00",
+     "symbol": "MXF",
+     "exchange": "president",
+     "park_id": "p1",
+     "error": "x",
+     "released": true,
+     "released_at": "2026-12-29T01:59:30"
+    }
+   ],
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      2,
+      null,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "MXF",
+      "out",
+      2,
+      null,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "解除的是別張單:這張還在等",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1
+   },
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [
+    {
+     "kind": "order_unconfirmed",
+     "ts": "2026-12-29T01:58:00",
+     "symbol": "MXF",
+     "exchange": "president",
+     "park_id": "p1",
+     "error": "x"
+    },
+    {
+     "kind": "order_unconfirmed",
+     "ts": "2026-12-29T01:58:00",
+     "symbol": "MXF",
+     "exchange": "president",
+     "park_id": "p2",
+     "error": "x",
+     "released": true,
+     "released_at": "2026-12-29T01:59:30"
+    }
+   ],
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "策略移除、帳本還有 1 口、用戶自己 2 口:只有一列",
+   "venue": "president",
+   "target": {
+    "TMF": 1
+   },
+   "ledger": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "actual": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 3
+   },
+   "errors": [],
+   "want": {
+    "account": [
+     [
+      "MXF",
+      "in",
+      1,
+      -1,
+      "manual 2"
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "MXF",
+      "in",
+      1,
+      -1,
+      "manual 2"
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "Blave 剛平掉、讀帳還是舊的:快照較新時沒有這一列",
+   "venue": "president",
+   "target": {},
+   "ledger": {},
+   "actual": {},
+   "outside": {
+    "president": {}
+   },
+   "positions": {
+    "TMF": 1
+   },
+   "errors": [],
+   "want": {
+    "account": [
+     [
+      "TMF",
+      "out",
+      1,
+      null,
+      ""
+     ]
+    ],
+    "snapshot": []
+   }
+  },
+  {
+   "name": "快照沒有帳本:outside 不採用,帳上不變",
+   "venue": "president",
+   "target": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "ledger": null,
+   "actual": {
+    "TMF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 2
+   },
+   "errors": [],
+   "want": {
+    "account": [
+     [
+      "MXF",
+      "in",
+      1,
+      0,
+      "manual 1"
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "MXF",
+      "in",
+      0,
+      1,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "name": "細節行:都是 Blave 的,兩列都寫、表底加總",
+   "venue": "president",
+   "target": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "ledger": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "actual": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "outside": {
+    "president": {}
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "detail": {
+    "TMF": {
+     "entry_price": 28400,
+     "unrealized_pnl": 50,
+     "margin": 900
+    },
+    "MXF": {
+     "entry_price": 28300,
+     "unrealized_pnl": 300,
+     "margin": 6000
+    }
+   },
+   "errors": [],
+   "want": {
+    "account": [
+     [
+      "MXF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "MXF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "lines": [
+     "MXF",
+     "TMF"
+    ],
+    "foot": [
+     350,
+     6900
+    ]
+   }
+  },
+  {
+   "name": "細節行:用戶另有 2 口,寫「含手動」、不進表底",
+   "venue": "president",
+   "target": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "ledger": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "actual": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 3
+   },
+   "detail": {
+    "TMF": {
+     "entry_price": 28400,
+     "unrealized_pnl": 50,
+     "margin": 900
+    },
+    "MXF": {
+     "entry_price": 28300,
+     "unrealized_pnl": 300,
+     "margin": 6000
+    }
+   },
+   "errors": [],
+   "want": {
+    "account": [
+     [
+      "MXF",
+      "in",
+      1,
+      0,
+      "manual 2"
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "MXF",
+      "in",
+      1,
+      0,
+      "manual 2"
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "lines": [
+     "MXF",
+     "TMF"
+    ],
+    "foot": null
+   }
+  },
+  {
+   "name": "細節行:Blave 的單等回報中,那一列不寫、不進表底(數字含用戶的口數)",
+   "venue": "president",
+   "target": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "ledger": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "actual": {
+    "TMF": 1,
+    "MXF": 1
+   },
+   "outside": {
+    "president": {
+     "MXF": 2
+    }
+   },
+   "positions": {
+    "TMF": 1,
+    "MXF": 3
+   },
+   "detail": {
+    "TMF": {
+     "entry_price": 28400,
+     "unrealized_pnl": 50,
+     "margin": 900
+    },
+    "MXF": {
+     "entry_price": 28300,
+     "unrealized_pnl": 300,
+     "margin": 6000
+    }
+   },
+   "errors": [
+    {
+     "kind": "order_unconfirmed",
+     "ts": "2026-12-29T01:58:00",
+     "symbol": "MXF",
+     "exchange": "president",
+     "park_id": "p1",
+     "error": "x"
+    }
+   ],
+   "want": {
+    "account": [
+     [
+      "MXF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "snapshot": [
+     [
+      "MXF",
+      "in",
+      1,
+      0,
+      ""
+     ],
+     [
+      "TMF",
+      "in",
+      1,
+      0,
+      ""
+     ]
+    ],
+    "lines": [
+     "TMF"
+    ],
+    "foot": null
+   }
+  }
+ ]
+}

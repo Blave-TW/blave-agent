@@ -125,6 +125,8 @@ check(rounds[:1] == [0] and not [r for r in rounds if 0 < r < 5] and 5 in rounds
       "already reconciled before the record appeared: nothing while gated, and the round right "
       "after 啟動下單 reconciles (force_next — the 5-min heartbeat is not due)")
 
+check(lib.portfolio._config["keep"] is True and lib.portfolio._config["text"], "its __main__ keeps the last settings it read (tests/check_config_unread_rounds.py runs the loop alone)")
+
 # 2b: after 啟動下單 on a machine with nothing bound on the web (Type B on its own .env
 # keys): the reconciler starts clean and idles — no reconcile, no crash, heartbeat fresh
 json.dump({"ids": []}, open(os.path.join(TMP, "manager", "credentials.ui.json"), "w"))

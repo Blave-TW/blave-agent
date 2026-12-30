@@ -91,6 +91,8 @@ LOGIN_OK_PATH = os.path.join(STATE, "fubon_login_ok.json")
 SALT_PATH = os.path.join(STATE, "fubon_account_salt.json")
 # an announced outage that ended in a good read: the reconciler sends its exchange_recovered
 RECOVERED_PATH = os.path.join(STATE, "fubon_recovered.json")
+# this worker's own limit orders (lib/execute's chase), written before each goes out; no other process writes it
+RESTING_PATH = os.path.join(STATE, "fubon_resting.json")
 # = lib/venue_traits fubon bound_marker: written by every start past the gate, never removed
 ENABLED_PATH = os.path.join(STATE, "fubon_futures_enabled.json")
 # = runtime/fubon_service.WANTED: written by the connect flow's last step, removed on rebind / unbind
@@ -127,11 +129,21 @@ UNVERIFIED_EXIT = 4
 STATE_EXIT = 5
 NOT_BOUND_EXIT = 6
 SESSION_LOST_EXIT = 7
+CLOSE_LEAD_S = 60       # no limit order rests this long before the session closes
+RUN_SILENT_S = 90       # a run nobody asked about this long is over: its process is gone
+LIST_EVERY_S = 10.0     # the order list while a limit order rests: a report can be missed
+PULL_WAIT_S = 4.0       # a cancel's end is looked for this long
+PULL_AGAIN_S = 20.0
+RESTING_KEEP_S = 4 * 86400
+RESTING_OPEN_KEEP_S = 30 * 86400   # a record with lots still to be told or booked; manager/reconciler FUBON_SETTLED_KEEP_S outlasts it
+BOOK_LIVE_S = 45.0      # 富邦 sends a heartbeat every 30 s: a stream silent longer is not live
+BOOK_SNAPSHOT_MAX_S = 600.0
 STOP_ON_EOF = "BLAVE_FUBON_STOP_ON_EOF"
 SESSION_LOST_ERR = "富邦連線中斷"
 _STOP = threading.Event()  # set by _watch_stdin; read only between requests
 VERIFIED = venue_traits.readable(venue_traits.FUBON)                        # it logs in and reads
 TRADES = "futures" in venue_traits.verified_modes(venue_traits.FUBON)       # it takes order requests
+CHASES = TRADES and bool(venue_traits.has("fubon", "limit_chase"))   # …and limit orders that rest, for an entry
 ROOTS = contracts.ROOTS
 # 富邦's account symbol → the TAIFEX root. Whole symbols only: a weekly mini is FIMTX4 with the same expiry month.
 # FITM is from one public account's print-out (2024); the test environment lists no TMF (real-account run R3)
@@ -406,8 +418,9 @@ class Session:
         self.sdk = self.acct = self.quotes = None
         self.gone = None            # why this session is over: 'KEY_REVOKED' / 'dropped' / 'stuck'
         self.fill_at = 0.0          # the last fill on the account, anyone's
-        self.reports = collections.deque(maxlen=4000)
+        self._followed = ()         # the orders whose reports are kept (follow); replaced whole, never changed in place
         self.wake = threading.Event()
+        self.book = None            # Book, from the first limit run on
         self._jobs = queue.SimpleQueue()
         self._stuck = False
         threading.Thread(target=self._run, daemon=True, name="fubon-sdk").start()
@@ -459,9 +472,26 @@ class Session:
                 return
             if kind == "fill":
                 self.fill_at = time.time()
-            self.reports.append((kind, _row(content)))
+            for sent in self._followed:
+                sent.reports.append((kind, _row(content)))
             self.wake.set()
         return note
+
+    @contextlib.contextmanager
+    def follow(self, sent):
+        """Inside it `sent` gets every report that comes in, another order's send or end notwithstanding; an earlier one
+        never: 富邦 may use an order number again on another day."""
+        self.track(sent)
+        try:
+            yield
+        finally:
+            self.untrack(sent)
+
+    def track(self, sent):
+        self._followed += (sent,)
+
+    def untrack(self, sent):
+        self._followed = tuple(x for x in self._followed if x is not sent)
 
 
 _MODULES = None
@@ -802,6 +832,7 @@ class Sent:
     def __init__(self, user_def, lots):
         self.uncounted = False   # one of its fills came without a lot count: what the reports add up to is a floor
         self.user_def, self.lots, self.seq_no, self.order_no, self.raw = user_def, lots, None, None, None
+        self.reports = collections.deque(maxlen=4000)   # (kind, row), the whole account's, since Session.follow
 
     def know(self, row):
         self.seq_no = self.seq_no or str(row.get("seq_no") or "") or None
@@ -813,10 +844,10 @@ class Sent:
                 return own == str(theirs)
         return str(row.get("user_def") or "") == self.user_def
 
-    def reported(self, reports):
+    def reported(self):
         """(lots filled, their average, the last status) by this order's own reports. Average 0.0 = not known."""
         fills, status = {}, None
-        for kind, row in list(reports):
+        for kind, row in list(self.reports):
             if not self.mine(row):
                 continue
             self.know(row)
@@ -832,11 +863,11 @@ class Sent:
         priced = lots and all(p for n, p in fills.values() if n)
         return lots, (sum(n * p for n, p in fills.values() if n) / lots if priced else 0.0), status
 
-    def filled(self, reports, row):
-        """(lots filled, their average, the last status reported, whether the lots are known) by the reports and
+    def filled(self, row):
+        """(lots filled, their average, the last status reported, whether the lots are known) by its reports and
         `row`, its line in the order list. The reports are a floor, one may be missing: known = the list gives a count
         that is not behind them."""
-        qty, avg, told = self.reported(reports)
+        qty, avg, told = self.reported()
         listed, money = (_number(row["filled_lot"]), _number(row["filled_money"])) if row is not None else (None, None)
         counted = listed is not None and (listed > qty if self.uncounted else listed >= qty)
         if listed and (listed > qty or listed == qty and not avg):
@@ -951,19 +982,40 @@ def _check_gates(req, fields):
         _check_entry_hold(fields)
 
 
-def _order(code, fields, user_def):
+def _order(code, fields, user_def, price=None):
+    """`price`: a limit order that rests till its session closes; None: a market IOC."""
     sdk, k = _sdk()
     kind = k.FutOptMarketType.Future if tw_clock.session_kind() == "day" else k.FutOptMarketType.FutureNight
     return sdk.FutOptOrder(
-        buy_sell=k.BSAction.Buy if fields["action"] == "buy" else k.BSAction.Sell, symbol=code, price=None,
-        lot=int(fields["qty"]), market_type=kind, price_type=k.FutOptPriceType.Market, time_in_force=k.TimeInForce.IOC,
+        buy_sell=k.BSAction.Buy if fields["action"] == "buy" else k.BSAction.Sell, symbol=code,
+        price=None if price is None else str(price), lot=int(fields["qty"]), market_type=kind,
+        price_type=k.FutOptPriceType.Market if price is None else k.FutOptPriceType.Limit,
+        time_in_force=k.TimeInForce.IOC if price is None else k.TimeInForce.ROD,
         # never Auto: 富邦 would decide open or close by itself
         order_type=k.FutOptOrderType.New if fields["intent"] == "entry" else k.FutOptOrderType.Close, user_def=user_def)
 
 
 def execute(s, req, timeout=None):
     """One request → response dict. A refusal is 'rejected'; a request that came inside the settle window of the
-    previous send is 'deferred' (nothing sent either way)."""
+    previous send is 'deferred' (nothing sent either way). A close ends every limit run of its symbol first; an entry waits
+    for a limit order an earlier process left there."""
+    root, intent, run, before, filled = req.get("symbol"), req.get("intent"), None, _SENT["at"], False
+    if TRADES and root in ROOTS and intent == "reduce":
+        filled = _close_comes(s, root)
+    elif TRADES and intent == "entry":
+        if req.get("run_id") is not None:
+            run = RUNS.get(req["run_id"])
+            if run is None or run["root"] != root or _run_over(run):
+                return {"status": "rejected", "code": RUN_OVER, "error": "this run is over — not sent", "symbol": root}
+        if _entry_waits(root):
+            return {"status": "deferred", "error": "an earlier limit order is still being settled", "symbol": root}
+    out = _execute(s, req, timeout, run)
+    if filled and _SENT["at"] == before:   # the close did not go out: its own marker does not cover that fill
+        _mark_sent()
+    return out
+
+
+def _execute(s, req, timeout, run):
     fields = {k: req.get(k) for k in ("venue", "market", "symbol", "action", "qty", "unit", "intent")}
     try:
         if not TRADES:
@@ -980,11 +1032,15 @@ def execute(s, req, timeout=None):
         months = req.get("book_months")
         if months is not None and not (isinstance(months, list) and all(isinstance(m, str) for m in months)):
             raise ValueError("the request's book_months is not a list of months")
+        months = _with_own(months, run)
         read_at = time.time()
         snap = read_positions(s)
         read_s = round(time.time() - read_at, 2)
         code = pick_contract(snap["positions"], fields["symbol"], fields["intent"], fields["action"],
                              int(fields["qty"]), snap["listed"], book_months=months)
+        if run and code != run["contract"]:   # what the run filled is booked in one month
+            run["over"] = "month"
+            return {"status": "rejected", "code": RUN_OVER, "error": "the month rolled during this run — not sent", "symbol": code}
         user_def = "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(6))
         order = _order(code, fields, user_def)
         if s.gone:
@@ -1016,10 +1072,10 @@ def execute(s, req, timeout=None):
             _log(f"client_tag book not written: {type(e).__name__}")
     sent = Sent(user_def, int(fields["qty"]))
     deadline = time.time() + (timeout or max(5.0, float(req["expires_at"]) - time.time()))
-    s.reports.clear()
     sent_at = time.time()
     try:
-        end, qty, avg, err = _send(s, sent, order, deadline)
+        with s.follow(sent):   # before the send: a report can come before place_order returns
+            end, qty, avg, err = _send(s, sent, order, deadline)
     except Exception as e:  # noqa: BLE001 — past the send: whatever could not be read, it is not a refusal
         end, qty, avg, err = "unknown", 0, 0.0, _sanitize(e)
     took = {"read_s": read_s, "report_s": round(time.time() - sent_at, 2)}   # what a request's time limit has to hold
@@ -1081,7 +1137,7 @@ def _look(s, sent, msg, code, deadline):
             time.sleep(REQUEST_CHECK_S)
     else:
         code = code if code == SYMBOL_ERR else None
-    qty, avg, _status = sent.reported(s.reports)
+    qty, avg, _status = sent.reported()
     if row is not None or qty or sent.uncounted:
         end = _follow(s, sent, deadline, refused=code == SYMBOL_ERR or code in REJECTED)
         return end if reject_code(end[3]) or not msg else (*end[:3], msg)
@@ -1126,7 +1182,7 @@ def _follow(s, sent, deadline, refused=False):
                 row, fresh = now or row, now is not None and now["status"] is not None
             except Exception as e:  # noqa: BLE001
                 _log(f"order list not read: {_sanitize(e)}")
-        qty, avg, told, counted = sent.filled(s.reports, row)
+        qty, avg, told, counted = sent.filled(row)
         if s.gone and not fresh:   # the list as it was before the line dropped: not the final count
             counted = False
         if row is not None:
@@ -1167,7 +1223,7 @@ def _take_back(s, sent):
         _log(f"pre-order not canceled: {_sanitize(e)}")
         row = None
         done = False
-    qty, avg, _told, counted = sent.filled(s.reports, row)
+    qty, avg, _told, counted = sent.filled(row)
     if qty:
         return ("Filled" if qty >= sent.lots else "Cancelled" if done and counted else "unknown"), qty, avg, ""
     if not counted and (row is not None or sent.uncounted):
@@ -1177,26 +1233,524 @@ def _take_back(s, sent):
     return "unknown", 0, 0.0, "a pre-order that could not be canceled"
 
 
+# ── limit orders that rest: the entry side of lib/execute's chase ────────────
+# One run = one entry worked by lib/execute's thread (lib/order_fubon.LimitRun): it posts, asks, cancels, posts again, and its
+# remainder goes as an ordinary market request that names the run. Each request is answered at once; what rests is kept in
+# RESTING_PATH. A lot count is final only from an order list read after the cancel. 富邦 has no post-only order.
+RUN_OVER = "run_over"
+RUNS = {}      # {run_id: {root, action, contract, months, began, asked, over}}, this process's
+_CLOSED = {}   # {root: when this process last took a close of it}
+_UP = {"at": time.time()}   # a run that began before this process did is not this process's to go on with
+_LIMITS = {}   # {rid: Resting}, the settled ones of the last days included
+_HOLD = {"until": 0.0}      # RESTING_PATH did not read: what may rest is not known until that session closes
+
+
+class Resting:
+    """One limit order of a run. `done`: 富邦's list has said how it ended, `filled` lots. `ends`: the close of its session.
+    phase "lost": a list read after that close does not have it, and the account has to tell (manager/reconciler, from `held`: what
+    the account held without it, by month, read at `held_at`). `steps`: [when seen, lots by then]."""
+    KEPT = ("rid", "run", "root", "contract", "action", "lots", "price", "user_def", "at", "ends", "done", "filled", "avg", "phase",
+            "held", "held_at", "steps")
+
+    def __init__(self, sent=None, **kw):
+        self.done, self.filled, self.avg, self.phase = False, 0, 0.0, "sending"
+        self.held, self.held_at, self.steps = None, None, []
+        self.__dict__.update(kw)
+        self.sent = sent or Sent(self.user_def, self.lots)
+        self.listed, self.pull_at, self.fill_at = 0.0, 0.0, 0.0
+
+    def row(self):
+        return {**{k: getattr(self, k) for k in self.KEPT}, "order_no": self.sent.order_no, "seq_no": self.sent.seq_no}
+
+    def out(self):
+        """Is 富邦 still to say how it ended? Past its session too: it may have filled with nobody looking."""
+        return not self.done and self.phase != "lost"
+
+    def over(self):
+        """Its session is over, and what filled in it is in a list read from here on."""
+        return time.time() >= self.ends + fubon_vault.ORDER_SETTLE_S
+
+
+def _save_resting():
+    now = time.time()
+    for rid in [r for r, o in _LIMITS.items() if now - o.at > (RESTING_KEEP_S if o.done and not o.filled else RESTING_OPEN_KEEP_S)]:
+        del _LIMITS[rid]
+    _atomic_write(RESTING_PATH, {"at": now, "key_fp": _KEY_FP, "orders": [o.row() for o in _LIMITS.values()]})
+
+
+def _keep_resting():
+    try:
+        _save_resting()
+    except OSError as e:   # the orders themselves are known here; the next change writes them all again
+        _log(f"limit orders not written ({type(e).__name__})")
+
+
+def _load_resting(s, bound_key):
+    """What the process before this one left, of a session that is over too: settled by _tend before a new entry goes out.
+    No file: nothing, and none is made."""
+    RUNS.clear()
+    _LIMITS.clear()
+    _HOLD["until"] = 0.0
+    _UP["at"] = time.time()
+    try:
+        doc = load_json(RESTING_PATH, encoding="utf-8")
+        rows = doc["orders"] if doc.get("key_fp") == bound_key else []
+        for r in rows:
+            nos = {k: r.pop(k) for k in ("order_no", "seq_no")}
+            o = Resting(**r)
+            o.sent.order_no, o.sent.seq_no = nos["order_no"], nos["seq_no"]
+            _LIMITS[o.rid] = o
+            if o.out():
+                s.track(o.sent)
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
+        _HOLD["until"] = tw_clock.session_end() or 0.0
+        guard.audit("limit_record_unreadable", venue=venue_traits.FUBON, error=type(e).__name__)
+        _log(f"the record of limit orders does not read ({type(e).__name__}) — no entry until this session closes")
+
+
+def _run_over(run):
+    return run["over"] or run["began"] <= _CLOSED.get(run["root"], 0.0)
+
+
+def _left_out():
+    """The orders not settled that belong to no run that goes on."""
+    return [o for o in list(_LIMITS.values()) if o.out() and (o.run not in RUNS or _run_over(RUNS[o.run]))]
+
+
+def _entry_waits(root):
+    return time.time() < _HOLD["until"] or any(o.root == root for o in _left_out())
+
+
+def _with_own(months, run):
+    """`months` (the book's) and the one this run has filled lots in: the book has none of them until the run ends."""
+    if months is None or not run or not any(o.filled or o.sent.reported()[0] for o in _LIMITS.values() if o.run == run["id"]):
+        return months
+    return sorted({*months, contracts.ym(*contracts.month_of(run["contract"]))})
+
+
+def _mark_sent():
+    """A limit fill counts as a send from here: no read before the settle window is over is acted on."""
+    try:
+        fubon_vault.mark_order_sent()
+    except OSError as e:
+        _log(f"last-order marker not written ({type(e).__name__})")
+    _SENT["at"] = fubon_vault._last_order_mem or time.time()
+
+
+def _its(o, row):
+    """`row`, or None when it is another order's: an order number is used again on another day."""
+    if row is not None and (_name(row["buy_sell"]) != ("Buy" if o.action == "buy" else "Sell") or _number(row["lot"]) not in (None, o.lots)
+                            or str(row["user_def"] or o.user_def) != o.user_def):
+        return None
+    return row
+
+
+def _seen(s, o, row, over=False):
+    """What the reports and `row` (its line in a list read just now, or None) say of `o`. True: it has ended and its lots are
+    known. A row of status 10 is not an end, whatever it lists: a limit order stays out with part of it filled — until its
+    session is `over`."""
+    row = _its(o, row)
+    qty, avg, _told, counted = o.sent.filled(row)
+    if qty > o.filled:
+        o.fill_at = time.time()
+        o.filled, o.avg = min(qty, o.lots), avg
+        o.steps.append([o.fill_at, o.filled])
+        _keep_resting()
+    status = None if row is None or row["status"] is None else int(row["status"])
+    if qty >= o.lots or counted and (over or status in (30, 40, 90)):
+        if qty > o.lots:
+            guard.audit("limit_overfill", contract=o.contract, lots=o.lots, fill_qty=qty)
+        o.done, o.phase = True, "done"
+        s.untrack(o.sent)
+        _keep_resting()
+        guard.audit("limit_ended", contract=o.contract, lots=o.lots, fill_qty=o.filled, action=o.action)
+    return o.done
+
+
+def _pull(s, o, wait=PULL_WAIT_S):
+    """Cancel `o` and read the list after it; past its session, only read. True: it has ended and its lots are known; False: not
+    known — "lost" when that list does not have it."""
+    until, canceled, gone = time.time() + wait, False, False
+    while not o.done:
+        row, over = None, o.over()
+        try:
+            if o.sent.raw is None and not over:
+                _seen(s, o, _own_row(s, o.sent))
+            if o.done:
+                break
+            if o.sent.raw is not None and not canceled and not over:
+                r = s.call("cancel", s.sdk.futopt.cancel_order, s.acct, o.sent.raw)
+                canceled = getattr(r, "is_success", False) is True   # a refused one: what filled is in the list just the same
+            row = _own_row(s, o.sent)
+            o.listed = time.time()
+            gone = over and _its(o, row) is None
+        except Exception as e:  # noqa: BLE001
+            _log(f"limit order not settled: {_sanitize(e)}")
+        if _seen(s, o, row, over) or gone or s.gone or time.time() >= until:
+            break
+        _beat()
+        time.sleep(min(QUERY_EVERY_S, max(0.0, until - time.time())))
+    if not o.done:
+        was, o.phase = o.phase, "lost" if gone else "unknown"
+        o.pull_at = time.time() + PULL_AGAIN_S
+        if o.phase != was:
+            _keep_resting()
+        if gone:
+            s.untrack(o.sent)
+            guard.audit("limit_not_listed", contract=o.contract, lots=o.lots, fill_qty=o.filled, action=o.action)
+    return o.done
+
+
+def _close_comes(s, root):
+    """A close of `root` was taken: no run of it goes on, whether or not it has an order out now, and what is out is pulled
+    first. True when any of it filled."""
+    _CLOSED[root] = time.time()
+    filled = False
+    for run in RUNS.values():
+        if run["root"] == root:
+            run["over"] = run["over"] or "close"
+            filled = filled or bool(_with_own([], run))
+    for o in [o for o in _LIMITS.values() if o.root == root and o.out()]:
+        _pull(s, o)
+        filled = filled or bool(o.filled)
+    return filled
+
+
+def _pull_all(s, wait=5.0):
+    """Before the logout: nothing of a run stays out."""
+    until = time.time() + wait
+    for o in [o for o in _LIMITS.values() if o.out()]:
+        if s is None or s.gone or s._stuck or time.time() >= until:
+            return
+        _pull(s, o, min(1.0, max(0.0, until - time.time())))
+
+
+def _tend(s):
+    """One look at what is not settled: 富邦's list every LIST_EVERY_S; pulled when its run is over, its process silent or the
+    session about to close."""
+    if not any(o.out() for o in _LIMITS.values()):
+        return
+    now = time.time()
+    for run in RUNS.values():
+        if now - run["asked"] > RUN_SILENT_S:
+            run["over"] = run["over"] or "silent"
+    left = {o.rid for o in _left_out()}
+    for o in [o for o in _LIMITS.values() if o.out()]:
+        if s.gone:
+            return
+        end, was = contracts.closes_at(o.contract), o.filled
+        if o.rid in left or end is None or min(end, o.ends) - now <= CLOSE_LEAD_S:
+            if now >= o.pull_at and (_pull(s, o, 0.0) and o.filled or o.filled > was) \
+                    and (o.run not in RUNS or RUNS[o.run]["over"] == "silent"):
+                _mark_sent()   # nobody else will: its run's process is gone
+        elif now - o.listed >= LIST_EVERY_S:
+            o.listed = now
+            try:
+                _seen(s, o, _own_row(s, o.sent))
+            except Exception as e:  # noqa: BLE001
+                _log(f"order list not read: {_sanitize(e)}")
+
+
+class Book:
+    """The best bid and ask of the month a run works, from 富邦's stream (`books`): its REST quote has only those at the last
+    trade. Written from 富邦's documentation, not run yet: anything not understood reads as no quote."""
+
+    def __init__(self, client):
+        self.client, self.at, self.dead, self.up, self.key, self.best = client, 0.0, False, False, None, None
+        for name, fn in (("message", self._message), ("disconnect", self._down), ("error", self._down)):
+            client.on(name, fn)
+        self._start()
+
+    def _start(self):
+        self.started, self.dead, self.up = time.time(), False, False
+        # a thread of its own: connect() waits in a loop with no end, and s.call's would count as a stuck session
+        threading.Thread(target=self._connect, daemon=True, name="fubon-book").start()
+
+    def _connect(self):
+        try:
+            self.client.connect()
+            self.up, self.at = True, time.time()
+            self._subscribe()
+        except Exception as e:  # noqa: BLE001
+            self.dead = True
+            _log(f"quote stream not up: {_sanitize(e)}")
+
+    def _down(self, *_a):
+        self.dead, self.best = True, None
+        if not self.up:   # ends connect()'s loop: it looks at nothing else
+            self.client.error, self.client.auth_status = ConnectionError("quote stream closed"), 3
+
+    def _subscribe(self):
+        if self.key and self.up:
+            self.client.subscribe({"channel": "books", "symbol": self.key[0], "afterHours": self.key[1]})
+
+    def watch(self, code):
+        key = (code, tw_clock.session_kind() == "night")
+        if self.dead and time.time() - self.started >= 30:
+            self.key, self.best = key, None
+            try:
+                self.client.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+            self._start()
+        elif key != self.key:
+            try:
+                self.key, self.best = key, None
+                self._subscribe()
+            except Exception as e:  # noqa: BLE001
+                self.dead = True
+                _log(f"quote stream not asked: {_sanitize(e)}")
+
+    def _message(self, raw):
+        try:
+            self.at = time.time()
+            m = json.loads(raw)
+            d = m.get("data")
+            if m.get("event") not in ("data", "snapshot") or m.get("channel", "books") != "books" or not self.key \
+                    or d.get("symbol") != self.key[0]:
+                return
+            # subscribed while its session is shut: the snapshot is of the one before
+            if m["event"] == "snapshot" and time.time() - float(d.get("time") or 0) / 1e6 > BOOK_SNAPSHOT_MAX_S:
+                return
+            bid, ask = ((_number((d.get(k) or [{}])[0].get("price")) or 0.0) for k in ("bids", "asks"))
+            self.best = None if d.get("isTrial") or not 0 < bid < ask else (bid, ask)
+        except Exception:  # noqa: BLE001
+            self.best = None
+
+    def now(self):
+        return self.best if self.up and not self.dead and time.time() - self.at <= BOOK_LIVE_S else None
+
+
+def _watch(s, code):
+    if s.book is None:
+        s.book = Book(s.sdk.marketdata.websocket_client.futopt)
+    s.book.watch(code)
+
+
+def _limit_request(req):
+    """The fields of a request that may lead to a send, checked as a market order's are."""
+    if not CHASES:
+        raise UserRefusal("富邦限價追價還沒開放，這筆單沒有送出")
+    fields = {k: req.get(k) for k in ("venue", "market", "symbol", "action", "qty", "unit", "intent")}
+    _check_request(fields)
+    if fields["intent"] != "entry":
+        raise ValueError("a limit order is for an entry only — not sent")
+    if time.time() > float(req.get("expires_at") or 0):
+        raise ValueError("request expired before the worker took it")
+    months = req.get("book_months")
+    if months is not None and not (isinstance(months, list) and all(isinstance(m, str) for m in months)):
+        raise ValueError("the request's book_months is not a list of months")
+    _check_gates(req, fields)
+    return fields, months
+
+
+def _limit_open(s, req):
+    """A run may start: the month it works, checked as for a market entry."""
+    fields, months = _limit_request(req)
+    root, now = fields["symbol"], time.time()
+    if float(req["began"]) <= max(_CLOSED.get(root, 0.0), _UP["at"]):
+        return {"status": RUN_OVER}
+    if _entry_waits(root):
+        return {"status": "deferred", "error": "an earlier limit order is still being settled"}
+    snap = read_positions(s)
+    code = pick_contract(snap["positions"], root, "entry", fields["action"], int(fields["qty"]), snap["listed"], book_months=months)
+    for old in [k for k, r in RUNS.items() if now - r["asked"] > 3600]:
+        del RUNS[old]
+    RUNS[req["run_id"]] = {"id": req["run_id"], "root": root, "action": fields["action"], "contract": code,
+                           "began": float(req["began"]), "asked": now, "over": None}
+    try:
+        _watch(s, code)
+    except Exception as e:  # noqa: BLE001 — no quote: the run posts nothing and its lots go market
+        _log(f"quote stream not asked for: {_sanitize(e)}")
+    return {"status": "open", "symbol": code}
+
+
+def _limit_place(s, req):
+    """One limit order out. `rid` names it from before the send: 'resting', or 'unknown' (it may be out), a refusal, RUN_OVER."""
+    fields, months = _limit_request(req)
+    run, rid, now = RUNS.get(req["run_id"]), str(req["rid"]), time.time()
+    if run is None or _run_over(run) or (run["root"], run["action"]) != (fields["symbol"], fields["action"]):
+        return {"status": RUN_OVER}
+    run["asked"] = now
+    price = _number(req.get("price"))
+    if price is None or price <= 0 or price != int(price):   # these three trade in whole points
+        raise ValueError(f"price {req.get('price')!r} is not a whole number of points — not sent")
+    if rid in _LIMITS or any(o.out() for o in _LIMITS.values() if o.run == run["id"]):
+        raise ValueError("this run already has an order out — not sent")
+    end = contracts.closes_at(run["contract"])
+    if end is None or end - now <= CLOSE_LEAD_S:
+        return {"status": "closing"}
+    snap = read_positions(s)
+    code = pick_contract(snap["positions"], fields["symbol"], "entry", fields["action"], int(fields["qty"]), snap["listed"],
+                         book_months=_with_own(months, run))
+    if code != run["contract"]:
+        run["over"] = "month"
+        return {"status": RUN_OVER}
+    user_def = "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(6))
+    order = _order(code, fields, user_def, int(price))
+    if s.gone:
+        raise SessionGone("the 富邦 session ended before the send")
+    if time.time() > float(req["expires_at"]):
+        raise ValueError("request expired while the account was being read")
+    _check_gates(req, fields)
+    held = req.get("held") if isinstance(req.get("held"), dict) else None
+    o = Resting(rid=rid, run=run["id"], root=run["root"], contract=code, action=run["action"], lots=int(fields["qty"]),
+                price=int(price), user_def=user_def, at=time.time(), ends=end, held=held, held_at=_number(req.get("held_at")))
+    _LIMITS[rid] = o
+    try:
+        _save_resting()
+    except OSError as e:
+        del _LIMITS[rid]
+        raise ValueError(f"the limit order's record was not written ({type(e).__name__}) — not sent") from None
+    guard.audit("limit_sent", contract=code, price=int(price), **fields)
+    s.track(o.sent)
+    return _posted(s, o, order)
+
+
+def _posted(s, o, order):
+    """The send, and what 富邦 said to it. No yes: the order list decides, as in _look."""
+    msg, answered = "", False
+    try:
+        r = s.call("place_order", s.sdk.futopt.place_order, s.acct, order)
+        answered, msg = True, str(getattr(r, "message", "") or "")
+        if getattr(r, "is_success", False) is True:
+            if getattr(r, "data", None) is not None:
+                o.sent.raw = r.data
+                o.sent.know(_row(r.data))
+            if getattr(o.sent.raw, "is_pre_order", False) is True or getattr(o.sent.raw, "status", None) == 0:
+                done = _pull(s, o)
+                return {"status": "closing"} if done and not o.filled else _limit_answer(o)
+            return _resting(o)
+    except Exception as e:  # noqa: BLE001 — may have reached the exchange
+        msg = _sanitize(e)
+        answered = SYMBOL_ERR in str(e)
+    code, row, read = reject_code(msg) if answered else None, None, False
+    for _ in range(3):
+        try:
+            row, read = _own_row(s, o.sent), True
+            break
+        except (SdkStuck, SessionGone):
+            break
+        except Exception as e:  # noqa: BLE001
+            _log(f"order list not read: {_sanitize(e)}")
+            time.sleep(REQUEST_CHECK_S)
+    if row is not None and not _seen(s, o, row):
+        return _resting(o)
+    if o.filled:
+        return _resting(o)
+    if o.done or row is None and (code == SYMBOL_ERR or read and code in REJECTED):
+        o.done, o.phase = True, "done"
+        s.untrack(o.sent)
+        _keep_resting()
+        if code in NOT_TRADABLE:
+            _UNTRADABLE.add(o.contract)
+        err = redact(str((row or {}).get("error_message") or "") or msg or "refused with no message")[:200]
+        guard.audit("order_error", error=err, contract=o.contract, code=code)
+        return {"status": "rejected", "from_broker": True, "error": err, "code": code or reject_code(err), "symbol": o.contract}
+    o.phase = "unknown"
+    _keep_resting()
+    guard.audit("order_unknown_status", error=redact(msg)[:200], contract=o.contract)
+    return _limit_answer(o)
+
+
+def _resting(o):
+    o.phase = "resting"
+    _keep_resting()
+    return _limit_answer(o)
+
+
+def _limit_answer(o):
+    return {"status": "resting" if o.phase == "resting" else "done" if o.done else "unknown", "rid": o.rid, "symbol": o.contract,
+            "filled": o.filled, "avg": o.avg or None, "ordno": o.sent.order_no or "", "seqno": o.sent.seq_no or "", "ends": o.ends}
+
+
+def _limit_status(s, req):
+    """What this process knows now, and the best bid and ask: 富邦 is not asked. Never what an order is settled by."""
+    run, o = RUNS.get(req.get("run_id")), _LIMITS.get(req.get("rid"))
+    if run:
+        run["asked"] = time.time()
+    best = s.book.now() if s.book is not None else None
+    told = None
+    if o is not None and not o.done:
+        _seen(s, o, None)
+        told = o.sent.reported()[2]
+    out = _limit_answer(o) if o is not None else {"status": "none"}
+    return dict(out, ended=bool(o is not None and (o.done or told in (30, 40, 90))), over=run is None or bool(_run_over(run)),
+                bid=best and best[0], ask=best and best[1])
+
+
+def _limit_cancel(s, req):
+    """'done' with the lots of a list read after the cancel, or 'unknown'."""
+    o = _LIMITS.get(req.get("rid"))
+    if o is None:
+        return {"status": "unknown", "error": "no such limit order here"}
+    if o.run in RUNS:
+        RUNS[o.run]["asked"] = time.time()
+    if not o.done:
+        o.phase = "resting"
+        _pull(s, o)
+    return _limit_answer(o)
+
+
+def _limit_end(s, req):
+    """The run is over. What it filled counts as a send from here, before its thread lets the symbol go."""
+    run = RUNS.pop(req.get("run_id"), None)
+    mine = [o for o in _LIMITS.values() if o.run == req.get("run_id")]
+    if run is not None:
+        for o in [o for o in mine if o.out()]:
+            _pull(s, o)
+    if any(o.out() or o.fill_at > _SENT["at"] for o in mine):
+        _mark_sent()
+    return {"status": "ended"}
+
+
+# {kind: fn(s, req) → the answer}: the requests that are answered at once. One sends no market order, waits for no fill
+# and no settle window; of them only the end of a run writes the last-order marker.
+ASKS = {"limit_open": _limit_open, "limit_place": _limit_place, "limit_status": _limit_status, "limit_cancel": _limit_cancel,
+        "limit_end": _limit_end}
+
+
+def _waiting(skip):
+    """The names of the requests nobody has taken, in the order to serve them: by the digit lib/order_fubon puts first
+    (a close, then a cancel, then the rest), the oldest first within one. No digit: with the rest."""
+    try:
+        names = [n for n in os.listdir(ORDERS_DIR) if n.endswith((".req.json", ".ask.json")) and n not in skip]
+    except OSError:
+        return []
+    return sorted(names, key=lambda n: (n[:2] if n[:2] in ("0-", "1-") else "2-", _mtime(os.path.join(ORDERS_DIR, n))))
+
+
+def _answer(s, req, ask):
+    if s.gone:
+        raise UserRefusal("富邦連線中斷，這筆單沒有送出")
+    if not ask:
+        return execute(s, req)
+    fn = ASKS.get(req.get("kind"))
+    if fn is None:   # never read as an order
+        raise ValueError(f"request kind {req.get('kind')!r} is not one this worker knows — nothing sent")
+    return fn(s, req)
+
+
 def serve_requests(s):
-    """Take every pending request (oldest first). Returns how many were served. Open for reading alone: none."""
+    """Serve as many requests as are waiting now, looking again before each: a close that came in meanwhile goes next.
+    Returns how many were served. Open for reading alone: none."""
     if not TRADES:
         return 0
-    try:
-        names = sorted((n for n in os.listdir(ORDERS_DIR) if n.endswith(".req.json")),
-                       key=lambda n: _mtime(os.path.join(ORDERS_DIR, n)))
-    except OSError:
-        return 0
-    served = 0
-    for n in names:
-        base = os.path.join(ORDERS_DIR, n[:-len(".req.json")])
+    served, skip = 0, set()
+    for _ in range(len(_waiting(skip))):
+        n = next(iter(_waiting(skip)), None)
+        if n is None:
+            break
+        skip.add(n)
+        base, ask = os.path.join(ORDERS_DIR, n[:-len(".req.json")]), n.endswith(".ask.json")
         try:
-            os.rename(base + ".req.json", base + ".taken")  # the requester can no longer cancel it
+            os.rename(os.path.join(ORDERS_DIR, n), base + ".taken")  # the requester can no longer cancel it
         except OSError:
             continue
         try:
-            if s.gone:
-                raise UserRefusal("富邦連線中斷，這筆單沒有送出")
-            resp = execute(s, load_json(base + ".taken", encoding="utf-8"))
+            resp = _answer(s, load_json(base + ".taken", encoding="utf-8"), ask)
         except Exception as e:  # noqa: BLE001
             resp = {"status": "rejected", "error": redact(e)[:200] if isinstance(e, UserRefusal) else _sanitize(e)}
         try:
@@ -1232,10 +1786,22 @@ def _sweep_orders():
 
 
 def _beat():
+    """The file's time is the beat; its text says whether this worker takes limit requests (lib/order_fubon._takes_limits: one
+    from before an update says nothing). Never emptied to be written: read in between, it would say the worker is an old one."""
+    word = "limits" if CHASES else ""
     try:
-        os.makedirs(os.path.dirname(HEARTBEAT_PATH), exist_ok=True)
-        with open(HEARTBEAT_PATH, "w"):
+        try:
+            with read_retry(open, HEARTBEAT_PATH, encoding="utf-8") as f:
+                if f.read() == word:
+                    os.utime(HEARTBEAT_PATH)
+                    return
+        except (OSError, ValueError):
             pass
+        os.makedirs(os.path.dirname(HEARTBEAT_PATH), exist_ok=True)
+        tmp = f"{HEARTBEAT_PATH}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(word)
+        atomic_replace(tmp, HEARTBEAT_PATH)
     except OSError:
         pass
 
@@ -1602,11 +2168,13 @@ def _serve(c):
     s, on_request = None, False
     try:
         s = _login_with_retry(c, bound_key, outage)
+        _load_resting(s, bound_key)
         return _run(s, bound_key, outage)
     except (SystemExit, KeyboardInterrupt) as e:
         on_request = isinstance(e, KeyboardInterrupt) or not e.code
         raise
     finally:
+        _pull_all(s)
         close_session(s)
         if on_request or _STOP.is_set():
             # a session that ended on request: the next start is no crash, and still waits the first spacing. No login
@@ -1717,6 +2285,7 @@ def _run(s, bound_key, outage):
                     _publish(cur)
         before = _SENT["at"]
         served = serve_requests(s)
+        _tend(s)
         if served and confirm == "done" and cur and _LAST.get("query_started_at", 0) > float(cur.get("query_started_at") or 0):
             cur = dict(cur, **_LAST)   # a pre-send read is a positions read like any other
             _publish(cur)

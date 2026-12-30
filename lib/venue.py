@@ -114,7 +114,10 @@ def bind(venue_id, env):
     ("{ID}_PASSPHRASE": ... for okx)}. Exactly this venue's key names, nothing
     else. Returns a summary without key values: {"venue", "written" (env
     names), "bound" (venue ids with a complete pair in `.env`), "evicted"
-    (venue ids the bind replaced — trading was halted for them)}."""
+    (venue ids the bind replaced — trading was halted for them), "paused" (this is
+    the machine's first real account and strategies that order by themselves are
+    scheduled: trading was paused first), "paused_strategies" (their names; empty
+    while "paused" = the schedule could not be read)}."""
     try:  # writes .env: Stop in the chat never kills this process (lib/guard)
         from lib import guard
         guard.mark_money_process()
@@ -157,11 +160,14 @@ def bind(venue_id, env):
     # bound set from .env pairs, not the manifest: a pre-manifest machine has no
     # manifest yet, but the runtime evicts + halts the old venue all the same
     before = _bound_ids(cl)
-    cl._in_workspace(cl._cmd_credentials, args)
+    ack = cl._in_workspace(cl._cmd_credentials, args)
+    ack = ack if isinstance(ack, dict) else {}   # an older runtime answers a string, or without these fields
     bound = _bound_ids(cl)
     return {
         "venue": vid,
         "written": want,
         "bound": sorted(bound),
         "evicted": sorted(before - bound),
+        "paused": ack.get("first_bind_paused") is True,
+        "paused_strategies": list(ack.get("first_bind_strategies") or []),
     }

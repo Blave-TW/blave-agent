@@ -652,10 +652,9 @@ ACCOUNTS_CAPS = 1
 MAX_ACCOUNTS = 5   # = api openclaw/accounts.MAX_ACCOUNTS: the fuse until spec §4.5 is measured
 # touched after an account is added: manager/start_reconciler.sh plans at once and removes it (_request_replan)
 ACCOUNTS_REPLAN_PATH = os.path.join(WORKSPACE_STATE, "accounts_replan")
-# the pause an account got when it was added, before 1.1.200 (Wei 12-21: an added account is no longer
-# paused). One still on goes with the whole-machine start, as an automatic pause does. Remove with the
-# _user_paused and portfolio_reporter._account_halt cases when no cloud report carries
-# halt.source == "account_added" (spec §4.3 item 8)
+# the pause an account has from being added until its first start: 永豐 added beside others (Wei 12-29,
+# pause_added_sinopac), and any account added before 1.1.200 (Wei 12-21: no other is paused). Not the user's: the
+# whole-machine start lifts it, as an automatic pause
 ACCOUNT_ADDED = "account_added"
 # An account's pause the whole-machine start leaves on (Wei 12-13, M5): the user's own. Every other source
 # is an automatic pause, and goes with the machine's HALT.
@@ -856,19 +855,19 @@ def _guard_audit(event, **kw):
 
 
 def _user_pause_path(acct):
-    """state/accounts/<id>/USER_PAUSE: the user paused this account (source account_added: added before
-    1.1.200, not the user's). Its own file, not a field of the HALT: the account's reconciler rewrites that
+    """state/accounts/<id>/USER_PAUSE: the user paused this account (source account_added: not started since
+    it was added, not the user's). Its own file, not a field of the HALT: the account's reconciler rewrites that
     HALT whole (lib/guard.trip_halt) on an automatic pause and would drop it — then a whole-machine start
     would lift the user's (M5)."""
     return os.path.join(WORKSPACE_STATE, "accounts", acct, "USER_PAUSE")
 
 
 def _trip_account_halt(acct, reason, source, keep=False, **extra):
-    """One account's pause (lib/guard's shape: ts, reason, source). The user's own (source web) also
-    writes USER_PAUSE first. keep=True: a pause already on stays as written (False
+    """One account's pause (lib/guard's shape: ts, reason, source). The user's own (source web) and an added
+    account's also write USER_PAUSE first. keep=True: a pause already on stays as written (False
     returned). Raises when a file cannot be written — nothing was paused then."""
     path = _account_halt_path(acct)
-    if source in _ACCOUNT_PAUSE_KEPT:
+    if source in _ACCOUNT_PAUSE_KEPT or source == ACCOUNT_ADDED:
         _write_atomic(_user_pause_path(acct), json.dumps({"source": source, "at": int(_clock())}))
     if keep and os.path.exists(path):
         return False
@@ -1011,9 +1010,8 @@ def _auto_paused(acct):
 
 
 def _user_paused(acct):
-    """USER_PAUSE is on and is the user's: not the account_added one an account got when added before 1.1.200
-    (its HALT may since be the reconciler's: the source stays in USER_PAUSE). Unreadable = the user's. The
-    account_added case goes with ACCOUNT_ADDED (its removal condition there)."""
+    """USER_PAUSE is on and is the user's: not the account_added one an account got when it was added
+    (its HALT may since be the reconciler's: the source stays in USER_PAUSE). Unreadable = the user's."""
     path = _user_pause_path(acct)
     if not os.path.exists(path):
         return False
@@ -1953,6 +1951,9 @@ def _cmd_credentials(args, _channel=False, *, _hl_commit=None):
     says it can trade — a lead portfolio's key; ipRestrict null = not readable), "book_account"?: {venue: "ok"|"reset"|"unreadable"|
     "transient"}} — `book_account` = what the bind-time account-id read decided
     for each venue's book (_bind_book_accounts; absent when nothing was read);
+    `first_bind_paused`: true and `first_bind_strategies`: [names] = this machine's first real account came
+    while strategies that order by themselves are scheduled, so trading was paused first (_pause_first_bind;
+    both absent otherwise; an empty list = the schedule could not be read);
     `binance` is null when the payload was not a Binance
     bind, and a runtime that predates this returns the STRING "credentials=N"
     instead, which is how a caller tells "not checked here" from "checked and
@@ -2038,6 +2039,12 @@ def _cmd_credentials(args, _channel=False, *, _hl_commit=None):
     # switch → the vault, sentinels + certificate path + production host → .env
     env = president_connect.divert_credentials(env, local=_local_mode())
 
+    # what orders by itself here, asked before the lock (reading the schedule can take its whole timeout)
+    self_ordering = (set(), False)
+    if not _local_mode() and writing - {"PAPER", venue_traits.SINOPAC.upper()}:
+        self_ordering = _self_ordering_strategies()
+    first_paused = False
+
     path = os.path.join(WORKSPACE, ".env")
     with _env_lock():
         lines = []
@@ -2093,6 +2100,20 @@ def _cmd_credentials(args, _channel=False, *, _hl_commit=None):
                 except Exception as e:
                     raise RuntimeError(f"rebind halt not set ({type(e).__name__}) — "
                                        f".env unchanged, the current account stays bound") from e
+        if binding - {"PAPER"} and not _local_mode():
+            had = _venue_cred_ids(lines)
+            if binding == {venue_traits.SINOPAC.upper()}:
+                # its signing review sends a simulation order, which a pause refuses: run_finish pauses instead,
+                # by this mark (a certificate or key changed meanwhile leaves it as it is)
+                if venue_traits.SINOPAC.upper() not in had:
+                    sinopac_service.mark_first_bind(WORKSPACE, not had)
+            else:
+                try:   # left by a 永豐 bind whose .env write failed: this account is the first one now
+                    sinopac_service.mark_first_bind(WORKSPACE, False)
+                except OSError as e:
+                    _log(f"first-bind mark not removed ({type(e).__name__})")
+                if not had and any(self_ordering):
+                    first_paused = _pause_first_bind("/".join(sorted(i.lower() for i in binding)))
         kept += [f"{k}={env[k]}" for k in env]
         if _hl_commit is not None:   # every refusal is behind us: the pending key becomes the bound one (§3.7 ①)
             hyperliquid_connect.promote(_hl_commit, HL, env["HYPERLIQUID_API_KEY"])
@@ -2180,7 +2201,52 @@ def _cmd_credentials(args, _channel=False, *, _hl_commit=None):
     out = {"credentials": len(env), "binance": binance}
     if book_account:
         out["book_account"] = book_account
+    if first_paused:
+        out.update(first_bind_paused=True, first_bind_strategies=sorted(self_ordering[0]))
     return out
+
+
+def _pause_first_bind(venue):
+    """The first real account while strategies here order by themselves (_self_ordering_strategies): paused before
+    the keys land, or the next scheduled run sends real orders before the user started anything. True = paused by
+    this; False = a pause was on already (its reason stays). Raises when it did not take: the caller connects nothing."""
+    halt = os.path.join(WORKSPACE_STATE, "HALT")
+    if os.path.exists(halt):
+        return False
+
+    def trip():
+        from lib.guard import trip_halt
+        trip_halt(f"{FIRST_BIND_REASON} ({venue})", "web")
+    try:
+        _in_workspace(trip)   # a connect step's thread is not in the workspace, and the HALT path is relative
+        if not os.path.exists(halt):
+            raise OSError("HALT not in the workspace")
+    except Exception as e:
+        raise RuntimeError(f"first-bind pause not set ({type(e).__name__}) — nothing was connected") from e
+    return True
+
+
+def pause_added_sinopac():
+    """sinopac_connect.run_finish, 永豐 added beside other accounts (cloud and desktop): its worker is about to be
+    wanted. That account alone waits for its own 啟動下單, whatever is scheduled (Wei 12-29). A pause it already has
+    stays as written; the mark goes only once the pause is on. Raises when it did not take."""
+    acct = atomic_file.load_json(os.path.join(WORKSPACE, sinopac_service.ADDED))["account"]
+    try:
+        if not os.path.exists(_account_halt_path(acct)):
+            _trip_account_halt(acct, "added — not started yet", ACCOUNT_ADDED)
+    except OSError as e:
+        raise RuntimeError(f"added-account pause not set ({type(e).__name__}) — 永豐 not started") from e
+    sinopac_service.mark_added(WORKSPACE, None)
+
+
+def pause_first_sinopac():
+    """sinopac_connect.run_finish on a cloud machine, its mark there: the first real account is 永豐 and its worker
+    is about to be wanted. Same rule as _cmd_credentials; the mark goes only once the pause is on. → fields for the
+    step's result."""
+    names, unreadable = _self_ordering_strategies()
+    paused = bool(names or unreadable) and _pause_first_bind(venue_traits.SINOPAC)
+    sinopac_service.mark_first_bind(WORKSPACE, False)
+    return {"first_bind_paused": True, "first_bind_strategies": sorted(names)} if paused else {}
 
 
 def _route_first_bind():
@@ -2437,7 +2503,7 @@ def _keys_landed(lines_in):
 
 def _write_account_env(lines_in, before=None):
     """These lines replace their names in .env (nothing else moves); the new lines returned. Raises with
-    .env as it was. `before()` runs under the lock right before the write (Hyperliquid's promote)."""
+    .env as it was. `before()` runs under the lock right before the write (Hyperliquid's promote, 永豐's mark)."""
     path = os.path.join(WORKSPACE, ".env")
     with _env_lock():
         try:
@@ -2476,9 +2542,9 @@ def _cmd_account_credentials(args, env, channel, *, _hl_commit=None):
     """credentials {venue, env (standard names), account: "new" | <id>, name?, kind?} (spec §3.6, §3.7).
 
     "new": the next id (lib/accounts.add_account) on this venue, its keys under that id in .env; no pause
-    (Wei 12-21): it trades once the user gives it an amount (no `allocations` cell = no member there,
-    lib/portfolio.account_config); no other account is touched, no machine HALT. A machine with no account at all binds as before (the
-    original account). <id>: only that account's keys are replaced, nothing evicted.
+    (Wei 12-21; 永豐 gets one at its flow's last step, pause_added_sinopac): it trades once the
+    user gives it an amount (no `allocations` cell = no member there, lib/portfolio.account_config); no other
+    account is touched, no machine HALT. A machine with no account at all binds as before (the original account). <id>: only that account's keys are replaced, nothing evicted.
     Refused, with .env, the manifest and accounts.json untouched: SINGLE_ONLY (_new_account_refusal; a Windows
     cloud machine; the desktop without _local_accounts_open),
     ACCOUNT_LIMIT, SAME_ACCOUNT: <id> (its key, or a normal account's uid, is that account's),
@@ -2608,12 +2674,17 @@ def _cmd_account_credentials(args, env, channel, *, _hl_commit=None):
     before = None
     if _hl_commit is not None:   # every refusal is behind us: the pending key becomes the bound one (§3.7 ①)
         before = functools.partial(hyperliquid_connect.promote, _hl_commit, account, env["HYPERLIQUID_API_KEY"])
+    elif new and venue == venue_traits.SINOPAC:
+        # paused at the last step, not here: its signing review sends a simulation order
+        before = functools.partial(sinopac_service.mark_added, WORKSPACE, account)
     try:
         kept = _write_account_env(lines_in, before)
     except BaseException:
         if new and not _keys_landed(lines_in):
             # no keys landed: the listed row goes too — a retry starts clean (same name)
             _in_workspace(getattr(acc, "remove_account", lambda a: None), account)
+            if venue == venue_traits.SINOPAC:
+                sinopac_service.mark_added(WORKSPACE, None)
         raise
     added = new
     if added:
@@ -2767,6 +2838,53 @@ def _split_by_type(names):
     names = set(names)
     ac = {n for n in names if _strategy_has_interval(n)}
     return ac, names - ac
+
+
+FIRST_BIND_REASON = "first bind with self-ordering schedules"   # the pages and lib know this pause by "first bind"
+
+
+def _strategy_cron_res(name):
+    """The crontab forms that run a strategy's file itself (`name` = a pattern): run_strategy.sh <name>, and the
+    direct strategies/<name>/strategy.py form deployment.md forbids but agents have written anyway."""
+    return (re.compile(r"""run_strategy\.sh["']?\s+["']?(%s)(?=["'\s;&|]|$)""" % name),
+            re.compile(r"strategies[/\\](%s)[/\\]strategy\.py" % name))
+
+
+def _self_ordering_strategies():
+    """→ (names, unreadable): the strategies that run on a schedule of their own, outside wait_for_bar.py, and may
+    order by themselves without 啟動下單 — anyone's schedule lines, tagged or not, and the Type B ones in the
+    portfolio at any amount (an unbind drops their lines and the next bind writes them back). unreadable = the
+    schedule or the portfolio did not read: there may be more. The desktop schedules no Type B and its crontab is
+    the user's own: never read there. Also lib/halt_release's list — keep the name and shape."""
+    names, unreadable = set(), False
+    for doc in ("portfolio_config.json", "amounts.ui.json"):   # the first bind routes the second (_route_first_bind)
+        try:
+            names |= _split_by_type(atomic_file.load_json(os.path.join(WORKSPACE, "manager", doc),
+                                                          encoding="utf-8").get("amounts") or {})[1]
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, AttributeError, TypeError):
+            unreadable = True
+    if _local_mode():
+        return names, unreadable
+    try:
+        if platform.system() == "Windows":
+            out = subprocess.run(["schtasks", "/query", "/fo", "csv", "/nh"], capture_output=True, text=True,
+                                 errors="replace", timeout=30, **_child_kw())
+            tasks = [l.split('","')[0].strip('"').rsplit("\\", 1)[-1] for l in (out.stdout or "").splitlines()]
+            names |= {t[len(p):] for t in tasks for p in ("blaveclaw-strategy-", _WIN_TASK_PREFIX) if t.startswith(p)}
+            return names, unreadable or out.returncode != 0
+        out = subprocess.run(["crontab", "-l"], capture_output=True, text=True, errors="replace", timeout=10,
+                             **_child_kw())
+    except (OSError, subprocess.SubprocessError) as e:
+        _log(f"schedule not read ({type(e).__name__})")
+        return names, True
+    if out.returncode != 0:
+        return names, unreadable or "no crontab" not in (out.stderr or "").lower()
+    for line in out.stdout.splitlines():
+        if not line.lstrip().startswith("#"):
+            names |= {m for r in _strategy_cron_res(r"""[^\s"'/\\;&|]+""") for m in r.findall(line)}
+    return names, unreadable
 
 
 def _strategy_cadence(name):
@@ -4077,30 +4195,60 @@ def _restart_capital_book(beside=False):
         capital_connect.refuse_book(f"{type(e).__name__}: {str(e)[:120]}")
 
 
+def _halt_set_since(h, reason, since):
+    """Is this HALT (its content) the plain one this step set at or after `since`? Judged by what it says, not by reading
+    it back right after it was set. One anybody added to, or set for another reason, is not."""
+    from datetime import datetime
+    try:
+        return (set(h) == {"ts", "reason", "source"} and h["reason"] == reason and h["source"] == "web"
+                and datetime.fromisoformat(h["ts"]) >= since)
+    except (TypeError, KeyError, ValueError):
+        return False
+
+
 def _empty_capital_book(beside):
     """_restart_capital_book's own part, in the workspace. False = there was no earlier connection's book. One already
     emptied (an unbind, a bind that failed after this) still counts: its keys never land without the pause. The pause
-    first, then the book: every read that can refuse comes before both, and a book that is not emptied takes the pause
-    this set (never one that was on, or another put there since) off again."""
+    first, then the book: every read that can refuse comes before both, and so does the wait for the book's lock — the
+    pause stops another exchange's orders here too. (The lock is let go before the reset: its cleanup takes the parked
+    orders' lock first, then this one.) A book that is not emptied takes the pause this set (never one that was on, or
+    another put there since) off again, and wakes the reconciler for what the pause held back."""
+    from datetime import datetime, timezone
     from lib.guard import audit, release_memory_halt, trip_halt
     pf = _ws_portfolio()
     left = _capital_left(pf)
     if left and not hasattr(pf, "reset_venue_book"):
         raise _LibOutdated
-    if not left and (beside or venue_traits.CAPITAL not in pf._load_ledger_seed()["venue_reset"]):
+    restarted_at = lambda: pf._load_ledger_seed()["venue_reset"].get(venue_traits.CAPITAL)   # noqa: E731
+    before = restarted_at()
+    if not left and (beside or before is None):
         return False
-    halt, own = os.path.join(WORKSPACE_STATE, "HALT"), None
-    if not beside and not os.path.exists(halt):
-        trip_halt(f"exchange unbound ({venue_traits.CAPITAL})", "web")
-        own = atomic_file.load_json(halt)
-    if left:
+    since = None
+
+    def pause():   # looked at right before it is set: one that came on during the wait for the lock is kept
+        nonlocal since
+        if not beside and not os.path.exists(os.path.join(WORKSPACE_STATE, "HALT")):
+            since = datetime.now(timezone.utc)
+            trip_halt(f"exchange unbound ({venue_traits.CAPITAL})", "web")
+
+    if not left:
+        pause()
+    else:
         try:
+            with pf._seed_lock():
+                pause()
             done = pf.reset_venue_book(venue_traits.CAPITAL, "connected_again")
         except Exception:
             # nothing changed, so nothing stays paused: another exchange here trades on
-            if own and _take_halt_off(lambda h: h == own):
+            if since and _take_halt_off(lambda h: _halt_set_since(h, f"exchange unbound ({venue_traits.CAPITAL})", since)):
                 release_memory_halt()
                 audit("halt_cleared", source="capital_restart", why="book_not_reset")
+                _kick_reconciler()
+            try:   # unless the book was emptied and what comes after that failed: the pages still say so once connected
+                if not beside and restarted_at() != before:
+                    capital_connect.note_book_restarted()
+            except Exception as e:
+                _log(f"capital book restart not checked ({type(e).__name__})")
             raise
         if beside and done["left"]:
             raise RuntimeError("its sent orders are not cleared")
@@ -7323,16 +7471,13 @@ def _purge_strategy_schedules(entries):
                 return  # no crontab at all — nothing scheduled
             pats = []
             for e in entries:
-                # run_strategy.sh <entry> (Type B, agent + web lines),
+                # run_strategy.sh <entry> and the direct form (Type B, agent + web lines),
                 # wait_for_bar.py <entry> (Type A/C, agent-deployed per
                 # references/deployment.md — this web runtime never writes one
                 # itself, but an agent-deployed line for a since-deleted strategy
-                # is exactly the ghost this function exists to clean up), and the
-                # direct strategies/<entry>/strategy.py form deployment.md
-                # forbids but agents have written anyway
-                pats.append(re.compile(r"run_strategy\.sh\s+%s(\s|$)" % re.escape(e)))
+                # is exactly the ghost this function exists to clean up)
+                pats.extend(_strategy_cron_res(re.escape(e)))
                 pats.append(re.compile(r"wait_for_bar\.py\s+%s(\s|$)" % re.escape(e)))
-                pats.append(re.compile(r"strategies[/\\]%s[/\\]strategy\.py" % re.escape(e)))
             lines = out.stdout.splitlines()
             kept = [l for l in lines if not any(p.search(l) for p in pats)]
             if len(kept) != len(lines):
@@ -8771,8 +8916,8 @@ def _drop_account_allocations(acct):
 @_order_errors_lock()
 def _release_account_close_rows(acct):
     """Its 全部平倉 rows of unknown outcome (order_errors.json, `account` = it, an inflight marker) and its
-    book_unplaced rows end with it: only its own reconciler releases them, and it is gone.
-    A book_unplaced row with no `account` is the original account's of that exchange."""
+    book_unplaced and settings_unread* rows end with it: only its own reconciler releases them, and it is gone.
+    Such a row with no `account` is the original account's of that exchange."""
     path = os.path.join(WORKSPACE, "manager", "order_errors.json")
     try:
         rows = atomic_file.load_json(path)
@@ -8783,7 +8928,7 @@ def _release_account_close_rows(acct):
         return 0
     hit = [r for r in rows if isinstance(r, dict) and not r.get("released")
            and (r.get("account") == acct and r.get("inflight_id")
-                or r.get("kind") == "book_unplaced" and (r.get("account") or r.get("exchange")) == acct)] if isinstance(rows, list) else []
+                or r.get("kind") in ("book_unplaced", "settings_unread", "settings_unread_all") and (r.get("account") or r.get("exchange")) == acct)] if isinstance(rows, list) else []
     if hit:
         now = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
         for r in hit:

@@ -405,10 +405,26 @@ def _refusals():
     return refusals, info, record, kept
 
 
+def _self_ordering():
+    """(names, unreadable) of the strategies that run on a schedule of their own: the runtime's reading, the one the
+    first bind's pause goes by (command_listener._self_ordering_strategies). A runtime without it, or one that does
+    not load: unreadable. The desktop app schedules none, and the user's own crontab is not read there."""
+    if os.environ.get("BLAVE_AGENT_LOCAL") == "1":
+        return set(), False
+    try:
+        from lib import venue
+        names, unreadable = venue._runtime_listener()._self_ordering_strategies()
+        return set(names), bool(unreadable)
+    except Exception:
+        return set(), True
+
+
 def _programs():
-    """What orders again once the pause is gone, as far as the machine knows: every registered deployment
-    that is not Blave's own (the reconciler, a broker worker, a portfolio member — those trade by amount,
-    and every amount is 0 here)."""
+    """→ (rows, unreadable). What orders again once the pause is gone, as far as the machine knows: every registered
+    deployment that is not Blave's own (the reconciler, a broker worker, a portfolio member — those trade by amount,
+    and every amount is 0 here), and the strategies on a schedule of their own (a portfolio member too: the amount
+    does not hold those). unreadable = the schedule did not read: there may be more."""
+    own, unreadable = _self_ordering()
     try:
         reg = load_json("state/deployments.json")
     except (OSError, ValueError):
@@ -420,10 +436,11 @@ def _programs():
         members = set()
     out = []
     for name, entry in sorted((reg if isinstance(reg, dict) else {}).items()):
-        if name in BLAVE_DEPLOYMENTS or name in members or (isinstance(entry, dict) and entry.get("type") == TYPE_AC_DEPLOY):
+        if name in own or name in BLAVE_DEPLOYMENTS or name in members or (isinstance(entry, dict) and entry.get("type") == TYPE_AC_DEPLOY):
             continue
         out.append({"name": name, "type": entry.get("type") if isinstance(entry, dict) else None})
-    return out
+    out += [{"name": name, "type": "schedule"} for name in own]
+    return sorted(out, key=lambda r: r["name"]), unreadable
 
 
 def _refused_since(info, record):
@@ -453,12 +470,14 @@ def preview():
     refusals, info, record, kept = _refusals()
     if refusals:
         return {"refused": refusals}
+    programs, unreadable = _programs()
     return {"would_release": (["halt"] if info is not None else []) + (["restart_stop"] if record is not None else []),
             "pause": {"reason": info.get("reason"), "source": info.get("source"), "at": info.get("ts")}
             if isinstance(info, dict) else None,
             "restart_stop": {"down_from": record.get("down_from"), "down_to": record.get("down_to")}
             if isinstance(record, dict) else None,
-            "programs": _programs(),
+            "programs": programs,
+            **({"programs_unreadable": True} if unreadable else {}),
             "refused_orders_since_pause": _refused_since(info, record),
             "account_pauses_kept": kept,
             "also": "any other script that orders through lib/order_* sends again; an amount saved later "

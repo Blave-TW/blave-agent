@@ -69,7 +69,7 @@ with open(ENV) as f:
 
 out = venue.bind("OKX", {"okx_api_key": K1, "OKX_SECRET_KEY": S1, "OKX_PASSPHRASE": P1})
 check(out == {"venue": "okx", "written": ["OKX_API_KEY", "OKX_SECRET_KEY", "OKX_PASSPHRASE"],
-              "bound": ["okx"], "evicted": ["bingx"]}, f"summary names only, eviction reported without manifest: {out}")
+              "bound": ["okx"], "evicted": ["bingx"], "paused": False, "paused_strategies": []}, f"summary names only, eviction reported without manifest: {out}")
 with open(ENV) as f:
     lines = f.read().splitlines()
 check(f"OKX_API_KEY={K1}" in lines and f"OKX_SECRET_KEY={S1}" in lines and f"OKX_PASSPHRASE={P1}" in lines,

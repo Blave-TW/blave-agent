@@ -2303,7 +2303,8 @@ def _viewing_env_segment(cloud_mcp):
                "連不上雲端主機;不要改在這台電腦上做同名那支來代替,也不要自己找別的方式連線——"
                "不要用 ssh/scp/sftp/rsync,也不要用這台電腦上找到的任何金鑰、憑證或 SSH 設定連線。"
                "不用碰主機的問題(市場問答、概念說明)照常回答。要報告也一樣:講這一輪連不上雲端主機、"
-               "問他要不要改在這台電腦產出,他說要才做。")
+               "問他要不要改在這台電腦產出,他說要才做。"
+               "問一個做法會不會賺、有沒有用也一樣:講這一輪連不上、問他要不要改在這台電腦做成策略回測,他說要才做。")
     return ("[工作頁狀態:使用者這次是在「雲端主機」視角下送出的——要動手的對象是他的 Blave 雲端主機,"
             "不是這台電腦。上面提到的策略/頁面都是雲端主機上的那一份;這台電腦的 strategies/ 底下"
             "就算有同名策略也不是它。" + how +
@@ -2311,6 +2312,7 @@ def _viewing_env_segment(cloud_mcp):
             # 兩邊拿的是同一份 Blave API,本機查不到的雲端也查不到;交接到雲端跑一次要 16 步/80 秒(0.0.5 實測)
             "純資料查詢(報告除外,見上)——行情、指標、Blave 資料、公開 K 線、跟那台主機無關的研究問題——一律在這台電腦上用本機"
             " workspace 的 lib/ 查,不交接到雲端跑:兩邊拿的是同一份 Blave 資料,雲端不會有這台電腦查不到的行情。"
+            "問一個做法會不會賺、有沒有用(「靠本益比選股會賺錢嗎」)不算研究問題:是在雲端寫成新策略並回測。"
             "只有那台主機自己的東西(部位、單、log、策略檔、回測結果、狀態)才去雲端讀;在雲端寫策略、回測、上線"
             "仍是對那台主機做事,照上面走。]")
 
@@ -2543,7 +2545,9 @@ def _restore_note(events):
 # 外殼旗標 --form-ask 只決定畫卡還是接文字版(form_ask.process)。{facts} 是這一輪那台做得到的資料(_form_facts)。
 _FORM_RULE = (
     "[先問再做:用戶要做新策略,而他沒講怎麼進出場(規則、指標、方法、風格、出處、附件、把哪份資料算成什麼訊號、"
-    "從你列的點子或現成策略挑了一個,都算講了;只講市場、標的、週期、持有多久、風險,或只點名資料沒講怎麼用,不算)→ 這一輪先問,不動手、不上網查。"
+    "從你列的點子或現成策略挑了一個,都算講了;只講市場、標的、週期、持有多久、風險,或只點名資料沒講怎麼用,不算;"
+    "但問一個做法會不會賺、有沒有用(「靠本益比選股會賺錢嗎」),算講了:pin 後照最常見的讀法直接回測,不出表單,只有市場推不出來才問那一題)"
+    "→ 這一輪先問,不動手、不上網查。"
     "這幾種不算要你做新策略,不出表單:問行情或原因、改既有策略、上網找點子、裝策略庫的策略;要你給方向、點子、下一步,或要跟你討論怎麼做"
     "(照答案鈕規則,沒有就列提案)。牽涉下單、啟動、金額、花錢 → 不出任何卡,請用戶自己操作。"
     "講了就直接做;還有一個答案會讓它變成另一支策略、又推不出來,才問,選項都要在他講的做法之內"
@@ -2676,7 +2680,7 @@ def write_iterate_ledger(turn_id, tier, message, session_s=ITER_FULL_SESSION_S, 
 _ITER_PIN_RE = re.compile(rb"^def pin\(", re.M)
 # 判準 = AGENTS.md › Iteration Brakes 的 pin 那條(括號裡逐條對應;tests/check_iterate_runtime.py 拿兩邊比)。
 # 表單答案:他自己打的算,點選 agent 出的選項不算(哪一題是哪種,form_answer_line 有講);Wei 裁 W-1:同時要調就不 pin
-_ITER_PIN_RULE = ("用戶給了規則、指標或資料序列(單純價格或 K 線不算;他在表單裡自己打的做法算,只點了你列的選項不算;"
+_ITER_PIN_RULE = ("用戶給了規則、指標或資料序列,或問這樣做會不會賺(單純價格或 K 線不算;他在表單裡自己打的做法算,只點了你列的選項不算;"
                   "他同時要你調,「幫我優化」「調好一點」,就不 pin;從你列的新策略點子裡挑一個也不 pin,除非他自己加條件;挑的是他自己策略的改良建議,照樣 pin)→ 第一次回測前先 `python3 -m lib.iterate pin <name>`,"
                   "那一版不論怎麼收場都留作目前版本。回覆只有用戶自己給的(打的、貼的、連結、附檔、表單裡自己打的、他原有策略或偏好檔裡的)才叫「你給的」,表單裡只點選的不算;你補的數字(他只說均線交叉、20/50 是你選的)要說是你選的。")
 
@@ -3750,7 +3754,8 @@ _SUGGEST_RULE = (
     "加密或台指期 → 「帶我看怎麼把〈策略名〉上小額實盤」；台股（個股、ETF）→ 「到策略組合看〈策略名〉的持股」"
     "（真帳的券商自動下單只接期貨商，股票策略不提實盤、券商）\n"
     "- 想實際跑但還沒綁任何交易所 → 「帶我看怎麼先綁模擬盤帳戶」\n"
-    "- 研究／分析題答完、還沒做成報告 → 「做成報告」（改過題目就帶改後條件，例「用前 10% 門檻做成報告」）\n"
+    "- 研究題在對話答完，結果看得出方向、又寫得成進出場規則 → 「回測〈做法〉」，多空照結果；看不出方向或寫不成規則 → 不附\n"
+    "- 用戶要報告、但資料檢查沒過：改了題目 → 帶改後條件的「…做成報告」（例「用前 10% 門檻做成報告」）；題目沒改、只是段數太少 → 「做成報告」\n"
     "不附建議的回合：市場問答、資料查詢、報價、概念解釋、寒暄；除錯或排查還在進行；用戶這句已經講明下一步要做什麼；"
     "這一輪在等用戶回答（見下一節的標記）；跟上一輪一模一樣的句子；用戶**明確拒絕**過（「不要」「先不上」）、還在同一階段的建議不重提。\n"
     "優化選項（挑最相關的一個；只對還沒上線、而且訊號站得住的策略，已在跑的要改就講明另開一支）：參數手挑沒驗過 → 「掃〈策略名〉的參數找穩定區」"
@@ -6699,6 +6704,9 @@ _PAGE_BLOCKED = ("The user has a page open beside this conversation that you can
                  "private messages, payment and verification pages are never shown to you. Only when the message is about that page, open your reply with this, in "
                  "the reply's language: 「這一頁我看不到，可能有私人或財務內容。」 / \"I can't see this page. It may hold private or "
                  "financial content.\" When the message is about something else, do not mention it.")
+_PAGE_ACTS = ("The user has a page open beside this conversation that you cannot see: on a social site, addresses that post, join or sign out are never shown to you. "
+              "Only when the message is about that page, open your reply with this, in the reply's language: 「這一頁我看不到，它是發文、加入或登出這類操作。」 / "
+              "\"I can't see this page. It's for actions like posting, joining or signing out.\" When the message is about something else, do not mention it.")
 
 
 def user_page_note(raw):
@@ -6710,7 +6718,7 @@ def user_page_note(raw):
     if not isinstance(page, dict):
         return ""
     if page.get("blocked") is True:
-        return _PAGE_BLOCKED
+        return _PAGE_ACTS if page.get("why") == "social_action" else _PAGE_BLOCKED
     tab, host = page.get("tab"), page.get("host")
     if not (isinstance(tab, str) and re.fullmatch(r"t[0-9]{1,6}", tab) and isinstance(host, str)
             and re.fullmatch(r"[A-Za-z0-9.-]{1,253}", host)):

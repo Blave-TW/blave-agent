@@ -179,8 +179,8 @@ A report is not a fixed form: it is built around what actually happened today. F
 report — the market briefs, 台股收盤報告, 單標的晨報, a custom recipe, a research report, and the
 unattended turn of a scheduled report — work in this order. The one exception is a backtest report
 (its content is the backtest; no news search, no market extras — say an obvious anomaly in the
-narrative instead). A research question runs its data check before step 1 (§1b › *Research
-questions*): that probe decides whether there is a report at all.
+narrative instead). A research report runs its data check before step 1 (§1b › *Research
+questions*): that probe decides whether it can be published as asked.
 
 1. **Search first** (fast, ~15 s): the news and events in the report's window (§1b › News).
 2. **Pick 1–3 things that are special today** from what you found — a hacked exchange, a listing
@@ -435,52 +435,89 @@ publish(pack, narrative={
   A research report or a report the user describes in their own words (their own 週報) has
   no template by design — build it from bricks (§1b › Custom recipes), do not ask.
 
-### Research questions — straight to a report, after a data check
+### Research questions — report, backtest or chat
 
-**What goes straight to a report** — decide before you start, from the question alone:
-- The answer needs an analysis script over multi-period history: an event study, 「X 發生後 Y 怎樣」
-  (「外資淨空單創新高後台指期一個月漲跌」), conditional returns (「資金費率轉負時 BTC 之後 7 天」),
-  a comparison of two or more periods or groups (「2022 空頭和 2024 多頭時誰的回撤大」).
-- Or the user asks for a new research report outright (「做一份…的研究報告」, 「…做成報告」, the
-  desktop app's 新增報告 box). 研究 or 分析 on its own is not a trigger — judge the question by
-  what its answer needs. A template brief (台股收盤報告 …), a backtest report or a change to an
-  existing report is not this rule (AGENTS.md › Reports).
+**Where it goes** — decide before you start, from the question alone, in this order:
+1. **The user asks for a report** (「做一份…的研究報告」, 「…做成報告」, the desktop app's 新增報告 box) → a
+   report, whatever its topic: 「Sell in May」 sent from the 新增報告 box is a report. 研究 or 分析 on its own is not
+   asking for one — judge the question by 2 and 3. A template brief (台股收盤報告 …), a backtest report or a change to
+   an existing report is not this rule (AGENTS.md › Reports).
+2. **「這樣做會賺嗎」 — does a way to pick stocks or to time trades make money, does it work** → a new
+   strategy, backtested. A question that can be read as 2 or as 3 is 2.
+3. **Any other research question** — what happened → chat.
 
-**What stays in chat:** one number (「台積電今天收盤多少」), a current reading (「BTC 資金費率現在多少」, 「幫我分析現在 BTC 的資金費率」 — 分析, but a reading),
+| The user says | Goes to | Why |
+|---|---|---|
+| 「靠本益比選股會賺錢嗎」, 「低本益比的股票報酬比較高嗎」 | backtest (Type C) | one question asked two ways |
+| 「動能選股會賺嗎」 | backtest (Type C) | a style is a way to trade too |
+| 「Sell in May 在台股有效嗎」, 「元月效應真的存在嗎」 | backtest (Type A) | a rule for when to be in |
+| 「RSI 低於 30 買進有用嗎」, 「VIX 高於 30 買進勝率多少」 | backtest (Type A) | the same |
+| 「外資淨空單創新高後台指期一個月漲跌」, 「外資連買後台積電會漲嗎」 | chat | asks what happened; only a clear direction gets a 「回測…」 suggestion |
+| 「2022 空頭和 2024 多頭誰的回撤大」, 「除息後平均幾天填息」 | chat | no entry and exit rule in it |
+| 「KD 跟 MACD 哪個準」 | chat | two strategies at once: say how they differ, backtest the one the user picks |
+| 「網格會賺嗎」, 「資金費率套利能賺嗎」 | chat | Type B has no backtest: say so |
+| 「定期定額 0050 會賺嗎」 | chat | the benchmark is 0050 itself |
+| 「選擇權賣方會賺嗎」 | probe first | no price data to backtest it on → say so |
+| 「跟著分點買會賺嗎」, 「分點連買後會漲嗎」, any other question on broker branches | chat | the data ends 2027-01-02, nothing new is built on it: say so, no 「回測…」 suggestion (`references/twstock.md` › *Broker-branch flows*) |
+| 「現在買台積電會賺嗎」 | chat | asks for a forecast, not about a way to trade |
+| 「為什麼低本益比輸大盤」 | chat | asks why |
+| 「這支會賺嗎」, 「加停損會比較好嗎」 | the strategy at hand | read its backtest, or change that one; never a second strategy |
+
+**What stays in chat as before:** one number (「台積電今天收盤多少」), a current reading (「BTC 資金費率現在多少」, 「幫我分析現在 BTC 的資金費率」 — 分析, but a reading),
 a follow-up on an answer or report you already gave (「那 ETH 呢」, 「第二段是哪幾天」).
 
 **Order:**
-1. **Data check** — a probe, before the web search and before the analysis script: fetch the
+1. **Data check** — a probe, before the web search, before the analysis script and before a strategy folder: fetch the
    series with `lib/data.py` and print three things — the first and last date it holds against
    the period asked, how many times the condition occurs in it, and how many independent segments
    those occurrences form (B9). Nothing is said to the user yet.
-2. **It passes** (the question as asked, enough segments to compare) → one line, then build:
-   「這題會直接做成報告，約 N 分鐘」 / "This one goes straight into a report — about N minutes." —
-   about 8–12 minutes in practice. No confirmation round: the user asked the question, the report is
-   the answer. Then the report flow above (search first), the analysis script in `tmp/research/`
-   (below, kept), and a `research` report (§7b B).
-3. **It fails** → answer in chat, no report — also when the user asked for a report outright
-   (the 新增報告 box included): never publish the original question as asked when the data cannot
-   answer it, and never publish the changed one before the user accepts it.
-   - The question has to change to be answerable — another threshold, another period, a proxy
-     series. Say in the first sentence what was asked and what you answered instead
-     (「三天都高於 0.05% 在資料裡沒有發生過，改用前 10% 的費率當門檻」), then the answer.
-   - Or the condition holds in only a few segments — say how many, give the figures, and say what
-     that many cannot show.
-   - Offer the report **on the changed question**, naming the change: 「用前 10% 門檻做成報告」
-     (a few segments, nothing changed: 「做成報告」). Web / desktop: a `<suggest>` line — an answered
-     research question not yet made a report is one of the suggestion milestones — never a
-     question at the end of the reply. Telegram has no `<suggest>`: one plain sentence —
-     「要的話回覆『用前 10% 門檻做成報告』」. The script stays in `tmp/research/`, so taking the
-     offer reruns it (*Research scripts*, below).
-   - **Taking the offer is the user's consent to the change:** the changed question is now theirs,
-     and the report's title, lead and every block answer it — not the original.
-   - **Never publish a report on a substitution the user did not accept.** A report is read later,
-     out of this conversation; its title would answer a question nobody asked.
+2. **It passes** (the question as asked, enough segments to compare):
+   - **Report asked for** → one line, then build: 「這題會做成報告，約 N 分鐘」 / "This will be a report —
+     about N minutes." — about 8–12 minutes in practice. No confirmation round: the user asked for it.
+     Then the report flow above (search first), the analysis script in `tmp/research/` (below, kept), and a
+     `research` report (§7b B).
+   - **「這樣做會賺嗎」** → the strategy (*Answering with a backtest*, below).
+   - **Any other question** → answer in chat; the script stays in `tmp/research/`. The figures show a direction
+     and it can be written as entry and exit rules → a `<suggest>` line 「回測〈做法〉」 on the side the figures
+     point to; no direction, or no such rules → no suggestion.
+3. **It fails:**
+   - **Report asked for** (the 新增報告 box included) → answer in chat, no report: never publish the original
+     question as asked when the data cannot answer it, and never publish the changed one before the user accepts it.
+     - The question has to change to be answerable — another threshold, another period, a proxy
+       series. Say in the first sentence what was asked and what you answered instead
+       (「三天都高於 0.05% 在資料裡沒有發生過，改用前 10% 的費率當門檻」), then the answer.
+     - Or the condition holds in only a few segments — say how many, give the figures, and say what
+       that many cannot show.
+     - Offer the report **on the changed question**, naming the change: 「用前 10% 門檻做成報告」
+       (a few segments, nothing changed: 「做成報告」). Web / desktop: a `<suggest>` line, never a
+       question at the end of the reply. Telegram has no `<suggest>`: one plain sentence —
+       「要的話回覆『用前 10% 門檻做成報告』」. The script stays in `tmp/research/`, so taking the
+       offer reruns it (*Research scripts*, below).
+     - **Taking the offer is the user's consent to the change:** the changed question is now theirs,
+       and the report's title, lead and every block answer it — not the original.
+     - **Never publish a report on a substitution the user did not accept.** A report is read later,
+       out of this conversation; its title would answer a question nobody asked.
+   - **「這樣做會賺嗎」** → the data cannot be fetched: say what is missing; no strategy folder, no other factor in
+     its place, no report instead. The condition never occurred: take a threshold that did, backtest that, and say what
+     changed in the first sentence, before the result (「資料裡沒有連三天高於 0.05%，改用前 10% 門檻測，賺 X%，輸給 0050 的 Y%」).
+   - **Any other question** → answer in chat. The first sentence says what was changed, or how many segments there are
+     and what that many cannot show. No report is offered.
 
-*Example that stays in chat:* an event study of BTC after funding above 0.05% for three days in a
+*Example of the last case:* an event study of BTC after funding above 0.05% for three days in a
 row — the condition never occurs in the data, so the agent swapped in a top-10% threshold and
-answered in chat. That is the right call: the question changed.
+answered in chat, the change said first. Nobody asked for a report, so none was offered.
+
+**Answering with a backtest** (「這樣做會賺嗎」):
+- **No form.** Take the usual reading (low P/E → hold the lowest group) and say in the reply which numbers you set.
+  Ask only for a market you cannot infer.
+- **Always `python3 -m lib.iterate pin <name>` before the first backtest**, a style with no rule in it included: a yes
+  or no answered with a version picked over several rounds is an answer picked too.
+- Looking the method up, the checks and the rounds are as for any new strategy (`references/strategy-ideas.md` ›
+  *Looking up a method before building*, AGENTS.md › *Iteration Brakes*).
+- **The first sentence is the answer**, against the benchmark; it lost to holding → say so. Say 「輸給 0050」, never that
+  the factor does not work: a few heavyweights carry 0050.
+- The user wants the groups compared one by one → that is a report they ask for (「做一份本益比分組的研究報告」).
+  「做成報告」 after the backtest is a backtest report (AGENTS.md › Reports).
 
 **An event study takes each event's price with `lib.data.price_at(df, t, interval)`** — kline rows
 are labelled by open time, so `asof(t)` / `.loc[t]` start every window one bar late
@@ -489,8 +526,7 @@ last paragraph, the same as a report.
 
 ### Research scripts — kept in `tmp/research/`, rerun for the report
 
-A research question that passed the data check is already a report (above); this flow is for an
-answer that stayed in chat. When the user turns an earlier chat answer into a report (「做成報告」, 「把剛才的分析整理成報告」),
+A research question answered in chat keeps its script, so that 「做成報告」 can rerun it. When the user turns an earlier chat answer into a report (「做成報告」, 「把剛才的分析整理成報告」),
 the new turn sees only the text of your earlier replies — not the scripts, tool calls or their
 output. The research is already done; the script that did it is the way back to its figures.
 This is the one exception to AGENTS.md's "delete your `tmp/` scripts before you reply".
@@ -1383,8 +1419,8 @@ section headings in the report's language.
 
 **How to build one — about four minutes (with an analysis script behind it, 8–12; §1b › *Research questions*), never a hand-written fetch script:**
 1. **Search first**, before any code but the data check (§1b › Report flow, § News): 3+ sites,
-   read lean (below). A research question runs its data check first (§1b › *Research questions*) —
-   that probe decides whether there is a report at all.
+   read lean (below). The data check comes before it (§1b › *Research questions*) —
+   that probe decides whether the report can be published as asked.
 2. **`pack = research_pack("SOL", extra=[…], days=30, window="7d")`** (`lib.report_templates`; `days` = the
    span the comparison against BTC covers (not the candle count: 120 bars), `window` = the OI window — `"7d"` unless the question is about today) — price candles and levels,
    volume against its 20-day mean, the coin against BTC, funding / open interest / long-short, Blave

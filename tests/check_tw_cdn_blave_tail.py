@@ -18,6 +18,10 @@ an adjusted series ×1.7319 rounded to 2 decimals, the way the endpoint's level 
   - Blave behind too (to 10-15 only), or without the CDN's last day: served through what joins,
     no NaN row, live refused; an id with no Blave bar while another of the batch has the final is
     complete (it did not trade), alone it is refused
+  - around a publication the files are a day ahead of the manifest (uploaded last, and re-asked at
+    most every 10 minutes): no day twice, no event counted twice — the frame is the published one
+    (per stock) or the late CDN's plus Blave's day (whole-market files); an unfinished day never
+    shows, and a day the desktop's exchange does not have yet is not lost
   - BLAVE_TW_DAILY_NOTE counts the frames by source: cdn+blave_tail late, cdn published,
     blave_not_cdn when the CDN is down
 
@@ -184,11 +188,14 @@ class Clock(datetime):
         return cls.at.astimezone(timezone.utc).replace(tzinfo=None)
 
 
-def run(when, asof, sc, fn, whole=False, live=False):
-    """`fn()` at Taipei `when` against a CDN whose last day is `asof`, from a cold cache."""
+def run(when, asof, sc, fn, whole=False, live=False, ahead=()):
+    """`fn()` at Taipei `when` against a CDN whose last day is `asof`, from a cold cache. `ahead`:
+    the keys (prefixes) already uploaded with LAST, the manifest still naming `asof`."""
     Clock.at = pd.Timestamp(when, tz="Asia/Taipei").to_pydatetime()
     D._CACHE_DIR = Path(tempfile.mkdtemp())
     store = cdn_store(asof, sc)
+    if ahead:
+        store.update({k: v for k, v in cdn_store(LAST, sc).items() if k.startswith(tuple(ahead))})
     D._tw_cdn_get = lambda key, etag=None: (store[key], f'"{hashlib.md5(store[key]).hexdigest()}"') \
         if key in store else (_ for _ in ()).throw(D.TwCdnUnavailable(f"{key}: 403 (test)"))
     D._retry_get = blave_stub(sc)
@@ -351,6 +358,68 @@ def t_live():
         check(False, f"live tick at 17:36: refused ({e})")
 
 
+STOCK, RECENT, ALL = ("stock/",), ("recent.parquet",), ("stock/", "recent.parquet", "events.parquet", "year/2026")
+
+
+def t_files_ahead_of_manifest():
+    """17:55–18:15: the files carry 10-16, the manifest this machine has still says 10-15."""
+    D.datetime = Clock
+    wide = lambda f, adj: (lambda: D.fetch_twstock_wide([SID], START, None, {"api-key": "x"}, (f,), adj)[f])  # noqa: E731
+    calls = {**CALLS, "wide adj Close": wide("Close", True), "wide raw Close": wide("Close", False)}
+    for with_event, sc in ((False, PLAIN), (True, EXDIV)):
+        for name, fn in calls.items():
+            for whole in {"single": (False,), "batch ": (False, True), "wide a": (True,), "wide r": (True,)}[name[:6]]:
+                ref = run("2026-10-16 18:06", LAST, sc, fn, whole)
+                late = run("2026-10-16 18:04", PREV, sc, fn, whole)
+                for ahead in ((RECENT, ALL) if whole else (STOCK,)):
+                    got = run("2026-10-16 18:04", PREV, sc, fn, whole, live=True, ahead=ahead)
+                    want = late if whole else ref
+                    check(got.index.is_unique and got.equals(want) and got.attrs.get("asof") == LAST,
+                          f"{name}{' whole-market' if whole else ''}{' ex-div on 10-16' if with_event else ''}, "
+                          f"{'+'.join(ahead)} ahead: 10-16 once, the frame is the "
+                          f"{'late CDN + Blave' if whole else 'published CDN'}'s "
+                          f"({len(got)} rows, {int(got.index.duplicated().sum())} twice)")
+    for name, whole in (("single adj", False), ("batch adj", True)):
+        got = run("2026-10-16 17:20", PREV, PLAIN, CALLS[name], whole, ahead=ALL)
+        check(got.index[-1] == pd.Timestamp(PREV) and got.attrs.get("asof") == PREV,
+              f"{name}: before the 17:35 final (a slow clock) 10-16 in the file is not served: ends {got.index[-1].date()}")
+    gone = Sc(blave_last={SID: PREV})
+    got = run("2026-10-16 18:04", PREV, gone, CALLS["batch adj"], True, ahead=ALL)
+    err = refused(lambda: run("2026-10-16 18:04", PREV, gone, CALLS["batch adj"], True, live=True, ahead=ALL))
+    check(got.index[-1] == pd.Timestamp(PREV) and got.attrs.get("asof") == PREV and err is not None,
+          "batch adj whole-market, Blave without 10-16: served through 10-15 as it says, live refused")
+
+
+def t_files_ahead_desktop():
+    """The desktop asks the exchange for the days after the CDN's: its 10-16 beside the file's."""
+    D.datetime = Clock
+    os.environ["BLAVE_AGENT_LOCAL"] = "1"
+    real, real_ev = D._fetch_twstock_daily_public, D._tw_exright_for
+    day = PLAIN.raw().loc[[pd.Timestamp(LAST)]]
+    bar = pd.DataFrame({c: day[c.lower()].astype(float) for c in D._TW_DAILY_COLS})
+    d, p, r, _ = day_event()
+    D._tw_exright_for = lambda *a: pd.DataFrame({"stock_id": [SID], "prev_close": [p], "ref_price": [r]},
+                                                index=pd.DatetimeIndex([d], name="date"))
+    try:
+        ref = run("2026-10-16 18:06", LAST, EXDIV, CALLS["single adj"])
+        for say, ext in (("has 10-16", bar), ("has no 10-16 yet", bar.iloc[:0])):
+            D._fetch_twstock_daily_public = lambda *a, ext=ext, **k: ext.copy()
+            for name in ("single adj", "batch adj"):
+                got = run("2026-10-16 18:04", PREV, EXDIV, CALLS[name], live=True, ahead=STOCK)
+                check(got.index.is_unique and got.equals(ref) and got.attrs.get("asof") == LAST,
+                      f"desktop {name}, ex-div on 10-16, the exchange {say}: 10-16 once, its event once "
+                      f"({int(got.index.duplicated().sum())} twice)")
+            for ahead in (RECENT, ALL):
+                got = run("2026-10-16 18:04", PREV, EXDIV, CALLS["batch adj"], True, live=True, ahead=ahead)
+                check(got.index.is_unique and got.index[-1] == pd.Timestamp(LAST) and got.attrs.get("asof") == LAST
+                      and abs(got["Close"].iloc[-1] - ref["Close"].iloc[-1]) <= 0.011,
+                      f"desktop batch adj whole-market, {'+'.join(ahead)} ahead, the exchange {say}: 10-16 once, "
+                      f"its event once")
+    finally:
+        D._fetch_twstock_daily_public, D._tw_exright_for = real, real_ev
+        os.environ.pop("BLAVE_AGENT_LOCAL", None)
+
+
 def t_note():
     """BLAVE_TW_DAILY_NOTE (the strategy-library machine): which source each frame came from."""
     D.datetime = Clock
@@ -394,6 +463,8 @@ def main():
         t_untraded_id()
         t_desktop_exchange_down()
         t_live()
+        t_files_ahead_of_manifest()
+        t_files_ahead_desktop()
         t_note()
     finally:
         D.datetime = real_dt

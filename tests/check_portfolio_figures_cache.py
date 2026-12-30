@@ -64,7 +64,7 @@ def fresh():
     """A new reporter process: the module re-imported, its figures parser counted."""
     global pr
     pr = importlib.reload(pr)
-    pr.scheduled_strategies = lambda: set()   # no real crontab from a test
+    pr.scheduled_strategies = pr.own_schedule = lambda: []   # no real crontab from a test
     real = pr._strategy_figures
 
     def counted(name, path):

@@ -126,7 +126,8 @@ def split_position_rows(now=None, book_months=None):
             _manual_logged.add((r["productid"], r["net"]))
             logging.warning(f"[president] {r['productid']} {r['net']:+d}: a month the bot does not "
                             f"trade (opened in the app) — left out, Blave never touches it")
-    return keep, residue, manual
+    mark = getattr(_contracts, "with_calendar", None)   # not in an older president_contracts
+    return keep, residue, mark(manual, snap.get("listed"), now) if mark else manual
 
 
 def contract_month(code):

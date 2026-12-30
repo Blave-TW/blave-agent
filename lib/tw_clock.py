@@ -291,6 +291,19 @@ def entry_hold(now=None):
     return {'why': 'session', 'until': next_open(real) + (s or 0)}
 
 
+def session_end(now=None):
+    """The machine epoch at which the regular session `now` is in closes, None while shut. A month settling today stops at
+    13:30, before this."""
+    now = time.time() if now is None else now
+    s = skew(now) or 0
+    real = now - s
+    if not in_session(real):
+        return None
+    d = datetime.fromtimestamp(real, TAIPEI).date()
+    ends = (_at(d, NIGHT[1]), _at(d, DAY[1]), _at(d + timedelta(days=1), NIGHT[1]))
+    return next(e for e in ends if e > real) + s
+
+
 def queued_until(now=None):
     """An order sent now outside the regular session (corrected clock) may sit queued at the
     broker to the open: the machine epoch of that open. None when in session."""

@@ -115,11 +115,13 @@ FUBON = "fubon"
 # not read, not flattened, not routed (lib.venue_wiring.hand_wired_venue).
 _SINOPAC_MODES = ("futures",)
 _SINOPAC_FUTURES = "futures" in _SINOPAC_MODES
-# 富邦 futures, desktop only (富邦 takes logins from Taiwan IPs alone). Two switches, both shut until its real-account runs,
+# 富邦 futures, desktop only (富邦 takes logins from Taiwan IPs alone). Three switches, all shut until its real-account runs,
 # each filled in both copies. _FUBON_READ: bindable, its worker logs in, the account is read and shown; no order leaves and
 # it stays dormant() for everything that sends. _FUBON_MODES: orders too; it says nothing while _FUBON_READ is False.
 _FUBON_READ = False
 _FUBON_MODES = ()
+# 限價追價 for its entries (lib/order_fubon.LimitRun), once _FUBON_MODES is on. Shut: an entry is one market order, as before
+_FUBON_CHASE = False
 
 TRAITS = {
     CAPITAL: {
@@ -172,6 +174,7 @@ TRAITS = {
         "snapshot_settle_wait": True,
         "reads": _FUBON_READ,
         "verified_modes": _FUBON_MODES if _FUBON_READ else (),
+        "limit_chase": bool(_FUBON_READ and _FUBON_MODES and _FUBON_CHASE),
         "bound_marker": "state/fubon_futures_enabled.json",   # lib/fubon_worker.ENABLED_PATH
         "reference": "references/fubon-broker.md",
         "label": "富邦期貨",

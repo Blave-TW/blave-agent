@@ -82,8 +82,8 @@ stops it. **Never start the worker yourself**: each start is a real login.
   `'sent'`: no fill seen, never resend. `OrderNotConfirmed`: may have filled, never resend.
 - An order inside `ORDER_SETTLE_S` (20 s) of the previous send raises `SnapshotNotSettled` and sends nothing: try again
   next round, never in a loop.
-- No broker-side stop or take-profit yet (`place_stop_order` refuses), and no limit layer: a chase setting degrades to
-  market, loudly.
+- No broker-side stop or take-profit yet (`place_stop_order` refuses). Limit chase is not open yet: with a chase setting an
+  entry is one market order. A close is always one.
 - A login that got no answer is retried by itself: 1, 2, 4, 8 and 10 minutes apart, then every 30 minutes. Any other failed
   login stops Fubon only, and the user is told once; only their confirmed login in the app restarts it. One exception:
   a message Blave does not know, on credentials that have logged in before, is tried twice more first.

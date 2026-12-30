@@ -54,6 +54,8 @@ from lib import unconfirmed as uc  # noqa: E402
 from lib import execute as ex  # noqa: E402
 import lib.venue_wiring as vw  # noqa: E402
 import close_symbol as cs  # noqa: E402
+import flatten as _sibling  # noqa: E402,F401  (close_symbol's own import of it: chdirs to the repo root)
+os.chdir(BASE)
 
 cs.wait_inflight = lambda ctx: []
 

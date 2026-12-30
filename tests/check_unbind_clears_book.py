@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -59,6 +60,7 @@ cl._stop_reconciler = lambda: True
 cl._stray_reconciler_pids = lambda: []
 cl._reconciler_supervised = lambda: False
 cl._sync_strategy_crons = lambda names: None
+cl._self_ordering_strategies = lambda: (set(), False)  # their own pause at the first account: tests/check_first_bind_pause.py
 cl._cloud_key_check = lambda vid, env: None  # the exchange is never asked here (tests/check_cloud_key_check.py does)
 
 fails = 0
@@ -421,6 +423,7 @@ try:
     CAP = {"capital_api_key": "A123456789", "capital_password": "not-a-real-pw"}
     CAP_SENT = os.path.join(WS, "state", "capital_pending_sent.json")
     HALT = os.path.join(WS, "state", "HALT")
+    KICK = os.path.join(WS, "state", "execution", "kick")
     ENTRY = {"key": "TMF", "venue": "capital", "sign": 1, "signed_diff": 50.0, "parked_at": 0, "reads": 0, "manual": False}
     cc = cl.capital_connect
 
@@ -448,6 +451,16 @@ try:
                                                              and not n.endswith(".lock") for n in os.listdir(os.path.join(WS, "state"))),
               f"{name}: …its parked order and its sent-but-unclaimed ones are gone")
         check(os.path.exists(HALT), f"{name}: …orders stay paused until 啟動下單")
+
+    # connected before and nothing paused now: connects, and is paused by this step
+    left_behind()
+    os.remove(HALT)
+    try:
+        said = bind_cap() and ""
+    except ValueError as e:
+        said = str(e)
+    check(said == "" and "capital_password" in open(ENV).read() and not qty("capital") and os.path.exists(HALT)
+          and json.load(open(HALT))["reason"] == "exchange unbound (capital)", f"connected before, no pause on: connects, its book empty and trading paused ({said!r})")
 
     left_behind()
     sent_at = time.time() - 60
@@ -526,6 +539,87 @@ try:
         turned_down("the reset fails again")
         check(halt_events()[n:] == ["halt_tripped", "halt_cleared"] and guard.halted() is False,
               f"the pause it set is off again, in this process too, and the log says so ({halt_events()[n:]})")
+        # what the pause held back goes at the next look, not at the 5-minute heartbeat
+        os.path.exists(KICK) and os.remove(KICK)
+        turned_down("the reset fails, the reconciler not woken before")
+        check(os.path.exists(KICK), "…its pause off again: the reconciler is woken")
+
+        # the book's lock is somebody else's: nothing is paused while waiting for it
+        entered, let_go = threading.Event(), threading.Event()
+
+        def hold():
+            with portfolio._seed_lock():
+                entered.set()
+                let_go.wait(30)
+
+        portfolio.reset_venue_book = real_reset
+        waits = portfolio._seed_lock.__wrapped__
+        kept_wait, waits.__defaults__ = waits.__defaults__, (0.3,)
+        holder = threading.Thread(target=hold)
+        holder.start()
+        try:
+            check(entered.wait(10), "setup: the book's lock is held")
+            n = len(halt_events())
+            turned_down("the book's lock is not let go")
+            check(halt_events()[n:] == [], f"…and nothing was paused meanwhile ({halt_events()[n:]})")
+        finally:
+            let_go.set()
+            holder.join()
+            waits.__defaults__ = kept_wait
+        depth = []
+        guard.trip_halt = lambda *a, **k: (depth.append(portfolio._seed_held["depth"]), real_trip(*a, **k))[1]
+
+        def reset_seen(*_a, **_k):
+            depth.append(portfolio._seed_held["depth"])
+            raise OSError("disk full")
+
+        portfolio.reset_venue_book = reset_seen
+        try:
+            turned_down("the reset fails once more")
+        finally:
+            guard.trip_halt = real_trip
+        check(depth == [1, 0], f"the pause is set with the book's lock in hand, the reset starts with it let go ({depth})")
+
+        # a pause that comes on while the lock is waited for is the user's: kept as it is, nothing taken off, nobody woken
+        user = json.dumps({"ts": "2026-12-29T00:00:00", "reason": "stopped by the user", "source": "user", "close_id": "c1"})
+        real_lock = portfolio._seed_lock
+
+        def paused_while_waiting(*a, **k):
+            open(HALT, "w").write(user)
+            return real_lock(*a, **k)
+
+        os.path.exists(KICK) and os.remove(KICK)
+        n, said = len(halt_events()), ""
+        portfolio.reset_venue_book, portfolio._seed_lock = no_reset, paused_while_waiting
+        try:
+            bind_cap()
+        except ValueError as e:
+            said = str(e)
+        finally:
+            portfolio._seed_lock = real_lock
+        check(said.startswith("BOOK_NOT_RESET: ") and open(HALT).read() == user and halt_events()[n:] == [] and not os.path.exists(KICK),
+              f"the user's pause comes on during the wait for the lock: it stays as it is ({said[:14]}, {halt_events()[n:]})")
+        os.remove(HALT)
+
+        # state/HALT cannot be read right after it was set (Windows): the pause still comes off
+        real_load, resets = cl.atomic_file.load_json, []
+
+        def locked_until_reset(path, *a, **k):
+            if os.path.basename(str(path)) == "HALT" and not resets:
+                raise PermissionError("in use")
+            return real_load(path, *a, **k)
+
+        def reset_then_fail(*_a, **_k):
+            resets.append(1)
+            raise OSError("disk full")
+
+        portfolio.reset_venue_book, cl.atomic_file.load_json = reset_then_fail, locked_until_reset
+        try:
+            turned_down("HALT not readable until the reset has failed")
+        finally:
+            cl.atomic_file.load_json, portfolio.reset_venue_book = real_load, no_reset
+        check(resets == [1], f"…the reset was tried ({resets})")
+
         # a pause that was on, or one put there meanwhile, is not its own
         for name, meanwhile in (("the user's pause was on", False), ("another pause lands meanwhile", True)):
             os.path.exists(HALT) and os.remove(HALT)
@@ -543,6 +637,18 @@ try:
             except ValueError as e:
                 said = str(e)
             check(said.startswith("BOOK_NOT_RESET: ") and open(HALT).read() == user, f"{name}: it stays as it is ({said[:14]})")
+        os.remove(HALT)
+
+        def reset_noted(*_a, **_k):
+            guard.annotate_halt({"park_id": "p1", "venue": "okx", "symbol": "BTCUSDT", "at": 1, "reason": "x"})
+            raise OSError("disk full")
+
+        portfolio.reset_venue_book = reset_noted
+        try:
+            bind_cap()
+        except ValueError:
+            pass
+        check(json.load(open(HALT)).get("unexplained"), "an order to check was put on its pause meanwhile: it stays")
         os.remove(HALT)
         guard.release_memory_halt()
     finally:
@@ -651,6 +757,26 @@ try:
         env_file(CAP)
         pause()
         check(flag() is None and bool(qty("capital")), "…not when the book was not emptied")
+        # emptied, and what comes after that failed: said at the next connection
+        left_behind()
+        os.remove(HALT)
+
+        def emptied_then_fails(*a, **k):
+            real_reset(*a, **k)
+            raise OSError("disk full")
+
+        portfolio.reset_venue_book = emptied_then_fails
+        said = ""
+        try:
+            bind_cap()
+        except ValueError as e:
+            said = str(e)
+        finally:
+            portfolio.reset_venue_book = real_reset
+        check(said.startswith("BOOK_NOT_RESET: ") and not qty("capital") and flag() is None and not os.path.exists(HALT),
+              f"setup: the book is empty, nothing is bound, nothing is paused ({said[:14]})")
+        bind_cap()
+        check(flag() == "capital", f"…on at the next connection when the book was emptied by one that failed after it ({flag()})")
     finally:
         cl._routing_block, cl._ensure_reconciler_running = kept_block, kept_start
 

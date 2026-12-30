@@ -1196,7 +1196,7 @@ def _reduce_qty(env, vid, order, sym, direction, qty):
                     held += p["size"]
         lot = _lot_base(order, env, sym)
         if held and lot > 0:
-            if _own_only():
+            if _own_only_or_last():
                 return min(math.floor(qty / lot + 1e-9) * lot, held)
             return min(math.ceil(qty / lot - 1e-9) * lot, held)
     except Exception as e:
@@ -1516,6 +1516,20 @@ def _own_only():
     own = getattr(portfolio, "own_positions_only", None)
     return own(cfg) if own else bool(cfg.get("self_ledger"))
 
+
+def _own_only_or_last():
+    """_own_only; while the settings do not read, of the last ones read, else True (lib.portfolio.last_own_only). To size a close
+    already running, or to book what filled: never the whole account's because a file broke."""
+    try:
+        return _own_only()
+    except Exception as e:
+        from lib import portfolio
+        own = getattr(portfolio, "last_own_only", lambda: True)()
+        logging.warning(f"[venue_wiring] whether the whole account is traded does not read ({type(e).__name__}) — "
+                        f"{'by the book' if own else 'yes, by the last settings read'}")
+        return own
+
+
 def _book_row(symbol, signed_diff):
     """self_ledger only: what the bot's own book says about the position a
     REDUCE leg of `signed_diff` is closing — None when self_ledger is off (the
@@ -1533,7 +1547,7 @@ def _book_row(symbol, signed_diff):
      'full': this leg takes the book to flat,
      'legacy': the row has no usable quantity — size it the old way}"""
     try:
-        if not _own_only():
+        if not _own_only_or_last():
             return None
         # files reach a machine one at a time: a lib.portfolio from before the
         # quantity book has no ledger_book, and its book is sized the old way
@@ -2189,7 +2203,9 @@ def _protect_words(vid, sym, side, reason, change, paused=None, unsure=None, sto
                 f"請到 {_label(vid)} app 看，還在就撤掉。讀到之前，這個標的先不開新倉。")
     if reason == "missing" and unsure:
         return (f"🚨 {leg}可能沒有停損。Blave 讀不到停損單。先到 {_label(vid)} app 看有沒有，別自己掛。"
-                f"沒有就跟 agent 說「app 上沒有 {leg_only}的停損」，Blave 就會補掛。要馬上處理，到 {_label(vid)} 平倉。")
+                f"沒有就跟 agent 說「app 上沒有 {leg_only}的停損」"
+                + ("。下單暫停中，按「啟動下單」之後 Blave 才會補掛。" if paused else "，Blave 就會補掛。")
+                + f"要馬上處理，到 {_label(vid)} 平倉。")
     if reason == "resize_unseen":
         return f"⚠️ {leg}更改停損停利時，Blave 讀不到新掛的那張。舊的還在，現在可能有兩張。Blave 會繼續查，先別自己撤。"
     if reason == "left_to_user":
@@ -2755,6 +2771,11 @@ def _reconciler_runs():
         return False
 
 
+def orders_paused(vid):
+    """Nothing is put back before 啟動下單: what `paused` of a notice says."""
+    return bool(guard.halted() or guard.restart_stopped() or guard.account_held(vid))
+
+
 def tell_missing_stops(tried=(), close_done=False):
     """The owner's notice that a position lost its stop-loss (protect_not_resized 'missing', P1) — for an order lib that
     keeps what it owes (owed_stops / missing_state), of one that was sent and is not recognised (_tell_unseen), and of one the user has to change themselves (_tell_left). Not on the first failure: when the round after it tried again too
@@ -2779,7 +2800,7 @@ def tell_missing_stops(tried=(), close_done=False):
         if order is None:
             _entry_unread_told = set()
             return
-        paused = bool(guard.halted() or guard.restart_stopped() or guard.account_held(vid))
+        paused = orders_paused(vid)
         try:
             _tell_entries_unread(vid, order)
         except Exception as e:
@@ -2829,7 +2850,7 @@ def tell_missing_stops(tried=(), close_done=False):
                 logging.warning(f"[venue_wiring] {vid} {sym} {side}: a gone stop not checked ({e})")
         if paused:
             _tell_gone_held(vid, env, order)
-        _tell_unseen(vid, env, order, tried)
+        _tell_unseen(vid, env, order, tried, paused)
         _tell_alike(vid, env, order)
         _tell_left(vid, env, order)
         _tell_changed(vid, env, order)
@@ -2914,7 +2935,7 @@ def _gave_up(r, now):
     return gave["kind"] if gave and now - gave["since"] >= MISSING_TELL_S else None
 
 
-def _tell_unseen(vid, env, order, tried):
+def _tell_unseen(vid, env, order, tried, paused):
     """A stop that was sent and is not recognised in the venue's list: none may stand ('missing', unsure, P1), or two
     ('resize_unseen', P2). Told once more, at once, when Blave stops sending it (`gave_up`). Told in the round after the one it was sent in, or MISSING_TELL_S after it; each once per
     PROTECT_ALERT_EVERY_S until the user has looked."""
@@ -2932,7 +2953,8 @@ def _tell_unseen(vid, env, order, tried):
             if reason is None or (told if gave_up else now - (r["told"].get(reason) or 0) < PROTECT_ALERT_EVERY_S):
                 continue
             logging.error(f"[venue_wiring] {vid} {sym} {side}: the last stop sent is not recognised on the venue ({reason})")
-            if not sent_alert(vid, sym, side, reason, None, unsure=True if reason == "missing" else None, gave_up=gave_up):
+            missing = reason == "missing" or None
+            if not sent_alert(vid, sym, side, reason, None, paused=missing and (paused or None), unsure=missing, gave_up=gave_up):
                 continue
             (order.note_missing_told if reason == "missing" else order.note_unseen_told)(r["pid"])
             if gave_up:
@@ -3301,26 +3323,31 @@ def position_margin(exchange=None):
         return "unknown"
 
 
+def own_stop_rows(env, vid, order, symbol, side):
+    """The open stop-losses / take-profits on this leg that carry an id Blave sends them with (venue_traits: stop_ids)."""
+    ours, close = venue_traits.get(venue_of(vid), "stop_ids"), "sell" if side == "long" else "buy"
+    if not ours:
+        return []
+    kinds, out = getattr(order, "PROTECTIVE_ALGO_ORD_TYPES", None), []   # OKX lists them by kind
+    for o in order.get_open_algo_orders(env, symbol, *([kinds] if kinds else [])) or []:
+        initial = o.get("initial") or {}
+        leg = {"close_long": "sell", "close_short": "buy"}.get(initial.get("auto_size")) or str(o.get("side") or close).lower()
+        cid = o.get("clientAlgoId") or o.get("algoClOrdId") or o.get("client_order_id") or initial.get("text")
+        if leg == close and re.fullmatch(ours, str(cid or "")):
+            out.append(o)
+    return out
+
+
 def own_stops_standing(symbol, side, exchange=None):
     """Is a stop-loss / take-profit Blave placed still open on this leg, by the id it was sent with (venue_traits: stop_ids)?
     Reads only. False where the list cannot say whose it is: BingX sends its stops without one, Bybit keeps a price on the
     position."""
     env = read_env()
     vid = exchange or detect_venue(env)
-    order, close = importlib.import_module(f"lib.order_{venue_of(vid)}"), "sell" if side == "long" else "buy"
+    order = importlib.import_module(f"lib.order_{venue_of(vid)}")
     if hasattr(order, "own_stops_standing"):
         return order.own_stops_standing(env, symbol, side)
-    ours = venue_traits.get(venue_of(vid), "stop_ids")
-    if not ours:
-        return False
-    kinds = getattr(order, "PROTECTIVE_ALGO_ORD_TYPES", None)   # OKX lists them by kind
-    for o in order.get_open_algo_orders(env, symbol, *([kinds] if kinds else [])) or []:
-        initial = o.get("initial") or {}
-        leg = {"close_long": "sell", "close_short": "buy"}.get(initial.get("auto_size")) or str(o.get("side") or close).lower()
-        cid = o.get("clientAlgoId") or o.get("algoClOrdId") or o.get("client_order_id") or initial.get("text")
-        if leg == close and re.fullmatch(ours, str(cid or "")):
-            return True
-    return False
+    return bool(own_stop_rows(env, vid, order, symbol, side))
 
 
 def query_parked_order(entry):
@@ -3601,7 +3628,7 @@ def auto_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
             if hasattr(e, "parkable") and not reduce_only:
                 # lib/unconfirmed.OrderOutcomeUnknown: what of it nets into the user's opposite
                 # position, for the book once it resolves (same as netted_qty on a fill)
-                e.netted_room = netted_room if _own_only() else 0.0
+                e.netted_room = netted_room
             # all of the book, refused by the exchange itself as too small: as with a False
             small = (row is not None and not row["legacy"] and row["full"] and held is not None
                      and not hasattr(e, "parkable") and _refused_as_small(e))

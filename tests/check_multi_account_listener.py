@@ -729,7 +729,9 @@ write("manager/order_errors.json", [{"account": "okx__a3", "inflight_id": "x1", 
                                     {"account": "okx__a2", "inflight_id": "x2", "symbol": "BTCUSDT"},
                                     {"account": "okx__a3", "exchange": "okx", "kind": "book_unplaced", "symbol": "BTCUSDT"},
                                     {"account": "okx", "exchange": "okx", "kind": "book_unplaced", "symbol": "BTCUSDT"},
-                                    {"exchange": "okx", "kind": "book_unplaced", "symbol": "BTCUSDT"}])
+                                    {"exchange": "okx", "kind": "book_unplaced", "symbol": "BTCUSDT"},
+                                    {"account": "okx__a3", "exchange": "okx", "kind": "settings_unread", "symbol": "*"},
+                                    {"account": "okx__a2", "exchange": "okx", "kind": "settings_unread_all", "symbol": "*"}])
 write("state/unbind_after_close.json", {"env": [], "account": "okx__a2", "venues": ["okx__a2"], "held": False,
                                         "request_id": "r0", "at": time.time()})
 before = snap()
@@ -749,7 +751,7 @@ check("okx__a3" not in ((read("manager", "accounts.json") or {}).get("accounts")
       "E2 off the list and the manifest")
 check(mir.get("allocations") == {"s1": {"binance": 100.0, "okx__a2": 50.0}, "s2": {}},
       "E2 its allocation cells gone, the others kept", mir)
-check([r_.get("released") for r_ in rows] == [True, None, True, None, None], "E2 its unknown close rows and its book_unplaced row released, the others' not (P3-2)", rows)
+check([r_.get("released") for r_ in rows] == [True, None, True, None, None, True, None], "E2 its unknown close rows, its book_unplaced and its settings_unread row released, the others' not (P3-2)", rows)
 check(not os.path.exists(P("state", "accounts", "okx__a3")) and not os.path.exists(P("state", "HALT")),
       "E2 its pause and folder gone, no machine HALT")
 

@@ -307,6 +307,9 @@ ok("出題規則:停單、平倉、解除暫停一律不問,出場規則寫「�
     all(s in ASK for s in ("停掉正在跑的策略、平掉現有部位、解除暫停,一律不問", "選項寫「收盤前平倉」這種,不寫手上、現有、目前、現在",
                            "「Details the user did not give … at most one clarifying question」那句與表單那一行", "不附 <suggest>",
                            "</form>\n<await/>", "這一輪先問,不動手、不上網查")), ASK))
+ok("出題規則:問一個做法會不會賺算講了——不出表單、pin、直接回測,只問推不出的市場;寫在「講了」那個括號裡(只點名資料照舊先問)", lambda: (lambda paren: (
+    "或只點名資料沒講怎麼用,不算;但問一個做法會不會賺、有沒有用(「靠本益比選股會賺錢嗎」),算講了:pin 後照最常見的讀法直接回測,不出表單,"
+    "只有市場推不出來才問那一題" in paren, paren))(ASK[:ASK.index("→ 這一輪先問")]))
 ok("回答規則:表單答案不算明確要求停單、平倉、解除暫停;查一次、優先於給了規則就不查", lambda: (
     all(s in at._FORM_ANSWER_RULE for s in ("不算他明確要求停掉策略、平倉或解除暫停", "請他在輸入框自己再講一次",
                                             "查一次別人的具體規則", "優先於 AGENTS.md 與 references/strategy-ideas.md", "兩種都不要再出表單")),

@@ -197,7 +197,7 @@ This conversation or a new one: look at the strategies there first.
 
 Only when they ask: a yes to the question that ends the reply, or 「幫我優化」. Then AGENTS.md › *Iteration Brakes* runs with its usual limits, the reply is *After Iterating* at the end of this file, and:
 
-A drawing says which swings, not how to trade them, so **do not `pin` it**, although AGENTS.md pins what the user gave: the better version may become current. Pin only when the user also gave the entry AND the exit, or said to test it exactly as drawn.
+A drawing says which swings, not how to trade them, so **do not `pin` it**, although AGENTS.md pins what the user gave or asked about: the better version may become current. Pin only when the user also gave the entry AND the exit, or said to test it exactly as drawn.
 
 - **Stays fixed:** symbol, the side of the line, which way it runs, the kind of drawing. Changing those is no longer the user's line — offer it as another strategy.
 - **What each round may change, one thing at a time:** `ENTRY` (over the highs: break or retest; under the lows: bounce only — the other pairs give no long; a channel takes all three; a Fibonacci: the ratio instead; a triangle: any `slopes`; a box: `stop_x`, `goal_x`) · the stop (recent low, 2 × ATR, the line itself) · the exit (opposite line, 3 × ATR trailing, 2R take-profit) · a trend filter (close above its 200-bar average) · how far beyond the line counts (`buffer`) · the next interval up or down. These are asked for by the drawing; anything else is wider scope.

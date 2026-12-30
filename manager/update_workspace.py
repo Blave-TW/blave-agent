@@ -142,13 +142,13 @@ NSSM_SERVICE = "blaveclaw-reconciler"
 # reboot otherwise. Read-only worker, so no busy gate; a restart is one 群益 login.
 CAPITAL_SERVICE = "blave-agent-capital"
 CAPITAL_WORKER_FILES = ("lib/capital_worker.py", "lib/capital_vault.py", "lib/capital_quote.py",
-                        "lib/twf_feed.py", "lib/president_contracts.py", "lib/president_vault.py", "lib/winreplace.py", "lib/events.py",
+                        "lib/twf_feed.py", "lib/president_contracts.py", "lib/president_vault.py", "lib/tw_clock.py", "lib/winreplace.py", "lib/events.py",
                         "lib/secret_imports.py")
 # The cloud 統一 worker, the same: read-only, orders open a login of their own. Started in 統一's maintenance or after
 # hours it keeps the last snapshot and logs in only at the next window (lib/president_worker.main).
 PRESIDENT_SERVICE = "blave-agent-president"  # = lib/president_worker.SERVICE
 PRESIDENT_WORKER_FILES = ("lib/president_worker.py", "lib/president_vault.py", "lib/president_quote.py", "lib/president_contracts.py",
-                          "lib/twf_feed.py", "lib/winreplace.py", "lib/events.py", "lib/secret_imports.py")
+                          "lib/tw_clock.py", "lib/twf_feed.py", "lib/winreplace.py", "lib/events.py", "lib/secret_imports.py")
 # The 永豐 futures worker is its own service too (Linux blave-agent-sinopac.service, started only by
 # its timer; Windows NSSM blave-agent-sinopac) and runs the code it started with until a reboot
 # (29026 11-26: the update landed, the worker stayed on the old one). It places orders, so its

@@ -59,8 +59,12 @@ t("導航句也有上限:≤28 字(英文 ≤60),太長用短名、不改起手;
   and "要縮短就縮策略名，不要改掉起手" in S and "不限" not in S and "策略名寫全" not in S)
 t("v2 step 範本改短", all(k in S for k in ("「掃〈策略名〉的參數找穩定區」", "「幫〈策略名〉加 vol targeting」", "「幫〈策略名〉加趨勢濾網」",
                                            "「幫〈標的〉換一種進場訊號」", "「回測〈策略名〉」")))
-t("研究題答完、還沒做成報告是里程碑(同 references/reports.md)", "- 研究／分析題答完、還沒做成報告 → 「做成報告」" in S
-  and "one of the suggestion milestones" in open(os.path.join(ROOT, "references", "reports.md"), encoding="utf-8").read())
+t("研究題答完只在看得出方向、寫得成規則時建議回測(同 references/reports.md)",
+  "- 研究題在對話答完，結果看得出方向、又寫得成進出場規則 → 「回測〈做法〉」，多空照結果；看不出方向或寫不成規則 → 不附" in S)
+t("「做成報告」只在用戶要報告、資料檢查沒過時建議:改了題目帶改後條件,只是段數太少才寫原題;沒有別條提它",
+  "- 用戶要報告、但資料檢查沒過：改了題目 → 帶改後條件的「…做成報告」（例「用前 10% 門檻做成報告」）；題目沒改、只是段數太少 → 「做成報告」\n" in S
+  and S.count("做成報告") == 3 and S.count("「做成報告」") == 1
+  and "(a few segments, nothing changed: 「做成報告」)" in " ".join(open(os.path.join(ROOT, "references", "reports.md"), encoding="utf-8").read().split()))
 t("turn-events.md:<await/> 那輪不附 <suggest>", "A turn that writes `<await/>` carries no `<suggest>` block." in open(os.path.join(ROOT, "references", "turn-events.md"), encoding="utf-8").read())
 t("B4 禁止在同一訊號加東西只管主動提的建議", "（只管你主動提的建議；用戶自己要求的照做，見 AGENTS.md）" in S)
 t("_SUGGEST_MAX_ITEMS = 1", at._SUGGEST_MAX_ITEMS == 1)

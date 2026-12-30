@@ -9,7 +9,7 @@ does not cover and an entry against a month whose net on the account is the othe
 
 A request is taken by exactly one side: the worker renames .req → .taken before sending, this side renames
 .req → .cancelled when it gives up. A request that timed out after the worker took it may have been sent —
-OrderNotConfirmed, never resubmitted blind.
+OrderNotConfirmed, never resubmitted blind. The id starts with the digit the worker serves by: a close goes first.
 
 Gates, in order, before a request file is written: verified, the single-order cap, the restart stop and the HALT
 freeze, the account hold, an entry's guard.entry_blocked, an entry's lib/tw_clock.entry_hold. The worker checks them
@@ -18,8 +18,9 @@ again before it reads the account and right before it sends; the close passes he
 One order holds at most max_lots() (富邦 refuses more, 8481324): the reconciler and flatten cap theirs before they
 come here, and one over it is refused here — never split, so a parked send is always the whole request.
 
-Market IOC only. No native stop yet (place_stop_order refuses) and no limit layer, so lib/execute's chase degrades to
-market, loudly, as for the other TW brokers.
+Market IOC, and for an entry a limit order that rests (LimitRun, worked by lib/execute's chase) once lib/venue_traits'
+_FUBON_CHASE is on; while it is off an entry is one market order whatever the setting. No native stop yet (place_stop_order
+refuses).
 """
 
 import json
@@ -31,12 +32,13 @@ import time
 import uuid
 from hashlib import sha1
 
-from lib import fubon_vault, guard, reject_token, tw_clock, venue_traits
-from lib.winreplace import atomic_replace
+from lib import fubon_vault, guard, president_contracts, reject_token, tw_clock, venue_traits
+from lib.winreplace import atomic_replace, read_retry
 
 guard.mark_money_process()  # Stop in the chat never kills this process (lib/guard)
 
 FUTURES_VERIFIED = "futures" in venue_traits.verified_modes(venue_traits.FUBON)
+CHASES = FUTURES_VERIFIED and bool(venue_traits.has("fubon", "limit_chase"))
 UNVERIFIED = "unverified"
 FUT_ROOTS = ("TXF", "MXF", "TMF")
 # 富邦's cap on one market order: day measured (11 → 8481324); night is TAIFEX's rule, not measured at 富邦 yet
@@ -51,6 +53,7 @@ _REJECT_KINDS = {"8481301": reject_token.REDUCE_ONLY_REJECTED, "8481402": reject
                  "Symbol Name error": reject_token.SYMBOL_UNAVAILABLE}
 # 富邦's own word that this session takes no order: the first always, the others only when our timetable agrees
 _CLOSED, _NO_PREORDER = "8481001", ("8481771", "8481772")
+RUN_OVER = "run_over"   # = lib/fubon_worker.RUN_OVER
 
 
 class FubonError(Exception):
@@ -68,13 +71,22 @@ class OrderNotConfirmed(Exception):
 
 
 class WorkerUnavailable(FubonError):
-    """lib/fubon_worker.py is not running — nothing was sent."""
+    """lib/fubon_worker.py is not running, or did not take the request — nothing was sent."""
+
+
+class WorkerBehind(WorkerUnavailable):
+    """The worker running is from before an update and takes no limit request: nothing was sent, its restart is waited for."""
 
 
 class SessionClosed(FubonError):
     """An entry outside the TAIFEX regular session or on a clock off past SKEW_BLOCK_S —
     nothing was sent (from_broker False). from_broker True: 富邦 refused the order because the market is shut."""
     from_broker = False
+
+
+class RunOver(FubonError):
+    """The worker ended this limit run (a close of the symbol, a new worker, the month or the session): nothing was sent, and
+    nothing more of the run may be."""
 
 
 class SnapshotNotSettled(FubonError):
@@ -99,13 +111,22 @@ def _worker_alive():
         raise WorkerUnavailable(f"富邦 futures worker heartbeat is {int(age)}s old — nothing sent")
 
 
-def _write_request(req):
+def _takes_limits():
+    """By its own word, in the heartbeat (lib/fubon_worker._beat)."""
+    try:
+        with read_retry(open, WORKER_HEARTBEAT, encoding="utf-8") as f:
+            return f.read().strip() == "limits"
+    except (OSError, ValueError):
+        return False
+
+
+def _write_request(req, ext=".req.json"):
     os.makedirs(ORDERS_DIR, exist_ok=True)
-    path = os.path.join(ORDERS_DIR, f"{req['id']}.req.json")
+    path = os.path.join(ORDERS_DIR, req["id"] + ext)
     tmp = os.path.join(ORDERS_DIR, f".{req['id']}.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(req, f)
-    atomic_replace(tmp, path)  # the worker only lists *.req.json: never sees a half-written file
+    atomic_replace(tmp, path)  # the worker only lists whole names: never sees a half-written file
 
 
 def _request_snapshot_refresh():
@@ -118,7 +139,7 @@ def _request_snapshot_refresh():
         pass
 
 
-def _await_response(req_id, timeout):
+def _await_response(req_id, timeout, sent_ext=".req.json"):
     base = os.path.join(ORDERS_DIR, req_id)
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -135,7 +156,7 @@ def _await_response(req_id, timeout):
                 pass
         return resp
     try:
-        os.rename(base + ".req.json", base + ".cancelled")
+        os.rename(base + sent_ext, base + ".cancelled")
         return None  # never taken: nothing was sent
     except OSError:
         pass
@@ -157,6 +178,8 @@ def _market_shut():
 def _refused(resp, fields):
     """The exception for a 'rejected' answer."""
     msg, code = str(resp.get("error") or "rejected"), resp.get("code")
+    if code == RUN_OVER:
+        return RunOver(msg, code=code)
     if not resp.get("from_broker"):   # the worker's own check (nothing held, request expired, tag already sent…)
         return FubonError(f"Blave 沒送出這筆單：{msg}")
     if code == _CLOSED or (code in _NO_PREORDER and _market_shut()):
@@ -172,7 +195,7 @@ def _refused(resp, fields):
     return e
 
 
-def _submit_futures(fields, client_tag, timeout, book_months=None):
+def _submit_futures(fields, client_tag, timeout, book_months=None, run_id=None):
     """The one path a futures order leaves this process through."""
     if not FUTURES_VERIFIED:
         guard.audit("order_denied_unverified", **fields)
@@ -202,11 +225,11 @@ def _submit_futures(fields, client_tag, timeout, book_months=None):
         timeout += max(0.0, fubon_vault.settled_at() - time.time())
     except fubon_vault.MarkerUnreadable:
         pass   # the worker defers it
-    req = dict(fields, id=uuid.uuid4().hex, client_tag=client_tag,
+    req = dict(fields, id=f"{0 if fields['intent'] == 'reduce' else 2}-{uuid.uuid4().hex}", client_tag=client_tag,
                halt_close_pass=fields["intent"] == "reduce" and guard.halt_closes_allowed(),
                close_all_pass=fields["intent"] == "reduce" and guard.close_all_granted(),
                book_months=None if book_months is None else sorted({str(m) for m in book_months}),
-               created_at=time.time(), expires_at=time.time() + timeout)
+               created_at=time.time(), expires_at=time.time() + timeout, **({} if run_id is None else {"run_id": run_id}))
     guard.audit("order_attempt", **fields)
     _write_request(req)
     # past the worker's own deadline: a call of its may run CALL_TIMEOUT_S over it before it answers
@@ -230,14 +253,14 @@ def _submit_futures(fields, client_tag, timeout, book_months=None):
 
 
 def place_futures_market_order(env, symbol, action, lots, intent, client_tag=None,
-                               confirm_timeout=30, book_months=None):
+                               confirm_timeout=30, book_months=None, run_id=None):
     """One market IOC order for TXF / MXF / TMF, relayed to the worker.
 
     action 'buy'|'sell'; lots int, 1 … max_lots(); intent 'entry'|'reduce' (required — 'reduce' is close-only and
     refused when the held position does not cover it); client_tag ≤6 alphanumeric chars, refused by the worker when
     already sent today. book_months: the contract months ('2026-12') the caller's book holds for this root — the
     worker trades only those, and an empty set means none. None (no book): the TAIFEX calendar decides, as
-    lib/president_contracts.bot_rows.
+    lib/president_contracts.bot_rows. run_id: the LimitRun this entry is the rest of (RunOver when the worker has ended it).
 
     Returns {'status': 'filled'|'sent', 'symbol' (month contract), 'fill_qty', 'avg_fill_price', 'broker_status',
     'seqno', 'ordno'}. 'sent' = taken with no fill (broker_status 'Cancelled': over, the market did not take it;
@@ -260,10 +283,115 @@ def place_futures_market_order(env, symbol, action, lots, intent, client_tag=Non
         raise ValueError(f"client_tag must be 1-6 alphanumeric chars, got {client_tag!r}")
     fields = {"venue": "fubon", "market": "futures", "symbol": sym, "action": action,
               "qty": lots, "unit": "lots", "intent": intent}
-    result = _submit_futures(fields, client_tag, confirm_timeout, book_months)
+    result = _submit_futures(fields, client_tag, confirm_timeout, book_months, run_id)
     logging.info(f"fubon {action} {result.get('symbol')} {lots} lots → {result.get('status')} "
                  f"filled={result.get('fill_qty')}")
     return result
+
+
+class LimitRun:
+    """One entry of `lots` worked as limit orders through the worker. Raises RunOver when it may not go on, FubonError when
+    nothing was sent, OrderNotConfirmed when an order may be out."""
+
+    def __init__(self, symbol, action, lots, book_months=None):
+        self.id, self.began, self.no = uuid.uuid4().hex, time.time(), 0
+        self.contract, self.ended, self.orders, self._quote = None, {}, {}, None
+        self.fields = {"venue": "fubon", "market": "futures", "symbol": symbol, "action": action, "qty": int(lots),
+                       "unit": "lots", "intent": "entry"}
+        self.months = None if book_months is None else sorted({str(m) for m in book_months})
+
+    def _ask(self, kind, timeout, first="2-", **more):
+        """The worker's answer. WorkerUnavailable: it never took the request; OrderNotConfirmed: it did, and did not answer."""
+        _worker_alive()
+        if not _takes_limits():
+            raise WorkerBehind("富邦 futures worker is from before the update — nothing sent")
+        req = {"id": first + uuid.uuid4().hex, "kind": kind, "run_id": self.id, "created_at": time.time(),
+               "expires_at": time.time() + timeout, **more}
+        _write_request(req, ".ask.json")
+        resp = _await_response(req["id"], timeout + 45, ".ask.json")
+        if resp is None:
+            raise WorkerUnavailable(f"富邦 worker did not take {kind} within {timeout + 45:.0f}s — nothing sent")
+        return resp
+
+    def _sent(self, kind, lots, **more):
+        fields = dict(self.fields, qty=int(lots))
+        guard.check_restart_stop("entry", fields)
+        guard.check_hand_wired_account(venue_traits.FUBON, "entry", fields)
+        resp = self._ask(kind, 30, book_months=self.months, began=self.began, **fields, **more)
+        status = resp.get("status")
+        if status in (RUN_OVER, "closing"):
+            raise RunOver(f"富邦 {self.fields['symbol']}: this limit run is over ({status})", code=status)
+        if status == "deferred":
+            raise SnapshotNotSettled(f"富邦 {self.fields['symbol']} not sent: {resp.get('error')}")
+        if status == "rejected":
+            raise _refused(resp, fields)
+        return resp
+
+    def open(self):
+        """The month it works. After it the worker reads the best bid and ask."""
+        if not CHASES:
+            raise FubonError("富邦限價追價還沒開放，這筆單沒有送出", code=UNVERIFIED)
+        try:
+            self.contract = self._sent("limit_open", self.fields["qty"])["symbol"]
+        except OrderNotConfirmed as e:   # it sends no order: a later round asks again
+            raise SnapshotNotSettled(f"富邦 {self.fields['symbol']} not sent: the worker did not answer limit_open") from e
+        return self.contract
+
+    def place(self, lots, price, held=None):
+        """The id of the order now out. `held`: what the account holds without it, by month — kept in the worker's record of it."""
+        self.no += 1
+        rid = f"{self.id}-{self.no}"
+        self.orders[rid] = {"lots": int(lots), "at": time.time(), "ends": president_contracts.closes_at(self.contract)}
+        try:
+            resp = self._sent("limit_place", lots, rid=rid, price=int(price), held=held, held_at=self.began)
+        except OrderNotConfirmed as e:
+            e.rid = rid
+            raise
+        except Exception:   # nothing was sent
+            del self.orders[rid]
+            raise
+        self.orders[rid].update({k: resp.get(k) for k in ("ordno", "seqno", "ends") if resp.get(k)})
+        self._note(rid, resp)
+        if resp.get("status") not in ("resting", "done"):
+            e = OrderNotConfirmed(f"富邦 did not say whether a limit order of {lots} {self.contract} is out — do not resubmit")
+            e.rid = rid
+            raise e
+        return rid
+
+    def _note(self, rid, resp):
+        if resp.get("status") == "done":
+            self.ended[rid] = {"filled": int(resp.get("filled") or 0), "avg": float(resp.get("avg") or 0)}
+        return self.ended.get(rid)
+
+    def cancel(self, rid):
+        """{filled, avg} by an order list read after the cancel, None: not known how it ended."""
+        if rid in self.ended:
+            return self.ended[rid]
+        return self._note(rid, self._ask("limit_cancel", 20, first="1-", rid=rid))
+
+    def look(self, rid=None):
+        """What the worker knows by itself: {status, ended, over, bid, ask}. RunOver once the run may not go on."""
+        resp = self._ask("limit_status", 5, rid=rid)
+        self._quote = (time.monotonic(), (resp["bid"], resp["ask"]) if resp.get("bid") and resp.get("ask") else None)
+        if resp.get("over"):
+            raise RunOver(f"富邦 {self.fields['symbol']}: this limit run is over", code=RUN_OVER)
+        return resp
+
+    def bbo(self):
+        """(best bid, best ask), None when there is no live quote: a trial match, one side empty, the stream down."""
+        if self._quote is None or time.monotonic() - self._quote[0] > 0.5:
+            self.look()
+        return self._quote[1]
+
+    def end(self):
+        """Before the symbol is let go of: what filled counts as a send, here too when the worker does not answer."""
+        try:
+            if self._ask("limit_end", 20, first="1-").get("status") == "ended":
+                return
+        except (FubonError, OrderNotConfirmed) as e:
+            logging.warning(f"fubon limit run of {self.fields['symbol']} not ended by the worker ({e})")
+        if self.orders:
+            fubon_vault.mark_order_sent()
 
 
 def _below_one_lot(qty):

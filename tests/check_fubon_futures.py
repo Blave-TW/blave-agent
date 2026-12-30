@@ -12,7 +12,8 @@
 4. Gates at send time: a stop pressed during the settle wait, HALT with and without the user's pass.
 5. The login: what is retried, what stops, UNKNOWN_TRIES; events; a call that never returns; the `log` file.
 6. The loop: two reads that agree, a burst of fills is one read, the settle read, the restamp.
-7. lib/order_fubon: the relay, the cap, error kinds; lib/account_fubon: the snapshot's checks.
+7. lib/order_fubon: the relay, the cap, error kinds; lib/account_fubon: the snapshot's checks. The queue: a close first, a
+   request answered at once.
 
 Run: cd blave-agent && .venv/bin/python tests/check_fubon_futures.py
 """
@@ -219,7 +220,7 @@ class Api:
 
     def order_row(self, order, status, lots=0, error=None, listed=True, **kw):
         self.no += 1
-        o = NS(**{**dict(seq_no=f"0011109{self.no:04d}", order_no=f"C{self.no:04d}", symbol=ACCT_SYMBOL[order.symbol[:3]],
+        o = NS(**{**dict(seq_no=f"9999999{self.no:04d}", order_no=f"99{self.no:03d}", symbol=ACCT_SYMBOL[order.symbol[:3]],
                          expiry_date=ym6(order.symbol), buy_sell=order.buy_sell, lot=order.lot, after_lot=order.lot, filled_lot=lots,
                          filled_money=23000.0 * lots, status=status, user_def=order.user_def, error_message=error,
                          is_pre_order=False), **kw})
@@ -451,8 +452,8 @@ def ends(make, r_=None, timeout=0.6, **api_kw):
 def others(api, order):
     o = api.order_row(order, 10)
     first = snap(o)
-    api.fill(NS(seq_no="999", order_no="Z9", symbol=o.symbol, user_def=""), 8, 1.0, "77")          # another login's
-    api.fill(NS(seq_no="998", order_no="Z8", symbol=o.symbol, user_def=order.user_def), 8, 1.0, "78")  # ours by user_def alone
+    api.fill(NS(seq_no="99999999009", order_no="99909", symbol=o.symbol, user_def=""), 8, 1.0, "77")          # another login's
+    api.fill(NS(seq_no="99999999008", order_no="99908", symbol=o.symbol, user_def=order.user_def), 8, 1.0, "78")  # ours by user_def alone
     api.fill(o, 3, 23000.0, "1")
     api.fill(o, 3, 23000.0, "1")                                                                     # the same fill twice
     api.fill(o, 1, 23040.0, "2")
@@ -463,6 +464,38 @@ def others(api, order):
 r, *_ = ends(others)
 check(r["fill_qty"] == 4 and r["avg_fill_price"] == 23010.0 and r["broker_status"] == "Cancelled",
       "only the order's own fills, each once, over the whole account's reports", r)
+
+
+# two orders out at once: each keeps its own reports
+api = Api()
+s = session(api)
+resting = w.Sent("rest01", 3)
+o = api.order_row(NS(symbol=NEAR["MXF"], buy_sell=K.BSAction.Buy, lot=3, user_def="rest01"), 10)
+resting.know(vars(o))
+
+
+def beside(api_, order):
+    api_.fill(o, 2, 23000.0, "r2")
+    return filled(api_, order)
+
+
+with s.follow(resting):
+    api.fill(o, 1, 22990.0, "r1")
+    api.place_fn = beside
+    r = w.execute(s, req(lots=2), timeout=0.6)
+    check((r["fill_qty"], r["avg_fill_price"], r["broker_status"]) == (2.0, 23010.0, "Filled"),
+          "a market order beside a resting one: its own fills alone", r)
+    check(resting.reported()[0] == 3, "…and the resting one keeps what filled before and during it", resting.reported())
+api.fill(o, 1, 22990.0, "r3")
+check(resting.reported()[0] == 3 and not s._followed, "…an order no longer followed gets no more")
+
+api = Api(place=lambda api, order: ok(api.order_row(order, 30)))
+s = session(api)
+old = w.Sent("old001", 1)
+with s.follow(old):   # the number the next order is about to get, on another day's order
+    api.fill(NS(seq_no="99999990001", order_no="99001", symbol="FITM", user_def="old001"), 1, 23000.0, "9")
+r = w.execute(s, req(), timeout=0.6)
+check(r["ordno"] == "99001" and (r["fill_qty"], r["broker_status"]) == (0.0, "Cancelled"), "a report from before the send never counts for it", r)
 
 
 def partial10(api, order):
@@ -1049,7 +1082,7 @@ def burst(api, s):
     time.sleep(0.7)
     n = len(api.reads)
     for i in range(20):
-        api.fill(NS(seq_no="1", order_no="Z", symbol="FITM", user_def=""), 1, 1.0, str(i))
+        api.fill(NS(seq_no="99999999001", order_no="99901", symbol="FITM", user_def=""), 1, 1.0, str(i))
         time.sleep(0.01)
     time.sleep(0.9)
     burst.n = len(api.reads) - n
@@ -1186,6 +1219,70 @@ check(raises(osj.WorkerUnavailable, lambda: osj.place_futures_market_order({}, "
       and not os.listdir(osj.ORDERS_DIR), "no worker: refused, no request left behind")
 
 
+# the queue
+def ask(name, r_, age=0.0, kind="req"):
+    path = os.path.join(osj.ORDERS_DIR, f"{name}.{kind}.json")
+    with open(path, "w") as f_:
+        json.dump(r_, f_)
+    os.utime(path, (time.time() - age,) * 2)
+
+
+def answered(name):
+    with open(os.path.join(osj.ORDERS_DIR, name + ".resp.json")) as f_:
+        return json.load(f_)
+
+
+def clear_queue():
+    for f_ in os.listdir(osj.ORDERS_DIR):
+        os.remove(os.path.join(osj.ORDERS_DIR, f_))
+
+
+s, took, _execute = session(Api()), [], w.execute
+
+
+def note(_s, r_):
+    took.append(r_["n"])
+    if r_["n"] == "entry1":   # comes in while the first entry is out
+        ask("0-late", {"n": "late close"})
+    return {"status": "filled"}
+
+
+w.execute = note
+ask("2-a", {"n": "entry1"}, 9)
+ask("2-b", {"n": "entry2"}, 8)
+ask("plain", {"n": "no digit"}, 7)
+first = w.serve_requests(s)
+rest = w.serve_requests(s)
+check(took == ["entry1", "late close", "entry2", "no digit"] and (first, rest) == (3, 1),
+      "a close that comes in meanwhile goes before the entries still waiting; one pass serves as many as it found", (took, first, rest))
+took.clear()
+clear_queue()
+ask("2-a", {"n": "entry"}, 9)
+ask("1-c", {"n": "cancel"}, 5)
+ask("0-b", {"n": "close2"}, 1)
+ask("0-a", {"n": "close1"}, 3)
+w.serve_requests(s)
+check(took == ["close1", "close2", "cancel", "entry"], "closes, cancels, the rest; the oldest first within one", took)
+w.execute = _execute
+clear_queue()
+
+w.ASKS["ping"] = lambda _s, r_: {"status": "ok", "said": r_["say"]}
+ask("1-p", {"kind": "ping", "say": 7}, kind="ask")
+ask("1-u", dict(req(), kind="nobody"), kind="ask")
+ask("1-n", req(), kind="ask")
+w.serve_requests(s)
+check(answered("1-p") == {"status": "ok", "said": 7} and not os.path.exists(vault.LAST_ORDER_PATH),
+      "a request answered at once: no order, no last-order marker")
+check([answered(n)["status"] for n in ("1-u", "1-n")] == ["rejected"] * 2 and not s.sdk.sent and not s.sdk.reads,
+      "…of a kind the worker does not know, or of none: refused, never read as an order", [answered(n) for n in ("1-u", "1-n")])
+s.gone = "dropped"
+ask("1-g", {"kind": "ping", "say": 8}, kind="ask")
+w.serve_requests(s)
+check(answered("1-g")["status"] == "rejected", "…nor answered once the line has dropped")
+del w.ASKS["ping"]
+clear_queue()
+
+
 def relay(api, call, answer=None):
     """`call()` against a worker thread serving `api` (or `answer`)."""
     s = session(api)
@@ -1220,11 +1317,11 @@ check((b["out"]["executed_qty"], b["out"]["broker_status"], b["out"]["resolved_s
 b = relay(Api(), lambda: osj.close_position_partial({}, "TMF", "long", 1), answer={"status": "unknown", "error": "x", "symbol": near})
 check(b["out"]["status"] == "unknown" and b["out"]["resolved_symbol"] == near, "a close with no last word: unknown, its month named", b)
 for call in (lambda: osj.close_position_partial({}, "TMF", "long", 1), lambda: osj.place_futures_market_order({}, "TMF", "buy", 1, "entry", confirm_timeout=6, book_months=[])):
-    b = relay(Api(), call, answer={"status": "unknown", "error": "line dropped", "symbol": near, "ordno": "b0001", "broker_status": "unknown"})
-    check(isinstance(b["out"], dict) and (b["out"]["status"], b["out"]["ordno"], b["out"].get("fill_qty", b["out"].get("executed_qty"))) == ("sent", "b0001", 0.0),
+    b = relay(Api(), call, answer={"status": "unknown", "error": "line dropped", "symbol": near, "ordno": "99001", "broker_status": "unknown"})
+    check(isinstance(b["out"], dict) and (b["out"]["status"], b["out"]["ordno"], b["out"].get("fill_qty", b["out"].get("executed_qty"))) == ("sent", "99001", 0.0),
           "…one 富邦 gave an order number: taken, no fill reported", b)
-_w, _a, limits = osj._write_request, osj._await_response, []
-osj._write_request = lambda q: limits.append(q["expires_at"] - q["created_at"])
+_w, _a, limits, ids = osj._write_request, osj._await_response, [], []
+osj._write_request = lambda q: (limits.append(q["expires_at"] - q["created_at"]), ids.append(q["id"][:2]))
 osj._await_response = lambda _id, timeout: limits.append(timeout) or {"status": "filled", "fill_qty": 1.0, "symbol": near}
 for ago in (None, 5, vault.ORDER_SETTLE_S + 5):
     vault._last_order_mem = 0.0
@@ -1234,6 +1331,10 @@ for ago in (None, 5, vault.ORDER_SETTLE_S + 5):
         with open(vault.LAST_ORDER_PATH, "w") as f:
             f.write(repr(time.time() - ago))
     osj.place_futures_market_order({}, "TMF", "sell", 1, "reduce")
+unsent()
+osj.place_futures_market_order({}, "TMF", "buy", 1, "entry", book_months=[])
+check(ids == ["0-"] * 3 + ["2-"], "a request names its place in the queue: a close first", ids)
+del limits[6:]
 osj._write_request, osj._await_response = _w, _a
 unsent()
 _more = vault.ORDER_SETTLE_S - 5

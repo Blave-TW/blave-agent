@@ -252,6 +252,8 @@ df.attrs["source"]               # attribution line every reply or report citing
   index are missing, ones that joined later are in from the start): use it only when the user accepts that, and
   say it in the reply with the backtest. Never present it as the historical list `references/strategy-code.md` ›
   *Lookahead Bias Warning* asks for.
+- **A stock pool taken from today's list has the same bias** — `fetch_twstock_list` (and every pool sampled from it)
+  holds only the companies listed now. A backtest on one says in the reply 「只含目前還在上市櫃的股票，結果可能偏高」.
 - **`HoldingsUnavailable`** (issuer unreachable, its page changed, the answer does not look like that ETF's list):
   say it could not be fetched, then offer the market-cap ranking above as the fallback and say plainly it is not
   the ETF's list. Only 0050 and 0051 are covered (`ValueError` for any other code).

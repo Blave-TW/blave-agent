@@ -81,5 +81,13 @@ seg = at._viewing_env_segment(True)
 t("雲端視角:研究報告走 cloud-handoff R7,分析與 write_report 在雲端、資料檢查在這台",
   "R7" in seg and "write_report 在雲端跑" in seg and "資料檢查在這台電腦做" in seg)
 
+EARN = "問一個做法會不會賺、有沒有用"
+t("雲端視角:問會不會賺不算研究問題,在雲端寫成新策略並回測(研究問題照舊在這台查)",
+  EARN + "(「靠本益比選股會賺錢嗎」)不算研究問題:是在雲端寫成新策略並回測。" in seg
+  and seg.index("跟那台主機無關的研究問題——一律在這台電腦上") < seg.index(EARN))
+gone = at._viewing_env_segment(False)
+t("雲端連不上:問會不會賺也先講連不上、問要不要改在這台電腦做",
+  EARN + "也一樣:講這一輪連不上、問他要不要改在這台電腦做成策略回測,他說要才做。" in gone and EARN + "也一樣" not in seg)
+
 print("\nall green" if not red else f"\n{red} red")
 sys.exit(1 if red else 0)

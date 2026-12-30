@@ -1071,9 +1071,13 @@ def _owner(row, rec=None):
     return "blave" if sent or as_recorded else "changed"
 
 
+def own_stop_ids(env, symbol, side):
+    return [o["order_id"] for o in get_open_algo_orders(env, symbol) if _owner(o) == "blave"]
+
+
 def own_stops_standing(env, symbol, side):
     """Is a TP/SL Blave placed still open on this symbol (venue_traits: stop_ids)? It belongs to a position, not to a side."""
-    return any(_owner(o) == "blave" for o in get_open_algo_orders(env, symbol))
+    return bool(own_stop_ids(env, symbol, side))
 
 
 def _position_tpsl(env, vsym, position_id):

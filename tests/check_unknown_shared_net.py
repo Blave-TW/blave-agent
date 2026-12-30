@@ -302,6 +302,8 @@ check(LX["cancels"] == ["rcL1", "rcL1"] and not unconfirmed.load() and held == {
 # ── close_symbol ─────────────────────────────────────────────────────────────
 sys.path.append(os.path.join(ROOT, "manager"))  # close_symbol imports `flatten` as a sibling
 import close_symbol as cs  # noqa: E402
+import flatten as _sibling  # noqa: E402,F401  (close_symbol's own import of it: chdirs to the repo root)
+os.chdir(WS)
 
 cs.wait_inflight = lambda ctx: []
 acct = types.ModuleType("lib.account_fakex")
@@ -327,7 +329,7 @@ def close(generic):
                  acct=acct, order=corder)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        rc = cs.run_close(ctx)
+        rc = cs.run_close(ctx, share="all")
     return rc, out.getvalue()
 
 
@@ -596,9 +598,24 @@ check(booked and abs(booked[0]["legs"][0]["executed_qty"] - 0.006) < 1e-12,
 reset()
 book(0.01, 700.0)
 _ledger = pf.ledger_positions
-pf.ledger_positions = lambda *a, **k: (_ for _ in ()).throw(OSError("orders.jsonl unreadable"))
+_unread = lambda *a, **k: (_ for _ in ()).throw(OSError("orders.jsonl unreadable"))  # noqa: E731
+pf.ledger_positions = _unread
+try:
+    close(True)
+    refused = False
+except cs.Refused:
+    refused = True
+check(refused and not unconfirmed.load() and not guard.halted(), "D4 the book unreadable before anything is sent: refused, nothing parked")
+
+
+def _then_unread(*a, **k):
+    pf.ledger_positions = _unread   # …it stops reading while the close is out
+    return _close(*a, **k)
+
+
+pf.ledger_positions, corder.close_position_partial = _ledger, _then_unread
 rc, out = close(True)
-pf.ledger_positions = _ledger
+pf.ledger_positions, corder.close_position_partial = _ledger, _close
 check(rc == cs.FAILED and not unconfirmed.load() and guard.halted(),
       f"D4 the book unreadable: not parked as an empty book — HALT instead ({unconfirmed.load()})")
 guard.clear_halt("test")

@@ -164,6 +164,10 @@ ok("turn end: lib closes the turn's sessions; one auto_iter chunk each (bucketed
 ok("pin rule: an idea picked from the agent's own list is not pinned unless the user adds a condition (AGENTS.md says the same)",
    lambda: ("從你列的新策略點子裡挑一個也不 pin,除非他自己加條件;挑的是他自己策略的改良建議,照樣 pin" in at._ITER_PIN_RULE
             and "nor a new strategy you listed, unless they add a condition" in open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8").read(), at._ITER_PIN_RULE))
+ok("pin rule: a strategy built because the user asked whether it makes money is pinned (AGENTS.md, lib.md and reports.md say the same)",
+   lambda: ("或問這樣做會不會賺(" in at._ITER_PIN_RULE and all(s in " ".join(open(os.path.join(ROOT, *p), encoding="utf-8").read().split()) for p, s in (
+       (("AGENTS.md",), "a data series, or asked whether it makes money** ("), (("references", "lib.md"), "the user gave the rules, or asked whether it makes money, and did not also ask to tune them"),
+       (("references", "reports.md"), "**Always `python3 -m lib.iterate pin <name>` before the first backtest**"))), at._ITER_PIN_RULE))
 ok("pin rule: in a form, what the user typed counts and an option the agent listed does not (AGENTS.md says the same)",
    lambda: ("他在表單裡自己打的做法算,只點了你列的選項不算" in at._ITER_PIN_RULE and "表單的策略類型" not in at._ITER_PIN_RULE
             and "in a form, only what they typed counts, not a picked option" in open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8").read(), at._ITER_PIN_RULE))

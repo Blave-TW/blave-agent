@@ -551,6 +551,7 @@ EXEMPT = {
     "ledger_book": "_ledger_walk resolves", "ledger_positions": "ledger_book resolves",
     "apply_ledger_writeoff": "ledger_book / zero_ledger_symbols resolve",
     "note_manual_read": "TW brokers only (one account per machine, §1)",
+    "note_outside_read": "keyed by the exchange's name on purpose: the page looks it up by that, the file is each account's own",
     "_months_mismatch": "TW brokers only", "_note_months_mismatch": "TW brokers only",
     "_rebase_to_account": "_rebase_ledger_symbol resolves",
     "_hand_close_read": "both callers resolve", "_hand_wired_held": "only from _still_open, which resolves", "_kick_again": "only from settle_hand_closes",
@@ -558,6 +559,7 @@ EXEMPT = {
     "_settle_hand_row": "only from settle_hand_closes", "_take_off_book": "only from settle_hand_closes",
     **{n: "a TW broker's rows, by their `exchange`; the file is each account's own" for n in ("entry_unanswered", "entry_answered", "close_unanswered", "close_answered", "_close_run")},
     "name_unparked_rows": "a TW broker's row, by venue_of", "tell_close_seen_filled": "message text",
+    "_closes_by_hand": "only from _note_unread, with book_venue(); the venue's traits by venue_of",
     "_stop_ask_notice": "message text", "unconfirmed_notice": "message text", "_unconfirmed_words": "message text",
     "tell_book_short": "message text (_record_order_error stamps the account)",
     "_less_stops": "only from follow_account",
@@ -569,9 +571,10 @@ EXEMPT = {
         "_book_restarted", "_counted_lines", "_read_no_data", "_held_now", "_read_started_at", "_restore_fill",
         "_tell_book_unclear")},
     **{n: "only from reconcile with book_venue(), or from one of these" for n in (
-        "_account_side", "_plain_symbol", "_order_symbol", "_order_symbols", "_side_symbols", "_not_told_apart", "_unsure_symbols", "_follow_doc", "follow_account", "_unlisted_waits", "_shown_book", "_follow_busy",
-        "_follow_again", "_margin_left", "tell_exits_left", "_look_at_wiped", "_users_before", "_own_stops_standing", "tell_ledger_shorts", "_tell_ledger_short",
+        "_account_side", "_plain_symbol", "_order_symbol", "_order_symbols", "_side_symbols", "_not_told_apart", "_unsure_symbols", "_follow_doc", "follow_account", "_unlisted_waits", "_shown_book", "_follow_busy", "_not_booked",
+        "_follow_again", "_note_entries", "_margin_left", "tell_exits_left", "_look_at_wiped", "_users_before", "_own_stops_standing", "tell_ledger_shorts", "_tell_ledger_short",
         "_account_shows", "_settle_unplaced", "_own_unplaced_row", "_open_unplaced_rows", "_tell_stops_unread", "_own_beside")},
+    "_agreed_row": "only from agreed_own and lost_at_close, which resolve",
     "_entry_over": "the route the order was sent with, against the routes of the settings: no book is read",
     "_whose_unnamed": "only from _ledger_walk, which resolves", "unplaced_symbols": "_ledger_walk resolves",
 }

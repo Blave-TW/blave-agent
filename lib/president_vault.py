@@ -120,6 +120,8 @@ _SECRETS = ("president_password", "president_ca_password")
 # a failed login stops further logins until the user confirms one (see the docstring)
 STOP = os.path.join(_WS, "state", "president_login_stop.json")
 TIMEOUTS_BEFORE_STOP = 2
+# desktop: when the user pressed the login this process makes (epoch s, set by runtime/president_connect._local_run)
+PRESSED_ENV = "BLAVE_PRESIDENT_PRESSED_AT"
 
 
 def _timeouts_path():
@@ -741,11 +743,32 @@ def login(creds, log_dir, explicit=False, off_hours=False):
 OFF_HOURS_KINDS = ("UNKNOWN", "TIMEOUT")
 
 
+def _answered_since_press():
+    """The class of a login that failed after this one was pressed (one a restart left behind held the lock until
+    now), or None. The user has not seen that answer yet: it is this press's too. A stop dated later than now says
+    the clock moved, and nothing about the press."""
+    pressed = os.environ.get(PRESSED_ENV) or ""
+    if not pressed.isdigit():
+        return None
+    try:
+        st = load_json(STOP, encoding="utf-8")
+        at = st["at"]
+        if not int(pressed) <= at <= time.time():
+            return None
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    kind = str(st.get("kind"))
+    return kind if kind in LoginError.TEXT else "UNKNOWN"
+
+
 def _login_locked(creds, log_dir, explicit, off_hours=False):
     import threading
 
     if not explicit and stopped():
         raise LoginError("STOPPED")
+    late = _answered_since_press() if explicit else None
+    if late:
+        raise LoginError(late)
     if not _pfx_readable(creds.get("ca_path")):
         # the SDK sends the password before it opens the certificate: an unreadable
         # .pfx would spend a broker login try for nothing

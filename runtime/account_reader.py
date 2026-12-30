@@ -16,6 +16,7 @@ real-time, replace the writer for that venue with a websocket daemon writing
 THE SAME account.json — reporter/backend/web never change.
 """
 import contextlib
+import hashlib
 import importlib
 import json
 import math
@@ -49,6 +50,15 @@ FLOW_PULL_INTERVAL_S = 3600          # get_flows 是重呼叫(89 天滑窗多頁
 REPULL_OVERLAP_S = 2 * 24 * 3600     # 每次往前多拉 2 天,接住晚結算的 deposit(status 6)
 SHIP_WINDOW_S = 35 * 24 * 3600       # rolling window 只留近 35 天,平台 txid dedup 自癒漏送
 MAX_SHIP_FLOWS = 200                 # 單所上傳上限,擋 account.json 膨脹
+# Which exchange account each reading is of (spec equity-account-swap): {account: {id, fp, read_at, since,
+# asked_fp, asked_at}}. `since` ships as venues[].account_since, "this account from then on", so the platform and the
+# desktop's curve do not join two accounts into one line. Kept through an unbind. The id never leaves this file: not in
+# account.json, not in a log line.
+IDENTITY_PATH = os.path.join(WORKSPACE, "state", "account_identity.json")
+ID_ASK_SECONDS = 10                  # one round's questions together, each in a child that can be given up on
+ID_ASK_EVERY_S = 3600                # a key whose question failed is asked about again after this
+_ID_MARK = "blave-account-id:"
+_WHO = {}  # this run's {account: who the reading is of}, set in main(): _read_with and _pull_flows look it up
 
 # Same discovery rule as portfolio_reporter.venues(): a venue exists iff
 # {PREFIX}_API_KEY is in .env (case-insensitive — sinopac_api_key is lowercase),
@@ -111,6 +121,163 @@ def _write_ever_ok(state):
         _log(f"ever_ok write failed: {type(e).__name__}")
 
 
+def _read_identity():
+    """The identity file's doc; None = it is there and cannot be opened now: nothing is decided or written this run."""
+    try:
+        doc = atomic_file.load_json(IDENTITY_PATH)
+        return {a: r for a, r in doc.items() if isinstance(r, dict)} if isinstance(doc, dict) else {}
+    except (FileNotFoundError, ValueError):
+        return {}
+    except OSError as e:
+        _log(f"account identity not readable now ({type(e).__name__})")
+        return None
+
+
+def _newer(rec, now):
+    """Noted by a run that started after this one (the read a bind kicks beside the timer's)."""
+    return 0 < (rec.get("read_at") or 0) - now < RUN_BUDGET_S * 2
+
+
+def _write_identity(ids, now):
+    """True when it landed. A run that started later has the newer word."""
+    for acct, rec in (_read_identity() or {}).items():
+        if _newer(rec, now):
+            ids[acct] = rec
+    try:
+        os.makedirs(os.path.dirname(IDENTITY_PATH), exist_ok=True)
+        with atomic_file.replacing(IDENTITY_PATH) as f:
+            json.dump(ids, f)
+        return True
+    except OSError as e:
+        _log(f"account identity write failed: {type(e).__name__}")
+        return False
+
+
+def _key_fp(env, acct):
+    """Digest of this account's own keys, only ever compared with the last one in IDENTITY_PATH. None = not known."""
+    try:
+        try:
+            if not ACCOUNTS_READ:
+                raise ImportError
+            from lib import accounts
+            view, rest = accounts.account_env(env, acct), accounts.account_env(env, "")
+            own = {k: v for k, v in view.items() if rest.get(k) != v}
+        except ImportError:   # a lib from before accounts: one account per venue
+            up = acct.upper() + "_"
+            own = {k: v for k, v in env.items() if k.upper().startswith(up) and not k.upper().startswith(up + "_A")}
+        # *_BOUND_TS: the same key bound again is the same key
+        rows = sorted(f"{k.upper()}={v}" for k, v in own.items() if not k.upper().endswith("_BOUND_TS"))
+        return hashlib.sha256("\n".join(rows).encode()).hexdigest()
+    except Exception as e:
+        _log(f"{acct}: key digest failed ({type(e).__name__})")
+        return None
+
+
+def _who(ids, acct, env):
+    """`id` = the account this reading is of, None = not known (yet). A TW broker and paper say it from a file on this
+    computer, before and after the read (_read_with); any other is the account its key was last seen to open."""
+    rec = (ids or {}).get(acct) or {}
+    vid = venue_traits.venue_of(acct)
+    local = vid == "paper" or venue_traits.has(venue_traits.venue_of(acct), "hand_wired")
+    fp = None if local else _key_fp(env, acct)
+    return {"id": rec.get("id") if fp and fp == rec.get("fp") else None, "fp": fp, "local": local,
+            "last": rec.get("id"), "since": rec.get("since"), "blind": ids is None, "asks": False}
+
+
+def _local_id(mod, env):
+    try:
+        return mod.get_account_id(env) or None
+    except _VenueTimeout:
+        raise
+    except Exception:   # no such function, or a snapshot that is not there: not known
+        return None
+
+
+def _note_identity(ids, acct, who, now):
+    rec = ids.get(acct) or {}
+    since = rec.get("since")
+    if rec.get("id") and rec["id"] != who["id"]:
+        since = int(rec.get("read_at") or now) + 1
+        _log(f"{acct}: another exchange account from here on")
+    ids[acct] = {"id": who["id"], "fp": who["fp"], "read_at": now, "since": since}
+
+
+def _settle_identity(out, ids, views, deadline):
+    """After every read, before account.json is written: note whose readings these are, ask about the keys not seen
+    before, put account_since on every entry (a failed read's too). Never touches what was read."""
+    if ids is None:
+        return   # no account_since on the entries: the platform and the desktop keep the last one
+    now, ask = out["read_at"], []
+    for acct, who in _WHO.items():
+        if not out["venues"][acct]["ok"]:
+            continue
+        rec = ids.get(acct) or {}
+        if who["id"]:
+            _note_identity(ids, acct, who, now)
+        elif who["asks"] and who["fp"] and not (
+                rec.get("asked_fp") == who["fp"] and 0 <= now - (rec.get("asked_at") or 0) < ID_ASK_EVERY_S):
+            ask.append(acct)
+    if ask and (deadline is None or deadline - time.monotonic() >= ID_ASK_SECONDS):
+        for acct in ask:
+            ids[acct] = dict(ids.get(acct) or {}, asked_fp=_WHO[acct]["fp"], asked_at=now)
+        if _write_identity(ids, now):   # stamped first: a question that hangs the run is not asked every minute
+            for acct, uid in _ask_identities({a: views[a] for a in ask}).items():
+                _WHO[acct]["id"] = uid
+                _note_identity(ids, acct, _WHO[acct], now)
+    if ids:
+        _write_identity(ids, now)
+    for acct, entry in out["venues"].items():
+        rec = ids.get(acct) or {}
+        if not _newer(rec, now):   # else this reading may be of the account before: not to be labelled with the later one's
+            entry["account_since"] = rec.get("since")
+
+
+def _ask_identities(views):
+    """{account: id} for those that answered within ID_ASK_SECONDS, all together. A child each, so a venue that hangs
+    is given up on (Windows has no SIGALRM); the keys go in on stdin."""
+    kids, out = {}, {}
+    for acct, view in views.items():
+        try:
+            p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--account-id"], cwd=WORKSPACE,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            kids[acct] = p
+            p.stdin.write(json.dumps({"venue": venue_traits.venue_of(acct), "env": view}).encode() + b"\n")
+            p.stdin.close()
+        except OSError as e:
+            _log(f"{acct}: account id not asked ({type(e).__name__})")
+        finally:
+            if acct in kids:
+                kids[acct].stdin = None   # every child has its question already; communicate() only reads
+    until = time.monotonic() + ID_ASK_SECONDS
+    for acct, p in kids.items():
+        try:
+            raw = p.communicate(timeout=max(until - time.monotonic(), 0.1))[0]
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.communicate()
+            raw = b""
+        line = next((x for x in reversed(raw.decode("utf-8", "replace").splitlines()) if x.startswith(_ID_MARK)), None)
+        try:
+            uid = json.loads(line[len(_ID_MARK):]) if line else None
+        except ValueError:
+            uid = None
+        if uid:
+            out[acct] = uid
+        else:
+            _log(f"{acct}: account id not read")
+    return out
+
+
+def _answer_account_id():
+    """The child of _ask_identities: this file run again, so lib loads the way it does for a read."""
+    os.chdir(WORKSPACE)
+    secret_imports.install(WORKSPACE)
+    req = json.loads(sys.stdin.readline())
+    uid = importlib.import_module(f"lib.account_{venue_traits.venue_of(req['venue'])}").get_account_id(req["env"])
+    print("\n" + _ID_MARK + json.dumps(str(uid) if uid else None), flush=True)
+
+
 def _clean_flow(raw):
     """一筆 lib get_flows 回傳的最小驗證+正規化;壞的回 None(不上傳污染平台)。"""
     if not isinstance(raw, dict):
@@ -145,6 +312,11 @@ def _pull_flows(vid, mod, env, flow_state):
     st = flow_state.get(vid) or {}
     cursor = st.get("cursor_ts")
     window = [f for f in (st.get("flows") or []) if isinstance(f, dict)]
+    who = _WHO.get(vid) or {}
+    if who.get("blind") or (who.get("last") and who.get("id") != who["last"]):
+        # maybe another exchange account than the one this window is of: its flows wait until it is known
+        return [f for f in window if int(f.get("ts", 0)) >= now - SHIP_WINDOW_S][-MAX_SHIP_FLOWS:]
+    floor = who.get("since") or 0   # money that moved before it is not on this account's line
 
     # 節流:距上次成功拉取不到一小時就不打交易所,只沿用/修剪既有 window
     if isinstance(cursor, (int, float)) and now - cursor < FLOW_PULL_INTERVAL_S:
@@ -155,7 +327,7 @@ def _pull_flows(vid, mod, env, flow_state):
     since = int(cursor - REPULL_OVERLAP_S) if isinstance(cursor, (int, float)) \
         else now - INITIAL_LOOKBACK_S
     try:
-        fetched = mod.get_flows(env, max(since, 0))
+        fetched = mod.get_flows(env, max(since, floor, 0))
     except Exception as e:
         _log(f"{vid}: get_flows failed ({type(e).__name__}); keeping window")
         return window[-MAX_SHIP_FLOWS:] if window else []
@@ -164,7 +336,7 @@ def _pull_flows(vid, mod, env, flow_state):
     by_txid = {f["txid"]: f for f in window if f.get("txid")}
     for raw in fetched or []:
         cf = _clean_flow(raw)
-        if cf:
+        if cf and cf["ts"] >= floor:
             by_txid[cf["txid"]] = cf
     merged = sorted(by_txid.values(), key=lambda f: f["ts"])
     merged = [f for f in merged if f["ts"] >= now - SHIP_WINDOW_S][-MAX_SHIP_FLOWS:]
@@ -614,6 +786,9 @@ def read_venue(vid, env, flow_state=None, key=None):
 
 def _read_with(mod, vid, env, entry, flow_state, key):
     only_money = None
+    who = _WHO.get(key or vid) or {}
+    who["asks"] = not who.get("local") and callable(getattr(mod, "get_account_id", None))
+    before = _local_id(mod, env) if who.get("local") else None
     try:
         eq = mod.get_equity(env)
         entry["equity"] = _finite(eq["equity"])
@@ -640,6 +815,8 @@ def _read_with(mod, vid, env, entry, flow_state, key):
             _waiting(mod, entry)
             return entry
         entry["currency"] = only_money
+    if before and _local_id(mod, env) == before:   # the same account on both sides of the read
+        who["id"] = str(before)
     if hasattr(mod, "get_account_masked"):  # optional (永豐): the connect done page's account line
         try:
             entry["account_masked"] = str(mod.get_account_masked(env) or "")[:16] or None
@@ -816,6 +993,10 @@ def main():
     ever_ok = _read_ever_ok()
     hl_state, hl_accts = _read_hl_wallet_state(), []
     out = {"read_at": int(time.time()), "venues": {}}
+    ids = _read_identity()
+    views = {**{v: env for v in venues}, **{a: view for a, view in scoped or () if view is not None}}
+    _WHO.clear()
+    _WHO.update({acct: _who(ids, acct, env) for acct in views})
     deadline = time.monotonic() + RUN_BUDGET_S if _run_budget() else None
     for vid in venues:
         entry = _read_budgeted(vid, env, deadline, flow_state)
@@ -855,6 +1036,10 @@ def main():
         entry["ever_ok"] = ever_ok.get(acct, False)
         out["venues"][acct] = entry
         _log(f"{acct}: {'ok' if entry['ok'] else entry['error']['stage'] + ' failed'}")
+    try:
+        _settle_identity(out, ids, views, deadline)
+    except Exception as e:   # what was read is written all the same
+        _log(f"account identity not settled ({type(e).__name__})")
     os.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)
     with atomic_file.replacing(OUT_PATH) as f:  # atomic: the reporter never sees a half-written file
         json.dump(out, f)
@@ -879,4 +1064,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    _answer_account_id() if sys.argv[1:] == ["--account-id"] else main()

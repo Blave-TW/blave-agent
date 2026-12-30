@@ -207,7 +207,7 @@ def close_all():
 def shut(side="long"):
     with contextlib.redirect_stdout(io.StringIO()):
         close_symbol.run_close(types.SimpleNamespace(sym="ETHUSDT", side=side, env=dict(hf.ENV), order=hl, acct=acct,
-                                                     venue="hyperliquid", generic=True))
+                                                     venue="hyperliquid", key="HYPERLIQUID_API_KEY", generic=True), share="all")
 
 
 def parked():

@@ -29,6 +29,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "manager"))
 
 import close_symbol as cs  # noqa: E402
+import flatten as _sibling  # noqa: E402,F401  (close_symbol's own import of it: chdirs to the repo root)
 import stop_strategy as ss  # noqa: E402
 import lib.portfolio as portfolio  # noqa: E402
 from lib import guard  # noqa: E402
@@ -140,6 +141,27 @@ check(refused(cs.resolve_keys, {"OKX_API_KEY": "k", "OKX_SECRET_KEY": "s"}, "okx
 scoped, _, _ = cs.resolve_keys({"GATE_API_KEY": "g", "GATEIO_API_KEY_A": "a", "GATEIO_SECRET_KEY_A": "s"},
                                "gateio", "GATEIO_API_KEY_A", "GATEIO_SECRET_KEY_A")
 check("GATE_API_KEY" not in scoped and scoped["GATE_DEMO"] == "false", "gateio: both spellings stripped")
+# an added exchange account's keys: its close is that account's own (--account), under whatever name they are given
+ADDED = {**ENV, "BINGX__A2_API_KEY": "ADDED_K", "BINGX__A2_SECRET_KEY": "ADDED_S", "BINGX__A2_DEMO": "true", "bingx__a3_api_key": "THIRD_K",
+         "bingx__a3_secret_key": "THIRD_S", "BINGX_API_KEY_COPY": "ADDED_K", "BINGX_SECRET_KEY_COPY": "ADDED_S"}
+for names, acct_id, why in ((("BINGX__A2_API_KEY", "BINGX__A2_SECRET_KEY"), "bingx__a2", "its own names"),  # gitleaks:allow (env var names, not secrets)
+                            (("bingx__a3_api_key", "bingx__a3_secret_key"), "bingx__a3", "in lower case"),  # gitleaks:allow (env var names, not secrets)
+                            (("BINGX_API_KEY_COPY", "BINGX_SECRET_KEY_COPY"), "bingx__a2", "the same key under another name"),
+                            (("BINGX_API_KEY", "BINGX__A2_SECRET_KEY"), "bingx__a2", "the secret alone"),  # gitleaks:allow (env var names, not secrets)
+                            (("BINGX_API_KEY", "BINGX_SECRET_KEY", None, "BINGX__A2_DEMO"), "bingx__a2", "the demo flag alone"),
+                            (("BINGX__A2_API_KEY",), "bingx__a2", "the key name alone")):
+    msg = refused(cs.resolve_keys, ADDED, "bingx", *names) or ""
+    check(f"--account {acct_id} " in msg and not any(v in msg for v in ("ADDED_", "THIRD_", "SUB_", "GENERIC")),
+          f"an added account's keys, {why}: refused, told to use --account {acct_id} ({msg[:200]})")
+check("--account gateio__a2 " in (refused(cs.resolve_keys, {"GATE__A2_API_KEY": "g", "GATE__A2_SECRET_KEY": "s"}, "gateio",
+                                          "GATE__A2_API_KEY", "GATE__A2_SECRET_KEY") or ""), "  … Gate.io's other spelling")
+check(cs.resolve_keys(ADDED, "bingx", "BINGX_API_KEY", "BINGX_SECRET_KEY")[2]
+      and not cs.resolve_keys(ADDED, "bingx", "BINGX_API_KEY_XRP_V2", "BINGX_SECRET_KEY_XRP_V2")[2],  # gitleaks:allow (env var names, not secrets)
+      "  … beside it, the original account's names and a strategy's own key still work")
+msg = refused(cs.resolve_keys, ADDED, "bingx", "BINGX__A2_API_KEY", "BINGX__A2_SECRET_KEY", None, "BINGX__A2_DEMO") or ""  # gitleaks:allow (env var names, not secrets)
+check("--account bingx__a2 " in msg and "--demo-name BINGX_DEMO" in msg, "  … on a demo account: told the demo flag's name there, not sent to live")
+check("--account <id>" in (refused(cs.resolve_keys, ADDED, "bingx") or ""), "  … no names at all: --account is named first")
+check("--venue bingx --account bingx__a2" in (refused(cs.validate, "bingx__a2", "XRPUSDT", "long") or ""), "  … its id as the venue: refused the same way")
 os.environ["BINGX_DEMO"] = "true"
 cs._scrub_process_demo("bingx")
 check("BINGX_DEMO" not in os.environ, "process-env demo flag scrubbed")
@@ -181,6 +203,45 @@ check(sorted(c) == ["xrp_5x_v2", "xrp_daemon", "xrp_generic", "xrp_member", "xrp
 c, _ = cs.find_conflicts("strategies", sched, "", {"xrp_member": "okx"}, "bingx", "BINGX_API_KEY",
                          "XRPUSDT", True, exclude=("xrp_5x_v2",))
 check(sorted(c) == ["xrp_generic", "xrp_params"], f"member on another venue, dead daemon, excluded skipped (got {c})")
+
+# by exchange account: what is written with the exchange's own names is the original account's
+def by_account(account, members=(), **src):
+    root = tempfile.mkdtemp(prefix="byacct-")
+    for n, text in src.items():
+        os.makedirs(f"{root}/{n}")
+        with open(f"{root}/{n}/strategy.py", "w") as f_:
+            f_.write(text + '\nS = "XRPUSDT"')
+    lines = "\n".join(f"* * * * * {'BLAVE_ACCOUNT=bingx__a2 ' if n == 'by_line' else ''}bash manager/run_strategy.sh {n}" for n in src)
+    return sorted(cs.find_conflicts(root, lines, "", dict(members), "bingx", "BINGX_API_KEY", "XRPUSDT", True, account=account)[0])
+
+
+SRC = {"plain": 'K = env["BINGX_API_KEY"]', "by_lib": "from lib.order_bingx import x", "added": 'K = env["BINGX__A2_API_KEY"]', "third": 'K = env["BINGX__A21_API_KEY"]',
+       "by_line": "from lib.order_bingx import x", "unrouted": "from lib.order_bingx import x"}
+got = by_account("bingx__a2", {"unrouted": None}, **SRC)
+check(got == ["added", "by_line", "unrouted"], f"an added account: a strategy naming it, or run for it; one with no exchange in the config stays in the way (got {got})")
+got = by_account("bingx", {"unrouted": None, "added": frozenset({"bingx__a2"})}, **SRC)
+check({"plain", "by_lib", "unrouted"} <= set(got) and "added" not in got, f"  … the original account: every one that names the exchange, not one allocated to another account of it only (got {got})")
+got = by_account("bingx", {"plain": frozenset({"bingx__a2"})}, plain=SRC["plain"])
+check(got == ["plain"], f"  … unless its files use the original account's key (got {got})")
+MEMBERS = {"amounts": {"a": 0, "b": 5, "c": 5, "d": 0, "e": 5, "f": 0}, "exchanges": {"a": "bingx", "b": "bingx", "c": "", "d": "bingx", "f": ""}}
+check(cs.portfolio_members({**MEMBERS, "allocations": {"a": {"bingx__a2": 1}, "b": {"okx__a3": 0}, "d": {"bingx": 0}, "e": {"bingx__a2": 2}, "f": {}}}) == {
+    "a": frozenset({"bingx__a2"}), "b": frozenset({"bingx", "okx__a3"}), "c": None, "d": frozenset({"bingx"}), "e": frozenset({"bingx__a2"}), "f": None},
+    "portfolio_members: the accounts each has a cell on, 0 included; the original one by its own money; none = not known")
+check(cs.portfolio_members(MEMBERS) == {"a": "bingx", "b": "bingx", "c": None, "d": "bingx", "e": None, "f": None}, "  … without allocations, the exchange: the original account's id")
+
+# one exchange, two spellings of its names
+for env_, want in (({"GATE_API_KEY": "g", "GATE_SECRET_KEY": "gs"}, ("GATE_API_KEY", "GATE_SECRET_KEY", None)),  # gitleaks:allow (env var names, not secrets)
+                   ({"GATEIO_API_KEY": "i", "GATEIO_SECRET_KEY": "is", "GATE_API_KEY": "g", "GATE_SECRET_KEY": "gs"}, ("GATEIO_API_KEY", "GATEIO_SECRET_KEY", None)),  # gitleaks:allow (env var names, not secrets)
+                   ({"GATEIO_API_KEY": "i", "GATE_API_KEY": "g", "GATE_SECRET_KEY": "gs"}, ("GATE_API_KEY", "GATE_SECRET_KEY", None)),  # gitleaks:allow (env var names, not secrets)
+                   ({"GATE_API_KEY": "g", "GATE_API_SECRET": "gs"}, ("GATE_API_KEY", "GATE_API_SECRET", None)), ({}, ("GATEIO_API_KEY", "GATEIO_SECRET_KEY", None))):  # gitleaks:allow (env var names, not secrets)
+    keep_env, cs.read_env, os.environ["BLAVE_ACCOUNT"] = cs.read_env, lambda path: dict(env_), "gateio"
+    got = cs._account_key_names("gateio", None, None, None)
+    cs.read_env = keep_env
+    del os.environ["BLAVE_ACCOUNT"]
+    check(got == want, f"--account gateio, .env has {sorted(env_)}: {want[:2]} (got {got})")
+    if env_:
+        scoped, _, generic = cs.resolve_keys(env_, "gateio", *got)
+        check(generic and scoped["GATEIO_API_KEY"] == env_[want[0]] and scoped["GATEIO_SECRET_KEY"] == env_[want[1]], "  … and the close sends with that pair")  # gitleaks:allow (env var names, not secrets)
 
 # ── refusals ────────────────────────────────────────────────────────────────
 os.makedirs("lib")
@@ -242,7 +303,7 @@ def ctx_for(acct, order, generic=True, side="long"):
 LONG = [{"symbol": "XRP-USDT", "side": "long", "size": 5.0, "mark_price": 0.5}]
 calls.clear()
 a, o = fake_venue("lib.order_bingx", LONG, regular=[{"order_id": "1"}], size_after_cancel=4.0)
-code = cs.run_close(ctx_for(a, o))
+code = cs.run_close(ctx_for(a, o), share="all")
 check(code == cs.OK and ("close", "long", 4.0) in calls, f"closes the post-cancel size (code {code})")
 check(calls.index(("cancel",)) < calls.index(("close", "long", 4.0)), "cancel before close")
 check(("log", "XRPUSDT") in calls and ("zero", ["XRPUSDT"]) in calls, "generic key → orders.jsonl + ledger zeroed")
@@ -259,7 +320,7 @@ check(waited == [(30.0, "XRPUSDT"), (45.0, "XRPUSDT")] and order_coinw.FILL_READ
 
 calls.clear()
 a, o = fake_venue("lib.order_bingx", LONG)
-check(cs.run_close(ctx_for(a, o, generic=False)) == cs.OK and not any(c[0] in ("log", "zero") for c in calls),
+check(cs.run_close(ctx_for(a, o, generic=False), share="all") == cs.OK and not any(c[0] in ("log", "zero") for c in calls),
       "named key → no orders.jsonl / ledger writes")
 
 calls.clear()
@@ -275,16 +336,16 @@ check(out[0] == cs.NO_POSITION and ("cancel",) not in calls and "WARNING" in out
 
 calls.clear()
 a, o = fake_venue("lib.order_someagentlib", LONG, cancel_all=False, algo_lister=False)
-check(cs.run_close(ctx_for(a, o)) == cs.FAILED and ("close", "long", 5.0) in calls,
+check(cs.run_close(ctx_for(a, o), share="all") == cs.FAILED and ("close", "long", 5.0) in calls,
       "lib that cannot list conditional orders → closes but exit 1")
 
 calls.clear()
 a, o = fake_venue("lib.order_bybit", LONG, algo=[{"order_id": "tp"}], algo_survives=True)
-check(cs.run_close(ctx_for(a, o)) == cs.FAILED, "conditional order still listed after the cancel → exit 1")
+check(cs.run_close(ctx_for(a, o), share="all") == cs.FAILED, "conditional order still listed after the cancel → exit 1")
 
 calls.clear()
 a, o = fake_venue("lib.order_bingx", LONG)
-check(cs.run_close(ctx_for(a, o), dry_run=True) == cs.OK and not any(c[0] in ("cancel", "close") for c in calls),
+check(cs.run_close(ctx_for(a, o), dry_run=True, share="all") == cs.OK and not any(c[0] in ("cancel", "close") for c in calls),
       "dry run sends nothing")
 
 calls.clear()
@@ -298,7 +359,7 @@ o.get_open_algo_orders = lambda env, sym, ord_types=("conditional",): (
 o.cancel_order = lambda env, sym, oid: calls.append(("cancel_order", oid))
 o.cancel_algo_order = lambda env, sym, aid: calls.append(("cancel_algo", aid)) or calls.append(("cancel",))
 o.get_open_orders = lambda env, sym: [] if ("cancel",) in calls else [{"ordId": "r1"}, {"ordId": "r2"}]
-code = cs.run_close(ctx_for(a, o))
+code = cs.run_close(ctx_for(a, o), share="all")
 check(("algo_types", o.CLOSE_ALGO_ORD_TYPES) in calls, "OKX lists all four algo types")
 check([c[1] for c in calls if c[0] == "cancel_order"] == ["r1", "r2"]
       and [c[1] for c in calls if c[0] == "cancel_algo"] == ["a1", "a2"] and code == cs.OK,
@@ -319,14 +380,14 @@ def flaky_positions(env):
 
 
 a.get_positions = flaky_positions
-code, out = captured(cs.run_close, ctx_for(a, o))
+code, out = captured(cs.run_close, ctx_for(a, o), share="all")
 check(code == cs.FAILED and ("close", "long", 5.0) in calls,
       f"re-read fails after cancel → closes the pre-cancel size, exit 1 (code {code})")
 
 calls.clear()
 a, o = fake_venue("lib.order_bingx", LONG)
 o.close_position_partial = lambda *a_, **k: (_ for _ in ()).throw(RuntimeError("rejected"))
-code, out = captured(cs.run_close, ctx_for(a, o))
+code, out = captured(cs.run_close, ctx_for(a, o), share="all")
 check(code == cs.FAILED and "UNPROTECTED" in out, "close fails after cancel → UNPROTECTED warning, exit 1")
 
 calls.clear()
@@ -429,8 +490,8 @@ with open("state/deployments.json", "w") as f:
 box.update(cron=CRON, ps="")
 a, o = fake_venue("lib.order_bingx", LONG)
 cs.prepare = lambda *args, **kw: ctx_for(a, o)
-cs.run_close = lambda ctx: (_ for _ in ()).throw(RuntimeError("venue down"))
-code = ss.stop("xrp_5x_v2", flatten={"venue": "bingx", "symbol": "XRPUSDT", "side": "long"})
+cs.run_close = lambda ctx, share: (_ for _ in ()).throw(RuntimeError("venue down"))
+code = ss.stop("xrp_5x_v2", flatten={"venue": "bingx", "symbol": "XRPUSDT", "side": "long"}, share="all")
 with open("state/deployments.json") as f:
     left = json.load(f)
 check(code == cs.FAILED and "xrp_5x_v2" not in left, "flatten crash → still unregistered, exit 1")

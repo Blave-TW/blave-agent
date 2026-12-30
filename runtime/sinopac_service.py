@@ -37,6 +37,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 import atomic_file
 import venue_traits
@@ -49,6 +50,8 @@ LOGIN_STOPPED = os.path.join("state", "sinopac_login_stopped.json")  # = lib/sin
 # a bound machine runs no worker until its login passed, so a not-yet-signed account mid-connect never
 # turns into a worker's login STOP and its P1
 WANTED = os.path.join("state", "sinopac_worker_wanted.json")
+FIRST_BIND = os.path.join("state", "sinopac_first_bind.json")   # cloud: 永豐 is this machine's first real account and its flow has not finished
+ADDED = os.path.join("state", "sinopac_added.json")   # {account}: 永豐 added beside other accounts and its flow has not finished
 SNAPSHOT = "sinopac_account.json"  # in state/; = lib/sinopac_worker.OUT_PATH
 # = lib/sinopac_vault.SECRETS / PW_PREFIX (names locked, lowercase; the worker reads exactly these)
 SECRETS = ("sinopac_api_key", "sinopac_secret_key", "sinopac_ca_passwd", "sinopac_person_id")
@@ -107,6 +110,28 @@ def bind_gate(env):
     got = {k.casefold(): v for k, v in env.items()}
     if not want or got != want:
         raise ValueError("永豐期貨只能從連接帳戶的流程綁定 (SinoPac is bound from the connect flow only)")
+
+
+def mark_first_bind(workspace, on):
+    """FIRST_BIND there or gone; raises OSError when it cannot be."""
+    _mark(os.path.join(workspace, FIRST_BIND), {"at": int(time.time())} if on else None)
+
+
+def mark_added(workspace, account):
+    """ADDED for this account id, or gone (None); raises OSError when it cannot be."""
+    _mark(os.path.join(workspace, ADDED), {"at": int(time.time()), "account": account} if account else None)
+
+
+def _mark(path, doc):
+    if doc is None:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with atomic_file.replacing(path, encoding="utf-8") as f:
+        json.dump(doc, f)
 
 
 def _write_private(path, data):
@@ -189,6 +214,7 @@ def drop(names=None, workspace=None):
     _drop_files(p)
     # the connect flow's own files (runtime/sinopac_connect): a reconnect starts from the form
     for path in (os.path.join(p["state"], "sinopac_connect.json"), os.path.join(p["state"], "sinopac_sim_test.json"),
+                 os.path.join(os.path.dirname(p["state"]), FIRST_BIND), os.path.join(os.path.dirname(p["state"]), ADDED),
                  os.path.join(p["cred"], "sinopac_pfx_key.json")):
         try:
             os.remove(path)

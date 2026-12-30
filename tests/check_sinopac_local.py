@@ -929,6 +929,57 @@ st = sc.read_status() or {}
 check(not st.get("busy") and st.get("probe", {}).get("status") == "failed" and st.get("probe", {}).get("error") == "INTERRUPTED"
       and not sc._busy.locked(),
       "8c restart mid-probe: busy cleared, probe INTERRUPTED, nothing held", st)
+check((st.get("probe") or {}).get("state") == "interrupted", "8c …and it reads as cut off, not as 永豐's refusal", st.get("probe"))
+sc._update(busy="sinopac_local:probe")
+sc._update("probe", status="running", state=None)
+_rep, _wait, _tries = sc.atomic_file.replacing, sl.SWEEP_RETRY_S, []
+
+
+def _busy_disk(*a, **k):
+    _tries.append(1)
+    if len(_tries) < 4:
+        raise PermissionError("locked")
+    return _rep(*a, **k)
+
+
+sc.atomic_file.replacing, sl.SWEEP_RETRY_S = _busy_disk, 0.05
+try:
+    sl.reap_orphan(lambda pid: "")
+    for _ in range(100):
+        if not (sc.read_status() or {}).get("busy"):
+            break
+        time.sleep(0.05)
+finally:
+    sc.atomic_file.replacing, sl.SWEEP_RETRY_S = _rep, _wait
+st = sc.read_status() or {}
+check(len(_tries) >= 4 and not st.get("busy") and (st.get("probe") or {}).get("state") == "interrupted",
+      "8c the status file cannot be written at start: tried again in the background until it is", (len(_tries), st))
+_signs = {"n": 0}
+_run_was, _ps_was = sc._run_worker, sc.probe_state
+
+
+def _cut_sim(status, **kw):
+    sc._update(busy=kw.pop("busy", None), probe={"status": "failed", "state": "not_signed", "at": int(time.time()) - 900})
+    sc._update("sim", reset=True, status=status, **kw)
+    sl.reap_orphan(lambda pid: "")
+    return (sc.read_status() or {}).get("sim") or {}
+
+
+for _b in ("sinopac_local:sim_test", None):
+    check(_cut_sim("review", busy=_b, checks=1).get("state") == "review_interrupted" and not (sc.read_status() or {}).get("busy"),
+          f"8c restart during the signing review (busy {_b}): ended as review_interrupted", sc.read_status())
+check(_cut_sim("running", busy="sinopac_local:sim_test").get("state") == "send_interrupted", "8c restart while the simulation order was going out: send_interrupted")
+sc._run_worker = lambda *a, **k: _signs.update(n=_signs["n"] + 1) or 1
+sc.probe_state = lambda *a, **k: {"state": "not_signed"}
+for _st, _want in (("review_interrupted", ("failed", "not_yet")), ("not_yet", ("failed", "not_yet")), ("send_interrupted", ("ask", None)), ("rejected", ("ask", None))):
+    sc._update("sim", reset=True, status="failed", state=_st)
+    sc.run_probe(True)
+    _s = (sc.read_status() or {}).get("sim") or {}
+    check((_s.get("status"), _s.get("state")) == _want, f"8c asked again after {_st}, still not signed → {_want[1] or _want[0]}", _s)
+check(_signs["n"] == 4, "8c …one login each, no simulation order", _signs)
+sc._run_worker, sc.probe_state = _run_was, _ps_was
+sc._update("probe", reset=True, status="idle")
+sc._update("sim", reset=True, status="idle")
 bind("".join(f"{k}={v}\n" for k, v in svc.bound_env("k9", "s9", WS).items()), wanted=True)
 with open(svc.paths(WS)["pfx"], "wb") as f:
     f.write(pfx_id)

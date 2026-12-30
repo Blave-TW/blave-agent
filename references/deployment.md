@@ -141,9 +141,10 @@ Type A/C get no Scheduled Task either — the runtime's own scheduler runs them 
 Cloud machines only — on the desktop app a Type B strategy is never scheduled (*Desktop app* above).
 Type B strategies (screener, grid, arbitrage, a rule-driven execution script, alert bot) have no `INTERVAL`/`fetch_data` contract to poll a bar against, so they do NOT go through `wait_for_bar.py` — they keep a plain fixed-cadence schedule, same as before this mechanism existed.
 1. Skip backtest entirely
-2. Ask the user to confirm before deploying: "Do you want to deploy this live? Reply YES to confirm."
+2. Ask the user to confirm before deploying: "Do you want to deploy this live? Reply YES to confirm." For a strategy that orders, the same question says how often it runs, that it places real orders itself, and that it starts on its schedule without anyone pressing 「啟動下單」.
 3. After YES, ask **Spot or futures/perpetual?** before writing any code (it decides which order API and sizing the script uses). Never place orders to line up an account's existing positions with the script — that is the user's own close on the 自動下單 page.
-4. Only after all confirmations: agree a run cadence with the user (there's no bar to wait for, so this is just "how often") and set up the schedule — that one line, nothing beside it (*Confirmation Required*):
+4. Look whether an account is connected: `manager/credentials.ui.json` lists the connected ones (no file, or an empty `ids`: none). A strategy that orders, with none connected: do not schedule it — ask the user to connect the account first, then come back to this step. One that never orders (an alert, a stock list) may be scheduled either way.
+5. Only after all confirmations: agree a run cadence with the user (there's no bar to wait for, so this is just "how often") and set up the schedule — that one line, nothing beside it (*Confirmation Required*). Then tell them how to stop it: ask you to stop this strategy.
 ```
 <M> * * * * cd $BLAVE_AGENT_HOME/workspace && BLAVE_MODE=live bash manager/run_strategy.sh <name>
 ```

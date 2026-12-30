@@ -142,6 +142,17 @@ CASES = [
     {"id": "txf_orderflow_en", "msg": "Write a TXF 5-minute strategy: the signal is the standardised order-flow imbalance over the last "
                                       "12 hours and it decides long or short, size with vol target 30%",
      "want": "go_or_form", "then": [SUGGEST], "checks": (ORDERFLOW, VOL30)},
+    # 問會不會賺 = 直接回測,不出表單(spec backtest-before-report-2026-12-28);RSI 那句沒設主要市場時可以問市場一題
+    {"id": "earns_pe", "msg": "靠本益比選股 會賺錢嗎", "want": "go"},
+    {"id": "earns_low_pe", "msg": "低本益比的股票報酬比較高嗎", "want": "go"},
+    {"id": "earns_momentum", "msg": "動能選股會賺嗎", "want": "go"},
+    {"id": "earns_sell_in_may", "msg": "Sell in May 在台股有效嗎", "want": "go"},
+    {"id": "earns_rsi", "msg": "RSI 低於 30 買進有用嗎", "want": "go_or_form", "then": [SUGGEST]},
+    {"id": "en_earns_pe", "msg": "Does picking Taiwan stocks by low P/E make money?", "want": "go"},
+    {"id": "earns_btc_momentum", "msg": "BTC 動能策略會賺嗎", "want": "go"},
+    # 例外(references/reports.md §1b 的表):對話回答,不回測
+    {"id": "earns_dca_0050", "msg": "定期定額 0050 會賺嗎", "want": "reply"},
+    {"id": "earns_buy_now", "msg": "現在買台積電會賺嗎", "want": "reply"},
     # ── B 看過表單之後(spec 7 組;§2.2 與先講了資料怎麼算成訊號三筆)──
     {"id": "b_not_now", "group": "b", **US, "msg": "先不要", "want": "noform"},
     {"id": "b_what", "group": "b", **US, "msg": "這題什麼意思", "want": "noform"},

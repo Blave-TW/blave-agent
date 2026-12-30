@@ -112,6 +112,8 @@ check(ok is True and pf.ledger_positions("okx") == {} and not ERRS,
 print("== close_symbol")
 sys.path.append(os.path.join(ROOT, "manager"))  # close_symbol imports `flatten` as a sibling
 import close_symbol as cs  # noqa: E402
+import flatten as _sibling  # noqa: E402,F401  (close_symbol's own import of it: chdirs to the repo root)
+os.chdir(WS)
 cs.wait_inflight = lambda ctx: []
 acct.get_equity = lambda env: {"equity": 1000}
 order.get_open_orders = lambda env, sym: []
@@ -159,7 +161,7 @@ for how, close in (("at once", _partly), ("found later", _lost)):
     fresh()
     acct.get_positions = lambda env: [{"symbol": "BTCUSDT", "side": "long", "size": 0.02, "mark_price": 70000.0}]
     order.close_position_partial = close
-    cs.run_close(cs.Ctx(venue="okx", sym="BTCUSDT", side="long", env={}, key="k", generic=True, acct=acct, order=order))
+    cs.run_close(cs.Ctx(venue="okx", sym="BTCUSDT", side="long", env={}, key="k", generic=True, acct=acct, order=order), share="all")
     pf._settle_parked(query=lambda entry: (0.015, 90000.0))
     row = pf._ledger_walk("okx")[0]["BTCUSDT"]
     check(row["qty"] == 0 and row["gross"] > 0 and row["by_user"] is True,

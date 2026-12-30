@@ -247,6 +247,28 @@ def scheduled_strategies():
         in_process
 
 
+_OWN_CRON_RES = (re.compile(r"""run_strategy\.sh["']?\s+["']?([^\s"'/\\;&|]+)(?=["'\s;&|]|$)"""),
+                 re.compile(r"""strategies[/\\]([^\s"'/\\;&|]+)[/\\]strategy\.py"""))   # = command_listener._strategy_cron_res
+
+
+def own_schedule():
+    """Names on a schedule line of their own (Type B: they run, and may order, without 啟動下單 and without the
+    reconciler), sorted; None = the schedule did not read. = the schedule half of
+    command_listener._self_ordering_strategies; `scheduled` above mixes them with Type A/C. Cloud only."""
+    win = platform.system() == "Windows"
+    try:
+        out = subprocess.run(["schtasks", "/query", "/fo", "csv", "/nh"] if win else ["crontab", "-l"], stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, errors="replace", timeout=30 if win else 10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return [] if not win and "no crontab" in (out.stderr or "").lower() else None
+    if win:
+        return sorted(set(re.findall(r"(?:blaveclaw|blave-web)-strategy-([^\",]+)", out.stdout)))
+    lines = [l for l in out.stdout.splitlines() if not l.lstrip().startswith("#")]
+    return sorted({n for l in lines for r in _OWN_CRON_RES for n in r.findall(l)})
+
+
 _MARKET_RE = re.compile(r'^\s*MARKET\s*=\s*["\']([a-z]+)["\']', re.M)
 
 
@@ -2354,8 +2376,7 @@ def _account_halt(account_id, freeze):
     info = info if isinstance(info, dict) else {}
     unexplained = _halt_unexplained(info.get("unexplained"))   # found while this account was already paused
     # the user paused it: the machine's 啟動下單 leaves it on (= command_listener._user_paused: the
-    # account_added mark of an account added before 1.1.200 is not the user's, that start lifts it). Remove the
-    # account_added case when no cloud report carries halt.source == "account_added" (spec §4.3 item 8)
+    # account_added mark of an account not started since it was added is not the user's, that start lifts it)
     upath = os.path.join(WORKSPACE_STATE, "accounts", account_id, "USER_PAUSE")
     mark = _read_json(upath)
     user = os.path.exists(upath) and not (isinstance(mark, dict) and mark.get("source") == "account_added")
@@ -3288,6 +3309,10 @@ def build_report(reporter=None):
         "quote_ccy": quote_ccys(cfg),
         # None = couldn't tell (no crontab access), [] = genuinely nothing scheduled
         "scheduled": None if sched is None else sorted(sched),
+        # names that run on a schedule line of their own (own_schedule): with no amount set and the reconciler
+        # never started, the pages must not say nothing has started. None = the schedule did not read;
+        # absent = the desktop, or an older runtime
+        **({} if os.environ.get("BLAVE_AGENT_LOCAL") == "1" else {"own_schedule": own_schedule()}),
         "last_reconcile": last,
         # account_reader.py's output verbatim (None until its first run).
         # {read_at, venues: {id: {ok, equity, currency, positions, unrealized_total,

@@ -70,6 +70,8 @@ _SECTIONS = ("setup", "cert", "probe", "sim", "worker")
 LOGIN_STATES = {"KEY": "key", "NO_FUTURES": "no_futures", "CERT": "cert", "TOO_MANY": "too_many",
                 "TIMEOUT": "timeout", "CLOCK": "clock", "VERSION": "version", "NOT_SIGNED": "not_signed",
                 "UNKNOWN": "unknown"}
+# desktop, a step cut off by a restart: the user's press goes on (= shell/renderer/sinopac.js)
+CUT, SEND_CUT, REVIEW_CUT = "interrupted", "send_interrupted", "review_interrupted"
 _busy = threading.Lock()
 _status_lock = threading.Lock()
 
@@ -117,13 +119,20 @@ def _update(section=None, reset=False, **fields):
 
 def _end_step():
     """A step's end: `busy` off, a section it left running failed INTERRUPTED (a runtime publish
-    killed the step's thread). Caller holds _busy."""
+    killed the step's thread). Caller holds _busy. Desktop: `state` says which part was cut — an order that
+    may have gone out and a review nobody finished asking about are not the same press — and a review left
+    behind ends too."""
     st = read_status()
     if not st:
         return
-    stuck = [s for s in _SECTIONS if isinstance(st.get(s), dict) and st[s].get("status") in ("running", "importing")]
-    for s in stuck:
-        _update(s, status="failed", error="INTERRUPTED")
+    local = os.environ.get("BLAVE_AGENT_LOCAL") == "1"
+    for s in _SECTIONS:
+        sec = st.get(s) if isinstance(st.get(s), dict) else {}
+        review = local and s == "sim" and sec.get("status") == "review"
+        if sec.get("status") not in ("running", "importing") and not review:
+            continue
+        cut = {"probe": CUT, "sim": REVIEW_CUT if review else SEND_CUT}.get(s) if local else None
+        _update(s, status="failed", error="INTERRUPTED", **({"state": cut, "cut_at": sec.get("at")} if cut else {}))
     if st.get("busy"):
         _update(busy=None)
 
@@ -299,7 +308,9 @@ def run_probe(local=False, push=None, review=False):
     _update("probe", reset=review, status="ok" if st["state"] == "ok" else "failed", **st)
     if st["state"] == "not_signed":
         sim = (read_status() or {}).get("sim") or {}
-        if sim.get("status") not in ("sent", "review"):
+        if local and sim.get("status") == "failed" and sim.get("state") in (REVIEW_CUT, "not_yet"):
+            _update("sim", error=None, state="not_yet")  # the order is in: asked again, not sent again
+        elif sim.get("status") not in ("sent", "review"):
             _update("sim", reset=True, status="ask")  # the only way into the signing step
     elif st["state"] == "ok":
         if IS_WINDOWS and not local:
@@ -431,8 +442,15 @@ def run_finish(local=False, push=None):
         push()
     p = _paths()
     started = time.time() - 1
-    unbound = False
+    unbound, paused = False, {}
     try:
+        # before anything here can order; a failure ends the step
+        if os.path.exists(os.path.join(WORKSPACE, sinopac_service.ADDED)):
+            import command_listener
+            command_listener.pause_added_sinopac()
+        elif not local and os.path.exists(os.path.join(WORKSPACE, sinopac_service.FIRST_BIND)):
+            import command_listener
+            paused = command_listener.pause_first_sinopac()
         if not os.path.exists(p["wanted"]):  # pressed again beside a live worker: never a moment without it (a stop = one more login)
             with atomic_file.replacing(p["wanted"], encoding="utf-8") as f:
                 json.dump({"at": int(time.time())}, f)
@@ -459,7 +477,7 @@ def run_finish(local=False, push=None):
             _update("worker", status="failed", error=cc._code(e, "WORKER_FAILED"))
         raise
     _update("worker", status="ok", error=None, ok_at=int(time.time()))
-    return {"worker": "ok"}
+    return {"worker": "ok", **paused}
 
 
 # ── dispatch ─────────────────────────────────────────────────────────────────
