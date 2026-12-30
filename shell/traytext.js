@@ -80,8 +80,22 @@ function venueLabel(id) {
   return Object.prototype.hasOwnProperty.call(VENUE_LABELS, id) ? VENUE_LABELS[id] : id.charAt(0).toUpperCase() + id.slice(1);
 }
 
+/* 沒有能下的金額。判準同頁首(trade.js trNoAmounts;tests/check_shell_topbar.js 拿同一批回報比):讀不到設定不算;多帳戶看每個連著的帳戶在 allocations 的那一格,
+   策略沒有那一列時算原本那個帳戶的 amounts;單帳戶有一支缺路由、或路由指到沒有金鑰的那家也算沒有。策略的標的這家下不了的不在這裡判 */
+function noAmounts(r) {
+  const c = r.config; if (c === null) return false;
+  const am = isObj(c) && isObj(c.amounts) ? c.amounts : {}, al = isObj(c) && isObj(c.allocations) ? c.allocations : {}, ex = isObj(c) ? c.exchanges : null;
+  const rows = (Array.isArray(r.trade_accounts) ? r.trade_accounts : []).filter((a) => a && typeof a.id === "string");
+  if (rows.length) {
+    const first = (rows.find((a) => !/__a[0-9]{1,3}$/.test(a.id)) || {}).id;
+    return !rows.some((a) => a.bound !== false && [...new Set(Object.keys(am).concat(Object.keys(al)))].some((n) => Number(isObj(al[n]) ? al[n][a.id] : a.id === first ? am[n] : 0) > 0));
+  }
+  if (!Object.keys(am).some((n) => Number(am[n]) > 0)) return true;
+  const bound = Object.keys(r.venues).filter((id) => isObj(r.venues[id]) && r.venues[id].credentials && r.venues[id].pair).map((id) => id.toLowerCase());
+  return isObj(ex) && Object.keys(am).some((n) => !ex[n] || (typeof ex[n] === "string" && !bound.includes(ex[n].trim().toLowerCase())));
+}
 /* 雲端宿主的 status() → 選單列那一行要的東西,或 null(沒有可講的:沒登入、沒主機、沒連交易所、讀不到)。
-   回 { money: "paper" | "real", state: "on" | "paused" | "mayTrade" | "notStarted" | "unknown" }。
+   回 { money: "paper" | "real", state: "on" | "paused" | "mayTrade" | "notStarted" | "ownRun" | "unknown" }。
    unknown = 主機在運行、有連好的帳戶,但現在讀不到新狀態(連不上 / 回報過舊):不講「執行中」也不講「已暫停」。
    notStarted = 讀得到、對帳器沒在跑:雲端頁同一份資料寫「尚未啟動下單」(trade.js trStateParts 的 dead 且不是 died——雲端沒有監督者欄位),這裡同一句。 */
 function cloudLine(st) {
@@ -101,7 +115,11 @@ function cloudLine(st) {
   if (r.reconciler && r.reconciler.stopped && r.reconciler.stopped.reason === "machine_restart") return { money, venue, state: "paused" };
   if (r.reconciler && r.reconciler.alive && loginStopped(r)) return { money, venue: loginStopped(r), state: "loginStopped" };
   if (r.reconciler && r.reconciler.alive && readFailing(r)) return { money, venue, state: "readFailing" };
-  return { money, venue, state: r.reconciler && r.reconciler.alive ? "on" : "notStarted" };
+  if (r.reconciler && r.reconciler.alive) return { money, venue, state: "on" };
+  // 沒有金額、主機上有策略照自己的排程在跑:同畫面(trade.js trOwnRun)寫「有策略照排程執行」;排程讀不到就整行不出,不說尚未啟動
+  const own = r.own_schedule, none = noAmounts(r);
+  if (none && own === null) return null;
+  return { money, venue, state: none && Array.isArray(own) && own.length ? "ownRun" : "notStarted" };
 }
 /* 選單列 / Dock 第一行:這台電腦現在怎樣(0.1.9 起常駐,沒在下單也講;設計 spec-desktop-tray-resident-0.1.9 §2.2)。
    st = 下單宿主的 status(),沒有宿主(引擎還沒裝好)傳 null。回 { money?, venue?, state } 或 null(常駐程式剛起、第一份報告還在路上:這一行先不出)。
@@ -224,7 +242,7 @@ function statusLine(tpl, line, labels) {
     : line.venue === "president" ? labels.venuePresident : line.venue === "sinopac" ? labels.venueSinopac : line.venue === "fubon" ? labels.venueFubon : venueLabel(line.venue) || labels.moneyReal;
   // readFailing:「沒有在下單 · 讀不到帳戶」(spec halt-silent-b §5);字還沒交就整行不出,不退回別的詞
   const state = line.state === "loginStopped" ? labels.stLoginStopped : line.state === "readFailing" ? labels.stReadFailing : line.state === "on" ? labels.stOn : line.state === "onZ" ? labels.runningZ : line.state === "paused" ? labels.stPaused
-    : line.state === "mayTrade" ? labels.stMayTrade : line.state === "notStarted" ? labels.stNotStarted : line.state === "none" ? labels.noAccount : labels.stUnknown;
+    : line.state === "mayTrade" ? labels.stMayTrade : line.state === "notStarted" ? labels.stNotStarted : line.state === "ownRun" ? labels.stOwnRun : line.state === "none" ? labels.noAccount : labels.stUnknown;
   if ((line.money && !money) || !state) return null;
   return clean(fmt(tpl, { money, state }), 80);
 }

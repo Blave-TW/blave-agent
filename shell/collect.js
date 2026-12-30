@@ -2,7 +2,7 @@
 //
 // 為什麼長這樣:
 //   - 腳本、job.json、runs.jsonl 都在 workspace(agent 寫得到):這裡讀回來的一律當不可信輸入,形狀先驗、字只用 textContent 畫。
-//   - 設定卡與確認框的事實只來自「這個行程自己跑的那次 lib.collect try」加 show-draft,兩個雜湊記在這個行程的記憶體裡,
+//   - 啟用框的事實只來自「這個行程自己跑的那次 lib.collect try」加 show-draft,兩個雜湊記在這個行程的記憶體裡,
 //     按啟用時原樣交給 enable(稽核 M3);畫面只送草稿 id 與用戶的選擇,送不進雜湊或金鑰對應。
 //   - try／現在跑一次:自己一個行程群組(detached),90 秒收整棵樹(lib 的時限由內到外:子行程 15、抓取 40、整次 75)。
 //   - 「下次」與清單狀態在顯示當下從檔案算(spec §10.2),不經 runtime。cron 在台北牆上時間求值(固定 +8,台北沒有日光節約)。
@@ -12,7 +12,7 @@ const fs = require("fs"), path = require("path"), { spawn, execFile } = require(
 
 const ID_RE = /^ud_[a-z0-9]{8}$/, DRAFT_RE = /^cd_[a-z0-9]{12}$/;
 const PY_COLLECT = "import sys; sys.path.insert(0, sys.argv[1]); from lib.collect import main; sys.exit(main(sys.argv[2:]))";
-const RUN_MS = 90 * 1000, CALL_MS = 30 * 1000;
+const RUN_MS = 90 * 1000, CALL_MS = 30 * 1000, END_MS = 5 * 1000;
 const DRAFT_KEEP_MS = 7 * 24 * 3600 * 1000;      // 同 lib/collect.py DRAFT_KEEP_S、attach.js INBOUND_KEEP_MS
 const JOB_MAX = 64 * 1024, RUNS_MAX = 1024 * 1024, LOG_MAX = 64 * 1024;
 const TPE_MS = 8 * 3600 * 1000;
@@ -157,6 +157,8 @@ function createCollect(opts) {
   const now = opts.now || (() => Date.now());
   const sp = opts.spawnFn || spawn;
   const tried = new Map();        // 草稿 id → 這個行程那次 try 的結果(雜湊、金鑰對應、要不要問發布延遲)
+  const sent = new Map();         // 送過啟用／重新確認、沒收到成功的草稿 → 是不是重新確認:可能其實已經寫好了(逾時),下一步先認 job.json(landed)
+  const late = new Map();         // 草稿 id → 逾時收掉、還沒真的結束的啟用行程(Windows 收行程不等它),再送一次、刪草稿之前都要等它
   const running = new Map();      // 資料 id → 這個行程起的 run(停用、刪除前收掉)
   const ud = (id) => path.join(opts.ws, "userdata", id);
 
@@ -173,6 +175,19 @@ function createCollect(opts) {
       else process.kill(-child.pid, "SIGKILL");
     } catch (_) { try { child.kill("SIGKILL"); } catch (_e) { /* 已經結束 */ } }
   }
+  function keepLate(cd, child) {
+    if (child.exitCode != null || child.signalCode != null) return;   // 已經結束,只是輸出還沒關
+    const set = late.get(cd) || new Set(); late.set(cd, set.add(child));
+    child.once("exit", () => { set.delete(child); if (!set.size) late.delete(cd); });
+  }
+  // 這份草稿逾時的那幾支都結束了嗎:再收一次,最多等 END_MS;沒有逾時過的馬上回 true
+  function ended(cd) {
+    const left = late.get(cd); if (!left) return Promise.resolve(true);
+    return new Promise((done) => {
+      const tm = setTimeout(() => done(false), END_MS);
+      for (const c of [...left]) { c.once("exit", () => { if (!left.size) { clearTimeout(tm); done(true); } }); killTree(c); }
+    });
+  }
   // 一次 lib.collect 呼叫 → 最後一行 JSON;ms 到了收整棵樹(detached = 自己一個行程群組)
   function call(args, o) {
     const x = o || {};
@@ -185,7 +200,7 @@ function createCollect(opts) {
           { cwd: opts.ws, env: env(x.env), stdio: ["ignore", "pipe", "ignore"], windowsHide: true, detached: process.platform !== "win32" });
       } catch (_) { return done({ ok: false, error: "SPAWN_FAILED" }); }
       if (x.id) running.set(x.id, child);
-      const tm = setTimeout(() => { killTree(child); finish({ ok: false, error: "TIMEOUT" }); }, x.ms || CALL_MS);
+      const tm = setTimeout(() => { if (x.cd) keepLate(x.cd, child); killTree(child); finish({ ok: false, error: "TIMEOUT" }); }, x.ms || CALL_MS);
       child.stdout.on("data", (b) => { if (out.length < 2 * 1024 * 1024) out += b; });
       child.on("error", () => finish({ ok: false, error: "SPAWN_FAILED" }));
       child.on("close", (code) => {
@@ -200,6 +215,7 @@ function createCollect(opts) {
 
   function readJson(p, cap) { const st = fs.lstatSync(p); if (!st.isFile() || st.size > cap) throw new Error("BAD_FILE"); return JSON.parse(fs.readFileSync(p, "utf8")); }
   function readRuns(id) { try { const p = path.join(ud(id), "runs.jsonl"); const st = fs.lstatSync(p); if (!st.isFile() || st.size > RUNS_MAX) return []; return cleanRuns(fs.readFileSync(p, "utf8")); } catch (_) { return []; } }
+  function dataName(id) { try { const n = readJson(path.join(ud(id), "meta.json"), JOB_MAX).name; return typeof n === "string" ? n.slice(0, 40) : ""; } catch (_) { return ""; } }
   function job(id) { if (!ID_RE.test(id)) return null; try { return cleanJob(readJson(path.join(ud(id), "job.json"), JOB_MAX)); } catch (_) { return null; } }
 
   // 一筆腳本資料的狀態(清單、詳情、報告舊資料句共用);stale 由 userdata.js 照 freq 算好交進來。
@@ -230,14 +246,20 @@ function createCollect(opts) {
     const show = await call(["show-draft", cd]);
     if (!show.ok) return slim(show);
     if (show.expired) return { ok: false, error: "EXPIRED" };
+    // 重新確認:用戶上次確認過的網站與金鑰(job.json),畫面拿來標「新增」。讀不到就不往下走,不能沒標就讓人按
+    let old = null;
+    if (show.replace) {
+      const j = job(show.replace); if (!j) { tried.delete(cd); return { ok: false, error: "OLD_UNREAD" }; }
+      old = { name: dataName(show.replace), domains: j.domains, keys: j.keys };
+    }
     const t = await call(["try", cd], { ms: RUN_MS });
     if (!t.ok) { tried.delete(cd); return slim(t); }
     if (t.script_sha256 !== show.script_sha256 || t.draft_sha256 !== show.draft_sha256) { tried.delete(cd); return { ok: false, error: "DRAFT_CHANGED" }; }
     tried.set(cd, { sha: t.script_sha256, dsha: t.draft_sha256, keys: t.keys || {}, needsPublish: !!t.needs_publish,
       missing: Array.isArray(t.missing_keys) ? t.missing_keys : [], status: t.status, replace: show.replace || null });
-    return { ok: true, draft: cd, show, result: t, need: keyGroups(t.missing_keys, t.missing_hosts), keyOnly: t.status !== "ok" && t.key_only === true };   // 缺的金鑰與去向(只看這次試跑)
+    return { ok: true, draft: cd, show, old, result: t, need: keyGroups(t.missing_keys, t.missing_hosts), keyOnly: t.status !== "ok" && t.key_only === true };   // 缺的金鑰與去向(只看這次試跑)
   }
-  // 設定卡與確認框的選擇 → lib 參數;雜湊與金鑰對應只用這個行程記住的那份
+  // 啟用框的選擇 → lib 參數;雜湊與金鑰對應只用這個行程記住的那份
   function enableArgs(cd, choice) {
     const t = tried.get(cd); if (!t) return { error: "NEED_TRY" };
     if (t.status !== "ok") return { error: "TRY_FAILED" };
@@ -260,22 +282,51 @@ function createCollect(opts) {
     }
     return { args, t };
   }
+  const landed = (cd) => (sent.has(cd) ? draftTarget(cd) : null);
+  /* 啟用／重新確認的結果。沒收到成功也先看 job.json 記的是不是這份草稿:是就算成功(逾時但已經寫好)。
+     試跑紀錄只在成功或草稿被改過時忘掉:其他失敗同一個框要能再按,lib 每次都會重新核對兩個雜湊,留著不會放過改過的腳本 */
+  function settle(cd, r, want) {
+    const at = r.ok ? want || r.id : draftTarget(cd), id = want && at !== want ? null : at;
+    if (id || r.error === "DRAFT_CHANGED") tried.delete(cd);
+    if (!id) return slim(r);
+    sent.delete(cd);
+    return { ok: true, id };
+  }
+  // 送出去等結果;逾時的先等那支真的結束再下結論(可能剛好那一刻才寫好),不然會說「沒有啟用」其實有
+  async function submit(cd, args, want) { const r = await call(args, { cd }); await ended(cd); return settle(cd, r, want); }
+  // 再按一次之前:上一次逾時的其實寫好了 → 照成功辦;那支還沒真的結束 → 等它,等不到算失敗。回 null = 可以送(不然兩支前後腳各建一筆)
+  async function before(cd, want) {
+    const hit = () => { const at = landed(cd); return at && (!want || at === want) ? settle(cd, { ok: true, id: at }, want) : null; };
+    return hit() || ((await ended(cd)) ? hit() : settle(cd, { ok: false, error: "TIMEOUT" }, want));
+  }
   async function enable(cd, choice) {
+    const last = await before(cd); if (last) return last;
     if (!draftDir(cd)) return { ok: false, error: "NO_DRAFT" };
     const a = enableArgs(cd, choice); if (a.error) return { ok: false, error: a.error };
     if (a.t.replace) return { ok: false, error: "BAD_DRAFT" };
-    const r = await call(["enable", cd, ...a.args]);
-    tried.delete(cd);
-    if (!r.ok) return slim(r);
-    return { ok: true, id: r.id };
+    sent.set(cd, false);
+    return submit(cd, ["enable", cd, ...a.args]);
   }
   async function reconfirm(id, cd, choice) {
-    if (!ID_RE.test(id) || !draftDir(cd)) return { ok: false, error: "BAD_ARGS" };
+    if (!ID_RE.test(id)) return { ok: false, error: "BAD_ARGS" };
+    const last = await before(cd, id); if (last) return last;
+    if (!draftDir(cd)) return { ok: false, error: "NO_DRAFT" };
     const a = enableArgs(cd, Object.assign({}, choice, { name: null })); if (a.error) return { ok: false, error: a.error };
     if (a.t.replace !== id) return { ok: false, error: "BAD_DRAFT" };
-    const r = await call(["reconfirm", id, cd, ...a.args]);
+    sent.set(cd, true);
+    return submit(cd, ["reconfirm", id, cd, ...a.args], id);
+  }
+  /* 送過啟用、其實已經寫好的不當成「已刪除」:回那筆資料的 id,畫面開它的詳情。
+     逾時的那支還沒真的結束就不刪(它可能刪完才寫好 job.json);等不到就算刪除失敗,可以再按。刪完再看一次 */
+  async function discard(cd) {
+    if (!DRAFT_RE.test(cd)) return { ok: false, error: "BAD_ARGS" };
+    const on = () => { const id = landed(cd), again = sent.get(cd); if (!id) return null; settle(cd, { ok: true, id }); return { ok: false, error: "ENABLED", id, again }; };
+    const hit = on(); if (hit) return hit;
+    if (!(await ended(cd))) return on() || { ok: false, error: "TIMEOUT" };
+    const wrote = on(); if (wrote) return wrote;
     tried.delete(cd);
-    return r.ok ? { ok: true, id } : slim(r);
+    const r = slim(await call(["discard", cd]));
+    return on() || r;
   }
   // 現在跑一次／啟用後第一次:外殼自己起,帶 BLAVE_COLLECT_JOB,90 秒收整棵樹
   async function run(id, trigger) {
@@ -376,9 +427,8 @@ function createCollect(opts) {
   }
 
   return {
-    status, job, tryDraft, enable, reconfirm, run, stop, draftCards, draftList, draftTarget, pendingFor, prune, runEvents,
+    status, job, tryDraft, enable, reconfirm, discard, run, stop, draftCards, draftList, draftTarget, pendingFor, prune, runEvents,
     showDraft: (cd) => (DRAFT_RE.test(cd) ? call(["show-draft", cd]).then(slim) : Promise.resolve({ ok: false, error: "BAD_ARGS" })),
-    discard: (cd) => { tried.delete(cd); return DRAFT_RE.test(cd) ? call(["discard", cd]).then(slim) : Promise.resolve({ ok: false, error: "BAD_ARGS" }); },
     pause: (id) => (ID_RE.test(id) ? call(["pause", id]).then(slim) : Promise.resolve({ ok: false, error: "BAD_ARGS" })),
     resume: (id) => (ID_RE.test(id) ? call(["resume", id]).then(slim) : Promise.resolve({ ok: false, error: "BAD_ARGS" })),
     log: (id) => (ID_RE.test(id) ? call(["log", id]).then((r) => (r.ok ? { ok: true, log: String(r.log || "").slice(-4096) } : slim(r))) : Promise.resolve({ ok: false, error: "BAD_ARGS" })),

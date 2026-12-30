@@ -6,6 +6,7 @@
 // 跑法:node tests/check_shell_browser_e2e.js(找不到 shell/node_modules 的 Electron 就 SKIP)
 const path = require("path"), fs = require("fs"), os = require("os");
 const BT = require("./_browser_turn");
+const PAINT = require("./_painting");
 const SHELL = path.join(__dirname, "..", "shell");
 const GATE = require("./_electron_gate");
 if (!process.versions.electron) {
@@ -20,16 +21,8 @@ const { app, BrowserWindow, session } = electron;
 // 只在這支測試裡關掉遮擋判定;產品不帶這兩個開關
 app.commandLine.appendSwitch("disable-backgrounding-occluded-windows"); app.commandLine.appendSwitch("disable-renderer-backgrounding");
 const wcOf = (frag) => require("electron").webContents.getAllWebContents().find((w) => w.getURL().includes(frag));
-// 視窗剛顯示時第一格畫面可能要一秒多才出來;產品只等一秒,沒等到就不走真滑鼠。這裡驗的是真滑鼠那條,先等到真的出了一格再開始(等不到也照驗,會紅)
-const FRAME = "new Promise((r) => { requestAnimationFrame(() => r(true)); setTimeout(() => r(false), 1000); })";
-async function visibleSoon(frag) {
-  for (let i = 0; i < 30; i++) {
-    const w = wcOf(frag);
-    if (w && (await w.executeJavaScript("document.visibilityState")) === "visible") { for (let n = 0; n < 10 && !(await w.executeJavaScript(FRAME)); n++); return true; }
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  return false;
-}
+// 畫面上真滑鼠那幾列:先確認那一頁真的在畫(視窗剛顯示時第一格可能要一秒多;被蓋住就帶回最上層)。等不到就紅,不略過
+const painted = (win, frag) => PAINT.ready(win, [wcOf(frag)]);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "blave-browser-e2e-"));
 app.setPath("userData", tmp);
 let red = 0, last = null; const t = (n, ok) => { console.log((ok ? "PASS  " : "FAIL  ") + n); if (!ok) { red++; console.log("      got: " + JSON.stringify(last).slice(0, 500)); } };
@@ -149,12 +142,12 @@ app.whenReady().then(async () => {
   // 展開在中欄(畫面上)時走真滑鼠事件 + 命中檢查;停在視窗外時直接對目標 click()(覆蓋層導不走)
   win.setAlwaysOnTop(true); win.showInactive(); await new Promise((res) => setTimeout(res, 400));
   B.expand(B._tabs.byAlias("t1").id, { x: 0, y: 0, width: 1200, height: 800 });
-  const shown1 = await visibleSoon("fx.test/form");
-  if (!shown1) console.log("SKIP  這台機器上測試視窗顯示不出來(頁面一直是 hidden):畫面上真滑鼠那兩列不驗");
+  await painted(win, "fx.test/form");
   r = J(await call("browser_click", { tab: "t1", ref: ref2(/button "Read more"/) }));
-  if (shown1) t("畫面上:透明覆蓋層蓋住的鈕 → obscured(命中檢查),頁面沒被點到", !r.ok && r.error === "obscured" && B._tabs.byAlias("t1").title !== "clicked-covered");
+  t("畫面上:透明覆蓋層蓋住的鈕 → obscured(命中檢查),頁面沒被點到", !r.ok && r.error === "obscured" && B._tabs.byAlias("t1").title !== "clicked-covered");
+  await painted(win, "fx.test/form");
   r = J(await call("browser_click", { tab: "t1", ref: ref2(/button "Show more"/) }));
-  if (shown1) t("畫面上:沒被蓋住的鈕用真滑鼠點得到(頁面真的收到點擊),而且 agent 自己的輸入不算用戶接手", r.ok && B._tabs.byAlias("t1").title === "expanded" && !B._tabs.byAlias("t1").userControl);
+  t("畫面上:沒被蓋住的鈕用真滑鼠點得到(頁面真的收到點擊),而且 agent 自己的輸入不算用戶接手", r.ok && B._tabs.byAlias("t1").title === "expanded" && !B._tabs.byAlias("t1").userControl);
   B.collapse(); win.setAlwaysOnTop(false); win.hide();
   r = J(await call("browser_click", { tab: "t1", ref: ref2(/button "Choose File"|button ".*[Ff]ile/) || ref2(/button "(選擇檔案|No file chosen)"/) }));
   const fileRef = ref2(/Choose File|file/i);
@@ -206,14 +199,12 @@ app.whenReady().then(async () => {
   // 畫面上的滑鼠路徑要真的在「看得到」的視窗裡驗:隱藏視窗裡的頁面 visibilityState=hidden,Chromium 不送 mousedown
   win.setAlwaysOnTop(true); win.showInactive(); await new Promise((res) => setTimeout(res, 400));
   B.expand(tyT.id, { x: 0, y: 0, width: 1200, height: 800 });
-  const shown2 = await visibleSoon("fx7.test/typing");
+  await painted(win, "fx7.test/typing");
   const mmBefore = await vTy.executeJavaScript("window.__mm");
   r = J(await call("browser_click", { tab: ty, ref: bRef }));
   const mm = (await vTy.executeJavaScript("window.__mm")) - mmBefore;
   const act = sent.filter((e) => e.type === "page_act" && e.kind === "click").pop();
-  if (!shown2) console.log("SKIP  測試視窗顯示不出來:滑行那一列不驗(頁面看不到時改走直接 click,這條另外驗)");
-  if (!shown2) t("頁面看不到時(視窗被蓋住)不送真滑鼠、改直接 click:點擊照樣生效", r.ok && vTy.getTitle() === "clicked");
-  else t("展開在看的那一頁:點擊前真的送一串 mouseMoved 滑過去(≥4 次),而且不算用戶接手", r.ok && vTy.getTitle() === "clicked" && mm >= 4 && !tyT.userControl);
+  t("展開在看的那一頁:點擊前真的送一串 mouseMoved 滑過去(≥4 次),而且不算用戶接手", r.ok && vTy.getTitle() === "clicked" && mm >= 4 && !tyT.userControl);
   t("動作之後縮圖重新開始拍(thumbDone 被重置,縮圖不會凍在讀過那一張)", tyT.thumbDone === false);
 
   t("page_act 帶目標框與可視區尺寸(縮圖那層畫游標用)", act && act.box && act.box.w > 0 && act.vw > 0 && act.vh > 0);
@@ -223,10 +214,8 @@ app.whenReady().then(async () => {
   r = J(await call("browser_snapshot", { tab: hv }));
   const goR = (r.untrusted_content.split("\n").find((l) => /button "Show details"/.test(l)) || "").match(/\[(@e\d+)\]/)[1];
   B.expand(hvT.id, { x: 0, y: 0, width: 1200, height: 800 });
-  const shown3 = await visibleSoon("fx8.test/hover");
-  if (!shown3) console.log("SKIP  測試視窗顯示不出來:R2 那一列不驗");
-  else {
-    r = J(await call("browser_click", { tab: hv, ref: goR }));
+  await painted(win, "fx8.test/hover");
+  { r = J(await call("browser_click", { tab: hv, ref: goR }));
     const hvWc = wcOf("fx8.test/hover");
     t("R2 滑行途中 hover 選單展開蓋住目標 → obscured、目標與選單都沒被按到、agent 窗口立刻收掉", !r.ok && r.error === "obscured" && hvWc.getTitle() === "hover" && !B._agentActive(hvT.id));
   }
@@ -397,4 +386,4 @@ app.whenReady().then(async () => {
   srv.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* Windows:Electron 自己的 userData 還鎖著,留給系統清 */ }
   console.log(red ? `\n${red} FAILED` : "\nALL PASS");
   app.exit(red ? 1 : 0);
-}).catch((e) => { console.log("FAIL  " + (e && e.stack) + "\n      last: " + JSON.stringify(last).slice(0, 500)); app.exit(1); });
+}).catch((e) => { console.log("FAIL  " + (PAINT.label(e) ? PAINT.label(e) + "  " : "") + (e && e.stack) + "\n      last: " + JSON.stringify(last).slice(0, 500)); app.exit(1); });

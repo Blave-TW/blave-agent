@@ -11,7 +11,7 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
 if (a < 0 || b < 0) { console.log("FAIL  sinopac.js 找不到純邏輯段的記號"); process.exit(1); }
 const head = src.slice(0, src.indexOf("let SP = spBlank();"));
 const ctx = {}; vm.createContext(ctx);
-vm.runInContext(head + "\n" + src.slice(a, b) + "\nthis.spcView = spcView; this.spBlank = spBlank; this.spRunning = spRunning; this.spSimOpen = spSimOpen; this.spSimNext = spSimNext; this.spRejClosed = spRejClosed; this.spRejView = spRejView; this.spWakeAt = spWakeAt; this.spSec = spSec;"
+vm.runInContext(head + "\n" + src.slice(a, b) + "\nthis.spcView = spcView; this.spBlank = spBlank; this.spRunning = spRunning; this.spSimOpen = spSimOpen; this.spSimNext = spSimNext; this.spRejClosed = spRejClosed; this.spRejView = spRejView; this.spCanResend = spCanResend; this.spWakeAt = spWakeAt; this.spSec = spSec;"
   + " this.spMsgPlace = spMsgPlace; this.spFormReady = spFormReady; this.spHm = spHm; this.spSimRow = spSimRow; this.SP_PROBE_VIEW = SP_PROBE_VIEW; this.SP_STOP_VIEW = SP_STOP_VIEW; this.SP_ERR_KEY = SP_ERR_KEY; this.spAcctErrKey = spAcctErrKey; this.SP_FRAME_ERR = SP_FRAME_ERR; this.SP_REFILL = SP_REFILL;"
   + " this.spEqView = typeof spEqView === \"function\" ? spEqView : null; this.spBusy = typeof spBusy === \"function\" ? spBusy : null; this.SP_EQ_WAIT_MS = typeof SP_EQ_WAIT_MS === \"number\" ? SP_EQ_WAIT_MS : null;", ctx);
 const { spcView: spView, spRunning, spSimOpen, spSimNext, spMsgPlace, spFormReady, spHm, spSimRow } = ctx;
@@ -49,6 +49,15 @@ ok("probe.state 每一類 → 對的態", JSON.stringify(["key", "no_futures", "
 ok("not_open 在雲端 → r-old(主機 runtime 開了、workspace 沒更新);本機照舊 r-unknown",
   spView(PF("not_open"), ui(), { now: NOW, cloud: true }) === "r-old" && view(PF("not_open")) === "r-unknown" && ctx.SP_ERR_KEY["r-old"] === "sp.err.hostOld");
 ok("每個登入失敗態都有錯誤句(r-setup-fail 走 sp.s.setupFail)", Object.values(ctx.SP_PROBE_VIEW).every((v) => v === "r-setup-fail" || ctx.SP_ERR_KEY[v]));
+// 某一步在跑時 Blave 被關掉,重開後(runtime sinopac_connect._end_step 寫的樣子)
+{ const cut = (state, o) => Object.assign({ status: "failed", error: "INTERRUPTED", state, at: S - 3 }, o || {}), NS = { status: "failed", state: "not_signed", at: S - 900 };
+  ok("被打斷:登入 → r-cut;送模擬單 → s-ask(時段外 s-closed);審核 → s-cut", view(sc({ probe: cut("interrupted") })) === "r-cut"
+    && view(sc({ probe: NS, sim: cut("send_interrupted") })) === "s-ask" && view(sc({ probe: NS, sim: cut("send_interrupted") }), null, Date.UTC(2026, 10, 21, 2)) === "s-closed"
+    && view(sc({ probe: NS, sim: cut("review_interrupted") })) === "s-cut" && view(sc({ probe: cut("interrupted"), sim: cut("review_interrupted") })) === "s-cut");
+  ok("被打斷的審核,之後再查有了結果(比它新)→ 照結果", view(sc({ probe: { status: "failed", state: "timeout", at: S - 1 }, sim: cut("review_interrupted") })) === "r-net"
+    && view(sc({ probe: { status: "ok", state: "ok", at: S - 1 }, sim: { status: "passed", at: S - 1 } })) === "w-ready");
+  const adv = src.slice(src.indexOf("function spAdvance("), src.indexOf("\n}\n", src.indexOf("function spAdvance(")));
+  ok("被打斷的不自動送(spAdvance 不認這兩態);登入那一列不講原因,審核那一列只有一句", adv.length > 0 && !/-cut/.test(adv) && /if \(view === "r-cut"\) return capFrag\(notSent, capActs/.test(src) && /view === "s-cut"\) return capFrag\(capErr\(t\("sp\.sim\.cut"\), true\)/.test(src)); }
 // 簽署那一列只在 NOT_SIGNED
 ok("not_signed、時段內 → s-ask;時段外(週六)→ s-closed", view(PF("not_signed")) === "s-ask" && view(PF("not_signed"), null, Date.UTC(2026, 10, 21, 2)) === "s-closed");
 ok("機器說時段外(SIM_CLOSED)→ s-closed", view(PF("not_signed"), ui({ simClosed: true })) === "s-closed");
@@ -75,6 +84,13 @@ ok("審核 5 次沒過 → s-notyet;被退 → s-rej", view(sc({ probe: { status
     && w("s-rej", REJ(), NOW) === null && w("s-closed", PF("not_signed"), T(21, 10)) === T(23, 8)
     && w("r-451", PF("too_many", { retry_at: S + 600 }), NOW) === (S + 600) * 1000 && w("s-ask", PF("not_signed"), NOW) === null,
     [w("s-rej", REJ(), T(21, 10)), T(23, 8)]); }
+// 審核查完還沒過:送得出去的時段才有〔再送一次〕;時段外沒有,開窗那一刻重畫;下單程式自己讀到沒簽(sim 不是 not_yet)的沒有
+{ const NY = (sim) => sc({ probe: { status: "failed", state: "not_signed", at: S - 3 }, sim: Object.assign({ status: "failed", state: "not_yet", at: S - 3 }, sim || {}) });
+  const sat = Date.UTC(2026, 10, 21, 2), eve = Date.UTC(2026, 10, 18, 10, 30), can = (c, now, cloud, u) => ctx.spCanResend(c, Object.assign(ui(), u), { now, cloud: !!cloud });
+  ok("s-notyet〔再送一次〕:平日時段內有;週六、雲端 18:00 後、機器拒了 SIM_CLOSED 沒有;不是 not_yet 的沒有", view(NY()) === "s-notyet" && can(NY(), NOW) && can(NY(), NOW, true) && can(NY(), eve)
+    && !can(NY(), sat) && !can(NY(), eve, true) && !can(NY(), NOW, false, { simClosed: true }) && !can(NY({ status: "passed", state: null }), NOW) && !can(NY({ state: "rejected" }), NOW));
+  ok("s-notyet 時段外:開窗時重畫;時段內不排;接線只照 spCanResend、送的是 sim_test", ctx.spWakeAt("s-notyet", NY(), ui(), { now: sat }) === Date.UTC(2026, 10, 23, 0) && ctx.spWakeAt("s-notyet", NY(), ui(), { now: NOW }) === null
+    && /spCanResend\(sc, SP, \{ now: Date\.now\(\), cloud: spCloud\(\) \}\) \? capBtn\("btn-out", t\("sp\.sim\.again"\), \(\) => spStep\("sim_test"\), "sp-sim-again", off\) : null/.test(src)); }
 // 純邏輯段以外的接線(這支不跑 DOM):s-rej 的鈕停用與句子只照 spRejView、到點重畫只照 spWakeAt,不在 DOM 那一段另判
 { const body = src.slice(src.indexOf("function spSimBody("), src.indexOf("const spWhy = ")), paint = src.slice(src.indexOf("function spPaint("), src.indexOf("function spKcBack("));
   const rej = body.slice(body.indexOf("const r = spRejView(sc, SP, { now: Date.now(), cloud: spCloud() });"));
@@ -235,11 +251,11 @@ ok("稽核 C1:雲端視角不叫人重開 Blave,講主機那一句;讀不到帳�
   const other = Object.assign({}, lag, { error: { stage: "get_positions", type: "RuntimeError", msg: "sinopac: TXF is open in several contract months" } });
   ok("其他讀帳失敗照舊是串接失敗:權益讀不到、SnapshotLag 卻沒有權益、部位讀失敗但不是 SnapshotLag",
     [eqFail, noEq, other].every((e) => !pc.trPosPending(e) && !pc.trEqOk(e) && pc.trFailedIds(rep(e)).length === 1));
-  ok("部位仍是讀不到(ok 不改):自動下單頁不把它當 0——帳上與差額寫「—」、表底一句、細節行與策略外不畫",
+  ok("部位仍是讀不到(ok 不改):自動下單頁不把它當 0——帳上與差額寫「—」、表底一句、細節行不畫;台指期策略外的列留著寫「—」(行為在 check_shell_own_positions.js)",
     lag.ok === false && /const posPend = recon && !firstRead && trVenueIds\(r\)\.some\(\(id\) => trPosPending\(trLiveEntry\(r, id\)\)\);/.test(trade)
     && /posNone = \(k\) => posPend \|\| acctNone \|\| \(twNone && rowWait\(k\)\);/.test(trade)   // 還沒讀到帳的(waiting)也走同一條;行為在 check_shell_own_positions.js
     && /else if \(firstRead \|\| posNone\(sym\)\) row\.append\(dash\(false\), dash\(false\)\);/.test(trade)
-    && /const outside = recon && !firstRead \? Object\.keys\(bk\.unmanaged\)\.filter\(\(k\) => bk\.unmanaged\[k\] && !\(posPend \|\| \(twNone && rowWait\(k\)\)\) && /.test(trade) && /if \(trade && !firstRead && !posNone\(sym\) && covered\(sym\)\)/.test(trade)
+    && /const outside = recon && !firstRead \? Object\.keys\(bk\.unmanaged\)\.filter\(\(k\) => bk\.unmanaged\[k\] && !\(posPend \|\| \(twNone && rowWait\(k\)\)\) && [^;]*!outNa\.includes\(k\)\)\.concat\(outNa\) : \[\];/.test(trade) && /if \(trade && !firstRead && !posNone\(sym\) && covered\(sym\)\)/.test(trade)
     && /if \(\(posPend \|\| firstRead\) && hs !== "dead" && hs !== "unknown"\) \{/.test(trade) && /w\.append\(sp, trEl\("span", "", t\(posPend \? "sp\.posPending" : "cap\.s\.readRun"\)\)\)/.test(trade)
     && /function trLivePositions\(r\) \{[\s\S]{0,120}if \(!e \|\| !e\.ok \|\| !e\.positions\) return;/.test(trade)
     && /function trCfBookBad\(r\) \{\n  if \(!trVenueIds\(r\)\.some\(\(id\) => \{ const e = trLiveEntry\(r, id\); return !!e && e\.ok === false; \}\)\) return false;/.test(trade));

@@ -1779,7 +1779,10 @@ msgid "tr.head.readRetryNoVenue"
 msgstr "讀不到帳戶，重試中"
 
 msgid "tr.head.cfgRead"
-msgstr "讀不到金額設定"
+msgstr "讀不到下單設定"
+
+msgid "tr.head.cfgCloses"
+msgstr "新倉先不送，平倉與停損照常 · 讀不到下單設定"
 
 msgid "tr.capStopped"
 msgstr "群益登入已停止，新單與平倉都送不出去。"
@@ -2004,6 +2007,9 @@ msgstr "台股不自動下單，要自己到券商下單"
 
 msgid "tr.err.minSize"
 msgstr "{sym} 沒有下單：這次調整量低於交易所最小下單量。調高策略金額，或等差額變大。"
+
+msgid "tr.err.closeNotSent"
+msgstr "{sym} 沒有送出：金額可能低於交易所最低"
 
 msgid "tr.err.symbol"
 msgstr "{sym} 沒有下單：交易所找不到這個合約，或它暫停交易。已下架的話，請 agent 換到別的合約。"
@@ -2641,7 +2647,7 @@ msgid "tr.exec.tw"
 msgstr "台灣期貨一律以市價下單。"
 
 msgid "tr.exec.unread"
-msgstr "讀不到金額設定，下單方式先不能改。"
+msgstr "讀不到下單設定，下單方式先不能改。"
 
 msgid "tr.equity"
 msgstr "淨值"
@@ -4524,6 +4530,10 @@ msgstr "連接交易所或換金鑰沒成功時，記原因類別，不含交易
 msgid "priv.c.stuck.14"
 msgstr "開 app 時有新版待裝，記裝了沒、原因類別、上次怎麼關閉"
 
+# 0.2.13 feature_used 的 hd_first_bind(連接帳戶先暫停的說明)
+msgid "priv.c.stuck.15"
+msgstr "連接帳戶先暫停的說明出現時記一次，不含帳戶、交易所、策略"
+
 msgid "priv.c.auth.h"
 msgstr "登入與金鑰"
 
@@ -4959,7 +4969,7 @@ msgid "tr.cloud.hidden"
 msgstr "有 {n} 支策略暫時讀不到，金額照原樣保留。"
 
 msgid "tr.cloud.cfgUnread"
-msgstr "讀不到雲端主機的金額設定，現在儲存可能清掉整個組合。這一頁更新後就能存。"
+msgstr "讀不到雲端主機的下單設定，現在儲存可能清掉整個組合。這一頁更新後就能存。"
 
 msgid "tr.cloud.badStored"
 msgstr "雲端主機上的金額設定有看不懂的值（{names}），這樣存不進去。請到網頁工作頁改正。"
@@ -5452,10 +5462,10 @@ msgid "tr.cloud.pendRow"
 msgstr "已送出，等雲端主機回報。"
 
 msgid "tr.cfgNull"
-msgstr "讀不到主機的金額設定，這裡先不顯示金額、也不能儲存。下一次回報讀得到就會恢復。"
+msgstr "讀不到主機的下單設定，這裡先不顯示金額、也不能儲存。下一次回報讀得到就會恢復。"
 
 msgid "tr.cfgUnreadLocal"
-msgstr "讀不到這台電腦的金額設定，現在儲存可能清掉整個組合。狀態更新後就能存。"
+msgstr "讀不到這台電腦的下單設定，現在儲存可能清掉整個組合。狀態更新後就能存。"
 
 msgid "src.delCfgUnread"
 msgstr "沒有刪除：讀不到下單設定，分不出用到它的策略有沒有在下單。過一會兒再試。"
@@ -5470,6 +5480,14 @@ msgstr "請在群益下單軟體手動平倉"
 # 字同 api openclaw/notify.py _MANUAL_CLOSE_SNAPSHOT_LAG(券商名同 _VENUE_NAMES 短名),web workspace_ov_ev_manual_close_lag;整句一則,不拆說明,與 api 逐字同);{broker} 照下面對照表
 msgid "tr.ov.evManualCloseLag"
 msgstr "沒替{broker}平倉：還沒讀到最新的部位。到{broker} app 看過委託再平。"
+
+# 加密交易所的同一件事(trLagCryptoSay):兩句接成一段,點名沒平的標的、先請他核對。字同 api notify._MANUAL_CLOSE_LAG_CRYPTO;{symbol} 可能是幾個。
+# 同 api notify._MANUAL_CLOSE_LAG_CRYPTO
+msgid "tr.ov.evLagCrypto"
+msgstr "{symbol} 還沒讀到最新的部位，這次沒有平倉。"
+
+msgid "tr.ov.evLagCryptoDo"
+msgstr "先到 {venue} app 核對部位。Blave 的還在，就過 1 分鐘再跟 AI 說「全部平倉」。"
 
 # 整家沒平成(order_errors 的 symbol "*"、close-all 開頭、沒有 kind):前一句標題、後一句說明,部位表底兩句接著放;api notify.py _CLOSE_ALL_FAILED 逐字同。{venue} 走 trVenueFill(漢字名拿掉空格);認不得交易所或模擬用 Any
 msgid "tr.ov.evCloseAllFail"
@@ -6509,9 +6527,6 @@ msgstr "成功筆記 {t}（在瀏覽器開啟）"
 msgid "lib.empty"
 msgstr "策略庫目前沒有策略。"
 
-msgid "lib.emptyMkt"
-msgstr "這個市場還沒有策略。"
-
 msgid "lib.noCurve"
 msgstr "— 這支策略尚未提供權益曲線"
 
@@ -7210,6 +7225,10 @@ msgstr "，"
 
 msgid "res.sepList"
 msgstr "、"
+
+# 策略卡年化後面的括號:{bh} = bt.benchmarkBh 加那個年化。en 左括號前的空格由 results.css 的 :lang(en) 間距補
+msgid "res.bh"
+msgstr "（{bh}）"
 
 # 報告卡:{type} = 閱讀頁的類型字或 res.type.*、沒有類型時用 rpt.nav;{time} = MM/DD HH:mm(.mono)
 msgid "res.report"
@@ -7927,6 +7946,9 @@ msgstr "{host} 混用了不同文字的字母，可能是釣魚網站。"
 
 msgid "br.blk.oauth.p"
 msgstr "登入與授權頁由你自己操作，agent 不開。"
+
+msgid "br.blk.social.p"
+msgstr "這一頁是發文、加入或登出這類操作。agent 在社群網站只讀，你可以自己開。"
 
 msgid "br.compiling"
 msgstr "匯整成報告"
@@ -10788,6 +10810,30 @@ msgstr "金額已存，啟動沒有成功：{why}"
 msgid "tr.head.needAmt"
 msgstr "要先設定金額"
 
+# 第一次接真實帳戶先暫停(雲端;trFirstBindSay)的原因,接在「已暫停，停損也不執行 · 」後面,再接 bindAsk／bindStart／bindUpd 之一(designer first-connect-pause-copy-2026-12-29,Wei 核)
+msgid "tr.head.bindWhy"
+msgstr "連接帳戶時先停住，可能有策略照排程下單。"
+
+# 沒設金額
+msgid "tr.head.bindAsk"
+msgstr "要開始就跟 agent 說。"
+
+# 有設金額
+msgid "tr.head.bindStart"
+msgstr "按「啟動下單」，照排程的策略也會一起開始。"
+
+# 沒設金額、主機的 workspace 太舊
+msgid "tr.head.bindUpd"
+msgstr "先更新雲端主機，再跟 agent 說要開始。"
+
+# 沒啟動過、沒有能下的金額,但有策略照自己的排程在跑:取代「尚未啟動下單」(頁首、選單列)。只說在執行,不說在下單
+msgid "tr.ownRun"
+msgstr "有策略照排程執行"
+
+# 啟動框:第一次接帳戶那個暫停期間,接在「照策略組合 …下單。」下面
+msgid "tr.startOwnToo"
+msgstr "照排程的策略也會一起開始。"
+
 # 啟動框(解除連接後又連回來、金額還在):沿用句＋計畫句併一句(簡化稽核 #6);{total} 合計含幣別、{venue} 交易所名
 msgid "tr.reuse.plan"
 msgstr "沿用解除連接前的金額，合計 {total}，下到{venue}。"
@@ -11095,7 +11141,7 @@ msgid "mg.needTarget"
 msgstr "先填{t}"
 
 msgid "mg.applyWhyUnread"
-msgstr "讀不到金額設定，更新後就能套用"
+msgstr "讀不到下單設定，更新後就能套用"
 
 msgid "sz.noVol"
 msgstr "近 90 天沒有波動資料，不能用目標波動"
@@ -12038,6 +12084,12 @@ msgstr "讀不到下單紀錄，什麼單都先不送，平倉與停損也不會
 msgid "tm.evRecordsUnreadNoteDo"
 msgstr "要平倉，到交易所或券商 app 看過委託再平。一直這樣就寫信到 info@blave.org。"
 
+msgid "tm.evSettingsUnread"
+msgstr "什麼單都先不送，平倉與停損也不送"
+
+msgid "tm.evSettingsUnreadNote"
+msgstr "Blave 讀不到下單設定，請 agent 修好就會恢復。"
+
 msgid "tm.evHandCloseBroken"
 msgstr "策略出場可能平到你的部位"
 
@@ -12552,6 +12604,9 @@ msgstr "部位可能沒有停損"
 msgid "tr.ov.evProtectMissingUnsureNote"
 msgstr "先到交易所看有沒有，別自己掛。沒有就跟 agent 說，Blave 就會補掛。"
 
+msgid "tr.ov.evProtectMissingUnsurePausedNote"
+msgstr "先到交易所看有沒有，別自己掛。沒有就跟 agent 說，按「啟動下單」之後 Blave 才會補掛。"
+
 msgid "tr.ov.evProtectResizeUnseenNote"
 msgstr "新的那張讀不到，舊的還在，可能有兩張。Blave 會繼續查，先別自己撤。"
 
@@ -12824,6 +12879,12 @@ msgstr "Blave 讀不到停損單。"
 
 msgid "tm.evProtectMissingUnsureFix"
 msgstr "先到 {venue} app 看有沒有，別自己掛。沒有就跟 agent 說「app 上沒有 {symbol} {side}的停損」，Blave 就會補掛。"
+
+msgid "tm.evProtectMissingUnsurePausedFix"
+msgstr "先到 {venue} app 看有沒有，別自己掛。沒有就跟 agent 說「app 上沒有 {symbol} {side}的停損」。"
+
+msgid "tm.evProtectMissingUnsurePaused"
+msgstr "下單暫停中，按「啟動下單」之後 Blave 才會補掛。"
 
 msgid "tm.evProtectResizeUnseen"
 msgstr "{venue} 上 {symbol} {side}更改停損停利時，Blave 讀不到新掛的那張。舊的還在，現在可能有兩張。"
@@ -14745,6 +14806,9 @@ msgstr "永豐只在週一到五 08:00–20:00 收模擬單，下一次是 {when
 msgid "sp.sim.wait"
 msgstr "永豐審核約 5 分鐘，關掉這個框也會繼續。"
 
+msgid "sp.sim.cut"
+msgstr "審核還沒查完。"
+
 msgid "sp.sim.notYet"
 msgstr "永豐還沒通過審核。"
 
@@ -15921,6 +15985,10 @@ msgstr "刪除這個新版本？"
 msgid "sc.err.discard"
 msgstr "沒有刪除成功，再試一次。"
 
+# 重新確認時按〔刪除〕,新版本其實已經在用(上一次逾時但成功了):短框一句＋〔知道了〕,關掉開詳情
+msgid "sc.err.enabled"
+msgstr "沒有刪除，新版本已經在用了。"
+
 # 設定卡標題(mockup sc2)
 msgid "sc.setup"
 msgstr "啟用收集腳本"
@@ -16025,27 +16093,39 @@ msgstr "五"
 msgid "sc.dowL.6"
 msgstr "六"
 
-# 確認框(mockup sc3)
-msgid "sc.cf.title"
-msgstr "啟用「{name}」？"
+# 啟用框的列名與短值(設計 setup-box-copy-final §2;renderer/userdata.js scSetupPaint)
+msgid "sc.f.sitesK"
+msgstr "只連到"
 
-msgid "sc.cf.when"
-msgstr "Blave 開著時，{sched}抓一次。"
+msgid "sc.f.keyTo"
+msgstr "{src} 只送到 {host}"
 
-msgid "sc.cf.closed"
-msgstr "關著不抓，下次打開先補抓一次。"
+msgid "sc.f.closedK"
+msgstr "Blave 關著時"
 
-msgid "sc.cf.sites"
-msgstr "只連這些網站：{list}"
+msgid "sc.f.closed"
+msgstr "不抓，下次打開先補抓一次"
+
+msgid "sc.f.new"
+msgstr "新增"
+
+msgid "sc.retry"
+msgstr "重新試跑"
+
+msgid "sc.err.genericRe"
+msgstr "沒有換成新版本，再試一次。"
+
+msgid "sc.err.fields"
+msgstr "新版本的欄位不一樣，請 agent 另做一筆新資料。"
 
 msgid "sc.err.changed"
-msgstr "腳本在試跑後被改過，沒有啟用。再按一次「啟用」重新試跑。"
+msgstr "試跑後腳本又被改過。"
 
 msgid "sc.err.expired"
 msgstr "這支腳本已經清掉了，請 agent 重寫一次。"
 
 msgid "sc.err.try"
-msgstr "試跑沒成功，請 agent 修好再啟用。"
+msgstr "試跑沒成功，請 agent 修好。"
 
 msgid "sc.err.many"
 msgstr "收集腳本最多 20 支，暫停的也算。先刪掉一支。"
@@ -16154,12 +16234,6 @@ msgstr "舊資料"
 
 msgid "sc.f.oldAsk"
 msgstr "{n} 筆"
-
-msgid "sc.cf.titleRe"
-msgstr "重新確認「{name}」？"
-
-msgid "sc.cf.key"
-msgstr "{src} 金鑰只送到 {host}。"
 
 msgid "sc.bad.gate"
 msgstr "這支腳本過不了新的檢查，沒有跑。"

@@ -70,6 +70,26 @@ ok("一支策略都沒選:不再有「你的策略程式下的單也被擋著」
 ok("換帳戶(venue rebind)同重新連接:下單程式沒在跑 → 已暫停，停損也不執行;在跑、沒凍結 → 平倉停損照常",
   hs({ halt: { halted: true, reason: "venue rebind (paper evicted)", source: "web" }, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } }).text === "tr.head.pausedAll"
   && hs(Object.assign({ halt: { halted: true, reason: "venue rebind (paper evicted)", source: "web" }, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } }, live)).text === "tr.head.pausedKeep");
+// 第一次接真實帳戶先暫停(first bind;字與排法照 designer first-connect-pause-copy-2026-12-29)
+{ if (typeof globalThis.LANG === "undefined") globalThis.LANG = "zh";
+  const FB = { halted: true, reason: "first bind with self-ordering schedules (binance)", source: "web" }, one = { config: { amounts: { a: 5 }, exchanges: { a: "binance" } } }, zero = { config: { amounts: { a: 0 }, exchanges: { a: "binance" } } }, none = { config: { amounts: {} } };
+  const at = (...o) => hs(Object.assign({ halt: FB }, ...o)).text, W = "tr.head.bindWhy", ALL = "tr.head.pausedAll · " + W;
+  ok("第一次接帳戶先暫停:有金額接 C、沒選策略與金額全是 0 接 B(不並排要先設定金額)、主機太舊接 D;下單程式在跑、沒凍結時狀態句換成平倉停損照常",
+    at(one) === ALL + "tr.head.bindStart" && at(none) === ALL + "tr.head.bindAsk" && at(zero) === ALL + "tr.head.bindAsk" && at(none, { workspace_version: "2026-12-14" }) === ALL + "tr.head.bindUpd"
+    && at(zero, { workspace_version: "2026-11-30-c" }) === ALL + "tr.head.bindUpd" && at(none, { workspace_version: "2026-12-14-s" }) === ALL + "tr.head.bindUpd" && at(none, { workspace_version: "2026-12-17" }) === ALL + "tr.head.bindAsk" && at(none, { workspace_version: "2026-12-29" }) === ALL + "tr.head.bindAsk"
+    && at(one, { workspace_version: "2026-11-30" }) === ALL + "tr.head.bindStart" && at(one, live) === "tr.head.pausedKeep · " + W + "tr.head.bindStart", [at(one), at(none), at(zero), at(one, live)]);
+  ok("…有金額但這家下不了:兩個出口都不通,只講原因;有金額沒路由照「要先設定金額」;帶停損單提示;解除了就沒有",
+    at({ venues: { president: V.binance }, config: { amounts: { c: 500 }, exchanges: { c: "president" } }, states: { c: { symbol: "BTCUSDT" } } }) === ALL
+    && at({ config: { amounts: { a: 5 }, exchanges: { a: "okx" } } }) === "tr.head.pausedAll · tr.head.needAmt" && hs(Object.assign({ halt: FB }, one)).tip === "tr.head.stopTip" && hs(Object.assign({}, one, { halt: {} })) === null);
+  ok("trHaltFirstBind:只認開頭、要真的停著;主機重開停住時頁首講重開,不算", trHaltFirstBind({ halt: FB }) === true && !trHaltFirstBind({ halt: { ...FB, halted: false } }) && !trHaltFirstBind({ halt: { ...FB, reason: "x first bind" } }) && !trHaltFirstBind(rep()) && !trHaltFirstBind(null)
+    && !trHaltFirstBind({ halt: FB, reconciler: { alive: false, stopped: { reason: "machine_restart", at: 1 } } }));
+  ok("hd_first_bind:雲端視角、那一句看得到時記一次", /if \(!trFirstBindSeen && ro && !stopped && !quiet && !alc && !pendH && state === "halted" && TR\.open && TR\.view !== "po" && vis\.indexOf\(t\("tr\.head\.bindWhy"\)\) >= 0\) \{ trFirstBindSeen = true; trackFeature\("hd_first_bind"\); \}/.test(src) && (src.match(/hd_first_bind"\)/g) || []).length === 1);
+  const own = (l, x) => trOwnRun(rep(Object.assign({ halt: {}, own_schedule: l }, none, x)));
+  ok("放行之後(trOwnRun):沒有能下的金額、排程裡有策略 → run;讀不到 → blind;沒有排程、沒有這一欄、有金額、帳戶視圖 → 照舊",
+    own(["g"]) === "run" && own(["g"], zero) === "run" && own(null) === "blind" && own([]) === null && own(undefined) === null && own(["g"], one) === null && own(null, one) === null && own(["g"], { __acct: "binance" }) === null);
+  ok("…頁首取代整句(不接上次執行)、切換器同一個詞、讀不到就空著;啟動框兩處都接 F(看著一個帳戶的不接)",
+    src.includes(': trOwnRun(r) ? { ...P(null, trOwnRun(r) === "run" ? t("tr.ownRun") : null), own: true }') && src.includes(': trOwnRun(r) === "run" ? "tr.ownRun" : trOwnRun(r) ? null : "tr.notStarted", fail);')
+    && src.includes('!acct && trHaltFirstBind(r) ? [t("tr.startOwnToo")] : []') && src.includes('if (trHaltFirstBind(r)) lines.push(t("tr.startOwnToo"));')); }
 ok("台灣期貨券商(群益、統一、永豐)沒有券商端停損單:不掛「交易所上的停損單照常有效」",
   ["capital", "president", "sinopac"].every((v) => hs({ venues: { [v]: V.binance }, config: { amounts: { a: 5 }, exchanges: { a: v } }, states: { a: { symbol: "TXF" } }, halt: { halted: true, source: "desktop", freeze: true } }).tip === null));
 ok("其餘各態照舊(null):重開停住、帳戶對不上(unexplained)、Bitget 跟單金鑰、結果不明、讀帳是空的、卡住三次、剛答完帳戶確認",
@@ -126,7 +146,7 @@ ok("沒暫停:null", trHeadSimple(rep({ halt: {} }), null) === null);
   if (typeof globalThis.LANG === "undefined") globalThis.LANG = "zh";   // trHaltReasonText 的句間接法與券商名(純邏輯區外的兩個)
   if (typeof globalThis.trVenueLabel === "undefined") globalThis.trVenueLabel = (v) => v;
   const ctx = { trReport: () => R0, TR, trFailStopped: () => false, trAmountsEdited: () => false, trPendKey: () => null, trZRows: () => rows, trZDraft: () => false, trPickOff: () => false,
-    trZCase, trZGuide, TR_ZCASE_BTN, trZView, trAcctAsk, trStopSide, trStopSideNow, trRestartUnconfirmed, trHaltInFlight, trBtnLocked, trStartPending, trFirstReadPending: () => false, trDeadKind, trSetupZ, trUnrouted, trReroute, trMulti };
+    trZCase, trZGuide, TR_ZCASE_BTN, trZView, trAcctAsk, trStopSide, trStopSideNow, trRestartUnconfirmed, trHaltInFlight, trBtnLocked, trStartPending, trFirstReadPending: () => false, trDeadKind, trSetupZ, trUnrouted, trReroute, trMulti, trHaltFirstBind };
   const H = new Function(...Object.keys(ctx), [cutF("trGoView"), cutF("trZNow"), cutF("trRefillGo"), cutF("trHeadBtn")].join("\n") + "; return trHeadBtn;")(...Object.values(ctx));
   const UX = { halted: true, at: 1, source: "web", reason: "close all positions", unexplained: [{ park_id: "capital:TMF@1", venue: "capital", symbol: "TMF", at: 2, reason: "x" }] };
   const hr = (o) => rep(Object.assign({ halt: UX, config: { amounts: { a: 0 }, exchanges: { a: "binance" } } }, o));
@@ -207,7 +227,9 @@ ok("{orders} en 寫「Buy SOL 500 USDT」:每筆句首大寫、逗號串;zh 照�
     "tr.head.acct": "已暫停，停損也不執行 · 認不出是不是原來的帳戶", "tr.head.stopTip": "交易所上的停損單照常有效。", "tr.head.stopTipHl": "Blave 沒在 Hyperliquid 掛停損單。", "tr.head.stopTipHlMix": "Blave 沒在 Hyperliquid 掛停損單，其他交易所的照常有效。", "env.st.autoPaused": "已暫停",
     "tr.reroute.halfNotSent": "金額已存，啟動沒有成功：指令沒有送到。", "tr.opt.catchBookReset": "解除連接時清過帳本，算不出要補的單。", "tr.startUnsure": "還不確定有沒有啟動。",
     "tr.goCfgSet": "到策略組合設定", "tr.reroute.half": "金額已存，啟動沒有成功：{why}", "tr.reuse.plan": "沿用解除連接前的金額，合計 {total}，下到{venue}。", "tr.reuse.toPo": "到策略組合改",
-    "tr.reuse.waitOnly": "現在不會下單，等新訊號才進場。", "tr.opt.catchNow": "現在{orders}", "tr.opt.waitNow": "訊號換方向前不下單", "tr.opt.catchNoneNow": "現在沒有要補的單", "tr.head.noVenue": "已暫停 · 還沒連接交易所" };
+    "tr.reuse.waitOnly": "現在不會下單，等新訊號才進場。", "tr.opt.catchNow": "現在{orders}", "tr.opt.waitNow": "訊號換方向前不下單", "tr.opt.catchNoneNow": "現在沒有要補的單", "tr.head.noVenue": "已暫停 · 還沒連接交易所",
+    "tr.head.bindWhy": "連接帳戶時先停住，可能有策略照排程下單。", "tr.head.bindAsk": "要開始就跟 agent 說。", "tr.head.bindStart": "按「啟動下單」，照排程的策略也會一起開始。",
+    "tr.head.bindUpd": "先更新雲端主機，再跟 agent 說要開始。", "tr.ownRun": "有策略照排程執行", "tr.startOwnToo": "照排程的策略也會一起開始。" };
   const GONE = ["tr.opt.catchNone", "tr.opt.noOrdersNow", "minv.release", "tr.release", "tr.releaseClose", "tr.releasing", "tr.releaseHint", "tr.relTitle", "tr.relBody", "tr.relAuto", "tr.relSelfCode", "tr.relNotNow", "tr.relCloseGo",
     "tr.relX1Title", "tr.relX1TitleN", "tr.relX1Lead", "tr.relX1BodyN", "tr.relX2Title", "tr.relX2TitleN", "tr.relX2Lead", "tr.relX2BodyN", "tr.reuse.planN", "tr.reuse.saved", "tr.reuse.edit", "tr.reuse.stack", "tr.setup.zero", "tr.setup.ok", "tr.head.selfOnly", "tr.head.pausedAllZ", "tr.head.refill", "tr.head.refillRoute", "tr.restartStoppedLocalZH", "tr.startOffNoAmtRelease", "tr.startOffNoAmtReleaseClose"];
   ok("spec 與簡化稽核的句子逐字(zh),en 也都有;拿掉的字(本頁設定金額框、框內改金額、解除暫停那幾句)兩邊都不在", GONE.every((k) => src.indexOf('"' + k + '"') < 0 && S.indexOf('"' + k + '"') < 0) && g(en, "tr.goCfgSet") === "Set Up in Portfolio" && g(en, "tr.head.stopTipHl") === "Blave places no stop orders on Hyperliquid." && g(en, "tr.head.stopTipHlMix") === "Blave places no stop orders on Hyperliquid. Those on other exchanges stay active." && g(en, "tr.head.needAmt") === "Set amounts first" && g(en, "tr.reuse.toPo") === "Edit in Portfolio"

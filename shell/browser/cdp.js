@@ -174,6 +174,31 @@ function createPage(wc) {
   }
   const node = (ref) => { const b = refs.get(String(ref || "")); return b === undefined ? null : b; };
   const describe = (b) => callOn(b, IP.describe);
+  /** describe 加上快照用的那個名字(ax),分級用這一個:圖片的 alt、aria-labelledby、::before 的字頁內讀不到。
+      at = 要點下去的位置(cdp.js center 回的):連會一起按到的那兩顆也帶回來(inner、outer) */
+  async function judged(b, at) {
+    const d = await describe(b);
+    const r = await send("Accessibility.getPartialAXTree", { backendNodeId: b, fetchRelatives: false });
+    const n = ((r && r.nodes) || []).find((x) => x.backendDOMNodeId === b);
+    d.ax = n && !n.ignored && n.name ? String(n.name.value || "").replace(/\s+/g, " ").trim().slice(0, 120) : "";
+    if (at) {
+      d.inner = at.direct ? null : await near(b, "inner", at.x, at.y);   // 不送滑鼠、直接對那顆觸發的,按不到裡面那顆
+      d.outer = await near(b, "outer", 0, 0);
+    }
+    return d;
+  }
+  /** 點下去會一起按到、或其實按到的那一顆(inpage.js near)。沒有回 null */
+  async function near(b, which, x, y) {
+    const objectId = await objectFor(b); let hit = null;
+    try {
+      const r = await send("Runtime.callFunctionOn", {
+        functionDeclaration: IP.near.toString(), objectId, arguments: [{ value: which }, { value: x }, { value: y }],
+      });
+      if (r.exceptionDetails) throw new Error("page script failed");
+      hit = r.result && r.result.objectId; if (!hit) return null;
+      return await judged((await send("DOM.describeNode", { objectId: hit })).node.backendNodeId);
+    } finally { for (const x of [objectId, hit]) if (x) send("Runtime.releaseObject", { objectId: x }).catch(() => {}); }
+  }
   /** 這份快照(前 max 個字)交給 agent 了:記下每個編號當時的名字。樹裡沒名字的,留著 named 給過的那一個 */
   const tell = (seen, max) => { for (const e of seen || []) if ((max === undefined || e.end <= max) && (e.name || !(told.get(e.b) || {}).label)) told.set(e.b, e); };
   /** 勾著、按著的狀態(都沒有 = "") */
@@ -403,6 +428,8 @@ function createPage(wc) {
       await job;
       await mine(); return {};
     }
+    // 單行欄位收到換行就當成 Enter、把表單送出:先拿掉。多行欄位與可編輯區的換行只是換行
+    if (d.tag !== "textarea" && !d.editable) text = String(text).replace(/[\r\n\u2028\u2029]+$/, "").replace(/[\r\n\u2028\u2029]+/g, " ");
     if (!opt.perChar) { await send("Input.insertText", { text: String(text) }); await mine(); return {}; }
     for (const ch of String(text)) { await send("Input.insertText", { text: ch }); await sleep(opt.delay || 35); }
     await mine(); return {};
@@ -410,7 +437,8 @@ function createPage(wc) {
   /** 目前有焦點的元素 → { backendNodeId, desc } 或 null(頁面沒有 activeElement、或問不到)。
       desc.opaque = true:焦點停在一個 closed shadow root 的宿主上——頁內腳本走不進去,真正有焦點的可能是裡面的密碼欄;
       呼叫端把它跟 iframe 一樣當「看不進去」。 */
-  async function focused() {
+  /* full = 要拿去判能不能按(browser_press):連快照用的名字一起讀。只問游標停在哪一欄的不用 */
+  async function focused(full) {
     const ctx = await world();
     // 焦點在開放的 shadow root 裡時,document.activeElement 只給到宿主:往裡面走到真正有焦點的那個元素
     const r = await send("Runtime.evaluate", { expression: "(function () { let e = document.activeElement; for (let i = 0; i < 20 && e && e.shadowRoot && e.shadowRoot.activeElement; i++) e = e.shadowRoot.activeElement; return e; })()", contextId: ctx });
@@ -420,7 +448,8 @@ function createPage(wc) {
       const dn = await send("DOM.describeNode", { objectId: r.result.objectId, pierce: true });
       const b = dn.node.backendNodeId;
       if (dn.node.nodeName === "BODY" || dn.node.nodeName === "HTML") return { backendNodeId: b, desc: { tag: "body", inForm: false } };
-      const desc = await describe(b);
+      const desc = await (full ? judged : describe)(b);
+      if (full && desc.inForm) desc.enter = await near(b, "submit").catch(() => ({ tag: "iframe", path: [[]] }));   // 問不到是哪一顆:當成看不見的,交給用戶
       if ((dn.node.shadowRoots || []).some((s) => s.shadowRootType === "closed")) desc.opaque = true;
       return { backendNodeId: b, desc };
     } finally { send("Runtime.releaseObject", { objectId: r.result.objectId }).catch(() => {}); }
@@ -500,7 +529,7 @@ function createPage(wc) {
     } catch (_) { return null; }
   }
   return {
-    attach, detach, invalidate, guard, guardFor, guarded: () => guardOn, disarm, run, runMain, named, callOn, describe, snapshot, tell, since, center, reveal, whereIs, click, away, arrived, fill, focused, press, screenshot, node, clipOf, captureClip, covered,
+    attach, detach, invalidate, guard, guardFor, guarded: () => guardOn, disarm, run, runMain, named, callOn, describe: judged, snapshot, tell, since, center, reveal, whereIs, click, away, arrived, fill, focused, press, screenshot, node, clipOf, captureClip, covered,
     refCount: () => refs.size,
     extract: () => run(IP.extract), serp: (engine, vf) => run(IP.serp, [engine, vf]), hasText: (s) => run(IP.hasText, [s]),
     scroll: (dir, amount, smoothMs) => run(IP.scrollPage, [dir, amount, smoothMs || 0]), lastPos: () => lastPos, progress: () => run(IP.progress), quiet: () => run(IP.quiet),

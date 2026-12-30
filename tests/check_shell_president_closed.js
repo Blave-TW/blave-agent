@@ -83,6 +83,9 @@ const tick = (ms) => new Promise((r) => setTimeout(r, ms || 0));
   c = make(); c.setPC(base({ probe: { status: "failed", error: "INTERRUPTED", env: "live", at: sec() } }));
   ok("確認登入中斷(沒有結果)→ 留在休市那句,還能再按", c.view() === "d-finish-closed" && !c.btn("pres-reconfirm").off, c.view());
 
+  c = make(); c.setPC(base({ probe: { status: "failed", error: "INTERRUPTED", state: "interrupted", cut_at: sec() - 9, env: "live", at: sec() } }));
+  ok("確認登入時 Blave 被關掉、重開 → 一樣留在休市那句", c.view() === "d-finish-closed" && !c.btn("pres-reconfirm").off, c.view());
+
   // 3 週末與到點
   for (const [s, want] of [["2026-12-25T14:10:00", true], ["2026-12-26T05:20:00", false], ["2026-12-26T12:00:00", false], ["2026-12-27T23:59:00", false], ["2026-12-28T00:30:00", false], ["2026-12-28T08:29:00", false], ["2026-12-28T14:10:00", true]]) {
     now = TPE(s); const w = make(); w.setPC(base({ worker: { status: "failed", error: "MARKET_CLOSED", at: sec() - 5, retry_at: sec() + 3600 } }));

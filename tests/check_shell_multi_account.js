@@ -403,9 +403,9 @@ ok("§0 H3 頁首字:trStateParts 在帳戶視圖看 __starting,starting → cap
     trAcctStopsAll(r) === true && trAcctStopsAll(Object.assign({}, r, { trade_accounts: [r.trade_accounts[0], { id: "okx__a2", bound: true, halt: { halted: true, holds_all: false } }] })) === false
     && trAcctStopsAll(Object.assign({}, r, { halt: {} })) === false && trAcctStopsAll(Object.assign({}, r, { __acct: "okx__a2" })) === false
     && /if \(H && !trAcctStopsAll\(r\) && rk !== "machine" && \/\^exchange unbound\//.test(src) && /if \(H && !trAcctStopsAll\(r\) && rk !== "machine" && \/\^venue rebind\//.test(src));
-  ok("N3 帳戶視圖的全停句用 macct.haltReasonAll;N5 舊版新增後留下的暫停在帳戶視圖寫已暫停(同帳戶表),沒金額接 tr.head.needAmt",
+  ok("N3 帳戶視圖的全停句用 macct.haltReasonAll;N5 新增後還沒啟動過的在帳戶視圖只寫已暫停(同帳戶表)",
     /t\(z \? "tr\.haltReasonAllZ" : r && r\.__acct \? "macct\.haltReasonAll" : "tr\.haltReasonAll"\)/.test(src)
-    && /else if \(state === "halted" && r\.__acct && !r\.__mhalt && r\.halt && r\.halt\.source === "account_added"\) p = P\(t\("tr\.halted"\), t\("tr\.halted"\), trNoAmounts\(r\) \? t\("tr\.head\.needAmt"\) : ""\);/.test(cutF(src, "trStateParts")));
+    && /else if \(state === "halted" && trAcctJustAdded\(r\)\) p = P\(t\("tr\.halted"\), t\("tr\.halted"\), ""\);/.test(cutF(src, "trStateParts")));
   ok("N8 雲端視角的拒收句講雲端主機(TR_ACCT_REFUSE_KEY_C,= 網頁 workspace_acct_*);UPDATE_WORKSPACE 在雲端叫人更新雲端主機;同名用 dupNameC;每個 C 鍵兩語都有",
     TR_ACCT_REFUSE_KEY_C.UPDATE_WORKSPACE === "macct.rej.updateCloud" && TR_ACCT_REFUSE_KEY_C.ACCOUNT_LIMIT === "macct.rej.limitC" && !("SAME_ACCOUNT" in TR_ACCT_REFUSE_KEY_C)
     && /const key = TR\.env === "cloud" && Object\.prototype\.hasOwnProperty\.call\(TR_ACCT_REFUSE_KEY_C, rf\.code\) \? TR_ACCT_REFUSE_KEY_C\[rf\.code\] : TR_ACCT_REFUSE_KEY\[rf\.code\];/.test(cutF(src, "trAcctRefuseText"))

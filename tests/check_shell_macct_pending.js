@@ -621,5 +621,22 @@ const J = JSON.stringify;
       x.report.account.venues[H] = { ok: true, api_wallet: { agent_check: check, valid_until: 4e15, checked_at: T0 / 1000 - 600 } }; x.report.trade_accounts.splice(1, 9, { id: H, name: "海", bound: true, halt: {} });
       x.report.events = [{ type: "strategy_failed", ts: T0 / 1000, payload: { strategy: "b", error: "x" } }]; const f = x.run("trStartFail(trReport())"); return f && f.name; };
     ok("P3-7:啟動框「策略報錯」只看會啟動的帳戶:只有錢包壞掉的帳戶在跑的那支不算", J([fail("gone"), fail("ok")]) === J([null, "b"]), [fail("gone"), fail("ok")]); }
+  // 新增的永豐先停著:沒設金額(只有自己排時間跑的策略)也看得到已暫停、按得動啟動,只送那一個帳戶
+  { const ID = "sinopac__a2", v = { credentials: true, pair: true, order: true, account: true }, bad = [];
+    const mk = (env, halt, cfg, whole) => world({ env, pf: true, report: { venues: { paper: v, sinopac: v, [ID]: v }, account: { ok: true, venues: { paper: { ok: true, equity: 1 }, [ID]: { ok: true, equity: 1 } } }, states: {}, own_schedule: ["g"], halt: whole || {}, config: cfg || { amounts: {}, exchanges: {}, allocations: {} },
+      trade_accounts: [{ id: "paper", name: "p", bound: true, halt: {}, alive: true, heartbeat_at: T0 / 1000, account: { ok: true } }, { id: ID, name: "y", bound: true, halt, alive: true, heartbeat_at: T0 / 1000, account: { ok: true } }] } });
+    const ADDED = { halted: true, source: "account_added", user: false, user_paused: false, at: T0 / 1000 }, WEB = { halted: true, source: "web", user: true, user_paused: true, at: T0 / 1000 }, FUND = { amounts: { a: 5 }, exchanges: { a: "paper" }, allocations: { a: { paper: 5 } } };
+    const see = async (w) => { w.run("(d) => { delCtx = d; }")({}); w.run("trAskStart")(null, true, false, null, false, null, null, { id: ID, name: "y" }); await w.tick(); const b = w.boxes[w.boxes.length - 1], x = w.run("(a) => trAcctRowView(TR.st, a)")(w.A(ID)); if (!b.okDisabled) { b.onOk(); await w.tick(); } return [x.word, x.act, x.headAct, !!b.okDisabled, w.cmds().filter((c) => /^resume/.test(c)).join()]; };
+    for (const env of ["cloud", "local"]) for (const [m, cfg] of [["沒有任何金額", null], ["只有模擬有金額", FUND]]) { const n = env + " " + m, g = await see(mk(env, ADDED, cfg)); if (J(g) !== J(["paused", "start", "start", false, "resume:" + ID])) bad.push([n, g]);
+      const h = await see(mk(env, WEB, cfg)); if (J(h.slice(0, 4)) !== J(["noamt", "amt", "amt", true])) bad.push([n + ",自己按的暫停照舊", h]); }
+    ok("新增後還沒啟動過、沒設金額的帳戶:列上寫已暫停、給〔啟動下單〕,框按得動,只送那一個帳戶;用戶自己按的暫停照舊(這台電腦與雲端)", !bad.length, bad); }
+  // 同一個帳戶的頁首。這兩段都連 portfolio.js 一起跑(pf):兩支檔的頂層名字共用,只跑 trade.js 看不出它的判斷被後面那支換掉
+  for (const env of ["cloud", "local"]) { const ID = "sinopac__a2", v = { credentials: true, pair: true, order: true, account: true }, at = T0 / 1000;
+    const head = (halt) => { const w = world({ env, pf: true, report: { venues: { paper: v, [ID]: v }, account: { ok: true, read_at: at, venues: { paper: { ok: true, equity: 1 }, [ID]: { ok: true, equity: 1 } } }, states: {}, config: { amounts: {}, exchanges: {}, allocations: {} },
+        trade_accounts: [{ id: "paper", name: "p", bound: true, halt: {}, alive: true, heartbeat_at: at, account: { ok: true } }, { id: ID, name: "y", bound: true, halt, alive: true, heartbeat_at: at, account: { ok: true } }] } });
+      w.S.scope = ID; w.$("ta").closest = () => w.$("ta-box"); w.run("trPaintVerdict = () => {}"); w.run("trPaintHead")(); const go = w.$("tr-go"), why = w.$("tr-noamt");
+      return [w.$("tr-tb-txt").textContent, w.$("tr-desc").hidden ? "" : w.$("tr-desc").textContent, go && !go.hidden ? go.textContent + (go.disabled ? "(停)" : "") : null, why.hidden ? "" : why.textContent]; };
+    const added = head({ halted: true, source: "account_added", user: false, user_paused: false, at }), web = head({ halted: true, source: "web", user: true, user_paused: true, at });
+    ok(env + " 剛新增、沒設金額的帳戶,頁首:標題下只寫已暫停、不接原因,〔啟動下單〕按得動,鈕下沒有原因那行;自己按的暫停照舊(寫沒設金額、鈕是去設金額)", J(added) === J(["", "tr.halted", "tr.start", ""]) && J(web) === J(["", "macct.st.noamt", "tr.goCfgSet", ""]), [added, web]); }
   console.log(red ? "\n" + red + " 紅" : "\nALL PASS"); process.exit(red ? 1 : 0);
 })().catch((e) => { console.log("FAIL  測試本身出錯 " + e.stack); process.exit(1); });

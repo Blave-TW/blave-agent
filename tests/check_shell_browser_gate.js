@@ -157,5 +157,38 @@ t("…分頁、選單項目上單獨一個價錢、反過來的區間,一樣請�
 t("…勾選框、單選鈕上的價錢照平常按;寫著買的照樣請用戶按", [{ tag: "input", type: "checkbox", role: "" }, { tag: "input", type: "radio", role: "" }, { tag: "div", role: "radio" }].every((o) => G.classify("click", btn(Object.assign({ label: "$4.99" }, o))).ok && is(G.classify("click", btn(Object.assign({ label: "Buy $4.99" }, o))), "needs_user", "action")));
 t("…有別的字、沒有貨幣符號的照平常", ["Price: $4.99", "$1.2B market cap", "25%", "4h", "120", "$", "Page 2"].every((n) => G.classify("click", btn({ name: n })).ok));
 
+// ── 留言框、聊天框、表單裡的 Enter(d.enter = 會被按到的那顆送出鈕,cdp.js focused 帶回來)──
+{ const enter = (d) => G.classify("press", d, "Enter"), held = (d) => is(enter(d), "needs_user", "submit"), free = (o) => input(Object.assign({ inForm: false, formMethod: "" }, o));
+  const box = (o) => free(Object.assign({ tag: "div", role: "textbox", type: "", editable: true }, o));
+  const said = ["Write a comment", "Your reply", "Message Bob", "What's happening?", "Say something in chat", "Your thoughts", "新增留言", "回覆", "傳送訊息", "發文", "在想什麼?"];
+  t("不在表單裡的留言框、聊天框:Enter 請用戶按", said.every((w) => ["label", "placeholder", "ariaLabel", "ax"].every((k) => held(free({ [k]: w })) && held(free({ [k]: w, tag: "textarea", type: "" })))));
+  t("…欄位名講的是留言、訊息也是", ["comment", "message", "reply"].every((fieldName) => held(free({ fieldName }))));
+  t("…可編輯區一律是,旁邊的字像搜尋也一樣(頻道名是別人取的)", ["", "Message #general", "Message #ticker-talk", "Notes", "Search the thread"].every((ariaLabel) => held(box({ ariaLabel }))));
+  t("…沒有名字的多行欄位也是", held(free({ tag: "textarea", type: "" })));
+  const seek = [free({ type: "search", ariaLabel: "Search messages" }), free({ role: "searchbox", placeholder: "Search posts" }), box({ role: "searchbox" }), box({ withinSearchLandmark: true, ariaLabel: "Ask" }), free({ tag: "textarea", type: "", ariaLabel: "Search" }), free({ tag: "textarea", type: "", fieldName: "q" }), free({ placeholder: "輸入股號" }), free({ ariaLabel: "Post code" }), free({ ariaLabel: "Min price" })];
+  t("搜尋框、一般單行欄位的 Enter 照送(" + seek.length + ")", seek.every((d) => enter(d).ok));
+  t("別的鍵照平常", ["Tab", "Escape", "ArrowDown"].every((k) => G.classify("press", box({ ariaLabel: "Message Bob" }), k).ok));
+
+  const get = (o) => input(Object.assign({ formMethod: "get" }, o)), send = (o) => btn(Object.assign({ inForm: true, isSubmit: true, formMethod: "get" }, o));
+  t("表單裡有留言框:不算搜尋,Enter 與送出都請用戶按", [{ formText: true }, { formText: true, formIsSearch: true }, { formHints: "Your comment | | c" }, { formHints: " | 新增留言 | " }].every((o) => held(get(o)) && is(G.classify("click", send(Object.assign({ name: "Done" }, o))), "needs_user", "submit")));
+  t("…整區標明是搜尋的照搜", enter(get({ withinSearchLandmark: true, formText: true })).ok && G.classify("click", send({ name: "Go", withinSearchLandmark: true, formText: true })).ok);
+  t("…欄位講的是商品、價格的照搜", ["Search coins", "Min price", "Post code"].every((w) => enter(get({ ariaLabel: w, formHints: w })).ok));
+  t("按 Enter 會按到的那顆點不得,Enter 也不行", ["Post", "Buy now", "Send", "Publish post", "發佈", "送出訂單", "Submit"].every((name) => held(get({ ariaLabel: "Amount", enter: send({ name }) }))));
+  t("…那顆是圖片(名字只有快照看得到)、是普通鈕、在表單外面也一樣", held(get({ enter: send({ tag: "input", type: "image", ax: "Buy now" }) })) && held(get({ enter: btn({ name: "Post", type: "button", inForm: true }) })) && held(get({ enter: send({ name: "Publish post" }) })));
+  t("…問不到是哪一顆:請用戶按", held(get({ ariaLabel: "Amount", enter: { tag: "iframe", path: [[]] } })));
+  t("…帶著是哪一顆與 write 記號(index.js 再照那一頁的規矩判)", ((r) => r.write === true && r.by && r.by.name === "Post")(enter(get({ enter: send({ name: "Post" }) }))) && !enter(get({ enter: send({ name: "Buy now" }) })).write);
+  t("旁邊那顆是清除、套用、搜尋:Enter 照送", ["Clear", "Apply", "Search", "搜尋", "Go"].every((name) => enter(get({ ariaLabel: "Search coins", enter: send({ name }) })).ok));
+  const plain = ["Submit", "Go", "送出", "提交"];
+  t("欄位的結構就是搜尋、鈕只寫 Submit:照搜", plain.every((name) => [{ type: "search" }, { role: "searchbox" }, { withinSearchLandmark: true }, { fieldName: "q" }].every((o) => enter(get(Object.assign({ enter: send({ name }) }, o))).ok)));
+  t("…鈕寫 Buy now、Post 的不算", ["Buy now", "Post", "Send"].every((name) => [{ type: "search" }, { withinSearchLandmark: true }, { fieldName: "q" }].every((o) => held(get(Object.assign({ enter: send({ name }) }, o))))));
+  t("POST 表單照舊:沒有留言框也請用戶按", held(input({ ariaLabel: "Amount" })) && held(input({ ariaLabel: "Amount", enter: send({ name: "Go" }) })));
+
+  // 游標停在不是輸入欄的東西上:Enter 等於點它
+  const at = (o) => Object.assign({ tag: "div", role: "", type: "", inForm: false }, o);
+  t("游標停在讚、追蹤上(什麼角色都一樣):Enter 照點擊判", ["switch", "", "button", "checkbox", "menuitem"].every((role) => is(enter(at({ role, ariaLabel: "Like" })), "needs_user", "action") && is(enter(at({ role, text: "Follow @bob" })), "needs_user", "action") && is(enter(at({ role, name: "Buy" })), "needs_user", "action")));
+  t("…一般的東西、頁面本身照送", enter(at({ role: "switch", ariaLabel: "Dark mode" })).ok && enter({ tag: "body", inForm: false }).ok);
+  t("內嵌框架不點", is(G.classify("click", { tag: "iframe", name: "Player" }), "needs_user", "action"));
+}
+
 console.log(red ? `\n${red} FAILED` : "\nALL PASS");
 process.exit(red ? 1 : 0);

@@ -80,7 +80,7 @@ ok("② 接線:觸發鈕開關、面板點選 libSortPick、鍵盤與市場選�
   && /if \(!g\("lib-sort-menu"\)\.hidden && !g\("lib-sort"\)\.contains\(e\.target\)\) libSortClose\(false\); \}, true\);/.test(src)
   && /libSortClose\(!det && \$\("lib-sort-menu"\)\.contains\(document\.activeElement\)\);/.test(cutFn(src, "libPaint")) && /libSortClose\(false\);/.test(cutFn(src, "libLeave"))
   && /window\.addEventListener\("blave:theme", \(\) => \{ libSparkAll\(\);/.test(src) && /libPaintMkt\(\); libPaintSort\(\);/.test(cutFn(src, "libPaintList"))
-  && /libVisible\(LIB\.data\.strategies, B\.mkt, B\.sort\)/.test(cutFn(src, "libPaintList")) && (cutFn(src, "libPaintList").match(/libRow\(s, B\.sort\)/g) || []).length === 1);
+  && /const shown = libMktShown\(LIB\.data\.strategies, B\.mkt\), v = libVisible\(LIB\.data\.strategies, shown, B\.sort\);/.test(cutFn(src, "libPaintList")) && (cutFn(src, "libPaintList").match(/libRow\(s, B\.sort\)/g) || []).length === 1);
 { const lp = cutFn(src, "libPaintList");
   ok("② 沉底組標籤接線:平鋪與分兩組都走同一支 fill(分組時每組各自找沉底段);標籤是 h6 組標題(讀屏念得到)、字串 lib.sinkHead,畫在 libSinkAt 那一列正上方",
     /const at = libSinkAt\(arr, B\.sort\);/.test(lp) && /if \(i === at\) host\.appendChild\(libEl\("h6", "lib-grp-h lib-sink-h", t\("lib\.sinkHead"\)\)\); host\.appendChild\(libRow\(s, B\.sort\)\);/.test(lp)

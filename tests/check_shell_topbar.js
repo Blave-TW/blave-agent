@@ -53,6 +53,7 @@ const CAP_OFF = (error) => ({ capital_local_connect: { worker: { status: "failed
 // Hyperliquid 用主地址讀帳:API 錢包壞了,帳戶照樣讀得到
 const HL_W = (agent_check, x) => ({ agent_check, valid_until: T0 + 9e9, checked_at: NOW - 600, ...(x || {}) }), HL = (w) => ({ account: { read_at: NOW, venues: { hyperliquid: { ok: true, equity: 10, api_wallet: w } } } });
 const MAY = "tr.cloud.mayTrade", UNREAD = "tm.stUnknown", FAIL = "cx.failShort", NOT = "tr.s.notTrading", ALL = ["local", "cloud"], LATER = [], L = ["local"], C = ["cloud"];
+const CFG = (kind, x) => ({ ts: "2026-12-29T01:00:00", symbol: "*", exchange: "binance", kind, error: kind === "settings_unread" ? "新倉先不送，平倉與停損照常。Blave 讀不到下單設定，請 agent 修好就會恢復。" : "什麼單都先不送，平倉與停損也不送。Blave 讀不到下單設定，請 agent 修好就會恢復。", ...(x || {}) });
 const CASES = [
   ["在下單", ALL, "binance", null, {}, "run", "", "tr.autoOn"],
   ["在下單(模擬)", ALL, "paper", null, {}, "run", "", "tr.autoOn"],
@@ -75,6 +76,8 @@ const CASES = [
   ["雲端下單程式自己停了", C, "binance", DIED, {}, "bad", NOT, "tr.s.died"],
   ["雲端下單程式自己停了、沒金額但有部位", C, "binance", { ...DIED, ...Z, ...HELD }, {}, "bad", NOT, "tr.s.died"],
   ["雲端下單程式沒在跑、沒金額也沒部位", C, "binance", { ...DIED, ...Z }, {}, null, "", "tr.notStarted"],
+  ["雲端沒啟動過、沒金額、有策略照自己的排程在跑", C, "binance", { ...DIED, ...Z, own_schedule: ["g"] }, {}, null, "", "tr.ownRun"],
+  ["雲端沒啟動過、有金額、也有照排程的策略", C, "binance", { reconciler: { alive: false, heartbeat_at: null }, own_schedule: ["g"] }, {}, null, "", "tr.notStarted"],
   ["雲端下單程式自己停了又連接失敗", C, "binance", { ...DIED, ...BAD }, {}, "bad", NOT, "tr.s.died"],
   ["雲端統一剛開通、下單程式還沒起來", C, "president", { ...DIED, president_connect: { worker: { status: "ok", ok_at: NOW - 20 } }, account: { read_at: NOW - 90, venues: {} } }, {}, null, "", "tr.presBooting"],
   ["從沒啟動過又連接失敗", L, "binance", { ...OFF(false), ...BAD }, {}, null, FAIL, "tr.notStarted"],
@@ -91,6 +94,11 @@ const CASES = [
   ["送單後等快照:照常亮", ALL, "sinopac", { sinopac_connect: { worker: { status: "ok", ok_at: NOW - 9000 } }, account: { read_at: NOW, venues: { sinopac: { ok: false, ever_ok: true, equity: 10, error: { stage: "get_positions", type: "SnapshotLag", msg: "" } } } } }, {}, "run", "", "tr.autoOn"],
   ["設定檔是空的(還沒設金額)", ALL, "binance", { config: {} }, {}, null, "", "tr.runningZ"],
   ["設定檔壞掉、每輪跳過", ALL, "binance", { config: null }, {}, "bad", NOT, NOT],
+  ["設定檔壞掉、照上次讀到的平倉", ALL, "binance", { config: null, order_errors: [CFG("settings_unread")] }, {}, "bad", "", "tr.head.cfgCloses"],
+  ["設定檔壞掉、照上次讀到的平倉,又連接失敗", ALL, "binance", { ...BAD, config: null, order_errors: [CFG("settings_unread")] }, {}, "bad", FAIL, "tr.head.cfgCloses"],
+  ["設定檔壞掉、API 錢包又不能用:平倉也送不出去,照舊先講", ALL, "hyperliquid", { ...HL(HL_W("gone")), config: null, order_errors: [CFG("settings_unread", { exchange: "hyperliquid" })] }, {}, "bad", NOT, "tr.hl.lostTitle"],
+  ["設定檔壞掉、什麼都不送", ALL, "binance", { config: null, order_errors: [CFG("settings_unread", { released: true }), CFG("settings_unread_all")] }, {}, "bad", NOT, NOT],
+  ["設定檔壞掉、那一列是上一次的(已解除)", ALL, "binance", { config: null, order_errors: [CFG("settings_unread", { released: true })] }, {}, "bad", NOT, NOT],
   ["沒設金額", ALL, "binance", Z, {}, null, "", "tr.runningZZero"],
   ["開通中", L, "president", { venues: { president: { credentials: true, pair: true, order: true, account: true } }, president_connect: { worker: { status: "running", at: NOW - 30 }, step: "x" }, ...OFF(false) }, {}, null, "", "cap.pending"],
   ["暫停中", ALL, "binance", null, { pending: { want: "halted", at: T0, until: T0 + 9e4 } }, "busy", "", null],
@@ -136,6 +144,12 @@ for (const [name, envs, v, rep, o, mark, top, word] of CASES) for (const env of 
   ok("在途的說明:雲端「送出中」、這台電腦「暫停中…」", /env\.st\.sending/.test(x.aria) && /tr\.stopping/.test(y.aria), [x, y]); }
 
 // ── 標題下那句 ──
+// 下單設定讀不到、照上次讀到的平倉:切換器的說明跟標題下是同一句,後果用正文墨色、原因維持灰
+{ const STR = new Function(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8") + "; return STRINGS;")();
+  for (const env of ALL) for (const [lang, ink, why] of [["zh", "新倉先不送，平倉與停損照常", "讀不到下單設定"], ["en", "New entries are on hold, exits and stops still run", "Can't read your order settings"]]) {
+    const w = mk(env, "binance", { config: null, order_errors: [CFG("settings_unread")] }); w.run("(f, l) => { t = f; LANG = l; }")((k, v) => String(STR[lang][k] === undefined ? k : STR[lang][k]).replace(/\{(\w+)\}/g, (m, n) => (v && v[n] != null ? v[n] : m)), lang);
+    const x = paint(w, env), inks = w.$("tr-desc").all().filter((n) => n.cls.has("ink")).map((n) => n.textContent);
+    ok(env + " " + lang + " 只平倉:標題下「" + ink + " · " + why + "」、墨色只到後果;切換器說明同一句", x.desc === ink + " · " + why && inks.join() === ink && x.aria.endsWith(" · " + x.desc) && x.title.indexOf(x.desc) >= 0 && x.top === "", [x, inks]); } }
 for (const env of ALL) {
   const on = see(env, "binance"), user = see(env, "binance", H("web")), z = see(env, "binance", Z), auto = see(env, "binance", { halt: { halted: true, source: "reconciler", at: NOW - 60, holds_all: true } });
   ok(env + " 標題下:在下單不出字;自己暫停、自動暫停一定寫得到狀態詞;沒設金額整句", on.desc === "" && /tr\.halted|tr\.head\./.test(user.desc) && auto.desc !== "" && z.desc === "tr.runningZZero", [on, user, z, auto]);
@@ -147,6 +161,7 @@ for (const env of ALL) {
 // 標題下那句要講得到同一件事:不能頂列寫沒有在下單、標題下空白或寫尚未啟動
 for (const [n, env, v, rep, re] of [["雲端下單程式自己停了", "cloud", "binance", DIED, /^tr\.s\.died|^tr\.died/], ["永豐重新開通失敗", "cloud", "sinopac", SP_AT("failed"), /^cx\.failShort/], ["永豐開通中", "local", "sinopac", SP_AT("running"), /^cap\.pending/],
   ["雲端群益開通失敗", "cloud", "capital", CAP_AT("failed"), /^cx\.failShort/], ["永豐因為登入停了開通失敗", "local", "sinopac", SP_AT("failed", true), /^sp\.head\.stopped/], ["設定檔壞掉(雲端)", "cloud", "binance", { config: null }, /^tr\.head\.notTradingAll · tr\.head\.cfgRead$/], ["設定檔壞掉(這台電腦)", "local", "binance", { config: null }, /^tr\.head\.notTradingAll · tr\.head\.cfgRead$/],
+  ["設定檔壞掉、照上次讀到的平倉(雲端)", "cloud", "binance", { config: null, order_errors: [CFG("settings_unread")] }, /^tr\.head\.cfgCloses$/], ["設定檔壞掉、照上次讀到的平倉(這台電腦)", "local", "binance", { config: null, order_errors: [CFG("settings_unread")] }, /^tr\.head\.cfgCloses$/],
   ["Hyperliquid API 錢包過期(雲端)", "cloud", "hyperliquid", HL(HL_W("gone")), /^tr\.hl\.haltGone$/], ["Hyperliquid 存的是主錢包私鑰(這台電腦)", "local", "hyperliquid", HL(HL_W("main_key")), /^tr\.hl\.haltMainKey$/], ["這台電腦群益登入停了", "local", "capital", CAP_OFF("LOGIN_FAILED:PASSWORD"), /^tr\.capStopped$/]]) {
   const x = see(env, v, rep); ok("標題下:" + n, re.test(x.desc), x); }
 
@@ -197,6 +212,32 @@ for (const [n, env, v, rep, re] of [["雲端下單程式自己停了", "cloud", 
     w.run("(f) => { trPaintSet = f; }")(w.run("(" + cutF(T, "trPaintSet") + ")")); w.run("trPaintSet")(); const ids = w.$("tr-set").all().map((x) => x.id);
     ok(env + " Hyperliquid 錢包失效、" + n + ":頁首外框〔續期〕,設定那一列也有", !!b && b.cls.has("btn-out") && ids.includes("hl-renew"), [b && b.className, ids.filter(Boolean)]); } }
 
+// ── 第一次接真實帳戶先暫停、放行之後(designer first-connect-pause-copy-2026-12-29):真的畫一次標題下那一行 ──
+{ const FB = { halt: { halted: true, source: "web", reason: "first bind with self-ordering schedules (binance)", at: NOW - 60 }, reconciler: { alive: false, heartbeat_at: null } }, NONE = { config: { amounts: {} } }, d = (rep) => see("cloud", "binance", rep).desc, W = "tr.head.pausedAll · tr.head.bindWhy";
+  const got = [d(FB), d({ ...FB, ...NONE }), d({ ...FB, ...Z }), d({ ...FB, ...NONE, workspace_version: "2026-11-30" })].map((x) => x.replace(/bindWhy /, "bindWhy"));
+  ok("雲端第一次接帳戶先暫停:狀態句 · 為什麼,接按啟動下單／跟 agent 說／先更新主機;不出「還沒選策略」「要先設定金額」", J(got) === J([W + "tr.head.bindStart", W + "tr.head.bindAsk", W + "tr.head.bindAsk", W + "tr.head.bindUpd"]), got);
+  const side = (rep) => { const w = mk("cloud", "binance", rep); paint(w, "cloud"); return [w.$("tr-noamt").hidden ? "" : w.$("tr-noamt").textContent, (w.$("tr-go") || { getAttribute() {} }).getAttribute("aria-describedby")]; };
+  const own = { ...FB, halt: { ...FB.halt, reason: "" } }, s2 = [side({ ...FB, ...NONE }), side({ ...FB, ...Z })];
+  ok("…鈕旁不並排缺的那一步(還沒選策略、金額都是 0),讀屏指到狀態句;別的暫停照出", s2.every((x) => x[0] === "" && x[1] === "tr-desc") && /^tr\.startOffNo/.test(side({ ...own, ...NONE })[0]), s2.concat([side({ ...own, ...NONE })]));
+  const off = { reconciler: { alive: false, heartbeat_at: NOW - 900 } }, g2 = [["g"], null, []].map((own_schedule) => see("cloud", "binance", { ...off, ...Z, own_schedule })), base = see("cloud", "binance", { ...off, ...Z });
+  ok("放行之後、沒金額:有照排程的策略 → 只寫 tr.ownRun;排程讀不到 → 空著,切換器也沒有「尚未啟動下單」;沒有 → 同以前", g2[0].desc === "tr.ownRun" && g2[1].desc === "" && !/tr\.notStarted/.test(g2[1].title + g2[1].aria + g2[0].title) && J(g2[2]) === J(base) && /tr\.notStarted/.test(base.title), g2.concat(base)); }
+// …又全部連接失敗、下單程式在跑:只寫已暫停,不叫人按啟動下單;有一個讀得到就照舊
+{ const FB = { halt: { halted: true, source: "web", reason: "first bind with self-ordering schedules (binance)", at: NOW - 60 }, reconciler: { alive: true, heartbeat_at: NOW } }, no = { ok: false, error: "bad key" }, yes = { ok: true, equity: 10 };
+  const many = (a, b, config) => ({ ...FB, venues: { binance: OWN, okx__a2: OWN }, account: { read_at: NOW, venues: { binance: a, okx__a2: b } }, config: config || { amounts: { a: 5 }, exchanges: { a: "binance" }, allocations: { a: { binance: 5 } } },
+    trade_accounts: [["binance", a], ["okx__a2", b]].map(([id, account]) => ({ id, name: id, bound: true, halt: {}, alive: true, heartbeat_at: NOW, account })) });
+  const d = (rep) => see("cloud", "binance", rep).desc, got = [d(many(no, no)), d(many(no, no, { amounts: { a: 0 }, exchanges: { a: "binance" } })), d(many(no, yes))];
+  ok("雲端第一次接帳戶先暫停、全部連接失敗:不講按啟動下單;有一個讀得到照講", !/bindStart|bindAsk|bindWhy/.test(got[0] + got[1]) && /tr\.head\.pausedAll/.test(got[0]) && /bindStart/.test(got[2]), got); }
+// 選單列那一行跟頁首同一個判準(shell/traytext.js noAmounts = trNoAmounts):有沒有能下的金額,缺路由、多帳戶的 allocations 也看
+{ const { cloudLine } = require("../shell/traytext.js"), off = { alive: false, heartbeat_at: null }, KEYS = { ...OWN }, OTHER = { okx: { credentials: false, pair: false, order: true, account: true } };
+  const acc = (id, x) => ({ id, name: id, bound: true, halt: {}, alive: false, heartbeat_at: null, account: { ok: true }, ...(x || {}) }), many = (config, x) => ({ config, venues: { binance: KEYS, okx__a2: KEYS }, trade_accounts: [acc("binance"), acc("okx__a2", x)] });
+  const cases = [["沒選策略", { config: { amounts: {} } }, true], ["金額是 0", Z, true], ["有金額", {}, false], ["讀不到設定", { config: null }, false],
+    ["有金額、缺路由", { config: { amounts: { a: 5 }, exchanges: {} } }, true], ["有金額、路由是空的", { config: { amounts: { a: 5 }, exchanges: { a: "" } } }, true], ["路由指到沒有金鑰的那家", { venues: { binance: KEYS, ...OTHER }, config: { amounts: { a: 5 }, exchanges: { a: "okx" } } }, true],
+    ["一支有路由、一支沒有", { config: { amounts: { a: 5, b: 0 }, exchanges: { a: "binance" } } }, true], ["路由大小寫、空白不同", { config: { amounts: { a: 5 }, exchanges: { a: " Binance" } } }, false], ["舊主機沒帶路由", { config: { amounts: { a: 5 } } }, false],
+    ["多帳戶:金額只在加開的帳戶", many({ amounts: { a: 0 }, exchanges: {}, allocations: { a: { okx__a2: 5 } } }), false], ["多帳戶:沒有那一列,算原本那個帳戶", many({ amounts: { a: 5 }, exchanges: {}, allocations: {} }), false], ["多帳戶:格子都是 0", many({ amounts: { a: 5 }, exchanges: { a: "binance" }, allocations: { a: { binance: 0, okx__a2: 0 } } }), true],
+    ["多帳戶:金額在已解除的帳戶", many({ amounts: { a: 0 }, exchanges: {}, allocations: { a: { okx__a2: 5 } } }, { bound: false }), true], ["多帳戶:金額在自己暫停的帳戶", many({ amounts: { a: 0 }, exchanges: {}, allocations: { a: { okx__a2: 5 } } }, H("web", { user: true })), false]];
+  const bad = cases.map(([n, rep, none]) => { const w = mk("cloud", "binance", { reconciler: off, own_schedule: ["g"], ...rep }), say = (own) => { w.report.own_schedule = own; const l = cloudLine({ alive: true, report: w.report, cloud: { code: "OK", machine: { state: "running" } } }); return l && l.state; };
+    return [n, none, w.run("trNoAmounts")(w.report), w.run("trOwnRun")(w.report), say(["g"]), say(null), say([])]; }).filter(([, none, z, own, a, b, c]) => J([z, own, a, b, c]) !== J(none ? [true, "run", "ownRun", null, "notStarted"] : [false, null, "notStarted", "notStarted", "notStarted"]));
+  ok("雲端選單列跟頁首同一句:有照排程的策略、沒有能下的金額才寫(" + cases.length + " 種)", !bad.length, bad); }
 // ── 單送不出去的那幾句:正文墨色(不靠字色以外的東西讀得到後果),而且一律折行 ──
 for (const [n, env, v, rep, o] of [["永豐登入停了", "cloud", "sinopac", { sinopac_connect: { worker: { status: "ok", ok_at: NOW - 9000 }, login_stop: { at: NOW - 60 } } }], ["統一登入停了", "local", "president", { president_connect: { worker: { status: "ok", ok_at: NOW - 9000 }, login_stop: { at: NOW - 60 } } }], ["永豐開通到一半又停登入", "local", "sinopac", SP_AT("failed", true)],
   ["群益登入停了", "local", "capital", CAP_OFF("LOGIN_FAILED:PASSWORD")], ["API 錢包失效", "cloud", "hyperliquid", HL(HL_W("gone"))], ["找不到私鑰", "local", "hyperliquid", null, { st: { hlLost: ["hyperliquid"] } }], ["設定檔壞掉", "cloud", "binance", { config: null }], ["讀不到帳戶滿 30 分", "local", "binance", LONG("binance")]]) { const x = see(env, v, rep, o); ok("墨色:" + n, x.ink && x.desc !== "", x); }
@@ -283,6 +324,8 @@ for (const env of ALL) {
     for (const [src, dot] of [["web", "hollow"], ["reconciler", "bad"]]) { const x = S({ a2: { ...NOKEY, halt: { halted: true, source: src, at: NOW - 60 } } }); ok(n + (src === "web" ? "自己暫停" : "自動暫停") + "又連接失敗:記號不變、寫連接失敗", x.dot === dot && x.top === FAIL, x); }
     { const x = S({ a2: { ...NOKEY, alive: false, heartbeat_at: NOW - 900 }, rep: env === "local" ? { daemon: { reconcilers: { binance: { wanted: true, running: true }, okx__a2: { wanted: true, running: false }, okx__a3: { wanted: true, running: true } }, restart_account: true } } : { daemon: undefined } }); ok(n + "下單停了又連接失敗:紅短劃、沒有在下單", x.dot === "bad" && x.top === NOT, x); }
     { const x = S({ rep: { config: null } }); ok(n + "設定檔壞掉:整台都沒有在下單,切換器與帳戶都不放綠點", x.top === NOT && x.mark === "bad" && x.dot !== "run" && (view === "po" || /^tr\.head\.notTradingAll · tr\.head\.cfgRead$/.test(x.desc)), x); }
+    { const E = (k, a) => CFG(k, { exchange: a.split("__")[0], account: a }), x = S({ rep: { config: null, order_errors: ["binance", "okx__a2", "okx__a3"].map((a) => E("settings_unread", a)) } }), y = S({ rep: { config: null, order_errors: [E("settings_unread", "binance"), E("settings_unread_all", "okx__a2")] } });
+      ok(n + "設定檔壞掉、每個帳戶都照上次讀到的平倉:不亮綠點、不寫沒有在下單、標題下寫原句;有一個什麼都不送,整台照舊寫", x.top === "" && x.mark === "bad" && x.dot !== "run" && x.aria.indexOf("tr.head.cfgCloses") >= 0 && (view === "po" || x.desc === "tr.head.cfgCloses") && y.top === NOT && y.mark === "bad", [x, y]); }
     { const x = S({ a2: { outage: { long: true, since: NOW - 3600 } } }); ok(n + "讀不到滿 30 分:紅短劃、沒有在下單", x.dot === "bad" && x.top === NOT, x); }
     { const id = "hyperliquid__a2", hl = (w) => { const e = { ok: true, equity: 20, api_wallet: w }; return S({ rep: { trade_accounts: ["binance", id].map((k) => ({ id: k, name: k, bound: true, halt: {}, alive: true, heartbeat_at: NOW, account: { ok: true } })), venues: { binance: OWN, [id]: RAW }, account: { ok: true, read_at: NOW, venues: { binance: { ok: true, equity: 10 }, [id]: e } },
         config: { amounts: { a: 5 }, exchanges: { a: "binance" }, allocations: { a: { binance: 5, [id]: 5 } } }, daemon: env === "local" ? { reconcilers: { binance: { wanted: true, running: true }, [id]: { wanted: true, running: true } }, restart_account: true } : undefined } }, id); };

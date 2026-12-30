@@ -1,6 +1,6 @@
 // 策略庫清單最下面的「已下架」組:付過錢、下架了、還能下載的才列(spec delisted-purchases-2026-12-24)。不起 Electron:
 //   ① 主行程 libraryDelisted:篩選、形狀(price 用 price_paid)、快取跟清單一起作廢、沒登入／讀不到
-//   ② 畫面 libPaintList:沒有就跟原本一模一樣、排在沉底組之後、分兩組時接在兩組之後、市場篩選、支數不算、空市場
+//   ② 畫面 libPaintList:沒有就跟原本一模一樣、排在沉底組之後、分兩組時接在兩組之後、手動切過市場才篩、支數不算、整份空
 //   ③ 詳情:標籤順序、只有「它怎麼交易」、不問 /report;沒方案時主鈕是〔看方案〕不是開通(api 不替下架的報價)
 //   ④ libOffLoad:斷線留著、換帳號清掉、登出不講「不在策略庫了」、被舊的一輪蓋不掉
 // 跑法:node tests/check_shell_delisted.js
@@ -72,14 +72,18 @@ const line = (s, re) => { const m = s.match(re); if (!m) throw new Error("no " +
   { const W = world({ off: [D({ id: 8, title: "八" }), D({ id: 9, title: "九", market: "crypto" })] });
     const all = show(W), tags = W.$("lib-rows").kids[3].kids[0];
     W.LIB.bags.local.sort = "sharpe"; const sink = show(W);
-    W.LIB.bags.local.sort = "reco"; W.LIB.bags.local.mkt = "crypto"; const cr = show(W);
-    W.LIB.bags.local.mkt = "usstock"; const us = [show(W), W.$("lib-state").hidden];
-    W.LIB.data.strategies = [W.LIB.data.strategies[1]]; W.LIB.bags.local.mkt = "txf"; const txf = [show(W), W.$("lib-state").hidden, W.$("lib-rows").cls.has("off-only")];
+    W.LIB.bags.local.sort = "reco"; W.LIB.bags.local.mkt = "crypto"; W.LIB.bags.local.mktUser = true; const cr = show(W); W.LIB.bags.local.mktUser = false;
+    const on = W.LIB.data.strategies, off = W.LIB.off; W.LIB.data.strategies = []; const only = [show(W), W.$("lib-state").hidden, W.$("lib-rows").cls.has("off-only")];
+    W.LIB.off = []; const none = [show(W), W.$("lib-state").hidden]; W.LIB.data.strategies = on; W.LIB.off = off;
     ok("② 排在全部列之後;換排序不動它,有沉底那組時排在沉底之後", all === "1 2 #lib.grp.delisted+ 8x 9x" && sink === "#lib.sinkHead+ 1 2 #lib.grp.delisted+ 8x 9x", [all, sink]);
-    ok("② 市場會篩這組;那個市場只剩這組時不出空狀態那句,兩邊都沒有才出", cr === "2 #lib.grp.delisted+ 9x" && J(us) === J(["", false]) && J(txf) === J(["#lib.grp.delisted 8x", true, true]), [cr, us, txf]);
+    ok("② 手動切過市場會篩這組;整個在架清單是空的、只剩這組時不出空狀態那句,兩邊都空才出", cr === "2 #lib.grp.delisted+ 9x" && J(only) === J(["#lib.grp.delisted 8x 9x", true, true]) && J(none) === J(["", false]), [cr, only, none]);
     ok("② 列:名稱、已購買、市場、›,沒有曲線與數字;按下去開那支", tags.kids[0].textContent === "八 lib.owned" && tags.kids[1].textContent === "lib.mkt.txf" && W.$("lib-rows") && (() => { W.LIB.bags.local.mkt = "all"; show(W); const r = W.$("lib-rows").kids.find((k) => k.dataset.id === "8"); r.ev.click(); return r.kids.length === 2 && r.tagName === "button" && W.log.includes("open 8"); })(), tags.textContent);
     W.LIB.installed = { 8: "x" }; show(W); ok("② 裝了再加「已安裝」", W.$("lib-rows").kids.find((k) => k.dataset.id === "8").kids[0].kids[0].textContent === "八 lib.owned lib.installed");
     W.hasToken = false; ok("② 沒登入:整組不出", !/x/.test(show(W))); }
+  { const C1 = S({ id: 1, market: "crypto" }), U = S({ id: 3, market: "usstock" }), at = (list, mkt, user) => { const W = world({ off: [D({ id: 8 })], data: { strategies: list } }); W.LIB.bags.local.mkt = mkt; W.LIB.bags.local.mktUser = user; return show(W); };
+    const one = at([C1], "crypto", false), two = at([C1, U], "crypto", false), picked = at([C1, U], "crypto", true), hid = at([C1], "crypto", true);
+    ok("② 主要市場加密、沒手動切過、買過已下架台指期:只有加密、加密＋美股兩種清單都看得到那一列;手動切到加密才不出;選單不出時(只剩加密)手動切過也看得到",
+      one === "1 #lib.grp.delisted+ 8x" && two === "1 #lib.grp.delisted+ 8x" && picked === "1" && hid === "1 #lib.grp.delisted+ 8x", [one, two, picked, hid]); }
   { const W = world({ off: [D({ id: 8 })], data: { strategies: [S({ id: 1 }), S({ id: 2, blave_data: "required" })], dataAccess: "none", why: "no_plan" } }), rows = show(W);
     ok("② 沒方案、清單分兩組:接在兩組之後,組數不變", rows === "#lib.grp.delisted+ 8x" && W.$("lib-grps").kids.length === 2 && W.$("lib-rows").cls.has("off-only"), rows); }
   ok("② 支數、推薦、自動開到哪支都只看在架的清單", /libVisible\(list, b\.dataset\.mkt\)/.test(cutFn(lib, "libPaintMkt")) && !/LIB\.off/.test(cutFn(lib, "libPaintMkt")) && !/LIB\.off/.test(cutFn(lib, "libOwnedTry")));

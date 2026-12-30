@@ -150,7 +150,9 @@ if (!process.versions.electron) {
     { const go = (halt, st) => { const x = run({ halt, st }); x.W.S.st = { report: { halt: { halted: true, reason: halt } } }; x.M.spAfterSave(x.W.S, "btc", "crypto", true); return x.W; };
       const u = go("exchange unbound (okx)");
       ok("②b 解除連接留下的暫停:存完照樣開啟動框,記 sp_start_chained", u.go.join() === "trGoClick" && u.feats.join() === "sp_start_chained" && u.S.spGo === null, J(u));
-      const no = ["paused from the page", "venue rebind (OKX evicted)", "account mismatch", "x exchange unbound"].map((h) => go(h));
+      const f = go("first bind with self-ordering schedules (okx)");
+      ok("②b 第一次接真實帳戶時機器掛的暫停:存完照樣開啟動框,記 sp_start_chained", f.go.join() === "trGoClick" && f.feats.join() === "sp_start_chained" && f.S.spGo === null, J(f));
+      const no = ["x first bind", "paused from the page", "venue rebind (OKX evicted)", "account mismatch", "x exchange unbound"].map((h) => go(h));
       ok("②b 其他原因的暫停:不接、說明那句出", no.every((w) => w.go.length === 0 && w.feats.length === 0 && w.S.spGo === null && w.S.spAdded.show === true), J(no));
       const nr = go("exchange unbound (okx)", "route");
       ok("②b 解除連接留下的暫停、但有策略沒路由(頁頭先走補路由):不開啟動框", nr.go.length === 0 && nr.feats.length === 0, J(nr)); }

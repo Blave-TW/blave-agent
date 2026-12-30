@@ -31,7 +31,8 @@ const resNum = (v) => (typeof v === "number" && isFinite(v) ? v : null);
 function resStratItem(x, prev, sub) {
   const f = { has_bt: !!x.hasBacktest };
   // 數字固定三個(canon › 聊天結果卡):年化、Sharpe、最大回撤——年化能跨期間比,總報酬不能。舊存檔只有 total_return 的由 resFacts 照舊畫總報酬
-  if ((sub === "new" || sub === "backtest") && x.hasBacktest) { f.ann_return = resNum(x.annReturn); f.sharpe = resNum(x.sharpe); f.max_dd = resNum(x.maxDrawdown); }
+  if ((sub === "new" || sub === "backtest") && x.hasBacktest) { f.ann_return = resNum(x.annReturn); f.sharpe = resNum(x.sharpe); f.max_dd = resNum(x.maxDrawdown);
+    if (x.bh) { f.bh_ann = resNum(x.bh.ann); f.bh_sym = x.bh.sym; } }   // 選股類才有:同期單純持有的年化
   // 版號只在這一輪真的定了新版才帶(lib/runner.py 只在明確回測時 mint);沒定版的回測寫「回測更新」。
   // 新策略這一輪就定到第 2 版以上時也帶,跟送進聊天那張圖的「留下第 n 版」對得上(spec clarify-form-v2 A3 第 4 點);只有 v1 不寫
   if (sub === "backtest" && Number.isInteger(x.version) && (!prev || x.version !== prev.version)) f.version = x.version;
@@ -101,14 +102,14 @@ function resBtnKey(item) {
   return { rob: "res.open.scan", code: "res.open.code", bt: "res.open.bt" }[resTab(item)];
 }
 /* 卡的第二行是一句話(canon 介面標點 2、14:會折行的列不用「·」):一組一組([段, 段…]),組尾接 res.sep(子句)或 res.sepList(兩組都是數字),
-   分隔字在前一組裡,換行只在分隔字之後。段 = { text, cls }:cls "v" = 數字(mono、ink-2)/ "mono" / "tag" = 雲端記號;缺值的那一組整組不放。
+   分隔字在前一組裡,換行只在分隔字之後或左括號之前(括號自成一組,前面不接分隔字)。策略卡數字在前、卡種與版號在後。段 = { text, cls }:cls "v" = 數字(mono、ink-2)/ "mono" / "tag" = 雲端記號;缺值的那一組整組不放。
    f = { t, pct, fixed, stamp }:i18n 與格式由呼叫端交進來(回測頁同一支 fmtSignedPct / fmtFixed、報告清單同一支時間) */
 function resFacts(item, state, f) {
   const x = item.facts || {}, W = (text, cls) => ({ text, cls: cls || "" });
   if (state === "gone") return [[W(f.t(item.kind === "report" ? "res.gone.report" : item.kind === "userdata" ? "ud.gone" : "res.gone.strat"))]];
   const g = [];
   if (item.kind === "userdata" || item.kind === "collect") return [[W(f.ud ? f.ud(item) : "")]];   // 手動資料:一句事實列(renderer/userdata.js udResFacts;字在那邊組好)
-  const kv = (label, v, fmt) => { const s = typeof v === "number" ? (fmt || f.pct)(v) : null; if (s) { const grp = [W(f.t(label) + " "), W(s, "v")]; grp.num = true; g.push(grp); } };
+  const kv = (label, v, fmt) => { const s = typeof v === "number" ? (fmt || f.pct)(v) : null; if (s) { const grp = [W(f.t(label) + " "), W(s, "v")]; grp.num = true; g.push(grp); } return !!s; };
   if (item.kind === "report") {
     const one = item.env === "cloud" ? [W(f.t("env.cloud"), "tag")] : [], stamp = f.stamp(x.created_at), kind = resTypeText(item, f);
     if (stamp) f.t("res.report").split(/(\{type\}|\{time\})/).forEach((p) => { if (p === "{time}") one.push(W(stamp, "mono")); else if (p) one.push(W(p === "{type}" ? kind || f.t("rpt.nav") : p)); });
@@ -130,15 +131,21 @@ function resFacts(item, state, f) {
     if (x.has_bt) g.push([W(f.t("res.notRerun"))]);
   } else {
     const ver = (key) => { const [a, b] = f.t(key).split("{v}"); g.push([W(a), W("v" + x.version, "mono"), W(b || "")].filter((s) => s.text)); };
+    const bh = () => {   // 「（0050 持有 +18.47%）」:裡外都是年化
+      const s = typeof x.bh_ann === "number" && typeof x.bh_sym === "string" && x.bh_sym ? f.pct(x.bh_ann) : null;
+      if (!s) return;
+      const [a, b] = f.t("res.bh").split("{bh}"), name = f.t("bt.benchmarkBh").split(/(\{sym\})/).filter(Boolean).map((p) => (p === "{sym}" ? W(x.bh_sym, "mono") : W(p)));
+      const grp = [W(a), ...name, W(" "), W(s, "v"), W(b)]; grp.num = grp.bh = true; g.push(grp);
+    };
+    if (x.has_bt && (typeof x.ann_return === "number" || typeof x.sharpe === "number")) { if (kv("bt.annReturn", x.ann_return)) bh(); kv("bt.sharpe", x.sharpe, f.fixed); kv("bt.maxDrawdown", x.max_dd); }
+    else if (x.has_bt) { kv("bt.totalReturn", x.total_return); kv("bt.maxDrawdown", x.max_dd); }   // 0.1.18 以前存的卡只有總報酬
     if (item.sub === "new") { if (Number.isInteger(x.version)) ver("res.kind.newV"); else g.push([W(f.t("res.kind.new"))]); }
     else if (Number.isInteger(x.version)) ver("res.kind.bt");
     else g.push([W(f.t("res.kind.btUpd"))]);
     if (!x.has_bt) g.push([W(f.t("res.noBt"))]);
-    else if (typeof x.ann_return === "number" || typeof x.sharpe === "number") { kv("bt.annReturn", x.ann_return); kv("bt.sharpe", x.sharpe, f.fixed); kv("bt.maxDrawdown", x.max_dd); }
-    else { kv("bt.totalReturn", x.total_return); kv("bt.maxDrawdown", x.max_dd); }   // 0.1.18 以前存的卡只有總報酬
   }
   if (state === "later") g.push([W(f.t("res.later"))]);
-  for (let i = 0; i < g.length - 1; i++) g[i].push(W(f.t(g[i].num && g[i + 1].num ? "res.sepList" : "res.sep")));
+  for (let i = 0; i < g.length - 1; i++) if (!g[i + 1].bh) g[i].push(W(f.t(g[i].num && g[i + 1].num ? "res.sepList" : "res.sep")));
   return g;
 }
 /* ── 純邏輯到此 ── */

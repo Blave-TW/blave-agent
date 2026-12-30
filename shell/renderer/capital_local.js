@@ -71,7 +71,7 @@ function caplView(ui, ctx) {
 const CAPL_APPLY = ["l-cert-new", "l-cloud-warn", "l-err-dl", "l-err-sig", "l-err-launch", "l-err-list", "l-cert-expired", "l-cert-expired-cloud"];
 const CAPL_LOCALE = ["l-locale", "l-cert-expired-locale"];
 // 開通清單的態(caplFlowView 回的):腳只有「關閉」;完成那一態是「完成」+ 鈕正上方那句「Blave 開著才下單」
-const CAPL_FLOW = ["l-setup", "l-setup-fail", "l-probe", "l-probe-idle", "l-pw", "l-pw-err", "l-pw-change", "l-pw-locked", "l-pw-unlock-wait", "l-verify", "l-sign", "l-sign-wait",
+const CAPL_FLOW = ["l-setup", "l-setup-fail", "l-probe", "l-probe-idle", "l-probe-cut", "l-pw", "l-pw-err", "l-pw-change", "l-pw-locked", "l-pw-unlock-wait", "l-verify", "l-sign", "l-sign-wait",
   "l-sign-none", "l-cert-bad", "l-cert-nokey", "l-old-row", "l-probe-fail", "l-start", "l-start-fail", "l-done"];
 function caplFootSpec(view, ui) {
   if (view === "l-done") return { msg: "local", anyway: false, go: "cap.finish", cancel: null };
@@ -104,8 +104,9 @@ function caplRunning(cc, sent, now) {
   return sent ? sent.step : null;
 }
 // runtime capital_connect.CODE_STATES / probe_state 的 state → 清單的態(憑證兩類要看能不能刪舊證)
+// interrupted = 確認帳密到一半 Blave 被關掉(runtime capital_local.CUT):鈕同 l-probe-idle,但不自動送(caplAdvance 不認這一態)
 const CAPL_PROBE_VIEW = { pw_wrong: "l-pw-err", no_credentials: "l-pw-err", pw_locked: "l-pw-locked", verify_needed: "l-verify", no_accounts: "l-sign",
-  cert_unusable: "l-cert-nokey", cert_old: "cert", cert_expired: "cert" };
+  cert_unusable: "l-cert-nokey", cert_old: "cert", cert_expired: "cert", interrupted: "l-probe-cut" };
 /* 確認帳密沒過、或下單程式自己登入被拒停下來(LOGIN_FAILED:<state>)的那一種;沒有這回事回 null。之後按了確認而且過了、比它新 = 不算。
    下單程式停了但原因不明(unknown):之後的確認有了結果就照那個結果,還沒有就是 unknown——沒有證據說密碼不對(設計 capital-login-stopped §10.2) */
 function caplWhy(cc) {
@@ -329,7 +330,7 @@ async function caplStepSend(name, o, me, settle) {
   if (CAPL.failed && CAPL.failed.step === name) CAPL.failed = null;
   if (code === "OK" || code === "SENT") { CAPL.sent = { step: name, at: Date.now(), upd: cc ? cc.updated_at : null }; if (unlock) CAPL.unlockUsed = true; }
   // 送的時候停的原因還不明:不說密碼不對、不叫被鎖的人重打。這一步沒成功,機器把原因寫進狀態檔(capital_local._name_stop)就換那一格
-  else if (code === "PW_RECHECK_NEEDED" && !unlock && caplSec(cc, "worker").status === "failed" && caplWhy(cc) === "unknown") CAPL.probeSent = true;
+  else if (code === "PW_RECHECK_NEEDED" && !unlock && (caplWhy(cc) === "interrupted" || (caplSec(cc, "worker").status === "failed" && caplWhy(cc) === "unknown"))) CAPL.probeSent = true;
   else if (code === "PW_RECHECK_NEEDED") { CAPL.recheck = true; if (unlock) CAPL.unlockUsed = true; }
   else { CAPL.msg = { code: code || "FAILED" }; if (name === "setup" || name === "start") CAPL.failed = { step: name, at: caplSec(cc, name === "start" ? "worker" : name).at || null }; }
   caplBurst(); caplPaint();
@@ -562,7 +563,7 @@ function caplFlowRows(view, cc) {
   else if (view === "l-pw-change") add(capRow("bad", t("cap.s.pw"), "", caplPwBody(t("cap.err.pwChange"))));
   else if (view === "l-pw-locked" || view === "l-pw-unlock-wait") add(capRow("bad", t("cap.s.pw"), "", capFrag(capDo(t("cap.err.pwLocked")), capDo(t("cap.c.unlockDo"), true),
     capUnlockActs(view === "l-pw-unlock-wait", () => caplStep("probe", { afterUnlock: true }), caplUnlockOpen, "capl-unlock", off))));
-  else if (view === "l-probe-idle") add(capRow("cur", t("cap.s.pw"), "", retry(() => caplStep("probe"), "capl-probe", "cap.recheck")));
+  else if (view === "l-probe-idle" || view === "l-probe-cut") add(capRow("cur", t("cap.s.pw"), "", retry(() => caplStep("probe"), "capl-probe", "cap.recheck")));
   else add(capRow(probe.status === "ok" && probe.state === "ok" || ["l-verify", "l-sign", "l-sign-wait", "l-sign-none", "l-start", "l-start-fail"].indexOf(view) >= 0 ? "done" : "todo", t("cap.s.pw")));
   if (view === "l-verify") {
     const again = capBtn("btn-fill", t("cap.retry"), () => caplStep("probe"), "capl-probe", off), dl = capBtn(CAPL.verifyDl ? "btn-quiet" : "btn-fill", t("cap.c.verifyDl"), caplVerifyDl, "capl-verify-dl");

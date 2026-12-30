@@ -88,18 +88,33 @@ if (!process.versions.electron) {
     C.libMktPick("txf"); C.libMktPick("txf"); C.libMktPick("crypto");
     ok("① 市場選單埋點:all → txf 送、txf → txf 不送不重畫、txf → crypto 再送;每次都 libMktClose(true)", C.sent.join() === "lib_mkt_pick,lib_mkt_pick" && C.painted === 2 && C.bag.mkt === "crypto" && C.closed.join() === "true,true,true", JSON.stringify({ sent: C.sent, painted: C.painted }));
   }
-  {   // 選單每一項的支數:清單還沒到全空、0 也印、選中那項 aria-checked + 觸發器的值;bag 裡認不得的市場(舊版的 tw)回全部
-    const el = (o) => Object.assign({ textContent: "", attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }, o);
-    const items = ["all", "crypto", "txf", "twstock", "usstock"].map((m) => { const l = el({ textContent: "L:" + m }), mv = el(); return el({ dataset: { mkt: m }, querySelector: (q) => (q === ".l" ? l : mv), mv }); });
-    const dom = { "lib-mkt-menu": { querySelectorAll: () => items }, "lib-mkt-v": el() };
-    const C = { LIB_MARKETS: P.LIB_MARKETS, libVisible: P.libVisible, $: (id) => dom[id], bag: { mkt: "txf" }, LIB: { data: null } };
-    vm.createContext(C); vm.runInContext("var libBag = () => bag;\n" + cutFn(src, "libPaintMkt"), C);
-    C.libPaintMkt(); const pre = items.map((b) => b.mv.textContent).join("|");
-    C.LIB.data = { strategies: LIST }; C.libPaintMkt();
-    const cnt = items.map((b) => b.mv.textContent).join("|"), chk = items.map((b) => b.attrs["aria-checked"]).join(), v1 = dom["lib-mkt-v"].textContent;
-    C.bag.mkt = "tw"; C.libPaintMkt();
-    ok("① 市場選單支數:清單沒到全空;全部 8 / 加密 7 / 台指期 0 / 台股 1 / 美股 0(0 也印);選中那項 checked、觸發器寫它的字;bag 是舊值 tw → 回全部", pre === "||||" && cnt === "8|7|0|1|0" && chk === "false,false,true,false,false" && v1 === "L:txf"
-      && C.bag.mkt === "all" && dom["lib-mkt-v"].textContent === "L:all", JSON.stringify({ pre, cnt, chk, v1, after: C.bag.mkt }));
+  {   // 市場選單(spec library-inside-fixes §1):沒有策略的市場不列、不到兩個市場有策略就整個不出、目前顯示的市場不寫回 bag
+    const J = JSON.stringify, MKTS = ["all", "crypto", "txf", "twstock", "usstock"], CR = LIST.filter((x) => P.libMarket(x) === "crypto");
+    const rig = (bag, list) => { const D = { activeElement: null }, log = [];
+      const el = (o) => { const e = Object.assign({ textContent: "", hidden: false, attrs: {}, kids: [], setAttribute(k, v) { this.attrs[k] = v; }, contains(x) { return x === e || e.kids.some((k) => k === x || (k.contains && k.contains(x))); }, focus() { D.activeElement = e; } }, o); return e; };
+      const items = MKTS.map((m) => { const l = el({ textContent: "L:" + m }), mv = el(); return el({ dataset: { mkt: m }, querySelector: (q) => (q === ".l" ? l : mv), mv }); });
+      const menu = el({ kids: items, hidden: true, querySelectorAll: () => items }), trig = el();
+      const dom = { "lib-mkt": el({ kids: [trig, menu] }), "lib-mkt-menu": menu, "lib-mkt-trig": trig, "lib-mkt-v": el(), "lib-h": el() };
+      const C = Object.assign(vm.createContext({ document: D, $: (id) => dom[id], bag: Object.assign({ mkt: "all" }, bag), LIB: { data: list ? { strategies: list } : null }, libMktClose: (f) => { log.push("close:" + f); menu.hidden = true; } }), {});
+      vm.runInContext(block.replace(/^const /gm, "var ") + "\nvar libBag = () => bag;\n" + cutFn(src, "libPaintMkt"), C);
+      return { C, D, dom, items, log, paint: (l) => { if (l !== undefined) C.LIB.data = l ? { strategies: l } : null; C.libPaintMkt(); return { out: dom["lib-mkt"].hidden, row: items.filter((b) => !b.hidden).map((b) => b.dataset.mkt).join(), chk: items.filter((b) => b.attrs["aria-checked"] === "true").map((b) => b.dataset.mkt).join(), v: dom["lib-mkt-v"].textContent, mkt: C.bag.mkt }; } }; };
+    const a1 = rig({ mkt: "txf" }), pre = a1.paint(null), preN = a1.items.map((b) => b.mv.textContent).join("|"), got = a1.paint(LIST), cnt = a1.items.map((b) => b.mv.textContent).join("|");
+    ok("① 市場選單:清單沒到整個不出、支數全空;全部 8 / 加密 7 / 台指期 0 / 台股 1 / 美股 0 → 只列 全部、加密、台股;主要市場是 0 支的台指期 → 顯示「全部」,bag 不改寫",
+      pre.out && preN === "||||" && !got.out && cnt === "8|7|0|1|0" && got.row === "all,crypto,twstock" && got.chk === "all" && got.v === "L:all" && got.mkt === "txf", JSON.stringify({ pre, preN, got, cnt }));
+    const tw = rig({ mkt: "twstock" }, LIST).paint(), old = rig({ mkt: "tw" }, LIST).paint(), only = rig({ mkt: "crypto", mktUser: true }, CR).paint(), none = rig({ mkt: "crypto" }, []).paint();
+    ok("① 市場選單:有策略的市場照選中那項(aria-checked、觸發器寫它的字);bag 是舊值 tw → 回全部;只剩一個市場有策略(手動切過也一樣)或整份是空的 → 整個不出、顯示全部",
+      tw.chk === "twstock" && tw.v === "L:twstock" && old.mkt === "all" && old.chk === "all" && only.out && only.chk === "all" && only.mkt === "crypto" && none.out && none.chk === "all", JSON.stringify({ tw, old, only, none }));
+    { const mk = (at) => { const x = rig({ mkt: "all" }, LIST); x.paint(); x.dom["lib-mkt-menu"].hidden = false; x.D.activeElement = at(x); x.paint(CR); return [x.dom["lib-mkt"].hidden, x.dom["lib-mkt-menu"].hidden, x.log.join(), Object.keys(x.dom).find((k) => x.dom[k] === x.D.activeElement) || "-"]; };
+      const onItem = mk((x) => x.items[1]), onTrig = mk((x) => x.dom["lib-mkt-trig"]), away = mk(() => null), back = rig({ mkt: "all" }, CR); back.paint(); const again = back.paint(LIST);
+      ok("① 選單要整個收起來時:先關掉開著的面板,焦點在上面(選項或觸發鈕)就移到策略庫標題、不在就不動;又有第二個市場時自己回來", J([onItem, onTrig]) === J([[true, true, "close:false", "lib-h"], [true, true, "close:false", "lib-h"]]) && away[3] === "-" && !again.out, J([onItem, onTrig, away, again])); }
+    { const k = src.indexOf("  const menuKeys = "), end = src.indexOf("\n  });\n", k) + 6, x = rig({ mkt: "all" }, LIST), seen = [], ev = {}; x.paint();
+      x.dom["lib-mkt-menu"].addEventListener = (n, f) => { ev[n] = f; };
+      x.C.g = x.C.$; vm.runInContext(src.slice(k, end) + "\nmenuKeys(\"lib-mkt-menu\", () => {});", x.C); x.D.activeElement = x.items[0];
+      ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp", "ArrowUp", "Home", "End"].forEach((key) => { ev.keydown({ key, preventDefault() {}, stopPropagation() {} }); seen.push(x.D.activeElement.dataset.mkt); });
+      ok("① 方向鍵、Home、End 不停在藏著的市場(兩端照舊繞回)", seen.join() === "crypto,twstock,all,twstock,crypto,all,twstock", seen.join()); }
+    { const asked = [], C = vm.createContext({ libBag: () => ({ mkt: "txf" }), LANG: "zh", t: (k) => k, libEl: () => ({ addEventListener(n, f) { this.go = f; } }), ideaOpen: (b, from, m) => asked.push(from + ":" + m) });
+      vm.runInContext(block.replace(/^const /gm, "var ") + "\n" + cutFn(src, "libIdeaBtn"), C); C.libIdeaBtn("x", "k", "lib_head").go();
+      ok("① 顯示「全部」時,請 agent 找點子仍帶主要市場(台指期)", asked.join() === "lib_head:txf" && P.libMktShown(LIST, "txf") === "all", asked.join()); }
   }
   ok("① 關卡數值的字:費率 0.0005 → 0.05%、0.001 → 0.10%、0.00125 → 0.125%、壞值 —;p 照範本三位小數(共用 strategy_versions.js fillP)、< 0.001 整段換成 p < 0.001、門檻邊界 0.0495 寫四位、門檻跟 api 的 mcpt_alpha 走、壞值 —;fail 計數", P.libRate(0.0005) === "0.05%" && P.libRate(0.001) === "0.10%" && P.libRate(0.00125) === "0.125%" && P.libRate(0) === "0.00%" && P.libRate(null) === "—" && P.libRate("x") === "—"
     && P.libP("p = {p}", 0.0012) === "p = 0.001" && P.libP("p = {p}", 0.0495) === "p = 0.0495" && P.libP("p = {p}", 0.0495, 0.1) === "p = 0.050" && P.libP("p = {p}", 0.0995, 0.1) === "p = 0.0995" && P.libP("p = {p}", 0.0004) === "p < 0.001" && P.libP("p = {p}", null) === "—" && P.libGateFails({ mcpt: "fail", robust: "pass", fee: "fail" }) === 2 && P.libGateFails({ mcpt: "na", robust: "pass", fee: "pass" }) === 0 && P.libGateFails(null) === 0);
@@ -486,8 +501,8 @@ if (!process.versions.electron) {
       && btns.length === 5 && btns.every((b) => /class="ct-mi"/.test(b) && /role="menuitemradio"/.test(b) && /tabindex="-1"/.test(b)) && btns.filter((b) => /aria-checked="true"/.test(b)).length === 1 && /aria-checked="true"[^>]*data-mkt="all"/.test(btns[0])
       && /aria-haspopup="menu" aria-expanded="false" aria-controls="lib-mkt-menu"/.test(trig) && html.indexOf('id="lib-mkt"') > html.indexOf('class="lib-tools"') && !html.includes('id="lib-seg"') && !/lib-seg/.test(src)
       && ["lib.mkt.all", "lib.mkt.crypto", "lib.mkt.txf", "lib.mkt.tw", "lib.mkt.us"].every((k) => menu.includes('data-i18n="' + k + '"')));
-    ok("③ 市場選單 0 支那項:印「0」、照樣可選(網頁同一套)——項目不帶 disabled / aria-disabled,支數只在清單還沒到時留空、libMktPick 不看支數",
-      btns.every((b) => !/disabled/.test(b)) && /textContent = list \? String\(n\) : "";/.test(cutFn(src, "libPaintMkt")) && !/disabled|libVisible/.test(cutFn(src, "libMktPick")) && !/n \? String\(n\)/.test(src));
+    ok("③ 市場選單 0 支那項:五個選項都留在 HTML、用 hidden 藏(網頁同一套)——不帶 disabled / aria-disabled,支數只在清單還沒到時留空、libMktPick 不看支數",
+      btns.every((b) => !/disabled/.test(b)) && /b\.hidden = b\.dataset\.mkt !== "all" && !on\.includes\(b\.dataset\.mkt\);/.test(cutFn(src, "libPaintMkt")) && /textContent = list \? String\(n\) : "";/.test(cutFn(src, "libPaintMkt")) && !/disabled|libVisible/.test(cutFn(src, "libMktPick")) && !/n \? String\(n\)/.test(src));
     ok("③ 市場字串逐字:全部 / 加密 / 台指期 / 台股 / 美股;All / Crypto / TAIEX Futures / TW Stocks / US Stocks;標籤 市場 / Market",
       ["lib.mkt.all", "lib.mkt.crypto", "lib.mkt.txf", "lib.mkt.tw", "lib.mkt.us", "lib.mkt.aria"].map((k) => STR.zh[k] + "/" + STR.en[k]).join("|") === "全部/All|加密/Crypto|台指期/TAIEX Futures|台股/TW Stocks|美股/US Stocks|市場/Market");
     ok("③ 市場選單的接線:鍵盤同換合約選單(↑↓ 繞回、Home / End、Esc 擋 stopPropagation 並還焦點、Tab 關);點外面(capture)關;選完焦點回觸發鈕、選了不同市場才送 lib_mkt_pick(重選同一項不送、不重畫);開詳情 / 離開策略庫都收起來,清單重畫時焦點在面板裡就還給觸發鈕;清單重畫就重算支數",
@@ -547,8 +562,8 @@ if (!process.versions.electron) {
         && /\blibPaintDesc\(\); libPaintList\(\);/.test(libPaintSrc) && /colA\.append\(libEl\("div", "gh", t\("lib\.kv\.bt"\)\)/.test(src) && /回測/.test(STR.zh["lib.kv.bt"]) && /backtest/i.test(STR.en["lib.kv.bt"]));
     }
     ok("③ 找點子開關切換時重畫清單:焦點在列上 → 回同一列;在被拿掉的文字鈕上 → 交給 #lib-h(不掉到 body)", /if \(r\) r\.focus\(\); else if \(inList && !a\.isConnected\) \$\("lib-h"\)\.focus\(\);/.test(cutFn(src, "libPaintListKeep")) && /libPaintDesc\(\); libPaintList\(\);/.test(cutFn(src, "libPaintListKeep")));
-  ok("③ 市場空(§2.5):找點子開著 → 只有一行字(頁首已有連結,稽核 W4;idea.btn 兩語刪掉),否則描邊「新增策略」開 nsOpen;第一組空 → lib.grp.empty + 文字鈕(lib_empty)",
-      /if \(!libIdeaNow\(\)\) \{ const b = libEl\("button", "btn-out", t\("ns\.chip"\)\);/.test(cutFn(src, "libPaintList")) && !/idea\.btn/.test(src) && !("idea.btn" in STR.zh) && !("idea.btn" in STR.en) && /t\("ns\.chip"\)\); b\.type = "button"; b\.addEventListener\("click", \(\) => \{ if \(typeof nsOpen === "function"\) nsOpen\(b\); \}\);/.test(cutFn(src, "libPaintList"))
+  ok("③ 整份清單是空的(§2.5):一律 lib.empty(「這個市場還沒有策略」兩語都拿掉);找點子開著 → 只有一行字(頁首已有連結,稽核 W4;idea.btn 兩語刪掉),否則描邊「新增策略」開 nsOpen;第一組空 → lib.grp.empty + 文字鈕(lib_empty)",
+      /state\.append\(t\("lib\.empty"\)\);/.test(cutFn(src, "libPaintList")) && !/lib\.emptyMkt/.test(src) && !("lib.emptyMkt" in STR.zh) && !("lib.emptyMkt" in STR.en) && /if \(!libIdeaNow\(\)\) \{ const b = libEl\("button", "btn-out", t\("ns\.chip"\)\);/.test(cutFn(src, "libPaintList")) && !/idea\.btn/.test(src) && !("idea.btn" in STR.zh) && !("idea.btn" in STR.en) && /t\("ns\.chip"\)\); b\.type = "button"; b\.addEventListener\("click", \(\) => \{ if \(typeof nsOpen === "function"\) nsOpen\(b\); \}\);/.test(cutFn(src, "libPaintList"))
       && /libIdeaBtn\("btn-quiet", "idea\.link", "lib_empty"\)/.test(cutFn(src, "libPaintList"))); }
   ok("③ 不導流:沒有 #lib-web、library.js 除了成功筆記卡(canon › 說明文章外連)不 openExternal / 不寫 blave.org、lib.web / lib.hiddenNote 兩語都刪了;lib.* 沒有任何一句提到網頁版(投稿腳注 lib.foot 也刪了)", !/lib-web|lib\.web/.test(html) && !/openExternal|blave\.org/.test(src.replace(cutFn(src, "libNoteLink"), "")) && ["lib.web", "lib.hiddenNote"].every((k) => !(k in STR.zh) && !(k in STR.en))
         && Object.keys(STR.zh).filter((k) => k.startsWith("lib.") && /網頁/.test(STR.zh[k])).join() === "" && Object.keys(STR.en).filter((k) => k.startsWith("lib.") && /\bweb\b/i.test(STR.en[k])).join() === "");
@@ -826,27 +841,27 @@ app.whenReady().then(async () => {
     r.tags101 === (await T("lib.free")) && r.tags5 === "1,500TWD" && r.tag5gap && r.tags9 === (await T("lib.owned")) && r.verifiedTags === 0 && !("lib.verified" in STR.zh) && !("lib.verified" in STR.en)
     && r.l2 === "BTC/USDT" && r.ann === "+24.61%" && /\bup\b/.test(r.annCls) && r.annColor !== r.inkColor && r.imgs === 0 && r.title5 === "Cash-and-Carry <img onerror=x> Arbitrage"
     && r.tags86 === (await T("lib.free")), JSON.stringify(r));   // 官方但未過關(#86):跟過關的 #101 一樣只有價格 tag
-  // 市場選單:點觸發器開、點項目選(真的 click,走接線那條);每一項的支數、0 也印;選完焦點回觸發鈕;Esc 收起並還焦點
+  // 市場選單:點觸發器開、點項目選(真的 click,走接線那條);每一項的支數、0 支的不列;選完焦點回觸發鈕;Esc 收起並還焦點
   const PICK = `const pick = (m) => { document.getElementById("lib-mkt-trig").click(); document.querySelector('#lib-mkt-menu .ct-mi[data-mkt="' + m + '"]').click(); };`;
   r = await js(`(() => { const q = (x) => [...document.querySelectorAll(x)]; ${PICK} const trig = document.getElementById("lib-mkt-trig"), menu = document.getElementById("lib-mkt-menu");
-    trig.click(); const open = { hidden: menu.hidden, exp: trig.getAttribute("aria-expanded"), focus: document.activeElement && document.activeElement.dataset.mkt, counts: q("#lib-mkt-menu .ct-mv").map((x) => x.textContent).join("|"),
+    trig.click(); const open = { hidden: menu.hidden, exp: trig.getAttribute("aria-expanded"), focus: document.activeElement && document.activeElement.dataset.mkt, counts: q("#lib-mkt-menu .ct-mi").filter((x) => x.offsetParent).map((x) => x.dataset.mkt + x.querySelector(".ct-mv").textContent).join("|"),
       inLib: menu.getBoundingClientRect().right <= document.getElementById("lib").getBoundingClientRect().right, z: getComputedStyle(menu).position };
     menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })); const up = document.activeElement.dataset.mkt;
     document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); const esc = { hidden: menu.hidden, exp: trig.getAttribute("aria-expanded"), focus: document.activeElement === trig };
     pick("twstock"); const tw = q("#lib-rows .lib-row").map((b) => b.dataset.id).join(), twState = document.getElementById("lib-state").hidden, twFocus = document.activeElement === trig, twV = document.getElementById("lib-mkt-v").textContent;
-    pick("txf"); const txf = { n: q("#lib-rows .lib-row").length, empty: !document.getElementById("lib-state").hidden, checked: document.querySelector('#lib-mkt-menu .ct-mi[data-mkt="txf"]').getAttribute("aria-checked"), dis: document.querySelector('#lib-mkt-menu .ct-mi[data-mkt="txf"]').disabled, v: document.getElementById("lib-mkt-v").textContent };
+    pick("all"); const B = libBag(); B.mkt = "txf"; B.mktUser = false; libPaint(); const txf = { n: q("#lib-rows .lib-row").length, empty: !document.getElementById("lib-state").hidden, checked: document.querySelector('#lib-mkt-menu .ct-mi[aria-checked="true"]').dataset.mkt, v: document.getElementById("lib-mkt-v").textContent, mkt: B.mkt }; B.mkt = "all"; libPaint();
     pick("crypto"); const cr = q("#lib-rows .lib-row").map((b) => b.dataset.id).join(); const checked = q("#lib-mkt-menu .ct-mi").map((b) => b.getAttribute("aria-checked")).join();
     pick("all"); return { open, up, esc, tw, twState, twFocus, twV, txf, cr, checked, closed: menu.hidden, all: q("#lib-rows .lib-row").length, v: document.getElementById("lib-mkt-v").textContent }; })()`);
-  ok("④ 市場選單:開了焦點在選中那項(全部)、aria-expanded、面板在 #lib 內不超出右緣;支數 全部 8 / 加密 7 / 台指期・美股 0(0 也印) / 台股 1;↑ 從第一項繞到美股;Esc 收起、焦點回觸發鈕",
-    !r.open.hidden && r.open.exp === "true" && r.open.focus === "all" && r.open.counts === "8|7|0|1|0" && r.open.inLib && r.open.z === "absolute" && r.up === "usstock" && r.esc.hidden && r.esc.exp === "false" && r.esc.focus, JSON.stringify(r));
-  ok("④ 市場選單:台股 1 支(#74,舊 api 沒有 market 退回 category)、觸發器寫「台股」、選完焦點回觸發鈕;台指期 0 支照樣能選(選中、觸發器寫「台指期」)、0 列 → 空狀態;加密 7 支;選中那項 aria-checked;回全部 8 支、收起", r.tw === "74" && r.twState && r.twFocus && r.twV === (await T("lib.mkt.tw"))
-    && r.txf.n === 0 && r.txf.empty && r.txf.checked === "true" && r.txf.dis === false && r.txf.v === (await T("lib.mkt.txf")) && r.cr === "101,72,5,9,86,12,8" && r.checked === "false,true,false,false,false" && r.closed && r.all === 8 && r.v === (await T("lib.mkt.all")), JSON.stringify(r));
-  // 只有未驗證的社群策略:照列(不再有「主段空」這回事);切到台股 0 列 → lib.emptyMkt
+  ok("④ 市場選單:開了焦點在選中那項(全部)、aria-expanded、面板在 #lib 內不超出右緣;只列 全部 8 / 加密 7 / 台股 1(台指期、美股 0 支不列);↑ 從第一項繞到台股;Esc 收起、焦點回觸發鈕",
+    !r.open.hidden && r.open.exp === "true" && r.open.focus === "all" && r.open.counts === "all8|crypto7|twstock1" && r.open.inLib && r.open.z === "absolute" && r.up === "twstock" && r.esc.hidden && r.esc.exp === "false" && r.esc.focus, JSON.stringify(r));
+  ok("④ 市場選單:台股 1 支(#74,舊 api 沒有 market 退回 category)、觸發器寫「台股」、選完焦點回觸發鈕;主要市場是 0 支的台指期 → 顯示「全部」8 支、不出空狀態、bag 照留;加密 7 支;選中那項 aria-checked;回全部 8 支、收起", r.tw === "74" && r.twState && r.twFocus && r.twV === (await T("lib.mkt.tw"))
+    && r.txf.n === 8 && !r.txf.empty && r.txf.checked === "all" && r.txf.v === (await T("lib.mkt.all")) && r.txf.mkt === "txf" && r.cr === "101,72,5,9,86,12,8" && r.checked === "false,true,false,false,false" && r.closed && r.all === 8 && r.v === (await T("lib.mkt.all")), JSON.stringify(r));
+  // 只有未驗證的社群策略:照列(不再有「主段空」這回事),只剩一個市場 → 市場選單不出、主要市場是台股也看得到全部;整份空 → lib.empty
   r = await js(`(async () => { const q = (x) => [...document.querySelectorAll(x)]; const keep = window.__lib.list; window.__lib.list = { strategies: ${JSON.stringify([LIST[4], LIST[5]])}, signedIn: true, dataAccess: "included" }; await libLoad(true);
-    const a = { state: document.getElementById("lib-state").hidden, ids: q("#lib-rows .lib-row").map((b) => b.dataset.id).join() };
-    ${PICK} pick("twstock"); const st = document.getElementById("lib-state"), b = { state: st.hidden, text: st.firstChild && st.firstChild.textContent, btn: q("#lib-state button").map((x) => x.textContent + ":" + x.className).join(), n: q("#lib-rows .lib-row").length };
-    pick("all"); window.__lib.list = keep; await libLoad(true); return { a, b, back: q("#lib-rows .lib-row").length }; })()`);
-  ok("④ 只有未驗證的社群策略時:兩支照列(新的先)、不出空狀態;切到台股 0 列 → lib.emptyMkt + 一顆描邊「新增策略」(內建瀏覽器關著,找點子不出;spec-0.1.13 §2.5)", r.a.state && r.a.ids === "12,8" && !r.b.state && r.b.text === (await T("lib.emptyMkt")) && r.b.btn === (await T("ns.chip")) + ":btn-out" && r.b.n === 0 && r.back === 8, JSON.stringify(r));
+    const B = libBag(); B.mkt = "twstock"; libPaint(); const a = { state: document.getElementById("lib-state").hidden, ids: q("#lib-rows .lib-row").map((b) => b.dataset.id).join(), menu: !!document.getElementById("lib-mkt").offsetParent };
+    window.__lib.list = { strategies: [], signedIn: true, dataAccess: "included" }; await libLoad(true); const st = document.getElementById("lib-state"), b = { state: st.hidden, text: st.firstChild && st.firstChild.textContent, btn: q("#lib-state button").map((x) => x.textContent + ":" + x.className).join(), n: q("#lib-rows .lib-row").length };
+    B.mkt = "all"; window.__lib.list = keep; await libLoad(true); return { a, b, menuBack: !!document.getElementById("lib-mkt").offsetParent, back: q("#lib-rows .lib-row").length }; })()`);
+  ok("④ 只有未驗證的社群策略時:兩支照列(新的先)、不出空狀態、市場選單不出;整份空 → lib.empty + 一顆描邊「新增策略」(內建瀏覽器關著,找點子不出;spec-0.1.13 §2.5)", r.a.state && r.a.ids === "12,8" && !r.a.menu && r.menuBack && !r.b.state && r.b.text === (await T("lib.empty")) && r.b.btn === (await T("ns.chip")) + ":btn-out" && r.b.n === 0 && r.back === 8, JSON.stringify(r));
   // 詳情
   const gatesOf = `q("#lib-det .gates li").map((li) => li.querySelector(".gn").textContent + "=" + li.querySelector(".gr .gv").textContent + "[" + [...li.querySelectorAll(".gr .gx")].map((x) => x.textContent).join(";") + "]").join("|")`;
   r = await js(`(async () => { const q = (x) => [...document.querySelectorAll(x)]; window.__lib.reportCalls = []; q('#lib-rows .lib-row[data-id="101"]')[0].click(); const c0 = LIB.chart;

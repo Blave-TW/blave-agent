@@ -81,18 +81,21 @@ if (!process.versions.electron) {
       const log = [], D = { activeElement: null };
       const el = (id, x) => Object.assign({ id, hidden: false, inert: false, textContent: "", isConnected: true, offsetParent: {}, classList: { remove() {} }, focus() { if (!this.disabled) { D.activeElement = this; log.push("focus:" + id); } } }, x);
       const els = { "ns-scrim": el("ns-scrim"), "view-ws": el("view-ws", { inert: true }), "set-scrim": el("set-scrim", { inert: true }), "ns-msg": el("ns-msg"), ta: el("ta", { disabled: !!o.gated }), "cs-list": el("cs-list", { hidden: !o.list }) };
-      const opener = el("strat-add");
+      const opener = el(o.noId ? "" : "strat-add", { isConnected: !o.redrawn && !o.noId, disabled: !!o.off }); if (o.redrawn) els["strat-add"] = el("strat-add", { fresh: true, disabled: o.redrawn === "off" });
+      D.querySelectorAll = (q) => q === ".main-head-name" ? [el("tr-h", { offsetParent: null }), el("po-h")] : [];
       const C = { $: (id) => els[id], document: D, NS: { sending: false, opener, fail: false }, nsExSel() {}, csShowList(on) { log.push("list:" + on); els["cs-list"].hidden = !on; },
         paneSt: { chat: { off: !!o.paneOff } }, paneToggle(k, off) { log.push("pane:" + k + ":" + off); C.paneSt.chat.off = off; } };
       vm.createContext(C); vm.runInContext(cutFn(src, "nsFocusChat") + "\n" + cutFn(src, "nsClose"), C);
       C.nsClose(...o.args);
-      return { log: log.join(","), at: D.activeElement && D.activeElement.id, inert: els["view-ws"].inert, opener: C.NS.opener };
+      return { log: log.join(","), at: D.activeElement && D.activeElement.id, fresh: !!(D.activeElement && D.activeElement.fresh), inert: els["view-ws"].inert, opener: C.NS.opener };
     };
     const sent = run({ args: [true] }), covered = run({ args: [true], list: true, paneOff: true }), gated = run({ args: [true], gated: true }), esc = run({ args: [] }), evt = run({ args: [{ type: "click" }] });
     ok("② 送出成功(nsClose(true))→ 焦點在對話輸入框 #ta、不回開框的鈕(留在鈕上,接著打的空白鍵 / Enter 會把框重開);nsSend 成功那條帶 true",
       sent.at === "ta" && sent.log === "focus:ta" && !sent.inert && sent.opener === null && /if \(!ok\) \{[^\n]*return; \}[\s\S]*?nsClose\(true\);/.test(cutFn(src, "nsSend")), JSON.stringify(sent));
     ok("② 對話清單蓋著、聊天欄收著:先收清單、展開聊天欄,再聚焦輸入框", covered.at === "ta" && covered.log === "list:false,pane:chat:false,focus:ta", JSON.stringify(covered));
     ok("② 輸入框接不了焦點(防呆):退回開框的鈕,不落到 body", gated.at === "strat-add", JSON.stringify(gated));
+    { const re = run({ args: [], redrawn: true }); ok("② 框開著時那一頁重畫過、開框的鈕換成新的一顆:焦點回現在那一顆,不掉到 body", re.at === "strat-add" && re.fresh, JSON.stringify(re)); }
+    { const at = [{ args: [], noId: true }, { args: [], redrawn: "off" }, { args: [], off: true }].map((o) => run(o).at); ok("② 開框的鈕沒有 id 又被重畫掉、重畫後是停用的、本來就停用:焦點退到看得見的那一頁標題,不掉到 body", at.join() === "po-h,po-h,po-h", at.join()); }
     ok("② Esc / 取消 / ✕ / 點背景(nsClose() 不帶 true)照舊:焦點回開框的鈕、不碰輸入框;接線沒有別處帶 true", esc.at === "strat-add" && esc.log === "focus:strat-add" && evt.at === "strat-add"
       && (src.match(/nsClose\(true\)/g) || []).length === 1 && (src.match(/nsClose\(\)/g) || []).length === 4, JSON.stringify([esc, evt]));
     // 上網找點子框:同一套(ideaClose 重用 nsFocusChat)

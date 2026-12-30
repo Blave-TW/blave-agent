@@ -9,8 +9,8 @@ const DICT = Object.values(box).find((v) => v && v.zh && v.en);
 const fn = (name) => { const m = new RegExp("^(?:async )?function " + name + "\\(", "m").exec(src); if (!m) throw new Error(name + " 不見了"); const line = src.slice(m.index, src.indexOf("\n", m.index));
   return (/\}\s*(?:\/\/.*)?$/.test(line) ? line : src.slice(m.index, src.indexOf("\n}\n", m.index) + 2)) + "\n"; };
 const cst = (name) => { const m = new RegExp("^(?:const|let) " + name + " = [\\s\\S]*?;[ \\t]*(?://.*)?\\n", "m").exec(src); if (!m) throw new Error(name + " 不見了"); return m[0]; };
-const FNS = ["trBookKind", "trBookLevel", "trCloseLeft", "trHeadLeft", "trAcctLens", "trMulti", "trUnxRows", "trHaltUnexplained", "trHaltPark", "trVenueIds", "trLiveEntry", "trMs", "trIsCloseAll", "trCloseDeferred", "trBook", "trLivePositions", "trTwBroker", "trTwFutCanon", "trCanonSym", "trSigned", "trOwnBook", "trCanonKey", "trLiveOrderErrs", "trRouteHeld", "trQuotaRow", "trQuotaOut", "trSamePark", "trTxfSpec", "trTwFutVenue", "trRowAcct", "trAcctVenue", "trAllocCol", "trAcctLegacy", "trAcctList", "trAcctNameClean", "trAcctFillNames", "trAcctSeq", "trAllocNames", "trAcctStartKind"];
-const CST = ["TR_SHORT_HEAD", "TR_ROUTE_HELD", "trRouteWhole", "trTaipeiDay", "TR_CLOSE_ALL_RE", "trCloseResumed", "TR_STALE_MS", "TR_TXF_SPECS", "SINOPAC_LOCAL_ON", "TR_DEFER_CANCEL_RE", "TR_ACCT_SCOPED_RE", "TR_ACCT_ID_RE"];
+const FNS = ["trBookKind", "trBookLevel", "trCloseLeft", "trHeadLeft", "trAcctLens", "trMulti", "trUnxRows", "trHaltUnexplained", "trHaltPark", "trVenueIds", "trLiveEntry", "trMs", "trIsCloseAll", "trCloseDeferred", "trBook", "trLivePositions", "trTwBroker", "trTwFutCanon", "trCanonSym", "trSigned", "trOwnBook", "trTwOutside", "trTwParked", "trNoUnconfirmed", "trParkAcct", "trParkEnds", "trCapitalCanon", "trCanonKey", "trLiveOrderErrs", "trRouteHeld", "trQuotaRow", "trQuotaOut", "trSamePark", "trTxfSpec", "trTwFutVenue", "trRowAcct", "trAcctVenue", "trAllocCol", "trAcctLegacy", "trAcctList", "trAcctNameClean", "trAcctFillNames", "trAcctSeq", "trAllocNames", "trAcctStartKind"];
+const CST = ["TR_SHORT_HEAD", "TR_ROUTE_HELD", "trRouteWhole", "trTaipeiDay", "TR_CLOSE_ALL_RE", "trCloseResumed", "TR_STALE_MS", "TR_TXF_SPECS", "SINOPAC_LOCAL_ON", "TR_DEFER_CANCEL_RE", "TR_ACCT_SCOPED_RE", "TR_ACCT_ID_RE", "TR_CAPITAL_PREFIX"];
 const PAUSED = DICT.zh["tr.head.pausedAll"], OLD = DICT.zh["tr.head.pausedKeep"];
 let alert = "";
 const F = new Function("t", "TR", "trHeadAlert", CST.map(cst).join("") + FNS.map(fn).join("") + "return { trCloseLeft, trHeadLeft, trAcctLens };")((k) => DICT.zh[k], {}, () => alert);
@@ -40,6 +40,11 @@ alert = DICT.zh["tr.ov.evCloseAllFailAny"]; t("剛按完的紅字已經講平倉
 // 平倉途中按了啟動下單、剩下沒平的(reason resumed)不是平倉失敗;同一份裡還有別的沒平成才接
 { const mark = (rs) => ({ more: { order_errors: rs.flatMap((x) => one.report.order_errors.map((e) => { const y = Object.assign({}, e, { symbol: "*", error: "close-all: x" }, x ? { reason: x } : {}); delete y.kind; if (!x) delete y.reason; return y; })) } });
   t("沒平掉的只剩中途按了啟動下單的 → 不接;還有別的原因 → 接", !left(one, mark(["resumed"])) && left(one, mark(["resumed", null])), ""); }
+// 群益:Blave 那個月份已經不在、用戶自己有別的月份。讀帳較新時帳戶那格是用戶的口數 → 接;快照較新時靠 outside 補上同一個數,不能變成不接
+{ const cap = { venue: "capital", report: Object.assign({}, one.report, { venues: { capital: one.report.venues.sinopac }, order_errors: [{ ts: later(one.report.halt.at, 1), symbol: "*", exchange: "capital", error: "close-all: x" }] }) };
+  const at = one.report.halt.at, lr = (sec, o) => ({ more: { last_reconcile: Object.assign({ ts: later(at, sec), target: {}, actual: {}, ledger: { TMF: { side: "long", size: 1, exchange: "capital" } } }, o) }, pos: { TM2702: { side: "long", size: 2 } } });
+  const o = { outside: { capital: { TMF: 2 } } };
+  t("用戶自己有別的月份:讀帳與快照誰較新都一樣;舊機器沒有 outside 照舊", left(cap, lr(30, o)) && left(cap, lr(90, o)) && !left(cap, lr(90, {})), JSON.stringify([left(cap, lr(30, o)), left(cap, lr(90, o)), left(cap, lr(90, {}))])); }
 // 多帳戶:帳戶表那一列只看自己的;全部帳戶的頁首 = 有一個成立
 { const S = one.report, id = (x, o) => Object.assign({ id: x, name: x, bound: true, halt: { halted: false }, last_reconcile: Object.assign({}, S.last_reconcile, { ts: later(S.halt.at, 30) }) }, o);
   const multi = (halt, errAcct, b) => Object.assign({}, rep(one), { caps: ["multi_account"], halt, trade_accounts: [id("sinopac", {}), id("sinopac__a2", b)], venues: { sinopac: one.report.venues.sinopac, sinopac__a2: one.report.venues.sinopac },

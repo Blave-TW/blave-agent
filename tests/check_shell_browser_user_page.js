@@ -5,8 +5,10 @@
 const GATE = require("./_electron_gate");
 const path = require("path"), fs = require("fs"), os = require("os");
 const BT = require("./_browser_turn");
+const PAINT = require("./_painting");
 const SHELL = path.join(__dirname, "..", "shell");
 let red = 0; const ok = (n, c, d) => { console.log((c ? "PASS  " : "FAIL  ") + n + (c ? "" : "  " + JSON.stringify(d))); if (!c) red++; };
+const INPUT = /^browser_(click|fill|type|press)$/;   // agent 會送真滑鼠、真按鍵的工具
 const CHART = "https://www.tradingview.com/chart/";
 
 if (process.versions.electron) live(); else main();
@@ -53,7 +55,7 @@ function live() {
     const told = [], tally = () => [...new Set(told.splice(0))].sort().join(" ");   // 埋點 user_tab(做了哪一類事, 哪一種網站);tally = 上次之後送了哪幾種
     const BOX = { x: 0, y: 0, width: 900, height: 700 }, SID = "desktop-userpage1", SENT = { userSent: true };
     let B = mk(true, "a"), M = null;
-    const raw = (n, a) => B._call(n, a || {}, { live: () => true });
+    const raw = async (n, a) => { const t = INPUT.test(n) && B._tabs.all().find((x) => x.visible && x.alias === a.tab); if (t) await PAINT.ready(win, [wcOf(t)]); return B._call(n, a || {}, { live: () => true }); };
     const call = async (n, a) => JSON.parse((await raw(n, a)).content[0].text);
     const turn = async (o, sid) => { BT.end(B); M = await BT.begin(B, win, sid || SID, o === undefined ? SENT : o); return M.page; };
     const show = async (url) => { const r = B.showLive(url), t = B._tabs.get(r.id); B.expand(r.id, BOX); await until(() => t.status === "ready"); return t; };
@@ -64,6 +66,7 @@ function live() {
       // ── 看得到:只有送出那一刻中欄正開著的那一頁 ──
       ok("沒開任何頁 → 這一輪沒有", (await turn()) === null);
       const c = await show(CHART); let p = await turn();
+      const tap = async () => { await PAINT.ready(win, [wcOf(c)]); for (const type of ["mouseDown", "mouseUp"]) wcOf(c).sendInputEvent({ type, x: 700, y: 600, button: "left", clickCount: 1 }); };   // 他自己在圖上點一下
       ok("開著圖表送出 → 代號、網域、是圖表;沒有標題與網址", JSON.stringify(Object.keys(p).sort()) === '["chart","host","tab"]' && p.host === "www.tradingview.com" && p.chart === true && /^t\d+$/.test(p.tab), p);
       const T = p.tab; let list = await call("browser_tabs");
       ok("分頁清單有它,標明是用戶的頁", list.tabs.length === 1 && list.tabs[0].tab === T && list.tabs[0].user_page === true && list.tabs[0].from_previous_turn === undefined, list);
@@ -85,6 +88,8 @@ function live() {
         ok("交易所後台、付款、銀行:只說看不到,不說是哪一頁;指不到它、沒有圖:" + new URL(u).hostname, JSON.stringify(b) === '{"blocked":true}' && rs.every((r) => r.content.length === 1 && JSON.parse(r.content[0].text).error === "not_found"), [b, rs.map((r) => r.content[0].text.slice(0, 160))]);
         BT.end(B); B._tabs.close(t.id);
       }
+      { const t = await show("https://x.com/intent/post?text=a"), b = await turn(), id = B._tabs.nameUser(t.id), r = await call("browser_read", { tab: id });
+        ok("社群網站的發文、加入、登出頁:也看不到,多帶是哪一種(runtime 換一句話)", JSON.stringify(b) === '{"blocked":true,"why":"social_action"}' && r.error === "not_found", [b, r]); BT.end(B); B._tabs.close(t.id); }
 
       { const t = await show("https://example.com/b"), b = await turn(); await wcOf(t).loadURL("https://www.binance.com/en/my/wallet/account/overview"); await until(() => t.status === "ready" && /binance/.test(t.url));
         const rs = []; for (const n of ["browser_screenshot", "browser_read", "browser_snapshot", "browser_scroll"]) rs.push(await raw(n, { tab: b.tab }));
@@ -125,8 +130,8 @@ function live() {
         await js(c, "window.hits=[]"); r = await call("browser_press", { tab: T, key: "Enter" });
         ok("Enter 之後:框與「Enter」小標收掉,退回鈕上的焦點放掉,滑鼠不停在圖例上", r.ok === true && (await marks()) === 0 && (await focus()) === "BODY" && !(await js(c, `document.querySelector('${legend}').matches(":hover")`)), [r.error, await marks(), await focus()]);
         ok("…只送了 Enter 這一個鍵", (await js(c, "window.hits.join()")) === "key:Enter", await js(c, "window.hits"));
-        await js(c, `document.removeEventListener("keydown",window.back);document.querySelector('${legend}').parentElement.setAttribute("role","menu")`); R = await refs(T); await call("browser_click", { tab: T, ref: R.of(/Change symbol/) }); await turn(); await nap(300);
-        ok("回合結束:選單裡的焦點不動(放掉會關掉它)", (await focus()) === "Change symbol", await focus()); await js(c, `document.querySelector('${legend}').parentElement.removeAttribute("role")`);
+        await js(c, `document.removeEventListener("keydown",window.back);document.querySelector('${legend}').parentElement.setAttribute("role","menu")`); R = await refs(T); const menu = await call("browser_click", { tab: T, ref: R.of(/Change symbol/) }), put = await focus(); await turn(); await nap(300);
+        ok("回合結束:選單裡的焦點不動(放掉會關掉它)", (await focus()) === "Change symbol", [await focus(), "按完當下", put, menu.ok, menu.error]); await js(c, `document.querySelector('${legend}').parentElement.removeAttribute("role")`);
         R = await refs(T); await call("browser_click", { tab: T, ref: R.of(/Change symbol/) }); await turn(); ok("回合結束:停在鈕上的焦點放掉", await until(async () => (await focus()) === "BODY", 3000), await focus());
 
         const eye = 'document.querySelectorAll(\'[data-name="hide"]\')[1].getAttribute("data-active")', was = await js(c, eye); R = await refs(T); tally();
@@ -135,7 +140,7 @@ function live() {
         await nap(3200);   // 沒按到之後 3 秒內不再按
         await js(c, 'document.querySelector("[data-qa-id=symbol-search-input]").focus()'); r = await call("browser_press", { tab: T, key: "Enter" }); ok("按鍵沒進到頁面:一樣", r.error === "not_landed" && /could not be confirmed/.test(r.message), r); await nap(3200);
         { const x = tally(); ok("埋點:沒按到不算 act", !/act,tv/.test(x), x); }
-        R = await refs(T); await call("browser_click", { tab: T, ref: R.of(/Trend Line 2/) }); wcOf(c).sendInputEvent({ type: "mouseDown", x: 700, y: 600, button: "left", clickCount: 1 }); wcOf(c).sendInputEvent({ type: "mouseUp", x: 700, y: 600, button: "left", clickCount: 1 }); await nap(300);
+        R = await refs(T); await call("browser_click", { tab: T, ref: R.of(/Trend Line 2/) }); await tap(); await nap(300);
         r = await call("browser_click", { tab: T, ref: R.of(/Trend Line 2/) }); ok("沒按到之後他馬上自己點:算他的,這一輪停手", r.error === "user_moved", r); await nap(3200); await turn();
         await js(c, `document.activeElement.blur();window.md=0;document.querySelector('${legend}').addEventListener("mousedown",()=>window.md++)`); R = await refs(T);
         dbg.sendCommand = (m, a, ...z) => (/^Input\./.test(m) ? Promise.reject(new Error("real input")) : m === "Runtime.evaluate" && /no_frame/.test(a.expression) ? Promise.resolve({ result: { value: "no_frame" } }) : sent(m, a, ...z));   // 說看得到、其實沒在出畫面
@@ -157,9 +162,8 @@ function live() {
         const at = () => js(c, '(()=>{const r=document.querySelector("[data-name=removeAllDrawingTools] button").getBoundingClientRect();return [r.x,r.y,r.width,r.height]})()'), fits = async () => { const b = box(), a = await at(); return !!b && [b.x, b.y, b.w, b.h].every((x, i) => Math.abs(x - a[i]) < 2); };
         await ask(); ok("請他按的那顆:框在那個元素上", (await until(host, 2000)) && (await fits()), [box(), await at()]);
         await js(c, 'document.getElementById("toast").style.height="60px"'); ok("頁面重排,框跟過去", await until(fits, 4000), [box(), await at()]);
-        const tap = () => { wcOf(c).sendInputEvent({ type: "mouseDown", x: 700, y: 600, button: "left", clickCount: 1 }); wcOf(c).sendInputEvent({ type: "mouseUp", x: 700, y: 600, button: "left", clickCount: 1 }); };
-        tap(); ok("他按了:框收掉,不再畫回來", (await until(async () => !(await host()), 3000)) && ((await nap(900)), !(await host()) && !box()));
-        await turn(); await ask(); const again = await until(host, 2000); tap(); ok("他先前就動過這一頁,第二次按也收", again && (await until(async () => !(await host()), 3000)) && !box());
+        await tap(); ok("他按了:框收掉,不再畫回來", (await until(async () => !(await host()), 3000)) && ((await nap(900)), !(await host()) && !box()));
+        await turn(); await ask(); const again = await until(host, 2000); await tap(); ok("他先前就動過這一頁,第二次按也收", again && (await until(async () => !(await host()), 3000)) && !box());
         await turn(); await ask(); const on = await until(host, 2000); await turn(); ok("他沒按、送出下一句:框收掉", on && (await until(async () => !(await host()), 3000)) && !box());
         await ask(); await until(host, 2000); await js(c, 'document.querySelector("[data-name=removeAllDrawingTools]").remove()'); ok("那個元素不見了:框收掉", (await until(async () => !(await host()), 4000)) && !box());
         await js(c, 'document.getElementById("toast").style.height="0"'); await turn(); await js(c, "window.hits=[]"); }
@@ -169,10 +173,10 @@ function live() {
       { const n = B._tabs.all().length; await js(c, 'window.onhit=()=>{window.onhit=null;window.open("https://example.com/pop")}'); R = await refs(T); await call("browser_click", { tab: T, ref: R.of(/Trend Line 2/) }); await nap(500); ok("按下去的動作要開新視窗 → 不開", B._tabs.all().length === n); }
 
       // ── 他自己動手 → 停 ──
-      p = await turn(); R = await refs(T); wcOf(c).sendInputEvent({ type: "mouseDown", x: 700, y: 600, button: "left", clickCount: 1 }); wcOf(c).sendInputEvent({ type: "mouseUp", x: 700, y: 600, button: "left", clickCount: 1 }); await nap(900);
+      p = await turn(); R = await refs(T); await tap(); await nap(900);
       r = await call("browser_click", { tab: T, ref: R.of(/Trend Line 2/) }); ok("agent 還沒動手前他點了圖:不算打斷,照做", r.ok === true, r);
       { const x = tally().split(" "); ok("埋點:還沒打斷不記 stopped", !x.includes("stopped,tv") && x.includes("act,tv"), x); }
-      await nap(700); wcOf(c).sendInputEvent({ type: "mouseDown", x: 700, y: 600, button: "left", clickCount: 1 }); wcOf(c).sendInputEvent({ type: "mouseUp", x: 700, y: 600, button: "left", clickCount: 1 }); await nap(300);
+      await nap(700); await tap(); await nap(300);
       await js(c, "window.hits=[]"); R = await refs(T); r = await call("browser_click", { tab: T, ref: R.of(/Trend Line 2/) });
       ok("agent 動過之後他又點了:這一輪不再按,還看得到", r.error === "user_moved" && (await js(c, "window.hits.length")) === 0 && R.s.ok === true, r);
       { const x = tally(); ok("埋點:他一碰就停手 stopped,tv,停手後那一下不算 act", x === "read,tv stopped,tv", x); }
@@ -198,7 +202,7 @@ function live() {
       { const rs = []; for (const n of ["browser_screenshot", "browser_snapshot", "browser_read"]) rs.push(await raw(n, { tab: p.tab })); ok("游標停在密碼欄:整頁不看,截圖也不給", rs.every((x) => x.content.length === 1 && JSON.parse(x.content[0].text).error === "sensitive_field"), rs.map((x) => x.content[0].text.slice(0, 120))); }
       await js(other, 'document.activeElement.blur()'); p = await turn(Object.assign({ noImage: true }, SENT)); { const x = await raw("browser_screenshot", { tab: p.tab }); ok("模型不讀圖:不拍,說得出原因", x.content.length === 1 && JSON.parse(x.content[0].text).error === "no_image"); }
       B.setPrefs({ enabled: false }); ok("設定關掉瀏覽器:這一輪起不來,已經在跑的也不給", (await call("browser_read", { tab: p.tab })).error === "browser_off" && (await B.beginTurn(win, SID, SENT)) === null); B.setPrefs({ enabled: true });
-    } catch (e) { ok("沒有例外", false, String((e && e.stack) || e)); }
+    } catch (e) { ok(PAINT.label(e) || "沒有例外", false, String((e && e.stack) || e)); }
     BT.end(B); for (const t of B._tabs.all()) B._tabs.close(t.id);
     await until(() => !electron.webContents.getAllWebContents().some((w) => w.id !== win.webContents.id && !w.isDestroyed()), 5000);
     console.log(red ? `\n${red} FAILED` : "\nALL PASS"); srv.close(); app.exit(red ? 1 : 0);

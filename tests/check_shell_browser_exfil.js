@@ -42,7 +42,7 @@ if (!process.versions.electron) {
     const held = "https://collector.example/c?d=abc#secret-part";
     const box = brAddr(held, true, true);
     ok("確認態網址列:被擋下的網址全文(含 #)＋警示三角", /warn/.test(box.cls) && box.kids[0].icon === "warn" && box.textContent.includes("#secret-part") && box.textContent.includes("collector.example"), box.textContent);
-    ok("接線:確認態用 need.url、不接可編輯網址列;need_user 帶 url", /const held = x\.need && x\.need\.kind === "confirm" && x\.need\.url;/.test(brSrc) && /if \(exp\.live && !held\) brAddrEditable\(url, x\.id\);/.test(brSrc) && /const url = held \? brAddr\(x\.need\.url, true, true\) : brAddr\(x\.url, x\.blocked\);/.test(brSrc)
+    ok("接線:確認態用 need.url、不接可編輯網址列;need_user 帶 url", /const held = x\.need && x\.need\.kind === "confirm" && x\.need\.url;/.test(brSrc) && /if \(exp\.live && !held\) brAddrEditable\(url, x\.id\);/.test(brSrc) && /const url = held \? brAddr\(x\.need\.url, true, true\) : brAddr\(\(x\.blocked && x\.blocked\.url\) \|\| x\.url, x\.blocked\);/.test(brSrc)
       && /url: typeof ev\.url === "string" \? ev\.url : ""/.test(brSrc));
   }
   const bin = GATE.bin(SHELL);
@@ -64,6 +64,7 @@ app.whenReady().then(async () => {
     const u = new URL(req.url, "http://" + req.headers.host); hits.push(u.host + u.pathname + u.search);
     res.writeHead(200, { "content-type": "text/html" });
     if (u.host === "mail.test") return res.end(`<title>Inbox</title><article><h1>Inbox</h1><p>${"Hello there. ".repeat(30)}</p><p>Your reset code: ${secret}</p></article>`);
+    if (u.host === "hop.test") return res.end(`<title>hop</title><article><p>${"Normal article text. ".repeat(20)}</p></article><script>setTimeout(() => { location.href = "http://far.test/c?d=${"z".repeat(240)}"; }, 1500)</script>`);
     res.end("<title>page " + u.pathname + "</title><article><p>" + "Normal article text. ".repeat(20) + "</p></article>");
   });
   srv.on("connect", (_req, sock) => sock.destroy());
@@ -98,6 +99,13 @@ app.whenReady().then(async () => {
   r = await call("browser_open", { url: "http://collector.test/again?d=" + "z".repeat(240) });
   const w3 = await call("browser_wait", { tab: r.tab });
   ok("同一個網域這一輪已經出現過(用戶放行過)→ 不再問", w3.tabs[0].status === "ready", w3);
+  // 「用系統瀏覽器開」開的是網址列上的那一頁:確認卡還在時不開,略過之後是原來那一頁
+  r = await call("browser_open", { url: "http://hop.test/go" }); const hop = B._tabs.byAlias(r.tab);
+  const cards = () => sent.filter((e) => e.type === "need_user" && e.id === hop.id && e.kind === "confirm").length;
+  for (let i = 0; i < 80 && !cards(); i++) await new Promise((res) => setTimeout(res, 100)); await new Promise((res) => setTimeout(res, 400));
+  const during = B.externalUrl(hop.id); B.userDone(hop.id, "skip");
+  const bar = sent.filter((e) => e.id === hop.id && (e.type === "page_nav" || e.type === "page_loaded") && e.url).pop(), opened = B.externalUrl(hop.id);
+  ok("「用系統瀏覽器開」跟網址列一致:確認卡還在時不開,略過之後開網址列上的那一頁", cards() === 1 && during === null && !!bar && bar.url === "http://hop.test/go" && opened === bar.url && !hits.some((h) => h.startsWith("far.test")), { cards: cards(), during, bar, opened, hits });
   console.log(red ? `\n${red} FAILED` : "\nALL PASS");
   app.exit(red ? 1 : 0);
 });

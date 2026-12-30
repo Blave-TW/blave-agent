@@ -1762,7 +1762,10 @@ msgid "tr.head.readRetryNoVenue"
 msgstr "Can't read the account, retrying"
 
 msgid "tr.head.cfgRead"
-msgstr "Can't read your amount settings"
+msgstr "Can't read your order settings"
+
+msgid "tr.head.cfgCloses"
+msgstr "New entries are on hold, exits and stops still run · Can't read your order settings"
 
 msgid "tr.capStopped"
 msgstr "Capital Futures login stopped. New orders and closes can’t go out."
@@ -1987,6 +1990,9 @@ msgstr "Taiwan stocks aren't auto-traded. Place orders with your broker yourself
 
 msgid "tr.err.minSize"
 msgstr "{sym} not placed: this adjustment is below the exchange minimum. Raise the strategy’s amount, or wait for the gap to grow."
+
+msgid "tr.err.closeNotSent"
+msgstr "{sym} not sent: the amount may be below the exchange minimum"
 
 msgid "tr.err.symbol"
 msgstr "{sym} not placed: the exchange can’t find this contract, or it’s paused. If delisted, ask the agent to switch contracts."
@@ -2614,7 +2620,7 @@ msgid "tr.exec.tw"
 msgstr "Taiwan futures orders always go out at market."
 
 msgid "tr.exec.unread"
-msgstr "Can't read your amount settings, so execution can't be changed yet."
+msgstr "Can't read your order settings, so execution can't be changed yet."
 
 msgid "tr.equity"
 msgstr "Equity"
@@ -4494,6 +4500,10 @@ msgstr "When connecting an exchange or replacing a key fails: the type of reason
 msgid "priv.c.stuck.14"
 msgstr "When an update is waiting at launch: whether it installed, the kind of reason if not, and how the app last closed"
 
+# 0.2.13 feature_used hd_first_bind (the note about pausing on account connection)
+msgid "priv.c.stuck.15"
+msgstr "When the note about pausing on account connection appears: only that it did, never the account, exchange or strategy"
+
 msgid "priv.c.auth.h"
 msgstr "Sign-in and keys"
 
@@ -4929,7 +4939,7 @@ msgid "tr.cloud.hidden"
 msgstr "Strategies that can’t be read right now: {n}. Their amounts are kept as they are."
 
 msgid "tr.cloud.cfgUnread"
-msgstr "The cloud machine’s amount settings couldn’t be read, so saving now could clear the whole portfolio. You can save once this page updates."
+msgstr "The cloud machine’s order settings couldn’t be read, so saving now could clear the whole portfolio. You can save once this page updates."
 
 msgid "tr.cloud.badStored"
 msgstr "The cloud machine’s amount settings have values that can’t be read ({names}), so this can’t be saved. Fix them in the web workspace."
@@ -4998,7 +5008,7 @@ msgid "strat.delInPf"
 msgstr "This strategy is still in your auto-trading portfolio, so it can’t be deleted. Remove it under Portfolio first, then come back."
 
 msgid "strat.delCfgUnread"
-msgstr "This computer’s trading settings couldn’t be read, so it isn’t clear whether this strategy is in the portfolio. Nothing was deleted; try again in a moment."
+msgstr "This computer’s order settings couldn’t be read, so it isn’t clear whether this strategy is in the portfolio. Nothing was deleted; try again in a moment."
 
 # 本機刪策略沒刪成的其他原因(回合中 / 資料夾不在 / 系統垃圾桶不收):沒有一條路可以靜靜沒反應
 msgid "strat.delBusy"
@@ -5421,13 +5431,13 @@ msgid "tr.cloud.pendRow"
 msgstr "Sent. Waiting for the cloud machine to report back."
 
 msgid "tr.cfgNull"
-msgstr "The machine’s amount settings couldn’t be read, so amounts aren’t shown and can’t be saved. This recovers once a report reads them."
+msgstr "The machine’s order settings couldn’t be read, so amounts aren’t shown and can’t be saved. This recovers once a report reads them."
 
 msgid "tr.cfgUnreadLocal"
-msgstr "This computer’s amount settings couldn’t be read, so saving now could clear the whole portfolio. You can save once the status updates."
+msgstr "This computer’s order settings couldn’t be read, so saving now could clear the whole portfolio. You can save once the status updates."
 
 msgid "src.delCfgUnread"
-msgstr "Not deleted: the trading settings couldn’t be read, so it’s unclear whether strategies using it are trading. Try again shortly."
+msgstr "Not deleted: the order settings couldn’t be read, so it’s unclear whether strategies using it are trading. Try again shortly."
 
 msgid "tr.ov.evManualClose"
 msgstr "Capital positions still open"
@@ -5439,6 +5449,13 @@ msgstr "close them in Capital’s trading software"
 # 字同 api openclaw/notify.py _MANUAL_CLOSE_SNAPSHOT_LAG(券商名同 _VENUE_NAMES 短名),web workspace_ov_ev_manual_close_lag;整句一則,不拆說明,與 api 逐字同);{broker} 照下面對照表
 msgid "tr.ov.evManualCloseLag"
 msgstr "Not closed on {broker}: Blave hasn’t read the latest positions yet. Check your orders in {broker}’s app before closing there."
+
+# 加密交易所的同一件事(trLagCryptoSay):點名標的、先請他核對;同 api notify._MANUAL_CLOSE_LAG_CRYPTO
+msgid "tr.ov.evLagCrypto"
+msgstr "Not closed: {symbol}. Blave hasn’t read the latest positions yet."
+
+msgid "tr.ov.evLagCryptoDo"
+msgstr "Check {venue}’s app first. If Blave’s part is still open, tell the AI “close all positions” again after 1 minute."
 
 # 整家沒平成(order_errors 的 symbol "*"、close-all 開頭、沒有 kind):前一句標題、後一句說明,部位表底兩句接著放;api notify.py _CLOSE_ALL_FAILED 逐字同。{venue} 走 trVenueFill(漢字名拿掉空格);認不得交易所或模擬用 Any
 msgid "tr.ov.evCloseAllFail"
@@ -6475,9 +6492,6 @@ msgstr "Success Note {t} (opens in browser)"
 msgid "lib.empty"
 msgstr "The library is empty right now."
 
-msgid "lib.emptyMkt"
-msgstr "No strategies for this market yet."
-
 msgid "lib.noCurve"
 msgstr "— No equity curve for this strategy yet"
 
@@ -7175,6 +7189,10 @@ msgstr ","
 
 msgid "res.sepList"
 msgstr ","
+
+# 策略卡年化後面的括號:{bh} = bt.benchmarkBh 加那個年化。en 左括號前的空格由 results.css 的 :lang(en) 間距補
+msgid "res.bh"
+msgstr "({bh})"
 
 # 報告卡:{type} = 閱讀頁的類型字或 res.type.*、沒有類型時用 rpt.nav;{time} = MM/DD HH:mm(.mono)
 msgid "res.report"
@@ -7892,6 +7910,9 @@ msgstr "{host} mixes letters from different alphabets and may be a phishing site
 
 msgid "br.blk.oauth.p"
 msgstr "Sign-in and app-authorization pages are yours to handle; the agent doesn't open them."
+
+msgid "br.blk.social.p"
+msgstr "This page is for actions like posting, joining or signing out. The agent only reads social sites, but you can open it yourself."
 
 msgid "br.compiling"
 msgstr "Compiling the report"
@@ -10061,7 +10082,7 @@ msgid "perf.notRunnable"
 msgstr "This kind of strategy can't update its performance."
 
 msgid "perf.configUnreadable"
-msgstr "The trading settings can't be read; nothing was updated."
+msgstr "The order settings can't be read; nothing was updated."
 
 msgid "perf.noData.signedOut"
 msgstr "Not signed in to Blave; figures unchanged."
@@ -10738,6 +10759,24 @@ msgstr "Amounts saved, but the start didn’t go through: {why}"
 msgid "tr.head.needAmt"
 msgstr "Set amounts first"
 
+msgid "tr.head.bindWhy"
+msgstr "Paused on connecting, as a strategy may trade on a schedule."
+
+msgid "tr.head.bindAsk"
+msgstr "To start, tell your agent."
+
+msgid "tr.head.bindStart"
+msgstr "Start Trading also starts the scheduled strategies."
+
+msgid "tr.head.bindUpd"
+msgstr "Update the cloud machine, then tell your agent to start."
+
+msgid "tr.ownRun"
+msgstr "A strategy is running on a schedule"
+
+msgid "tr.startOwnToo"
+msgstr "Scheduled strategies start too."
+
 msgid "tr.reuse.plan"
 msgstr "Using your amounts from before you disconnected: {total} in total, on {venue}."
 
@@ -11027,7 +11066,7 @@ msgid "mg.needTarget"
 msgstr "Enter the target first"
 
 msgid "mg.applyWhyUnread"
-msgstr "Can’t read the amounts; apply once it updates"
+msgstr "Can't read your order settings. You can apply once this updates."
 
 msgid "sz.noVol"
 msgstr "No volatility data for the last 90 days"
@@ -11933,6 +11972,12 @@ msgstr "Order records can’t be read, so nothing is sent, including exits and s
 msgid "tm.evRecordsUnreadNoteDo"
 msgstr "To close, check orders in your exchange or broker app first. If this continues, email info@blave.org."
 
+msgid "tm.evSettingsUnread"
+msgstr "No orders are going out, exits and stops included"
+
+msgid "tm.evSettingsUnreadNote"
+msgstr "Blave can’t read your order settings. Ask your agent to fix them."
+
 msgid "tm.evHandCloseBroken"
 msgstr "Exits may close your own position"
 
@@ -12447,6 +12492,9 @@ msgstr "Position may have no stop-loss"
 msgid "tr.ov.evProtectMissingUnsureNote"
 msgstr "Check the exchange first, and don’t set one yourself. If there is none, tell your agent and Blave will place it."
 
+msgid "tr.ov.evProtectMissingUnsurePausedNote"
+msgstr "Check the exchange first, and don’t set one yourself. If there is none, tell your agent. Blave places it only after you press Start Trading."
+
 msgid "tr.ov.evProtectResizeUnseenNote"
 msgstr "Blave can’t read the new order and the old one is still there, so there may be two. Blave will keep checking. Don’t cancel any yet."
 
@@ -12719,6 +12767,12 @@ msgstr "Blave can’t read its stop order."
 
 msgid "tm.evProtectMissingUnsureFix"
 msgstr "Check the {venue} app first, and don’t set one yourself. If there is none, tell your agent “No stop in the app for {symbol} {side}”, and Blave will place it."
+
+msgid "tm.evProtectMissingUnsurePausedFix"
+msgstr "Check the {venue} app first, and don’t set one yourself. If there is none, tell your agent “No stop in the app for {symbol} {side}”."
+
+msgid "tm.evProtectMissingUnsurePaused"
+msgstr "Trading is paused, so Blave places it only after you press Start Trading."
 
 msgid "tm.evProtectResizeUnseen"
 msgstr "Blave changed the stop-loss / take-profit on your {symbol} {side} on {venue}, but can’t read the new order. The old one is still there, so there may be two."
@@ -14634,6 +14688,9 @@ msgstr "SinoPac takes test orders Mon–Fri 08:00–20:00. Next: {when}."
 msgid "sp.sim.wait"
 msgstr "Review takes about 5 min and continues if you close this."
 
+msgid "sp.sim.cut"
+msgstr "The review check didn’t finish."
+
 msgid "sp.sim.notYet"
 msgstr "SinoPac hasn’t approved it yet."
 
@@ -15606,7 +15663,7 @@ msgstr "{names} is trading with this data. Set its amount to 0 to delete it."
 
 # 重用 src.delCfgUnread 的後半句
 msgid "ud.del.blockUnread"
-msgstr "Couldn't read the trading settings, so it's unclear whether those strategies are trading. Try again in a moment."
+msgstr "Couldn't read the order settings, so it's unclear whether those strategies are trading. Try again in a moment."
 
 msgid "ud.del.toPo"
 msgstr "Go to Portfolio"
@@ -15777,6 +15834,10 @@ msgstr "Delete this new version?"
 msgid "sc.err.discard"
 msgstr "Couldn't delete. Try again."
 
+# 重新確認時按〔刪除〕,新版本其實已經在用(上一次逾時但成功了):短框一句＋〔知道了〕,關掉開詳情
+msgid "sc.err.enabled"
+msgstr "Not deleted. The new version is already in use."
+
 # 設定卡標題(mockup sc2)
 msgid "sc.setup"
 msgstr "Enable Collection Script"
@@ -15860,7 +15921,7 @@ msgstr "Fri"
 msgid "sc.dow.6"
 msgstr "Sat"
 
-# 排程句裡的星期(scHuman;確認框與詳情頁「多久跑一次」):全名
+# 排程句裡的星期(scHuman;詳情頁「多久跑一次」):全名
 msgid "sc.dowL.0"
 msgstr "Sunday"
 
@@ -15882,27 +15943,39 @@ msgstr "Friday"
 msgid "sc.dowL.6"
 msgstr "Saturday"
 
-# 確認框(mockup sc3)
-msgid "sc.cf.title"
-msgstr "Enable \"{name}\"?"
+# 啟用框的列名與短值(設計 setup-box-copy-final §2;renderer/userdata.js scSetupPaint)
+msgid "sc.f.sitesK"
+msgstr "Connects Only To"
 
-msgid "sc.cf.when"
-msgstr "While Blave is open, it runs {sched}."
+msgid "sc.f.keyTo"
+msgstr "{src} goes only to {host}"
 
-msgid "sc.cf.closed"
-msgstr "Closed, it skips. It catches up once when opened."
+msgid "sc.f.closedK"
+msgstr "Blave Closed"
 
-msgid "sc.cf.sites"
-msgstr "Connects only to: {list}"
+msgid "sc.f.closed"
+msgstr "Skips, then catches up once when opened"
+
+msgid "sc.f.new"
+msgstr "New"
+
+msgid "sc.retry"
+msgstr "Try Again"
+
+msgid "sc.err.genericRe"
+msgstr "The new version wasn't applied. Try again."
+
+msgid "sc.err.fields"
+msgstr "The new version has different fields. Ask the agent to make it a new data set."
 
 msgid "sc.err.changed"
-msgstr "The script changed after the try, so it wasn't enabled. Press Enable again."
+msgstr "The script changed after the try."
 
 msgid "sc.err.expired"
 msgstr "This script was cleared. Ask the agent to write it again."
 
 msgid "sc.err.try"
-msgstr "The try didn't work. Ask the agent to fix it first."
+msgstr "The try didn't work. Ask the agent to fix it."
 
 msgid "sc.err.many"
 msgstr "Up to 20 collection scripts, paused ones included. Delete one first."
@@ -16011,12 +16084,6 @@ msgstr "Older Rows"
 
 msgid "sc.f.oldAsk"
 msgstr "{n} rows"
-
-msgid "sc.cf.titleRe"
-msgstr "Reconfirm \"{name}\"?"
-
-msgid "sc.cf.key"
-msgstr "The {src} key goes only to {host}."
 
 msgid "sc.bad.gate"
 msgstr "This script fails the new check, so it didn't run."

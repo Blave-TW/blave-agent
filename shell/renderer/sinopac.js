@@ -109,8 +109,10 @@ function spcView(sc, ui, ctx) {
   if (worker.status === "ok") return "done";
   if (worker.status === "failed") return "w-fail";
   if (probe.status === "failed") {
+    if (sim.status === "failed" && sim.state === "review_interrupted" && (sim.at || 0) >= (probe.at || 0)) return "s-cut";   // 審核查到一半被關掉:之後再查一次的結果比它新就照那個講
+    if (probe.state === "interrupted") return "r-cut";   // 登入到一半 Blave 被關掉,沒有答案(runtime sinopac_connect.CUT):只給鈕,不講原因
     if (probe.state !== "not_signed") { const v = SP_PROBE_VIEW[String(probe.state || "")] || "r-unknown"; return (v === "r-clock" && ctx.cloud) || (v === "r-old" && !ctx.cloud) ? "r-unknown" : v; }
-    if (sim.status === "failed") return sim.state === "not_yet" ? "s-notyet" : sim.state === "tw_ip" ? "s-twip" : "s-rej";
+    if (sim.status === "failed" && sim.state !== "send_interrupted") return sim.state === "not_yet" ? "s-notyet" : sim.state === "tw_ip" ? "s-twip" : "s-rej";
     const nxo = sim.next_open_at, shut = typeof nxo === "number" && nxo * 1000 > ctx.now;   // 機器說的下一次開窗還沒到
     return ui.simClosed || shut || !spSimOpen(ctx.now, ctx.cloud ? SP_SIM_CLOSE_CLOUD : SP_SIM_CLOSE) ? "s-closed" : "s-ask";
   }
@@ -122,6 +124,11 @@ function spRejClosed(sc, ui, ctx) {
   const nxo = spSec(sc, "sim").next_open_at;
   return !!ui.simClosed || (typeof nxo === "number" && nxo * 1000 > ctx.now) || !spSimOpen(ctx.now, ctx.cloud ? SP_SIM_CLOSE_CLOUD : SP_SIM_CLOSE);
 }
+// 審核查完還沒過(s-notyet):簽在送單之後的人要再送一筆。只在送得出去的時候給〔再送一次〕(下單程式自己讀到沒簽的,runtime 不收這一步)
+function spCanResend(sc, ui, ctx) {
+  const sim = spSec(sc, "sim");
+  return sim.status === "failed" && sim.state === "not_yet" && !spRejClosed(sc, ui, ctx);
+}
 // s-rej 怎麼畫:off = 〔再送一次〕停用;key = 那一句。時段外只講時段與下一次開放;時段內照 spec 只講被退回(退回原因沒有量到的依據,不猜)
 function spRejView(sc, ui, ctx) {
   const off = spRejClosed(sc, ui, ctx);
@@ -131,7 +138,7 @@ function spRejView(sc, ui, ctx) {
 function spWakeAt(view, sc, ui, ctx) {
   if (view === "r-451") return (spSec(sc, "probe").retry_at || 0) * 1000;
   if (view === "w-fail") return ctx.retryAt ? ctx.retryAt * 1000 : null;
-  return view === "s-closed" || view === "s-twip" || (view === "s-rej" && spRejClosed(sc, ui, ctx)) ? spNextOpen(sc, ctx.now) : null;
+  return view === "s-closed" || view === "s-twip" || ((view === "s-rej" || view === "s-notyet") && spRejClosed(sc, ui, ctx)) ? spNextOpen(sc, ctx.now) : null;
 }
 // 第 ③ 列畫不畫:登入讀到過「還沒簽」(sim 段不再是 idle),或現在就在簽署那幾態
 const spSimRow = (sc, view) => view.indexOf("s-") === 0 || ["ask", "running", "review", "passed", "failed"].indexOf(spSec(sc, "sim").status) >= 0;
@@ -429,6 +436,7 @@ function spLoginBody(view, sc) {
     : [main || spRetry("probe", null, off)];
   const hint = view === "r-clock" ? spP("cx-hint", t("sp.err.clockHint")) : null;
   const notSent = SP.msg && SP.msg.step === "probe" && !SP_FRAME_ERR[SP.msg.code] ? capErr(t("pres.err.generic")) : null;
+  if (view === "r-cut") return capFrag(notSent, capActs(...acts));
   return capFrag(capErr(t(SP_ERR_KEY[view] || "sp.err.unknown"), calm), hint, notSent, capActs(...acts));
 }
 // 最後一步失敗(④):下單程式自己會在 {time} 再試就照實講、平靜,鈕停用到那時(同 r-451);沒有在重試、或時刻已過 = 紅
@@ -448,8 +456,11 @@ function spSimBody(view, sc) {
     const go = spDesc(capBtn("btn-fill", t("sp.sim.go"), () => spStep("sim_test"), "sp-sim-go", off || closed), closed);
     return capFrag(capDo(t("sp.sim.do")), closed ? spWhy(spP("cx-hint", t(spCloud() ? "sp.sim.closedCloud" : "sp.sim.closed", { when: spWhen(nx) }))) : spP("cx-hint", t("sp.sim.hint")), notSent, capActs(go, sign));
   }
+  if (view === "s-cut") return capFrag(capErr(t("sp.sim.cut"), true), SP.msg && SP.msg.step === "probe" && !SP_FRAME_ERR[SP.msg.code] ? capErr(t("pres.err.generic")) : null,
+    capActs(capBtn("btn-fill", t("cap.retry"), () => spStep("probe"), "sp-retry", off)));
   if (view === "s-notyet") return capFrag(capErr(t("sp.sim.notYet"), true), spP("cx-hint", t("sp.sim.notYetHint")), notSent,
-    capActs(SP.relogin ? capBtn("btn-fill", t("sp.confirm"), () => spStep("probe"), "sp-confirm", off) : spRetry("probe", null, off), sign));
+    capActs(SP.relogin ? capBtn("btn-fill", t("sp.confirm"), () => spStep("probe"), "sp-confirm", off) : spRetry("probe", null, off),
+      spCanResend(sc, SP, { now: Date.now(), cloud: spCloud() }) ? capBtn("btn-out", t("sp.sim.again"), () => spStep("sim_test"), "sp-sim-again", off) : null, sign));
   // 18:00 後被擋(sim.state tw_ip):〔再送一次〕停用到機器說的下一次開窗(next_open_at)
   if (view === "s-twip") { const nxo = spSec(sc, "sim").next_open_at, wait = typeof nxo !== "number" || nxo * 1000 > Date.now();
     return capFrag(spWhy(capErr(t("sp.sim.twIp"), true)), notSent, capActs(spDesc(capBtn("btn-out", t("sp.sim.again"), () => spStep("sim_test"), "sp-sim-again", off || wait), wait))); }
@@ -482,7 +493,7 @@ function spRows(view, sc) {
   const loginErr = view.indexOf("r-") === 0 && ["r-setup", "r-setup-fail", "r-login", "r-ready"].indexOf(view) < 0;
   const loginDone = probe.status === "ok" || (probe.status === "failed" && probe.state === "not_signed") || ["w-run", "w-fail", "done", "w-ready"].indexOf(view) >= 0 || view.indexOf("s-") === 0;
   if (view === "r-login" || view === "r-ready") add(SP.msg && SP.msg.step === "probe" && !SP_FRAME_ERR[SP.msg.code] && view === "r-ready" ? capRow("bad", t("sp.s.login"), "", capFrag(capErr(t("pres.err.generic")), capActs(spRetry("probe", null, off)))) : runRow(t("sp.s.login"), t("sp.s.loginRun")));
-  else if (loginErr) add(capRow(view === "r-net" || view === "r-451" ? "cur" : "bad", t("sp.s.login"), "", spLoginBody(view, sc)));
+  else if (loginErr) add(capRow(view === "r-net" || view === "r-451" || view === "r-cut" ? "cur" : "bad", t("sp.s.login"), "", spLoginBody(view, sc)));
   else add(capRow(loginDone ? "done" : "todo", t("sp.s.login"), loginDone ? t("sp.s.loginDone") : ""));
   // ③ 已簽的人看不到(不畫成「已略過」)
   if (spSimRow(sc, view)) {

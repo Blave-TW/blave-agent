@@ -5,6 +5,7 @@
 const GATE = require("./_electron_gate");
 const path = require("path"), fs = require("fs"), os = require("os");
 const BT = require("./_browser_turn");
+const PAINT = require("./_painting");
 const SHELL = path.join(__dirname, "..", "shell");
 let red = 0; const ok = (n, c, d) => { console.log((c ? "PASS  " : "FAIL  ") + n + (c ? "" : "  " + JSON.stringify(d))); if (!c) red++; };
 const CHART = "https://www.tradingview.com/chart/";
@@ -40,12 +41,13 @@ function live() {
     const win = new BrowserWindow({ width: 1200, height: 800, show: false, focusable: false, opacity: 0, skipTaskbar: true }); await win.loadURL("data:text/html,<p>host</p>"); win.setIgnoreMouseEvents(true); win.showInactive();
     await session.fromPartition("persist:agent-browser").protocol.handle("https", () => new Response(chartHtml, { headers: { "content-type": "text/html" } }));   // 不連外
     const B = require(path.join(SHELL, "browser")).createBrowser({ electron, stateDir: path.join(app.getPath("userData"), "a"), getWin: () => win, uiLang: () => "zh", track: () => {}, trackUserTab: () => {}, version: "test", tvDraw: true, reducedMotion: () => true });
-    const raw = (n, a) => B._call(n, a || {}, { live: () => true }), call = async (n, a) => JSON.parse((await raw(n, a)).content[0].text);
+    const INPUT = /^browser_(click|fill|type|press)$/;   // agent 會送真滑鼠、真按鍵的工具
+    const raw = async (n, a) => { if (INPUT.test(n)) await PAINT.ready(win, [electron.webContents.getAllWebContents().find((w) => w.getURL() === CHART)]); return B._call(n, a || {}, { live: () => true }); }, call = async (n, a) => JSON.parse((await raw(n, a)).content[0].text);
     const turn = async () => { BT.end(B); const M = await BT.begin(B, win, "desktop-chartlook1", { userSent: true }); return M.page && M.page.tab; };
     try {
       const made = B.showLive(CHART), t = B._tabs.get(made.id); B.expand(made.id, { x: 0, y: 0, width: 900, height: 700 }); await until(() => t.status === "ready");
       const wc = electron.webContents.getAllWebContents().find((w) => w.getURL() === CHART), js = (c) => wc.executeJavaScript(c);
-      const set = async (o) => { await js(`Object.assign(S,${JSON.stringify(o)});draw();new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(1))))`); };
+      const set = async (o) => { await js(`Object.assign(S,${JSON.stringify(o)});draw();0`); await PAINT.ready(win, [wc]); };   // 畫完等它真的出了兩格;等不到就紅,不會一直等
       let T = await turn(), off = 0;
       /* 截圖 → { 左端, 右端 }(換回頁面的座標,找不到是 null)、左下角的亮度 */
       const look = async () => {
@@ -72,7 +74,7 @@ function live() {
       await call("browser_fill", { tab: T, ref, text: "BBB" }); const e = await call("browser_press", { tab: T, key: "Enter" }); p = await look(); ok("agent 換商品:下一張截圖是新的那張圖,標題也是", e.ok === true && /^BBB /.test(p.title) && (await fits(p)), [e.error, p]);
       await set({ sym: "AAA" }); const was = T; T = await turn(); p = await look(); ok("他自己換回原來的商品、回答問題送出:同一個代號,截圖與標題都是現在這張", T === was && /^AAA /.test(p.title) && (await fits(p)), [was, T, p]);
       console.log("      截圖上的端點離頁面上的位置最多 " + off.toFixed(2) + " px(頁面座標)");
-    } catch (e) { ok("沒有例外", false, String((e && e.stack) || e)); }
+    } catch (e) { ok(PAINT.label(e) || "沒有例外", false, String((e && e.stack) || e)); }
     BT.end(B); for (const t of B._tabs.all()) B._tabs.close(t.id);
     await until(() => !electron.webContents.getAllWebContents().some((w) => w.id !== win.webContents.id && !w.isDestroyed()), 5000);
     console.log(red ? `\n${red} FAILED` : "\nALL PASS"); app.exit(red ? 1 : 0);

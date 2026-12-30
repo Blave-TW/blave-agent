@@ -4,8 +4,10 @@
 const GATE = require("./_electron_gate");
 const path = require("path"), fs = require("fs"), os = require("os");
 const BT = require("./_browser_turn");
+const PAINT = require("./_painting");
 const SHELL = path.join(__dirname, "..", "shell");
 let red = 0; const ok = (n, c, d) => { console.log((c ? "PASS  " : "FAIL  ") + n + (c ? "" : "  " + JSON.stringify(d))); if (!c) red++; };
+const INPUT = /^browser_(click|fill|type|press)$/;   // agent 會送真滑鼠、真按鍵的工具
 const SITE = "https://site.test/signin", IDP = "https://accounts.google.com/";
 
 if (process.versions.electron) live(); else main();
@@ -34,7 +36,7 @@ function live() {
     const mk = async (id) => { const t = B._tabs.get(id); B.expand(id, { x: 0, y: 0, width: 900, height: 600 }); await until(() => t.status === "ready");
       const wc = electron.webContents.getAllWebContents().find((w) => w !== win.webContents && !w.isDestroyed() && w.getURL().startsWith("https://site.test/"));
       let f = null; await until(() => (f = wc.mainFrame.framesInSubtree.find((x) => x.url === IDP + "button"))); await until(() => f.executeJavaScript("!!window.go")); await nap(400);
-      return { t, wc, f, apart: f.processId !== wc.mainFrame.processId, press: async (x, y) => { for (const type of ["mousePressed", "mouseReleased"]) await wc.debugger.sendCommand("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }); },
+      return { t, wc, f, apart: f.processId !== wc.mainFrame.processId, press: async (x, y) => { await PAINT.ready(win, [wc, f]); for (const type of ["mousePressed", "mouseReleased"]) await wc.debugger.sendCommand("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }); },
         script: (c) => f.executeJavaScript(c), asked: () => f.executeJavaScript("window.n") }; };
     const shutTab = async (p) => { await shut(); B._tabs.close(p.t.id); await until(() => p.wc.isDestroyed()); };
     try {
@@ -56,7 +58,7 @@ function live() {
       ok("先點過頁面再按:照舊開", await until(popup, 2000));
       await shutTab(p);
       // ── agent 開的分頁
-      const M = await BT.begin(B, win, "desktop-signinpress1"), call = async (n, a) => JSON.parse((await B._call(n, a || {}, { live: () => true })).content[0].text);
+      const M = await BT.begin(B, win, "desktop-signinpress1"), call = async (n, a) => { if (INPUT.test(n)) await PAINT.ready(win, [p.wc]); return JSON.parse((await B._call(n, a || {}, { live: () => true })).content[0].text); };
       ok("(替身)回合開了", !!M);
       const o = await call("browser_open", { url: SITE + "?3" }); await call("browser_wait", { tab: o.tab }); p = await mk(B._tabs.byAlias(o.tab).id);
       await nap(3200); await p.script("go()"); await nap(300); ok("agent 開的分頁,沒有人按:不開", !popup());
@@ -66,7 +68,7 @@ function live() {
       await p.press(100, 125); const mine = await until(popup, 2000);
       ok("用戶按 iframe 裡的鈕:第一下就開,而且算他接手", mine && p.t.userControl === true, [mine, p.t.userControl]);
       await shutTab(p);
-    } catch (e) { ok("沒有丟例外", false, String(e && e.stack)); }
+    } catch (e) { ok(PAINT.label(e) || "沒有丟例外", false, String(e && e.stack)); }
     const rest = electron.webContents.getAllWebContents().filter((x) => x !== win.webContents && !x.isDestroyed());
     for (const tab of B._tabs.all()) B._tabs.close(tab.id); await until(() => rest.every((x) => x.isDestroyed()), 5000);
     console.log(red ? `\n${red} FAILED` : "\nALL PASS"); app.exit(red ? 1 : 0);

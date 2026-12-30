@@ -572,7 +572,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
       q(R()) === true && q(R({ config: { amounts: { a: 1 } } })) === false && q(R({ last_reconcile: { ledger: { BTCUSDT: { side: "long", size: 5 } } } })) === false
       && q(R({ halt: { halted: true } })) === true && q(R({ daemon: { reconciler: { running: true } } })) === false);
     // 頁首簡化 §7:解除連接後又連回來(金額全是 0)不落這條,講「已暫停，停損也不執行 · 還沒有策略設定金額」
-    ok("狀態行:halted 而且 trAppRestartQuiet → tr.notStarted(不講重開);解除連接後又連回來那一態除外", /if \(!ask && !done && trAppRestartQuiet\(r\) && !\(trHeadSimple\(r, TR\.acctDone\) && \/\^\(\?:exchange unbound\|venue rebind\)\/\.test\(String\(\(r\.halt && r\.halt\.reason\) \|\| ""\)\)\)\) p = P\(t\("tr\.s\.off"\), t\("tr\.notStarted"\)\);/.test(src)); }
+    ok("狀態行:halted 而且 trAppRestartQuiet → tr.notStarted(不講重開);解除連接後又連回來那一態除外", /if \(!ask && !done && trAppRestartQuiet\(r\) && !\(trHeadSimple\(r, TR\.acctDone\) && \/\^\(\?:exchange unbound\|venue rebind\|first bind\)\/\.test\(String\(\(r\.halt && r\.halt\.reason\) \|\| ""\)\)\)\) p = P\(t\("tr\.s\.off"\), t\("tr\.notStarted"\)\);/.test(src)); }
   // 第 8 列:補齊會送出的單(取自部位表的差額)
   { ctx.TR = bag({ binance: V }); ctx.TR.st.report.account.read_at = Math.floor(Date.now() / 1000);
     const w = vm.runInContext("TR = this.TR; ((trCatchPlan(TR.st.report) || {}).text || null)", ctx);
@@ -1135,7 +1135,7 @@ ok("設計稽核電腦版必改 1:合計算不出來 → 啟動框只寫「照�
   ok("建議:「策略外」標籤同「合約」那一階(ink-3、一般字重);有說明的欄頭字畫虛線底線", /\.pf-tbl \.mkt-tag\.own-tag \{ color: var\(--ink-3\); font-weight: 400; \}/.test(css) && /\.pf-tbl th \.th-tip \{ cursor: help; text-decoration: underline dotted;/.test(css)); }
 ok("1264 寬開著聊天欄(Windows 捲軸佔 17px):中欄 ≤ 600 時表頭可以折行,金額表收得進去不冒橫向捲軸",
   /@container \(max-width: 600px\) \{\n  \.pf-tbl th \{ white-space: normal; vertical-align: bottom; \}\n\}/.test(fs.readFileSync(path.join(R, "trade.css"), "utf8")));
-// 備案 B(post-connect-flow):統一綁好頁主鈕「完成」、關框停在自動下單;Z 時原因行換描邊鈕「到策略組合」;統一一支台指期策略都沒有時選擇框給出口;埋點 cfg_go_start
+// 備案 B(post-connect-flow):統一綁好頁主鈕「完成」、關框停在自動下單;Z 時原因行換描邊鈕「到策略組合」;統一一支台指期策略都沒有時選擇框給〔新增策略〕;埋點 cfg_go_start
 { const pres = fs.readFileSync(path.join(R, "president.js"), "utf8"), S = fs.readFileSync(path.join(R, "strings.js"), "utf8"), tel = fs.readFileSync(path.join(R, "..", "telemetry.js"), "utf8");
   ok("統一綁好頁:主鈕 pres.done.ok(完成／Done),pres.done.go 退場;按了關框、停在自動下單(從配置頁草稿連的留在配置頁接著自動儲存,Wei 12-16)", /view === "d-done" \? t\("pres\.done\.ok"\)/.test(pres) && /cxModalClose\(true\); if \(!\(TR\.open && TR\.view === "tr"\) && !\(typeof cfgAutoStay === "function" && cfgAutoStay\(\)\)\) trOpen\(\);/.test(pres)
     && S.includes('"pres.done.ok": "完成"') && S.includes('"pres.done.ok": "Done"') && !/"pres\.done\.go"/.test(S));
@@ -1147,7 +1147,8 @@ ok("1264 寬開著聊天欄(Windows 捲軸佔 17px):中欄 ≤ 600 時表頭可�
     /line\.append\(trUnrouted\(rr\)\.length \? t\("tr\.startOffNoRoute"\) : any \? t\("tr\.startOffNoVenueAmt", \{ venue: trVenueLabel\(vid, true\) \}\) : t\("tr\.cfgNull"\)\);/.test(src)
     && S.includes('"tr.startOffNoVenueAmt": "還沒有{venue}能下的策略金額。"') && S.includes('"tr.startOffNoVenueAmt": "No strategy has an amount {venue} can trade yet."'));
   ok("pres.s.worker* 改名:連上統一／連線中…／沒有讀到統一帳戶…(跟頁首的「下單程式」分開)", S.includes('"pres.s.worker": "連上統一"') && S.includes('"pres.s.workerRun": "連線中…"') && S.includes('"pres.s.workerFail": "沒有讀到統一帳戶。再試一次，還是不行就看設定 › 帳戶的狀態。"'));
-  ok("選擇策略框:每一列都被「只下台指期」鎖住 → 清單底下 tr.pick.noTxf + 到策略庫(關框、開策略庫)", /if \(!mg && rows\.length && rows\.every\(\(r\) => r\.note === "txf"\)\) \{/.test(src) && /psClose\(\); if \(typeof libOpen === "function"\) libOpen\(\);/.test(src) && S.includes('"tr.pick.noTxf": "還沒有台指期策略。"'));
+  ok("選擇策略框:每一列都被「只下台指期」鎖住 → 清單底下 tr.pick.noTxf +〔新增策略〕(先存開框的鈕、關框、開新增策略框),這一段不導去策略庫", (() => { const i = src.indexOf('if (!mg && rows.length && rows.every((r) => r.note === "txf")) {'), seg = i < 0 ? "" : src.slice(i, src.indexOf("\n  }\n", i));
+      return /t\("tr\.pick\.noTxf"\)[^\n]*t\("ns\.chip"\)/.test(seg) && /const o = psOpener; psClose\(\); if \(typeof nsOpen === "function"\) nsOpen\(o\);/.test(seg) && !/libOpen|lib\.nav/.test(seg); })() && S.includes('"tr.pick.noTxf": "還沒有台指期策略。"'));
   ok("埋點:cfg_go_start 在白名單、按「到自動下單啟動」時送;post_connect_to_cfg 不加", /"cfg_go_start",/.test(tel) && /"mg_run_now",/.test(tel) && /trackFeature\("cfg_go_start"\)/.test(src) && !/post_connect_to_cfg/.test(tel + src)); }
 // 設計師:句中的 venue 用各語言自己的名字(zh 統一期貨／en President Futures,不混中英);「5 口」接「的部位」不留空白
 { const S = fs.readFileSync(path.join(R, "strings.js"), "utf8");
@@ -1632,7 +1633,7 @@ ok("回測卡:btWaiting 時只寫 mg.btWaitPerf + 取消(不畫進度條、不�
 ok("別的方法算的那份:不照畫、不講「是別的方法算的」(mgPropOtherAlloc／mg.propOtherAlloc 拿掉);計算中(手動重算等更新績效那段不算)或失敗時 mpsProp 是 null;套用只認 mgProposal",
   !/mgPropOtherAlloc|mgOtherProp|mg\.propOtherAlloc/.test(psrc) && /function mpsProp\(\) \{ const G = mgBag\(\); return \(mgOptWaiting\(G\) && !G\.optWaiting\) \|\| mgOptErrNow\(G\) \? null : mgProposal\(\); \}/.test(psrc)
   && /if \(!mgProposal\(\) \|\|/.test(cutF(psrc, "mgApply")) && /ap\.setAttribute\("aria-describedby", "mg-apply-why"\)/.test(cutF(psrc, "mgBuildPage")) && /why\.setAttribute\("role", "status"\)/.test(cutF(psrc, "mgBuildPage")));
-let psPromise = null;
+let psPromise = null, psNoTxf = null;
 // ── 0.1.44 〔套用金額〕停用原因可點(mockup apply-why-links B 版)、策略名可點、目標波動算不出停用 ──
 { const STR = fs.readFileSync(path.join(R, "strings.js"), "utf8"), box = { }; vm.runInNewContext(STR.replace(/^const /gm, "var ") + "\nthis.out = typeof STRINGS !== 'undefined' ? STRINGS : null;", box);
   const CAT = box.out, WHY = psrc.slice(psrc.indexOf("const MG_WHY_FIX"), psrc.indexOf("function mgWhyParts")), cut = (...ns) => ns.map((n) => cutF(psrc, n)).join("\n");
@@ -1711,6 +1712,18 @@ let psPromise = null;
       ok("〔改配置〕預勾優化這組:可勾的勾上;被下單鎖鎖住的新標的(優化裡有)勾不上;配置已有的存量沒在優化裡 = 不勾、不鎖(確認框講移出);鎖照配置算", by.a.checked === true && by.a.locked === false && by.b.checked === false && by.b.locked === true && by.kept.checked === false && by.kept.locked === false && by.tx.checked === false && by.tx.locked === false, J(by));
       ok("框頭講改的是配置;沒帶 check 的路徑不動標題", E("ps-title").textContent === "mg.why.pickTitle" && /if \(psFromWhy\) \{ rows\.forEach/.test(cutF(src, "psOpen")));
     }); }
+  // 只下台指期、手上都不是台指期策略:真的按〔新增策略〕;空清單那顆照舊到策略庫
+  { const run = async (rows, fk) => { const els = {}, log = [], E = (id) => els[id] || (els[id] = Object.assign(mkEl("div", id), { classList: { toggle() {}, add() {}, remove() {} }, querySelector: () => E("head") })); E("ps-scrim").hidden = true;
+      const S0 = { env: "local", list: [], open: true, view: "po" }, opener = Object.assign(mkEl("button"), { id: "tr-pick" });
+      const c = vm.createContext({ TR: S0, TR_BAGS: { local: S0 }, ENV: { cur: "local" }, $: E, t: (k) => k, trEl: (g, cl, x) => mkEl(g, cl, x), psLoading: false, psMode: null, psOpener: null, psFromWhy: false, psToAmt: false, requestAnimationFrame: () => {}, trLoadStrategies: async () => {}, trPickOff: () => false,
+        mgMembers: () => [], trNames: () => [], trReport: () => ({}), trFor: () => null, trPickRows: () => rows, psAmountRows: () => rows, psAutoTrack: () => {}, trackFeature: (n) => log.push(n), envDotsUp: () => false, envRunDot: () => false, psRow: () => mkEl("label"), psRefocus: () => log.push("refocus"),
+        trPickPrefs: () => ({ flags: {}, order: [] }), trVenueId: () => "president", libOpen: () => log.push("lib"), nsOpen: (o) => log.push("ns:" + (o === opener) + ":" + E("ps-scrim").hidden) });
+      vm.runInContext("var trTwdVenueLock = () => null, trTwStockSelf = () => null, trStaleBacktest = () => null, trPoVenue = () => 'president', trAutoFor = () => null;\nasync " + cutF(src, "psOpen") + "\n" + cutF(src, "psClose") + "\nthis.run = psOpen;", c);
+      await c.run(opener); const all = E("ps-list").kids.reduce((a, k) => a.concat(k.kids || []), []), b = all.find((x) => x.dataset && x.dataset.fk === fk); log.length = 0; if (b) b.on.click(); return [b && b.textContent, log.join(), all.filter((x) => x.dataset && x.dataset.fk).length]; };
+    const txf = { name: "a", note: "txf", locked: true };
+    psNoTxf = Promise.all([run([txf, { ...txf, name: "b" }], "pick-notxf"), run([], "pick-empty"), run([txf, { name: "c", note: null }], "pick-notxf")]).then(([no, em, mix]) => {
+      ok("選擇策略框按〔新增策略〕:記 pick_new、選擇框先關、新增策略框拿到開框的那顆鈕;有一列不是台指期鎖就不出;一支都沒有照舊到策略庫",
+        J(no) === J(["ns.chip", "pick_new,ns:true:true", 1]) && J(em) === J(["lib.nav", "lib", 1]) && mix[2] === 0, J([no, em, mix])); }); }
   { const ap = cutF(src, "psApply"), cl = cutF(src, "psClose");
     ok("確定後留在優化分頁、焦點落〔套用金額〕,不搬去配置金額格;取消回連結,連結被重畫換掉就憑 data-fk 找", ap.indexOf("if (fromWhy) {") > ap.indexOf("poPaintCfg();") && ap.indexOf("if (fromWhy) {") < ap.indexOf('querySelectorAll(".amt-in")') && /const ap = \$\("mg-apply"\); if \(ap && !ap\.disabled\) ap\.focus\(\);/.test(ap)
       && /else if \(!\(fromWhy && mgWhyFocus\(\)\)\) psRefocus\(\);/.test(cl) && /\$\("ps-title"\)\.textContent = t\("tr\.pick\.title"\);/.test(cl)); }
@@ -1770,4 +1783,4 @@ let psPromise = null;
     ok("權重被另一次計算換掉(這一組送過、現在沒有權重):不自動重送,鈕下講 mg.why.replaced(go run 只出字,同網頁 workspace_mg_why_replaced);別的一組、還沒選方法照舊",
       rr.why === "mg.why.replacedlink:run" && rr.log.includes('fix:{"go":"run"}') && !rr.err && ro.why === "mg.applyWhyWait" && rn.why === "mg.needAlloc", J([rr.why, rr.log, ro.why, rn.why])); }
   ok("§4:優化失敗紅字＋〔重試〕(via retry)", re.err && re.why === "mg.optError{e}lib.retry" && !!re.retry && (re.retry.on.click(), re.log[0] === "run:retry"), J(re)); }
-Promise.all([btCancelTest, freshTest, pollTest, orderTest, liteTest, refreshEdgeTest, cancelGenTest, runNowTest, refreshFlagTest, global.__sizingCloudTest, global.__cfgAutoTest, mgOptTest, psPromise]).then(() => { console.log(red ? `\n${red} 項沒過` : "\nALL PASS"); process.exit(red ? 1 : 0); });
+Promise.all([btCancelTest, freshTest, pollTest, orderTest, liteTest, refreshEdgeTest, cancelGenTest, runNowTest, refreshFlagTest, global.__sizingCloudTest, global.__cfgAutoTest, mgOptTest, psPromise, psNoTxf]).then(() => { console.log(red ? `\n${red} 項沒過` : "\nALL PASS"); process.exit(red ? 1 : 0); });

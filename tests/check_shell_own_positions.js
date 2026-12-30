@@ -32,7 +32,7 @@ var t = (k) => k, LANG = "en", TR = { st: { alive: true, report: null } };
 eval(cut("/* ── 純邏輯(", "/* ── 純邏輯到此").replace(/^const /gm, "var ") + "\n" + cut("/* ── 視角純邏輯(", "/* ── 視角純邏輯到此").replace(/^const /gm, "var ") + "\n"
   + cut("/* 下單方式沒做完(", "// 交給主行程的字").replace(/^const /gm, "var ") + "\n" + ["trOrderErrText", "trHaltedNow"].map(fnSrc).join("\n") + "\n"
   + ["trEl", "trSec", "trHead", "trTipLabel", "trMoneyInto", "trFmt", "trFmt2", "trFmtPrice", "trLotsFmt", "trLotsTgtFmt", "trUnit", "trCcy", "trReport", "trContracts", "trVenueId", "trQuoteMap", "trZoneLabel", "trZoneUnit",
-    "trLivePositions", "trCfBookBad", "trTwBroker", "trBook", "trTwClosedKeys", "trGatedKeys", "trRowUnrouted", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trTwNamesWant", "trTwName", "trTwNameEl", "trPosDetail", "trManualPart", "trStored", "trEquity", "trTxfPrice", "trNoSignalYet", "trVenueLabel", "trFundedHere", "trStopCaseAsk", "trCloseShut", "trCloseFactSay", "trCloseSelf", "trCloseNotFilled", "trCloseRowGone", "trWholeReport", "trWholeSt", "trEvStrat"].map(fnSrc).join("\n"));
+    "trLivePositions", "trCfBookBad", "trTwBroker", "trBook", "trTwClosedKeys", "trGatedKeys", "trRowUnrouted", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trTwNamesWant", "trTwName", "trTwNameEl", "trPosDetail", "trManualPart", "trStored", "trEquity", "trTxfPrice", "trNoSignalYet", "trVenueLabel", "trFundedHere", "trStopCaseAsk", "trCloseShut", "trCloseFactSay", "trCloseSelf", "trCloseWaitsSay", "trCloseSome", "trEntryStreak", "trCloseNotFilled", "trCloseRowGone", "trWholeReport", "trWholeSt", "trEvStrat"].map(fnSrc).join("\n"));
 var trTipSeq = 0;
 var trVenueKind = (id) => (id === "binance" ? "crypto" : id === "capital" ? "tw" : null);
 TR.list = []; TR.just = null; TR.env = "local";
@@ -253,5 +253,33 @@ ok("字串表有兩個 key(策略外小標、表底說明)", /"tr\.unmanagedTag"
   ok("停損剩 5、翻向到 −3:兩邊都不到門檻,平倉那張機器照送", sells(one(480, 5, 3, -1, {}, G), 8), one(480, 5, 3, -1, {}, G));
   const near = one(480, 300, 450, 1, { gated: true }, G);
   ok("差整本 30、不到減倉門檻 50 → 不動", hold(near) && mark(near), near); }
+/* 台灣期貨商的「策略外」:讀帳與對帳誰較新都畫一樣、讀不到留列寫「—」、Blave 的單在等回報時不出(designer tw-outside-display)。跟網頁吃同一份 fixture */
+{ const FX = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "outside_lots_view.json"), "utf8")), keep = t, kind = trVenueKind; trVenueKind = () => null;
+  t = (k, v) => k + (v && v.n !== undefined ? "(" + v.n + ")" : v && v.v !== undefined ? "(" + v.v + ")" : "");
+  const at = Date.parse(FX.snap + "Z") / 1000, PR = { TMF: "txfProd.tmf", MXF: "txfProd.mxf", TXF: "txfProd.txf" }, num = (s) => { const m = /[+−-]?\d+/.exec(s); return m ? Number(m[0].replace("−", "-")) : null; };
+  const pos = (o) => Object.fromEntries(Object.keys(o || {}).map((k) => [k, { side: o[k] < 0 ? "short" : "long", size: Math.abs(o[k]), exchange: "x" }]));
+  const tds = (tr) => tr.children.filter((x) => x.tag === "td");   // 只看這一列自己的格:拒單那行在樁上會掛進這一列
+  const withDet = (c) => { const o = pos(c.positions); Object.keys(c.detail || {}).forEach((k) => Object.assign(o[k], c.detail[k])); return o; };
+  const st = { S_TMF: { symbol: "TMF", position: 1, market: "tw" }, S_MXF: { symbol: "MXF", position: 1, market: "tw" } };
+  const rep = (c, src) => ({ venues: { [c.venue]: V.binance }, self_ledger: true, states: st, order_errors: c.errors, config: { amounts: Object.fromEntries(Object.keys(c.target).map((k) => ["S_" + k, c.target[k]])) },
+    president_connect: { worker: { status: "ok", ok_at: 1 } }, reconciler: { alive: true }, order_unconfirmed: [],
+    last_reconcile: Object.assign({ ts: FX.snap, target: {}, actual: pos(c.actual), orders: [], gates: {} }, c.ledger ? { ledger: pos(c.ledger) } : {}, "outside" in c ? { outside: c.outside } : {}),
+    account: { read_at: at + (src === "account" ? 60 : -60), venues: c.entry === null ? {} : { [c.venue]: c.entry || { ok: true, equity: 5, currency: "TWD", positions: withDet(c) } } } });
+  const draw = (r) => { TR.st.report = r; const box = new N("div"), out = []; box.appendChild(poSigTable(r, r.config.amounts, st, "trade"));
+    box.tags("tbody").flatMap((tb) => tb.tags("tr")).forEach((tr) => { const td = tds(tr).map((x) => x.textContent), m = /po\.(manualPart|acctActual)\(([^ )]+)/.exec(td[0]);
+      if (td.length === 4) out.push([Object.keys(PR).find((k) => td[0].includes(PR[k])), /unmanagedTag/.test(td[0]) ? "out" : "in", num(td[2]), num(td[3]), ""]); else if (m && out.length) out[out.length - 1][4] = (m[1] === "manualPart" ? "manual " : "acct ") + num(m[2]); }); return out; };
+  FX.cases.forEach((c) => { const bad = []; for (let i = 0; i < 5; i++) ["account", "snapshot"].forEach((src) => { const r = rep(c, src), was = J(r), got = draw(r); if (J(got) !== J(c.want[src]) || J(r) !== was) bad.push([src, got]); });
+    ok("策略外 · " + c.name, !bad.length, bad.slice(0, 2)); });
+  /* 細節行與表底合計:均價、未實現、保證金是整個帳戶那一檔的,Blave 的單等回報時分不出含不含用戶的,那一列不寫、不進合計 */
+  FX.cases.filter((c) => c.want.lines).forEach((c) => ["account", "snapshot"].forEach((src) => { const r = rep(c, src); TR.st.report = r; const box = new N("div"); box.appendChild(poSigTable(r, r.config.amounts, st, "trade"));
+    const lines = []; let at0 = null; box.tags("tbody").flatMap((tb) => tb.tags("tr")).forEach((tr) => { const td = tds(tr); if (td.length === 4) at0 = Object.keys(PR).find((k) => td[0].textContent.includes(PR[k])); else if (/po\.dEntry/.test(tr.textContent)) lines.push(at0); });
+    const f = box.tags("div").filter((d) => /po-foot/.test(d.className)).map((d) => d.textContent).join(""), got = (k) => { const m = new RegExp(k + "\\(([+\\d,]+)").exec(f); return m ? Number(m[1].replace(/[+,]/g, "")) : null; }, sums = [got("po\\.dUpnl"), got("po\\.dMargin")];
+    ok("策略外(" + src + ")· " + c.name, J(lines) === J(c.want.lines) && J(sums) === J(c.want.foot || [null, null]), [lines, sums, f]); }));
+  /* 兩個帳戶:只有 a2 在等回報 → a2 不列、原本那個照列(帳戶視圖把交易所名換回來,快照的鍵是交易所名) */
+  const c = FX.cases[0], one = rep(c, "snapshot"), e = Object.assign({}, FX.cases.find((x) => x.errors.length).errors[0]), row = (id) => ({ id, name: id, bound: true, alive: true, last_reconcile: one.last_reconcile, account: one.account.venues[c.venue] });
+  const two = Object.assign({}, one, { caps: ["multi_account"], trade_accounts: [row(c.venue), row(c.venue + "__a2")], order_errors: [e], venues: { [c.venue]: V.binance, [c.venue + "__a2"]: V.binance }, account: { read_at: at - 60, venues: { [c.venue]: one.account.venues[c.venue], [c.venue + "__a2"]: one.account.venues[c.venue] } } });
+  const seen = [c.venue, c.venue + "__a2"].map((id) => { const l = trAcctLens(two, id), bk = trBook(l, {}); return J([bk.unmanaged.MXF || null, bk.mute.has("MXF")]); });
+  ok("兩個帳戶同一個商品:只擋在等回報的那個", J(seen) === J(["[2,false]", "[null,true]"]), seen);
+  t = keep; trVenueKind = kind; }
 console.log(red ? `\n${red} 項沒過` : "\n全部通過");
 process.exit(red ? 1 : 0);

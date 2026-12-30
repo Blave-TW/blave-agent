@@ -421,13 +421,13 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     const live = !!(child && secret);
     if (!live && cmd !== "halt") return { ok: false, error: "DAEMON_DOWN" };
     if (stops !== null && stopSeq(args) !== stops) return { ok: false, error: "SUPERSEDED" };
-    /* 解除帳戶成功:單帳戶、或解除的就是有記錄的那一個 → 曲線重新起算;解除別的帳戶,有記錄的那一個的曲線不動。
-       記的是哪一個要在送出之前看,之後的回報裡它可能已經不見了。
+    /* 解除帳戶成功:那個帳戶的曲線重新起算,別的帳戶不動(eqUnbound)。還剩哪些帳戶要在送出之前先看一次(status() 記進 eqBound)。
        平倉後解除:機器平完才自己刪金鑰——曲線的 reset 與時間軸的「解除」等回報裡那一家真的不見了才記(status()) */
-    const unbinds = cmd === "credentials_remove" || cmd === "close_then_unbind", cuts = unbinds && (!args.account || args.account === liveId(status().report));
+    const unbinds = cmd === "credentials_remove" || cmd === "close_then_unbind";
+    if (unbinds) status();
     const unbound = () => {
-      if (cmd === "close_then_unbind") (args.account ? [args.account] : unbindVenues(args.env)).forEach((id) => ubWaiting.set(id, { account: args.account, cuts }));
-      else if (cuts) eqReset();
+      if (cmd === "close_then_unbind") (args.account ? [args.account] : unbindVenues(args.env)).forEach((id) => ubWaiting.set(id, args.account));
+      else eqUnbound(args.account);
     };
     let id;
     try { fs.mkdirSync(inDir, { recursive: true }); id = writeCommand(cmd, args, live); }
@@ -460,14 +460,14 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
 
   /* 狀態檔原樣交出去,外加宿主這一側知道的事。檔案是 daemon 原子寫的,讀到一半的情形不存在;
      讀不到 / 壞掉 → report:null,畫面照「還沒有狀態」處理,不猜。 */
-  const ubWaiting = new Map();   // 帳戶代號(單帳戶是交易所名)→ { account 解除的帳戶(單帳戶的是 undefined), cuts 曲線要不要重新起算 }
+  const ubWaiting = new Map();   // 帳戶代號(單帳戶是交易所名)→ 解除的帳戶(單帳戶的是 undefined)
   function ubSettle(report) {
     const v = report && report.venues;
     if (!ubWaiting.size || !v || typeof v !== "object" || report.venues_unread === true) return;   // venues_unread:這一輪讀不到 .env,venues 是空的,不代表解除了
-    for (const [id, { account, cuts }] of [...ubWaiting]) {
+    for (const [id, account] of [...ubWaiting]) {
       if (acctCred(v, id)) continue;
       ubWaiting.delete(id);
-      if (cuts) eqReset();
+      eqUnbound(account);
       uiEvent("credentials_remove", null, account);
     }
   }
@@ -476,12 +476,13 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
   const closeSent = new Map();
   function closeAcked(id, a) { if (!a || (a.ok && CLOSING_RE.test(String(a.result || "")))) closeSent.set(id, Date.now()); else closeSent.delete(id); }
   function closingNow() { for (const [id, at] of closeSent) if (Date.now() - at >= CLOSE_SENT_MS) closeSent.delete(id); return closeSent.size > 0; }
+  const heartbeatMs = (report) => { const hb = report && report.daemon && Number(report.daemon.heartbeat_at); return hb ? (hb > 1e12 ? hb : hb * 1000) : 0; };
   function status() {
     let report = null;
     try { report = JSON.parse(fs.readFileSync(statusFile, "utf8")); } catch (_) { /* 還沒寫出來 */ }
+    if (report && !report.error && report.venues_unread !== true && report.venues && typeof report.venues === "object") eqBound = { ids: eqIds(report), at: heartbeatMs(report) };
     ubSettle(report);
-    const hb = report && report.daemon && Number(report.daemon.heartbeat_at);
-    const hbMs = hb ? (hb > 1e12 ? hb : hb * 1000) : 0;
+    const hbMs = heartbeatMs(report);
     const alive = !!child && !!hbMs && Date.now() - hbMs <= HEARTBEAT_DEAD_MS;
     // 在等鎖(nextAt = 下一次嘗試的時間)或重試剛起、還沒撐過 settle(nextAt:null)。重試用完 → null,畫面回到 lastExit.code === 3 的失敗狀態
     const lockRetry = lockTimer ? { attempt: lockTries, max: lockRetryMs.length, nextAt: lockNextAt }
@@ -492,12 +493,12 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
 
   /* ── 權益歷史 ─────────────────────────────────────────────
      雲端的權益曲線來自平台每小時的快照;電腦版沒有平台那一層,由宿主在 app 開著時自己記:
-     每個整點一筆(外加連上之後的第一筆),寫進 state/equity_history.jsonl。只記讀成功的帳戶;
+     每個連著的帳戶每個整點一筆(外加連上之後的第一筆),寫進 state/equity_history.jsonl。只記讀成功的帳戶;
      app 關著的時段就是沒有點(畫面斷線不插值)。解除綁定寫一筆 reset,之後的曲線從新帳戶重新起算——
-     模擬帳戶的 10,000 跟下一個帳戶的淨值不能連成一條線。 */
+     模擬帳戶的 10,000 跟下一個帳戶的淨值不能連成一條線。reset 帶 venue = 只切那個帳戶,沒帶 = 全部切掉。 */
   const eqFile = path.join(stateDir, "equity_history.jsonl");
-  let eqTimer = null, eqLast = null;          // eqLast = {venue, bucket}:同一小時同一帳戶只記一筆
-  /* 記哪一個帳戶:只看有沒有連著,不看這一輪讀不讀得到。接了多個帳戶時要是帳戶清單上的 id——
+  let eqTimer = null;
+  /* 畫面上的是哪一個帳戶:只看有沒有連著,不看這一輪讀不讀得到。接了多個帳戶時要是帳戶清單上的 id——
      固定鍵名的期貨商在 venues 裡是交易所名(capital),加開的那個帳戶是 capital__a2:名字對不上的不是帳戶,選了它就誰都沒記到。
      原本的帳戶都解除了、只剩後來加開的(venues 裡一個都對不上):記最早加開、還綁著的那一個。只當退路——照清單排會把原本的帳戶換掉。
      編號整台共用、不重複發(lib/accounts.next_seq),照它排,之後再加開也不會換人 */
@@ -508,8 +509,13 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     const own = Object.keys(v).filter((k) => v[k] && v[k].credentials && v[k].account && (!ta || ta.some((x) => x && x.id === k))).sort()[0];
     return own || (ta || []).filter((x) => x && x.bound === true && acctSeq(String(x.id))).map((x) => x.id).sort((a, b) => acctSeq(a) - acctSeq(b))[0] || null;
   }
-  function liveAccount(report) {
-    const a = (report && report.account && report.account.venues) || {}, id = liveId(report), e = id && a[id];
+  // 要記的帳戶:清單上每一個連著的(暫停中的也是,帳上可能還有部位);沒有清單的只有 liveId 那一個
+  function eqIds(report) {
+    const v = (report && report.venues) || {}, own = (id) => !!(v[id] && v[id].credentials && v[id].account), ta = acctList(report);
+    return ta ? ta.filter((x) => x && typeof x.id === "string" && (x.bound === true || own(x.id))).map((x) => x.id) : [liveId(report)].filter(Boolean);
+  }
+  function liveAccount(report, id = liveId(report)) {
+    const a = (report && report.account && report.account.venues) || {}, e = id && a[id];
     // bound:這次綁定的身分。解除後再綁同一家(不論從畫面或從聊天)bound 會換,曲線就不會連成一條(稽核 S9)
     const bound = boundTs(id), tot = e && e.ok ? liveTotal(e) : null;
     return tot ? { venue: id, equity: tot.v, basis: tot.basis, partial: tot.partial, currency: e.currency || null, bound } : null;
@@ -534,41 +540,85 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
       return m ? Number(m[1]) : null;
     } catch (_) { return null; }
   }
-  function eqAppend(row) { try { wsfile.append(eqFile, JSON.stringify(row) + "\n"); } catch (_) { /* 記不到就少一個點 */ } }
-  function eqReset() { eqAppend({ ts: Math.floor(Date.now() / 1000), reset: true }); eqLast = null; }
+  // 讀過的列留在記憶體(每分鐘要看、幾個帳戶一年好幾 MB),大小與修改時間對不上才重讀。null = 檔案在、這一下讀不到
+  let eqMem = null;
+  const eqStat = () => { const s = fs.statSync(eqFile); return { size: s.size, mtime: s.mtimeMs }; };
+  const eqFresh = (s) => !!eqMem && eqMem.size === s.size && eqMem.mtime === s.mtime;
+  function eqAppend(row) {
+    const line = JSON.stringify(row) + "\n";
+    try {
+      let had = false; try { had = eqFresh(eqStat()); } catch (_) { /* 還沒有檔案 */ }
+      wsfile.append(eqFile, line);
+      const s = eqStat();   // 沒寫成、沒寫全、別人也在寫:大小對不上,下次重讀
+      if (had && s.size === eqMem.size + Buffer.byteLength(line)) { eqMem.rows.push(JSON.parse(line)); eqMem.size = s.size; eqMem.mtime = s.mtime; } else eqMem = null;
+    } catch (_) { eqMem = null; /* 記不到就少一個點 */ }
+  }
+  function eqReset(id) { eqAppend({ ts: Math.floor(Date.now() / 1000), reset: true, ...(id ? { venue: id } : {}) }); }
+  const eqCuts = (r, id) => !!r.reset && (!r.venue || r.venue === id);
+  /* 解除了一個帳戶。只接一個帳戶的(指令沒帶帳戶)、或一個帳戶都不剩:全部切掉——只接一個帳戶時直接改連別家不寫 reset,
+     只切這一個會讓更早那一家的舊點跟之後連回來的別的帳戶接成一條。還有別的帳戶:只切它。
+     剩哪些看最後一份讀得到的回報(eqBound),扣掉之後才解除、那一份還沒寫到的;從沒讀到過就只切它,切掉的不會自己回來 */
+  let eqBound = null;
+  const eqGone = new Map();   // 帳戶 → 解除的時間(毫秒)
+  function eqUnbound(account) {
+    if (account) eqGone.set(account, Date.now());
+    const left = eqBound && eqBound.ids.filter((id) => id !== account && !(eqBound.at && eqGone.get(id) >= eqBound.at));
+    eqReset(account && (!left || left.length) ? account : null);
+  }
+  /* 一個帳戶現在這一段的點:最後一次 reset 之後、account_since 跟現在相同的。account_since 是機器端給的「從什麼時候起是現在這個交易所帳戶」
+     (runtime account_reader;沒換過是 null),同一個帳戶 id 換了交易所帳戶就會變,兩個帳戶才不會連成一條線。
+     這一輪是 null 或沒帶:沿用這個帳戶最後一點的,不跳回換之前的那一段。舊的點沒有這一欄,當成 null */
+  const eqSince = (r) => (r && Number.isInteger(r.account_since) && r.account_since > 0 ? r.account_since : null);
+  function eqSegment(rows, id, report) {
+    let from = 0;
+    rows.forEach((r, i) => { if (eqCuts(r, id)) from = i + 1; });
+    const own = rows.slice(from).filter((r) => !r.reset && r.venue === id && typeof r.equity === "number" && isFinite(r.equity));
+    const a = (report && report.account && report.account.venues) || {}, since = eqSince(a[id]) || eqSince(own[own.length - 1]);
+    return { since, pts: own.filter((r) => eqSince(r) === since) };
+  }
   function eqTick() {
     const st = status(); if (!st.alive) return;
-    const acc = liveAccount(st.report); if (!acc || acc.partial) return;
-    const ts = Math.floor(Date.now() / 1000), bucket = Math.floor(ts / 3600);
-    // 同一小時同一帳戶只記一筆——口徑換了(升級那一刻)照記,新口徑的第一個點不等到下一個整點
-    if (eqLast && eqLast.venue === acc.venue && eqLast.bucket === bucket && eqLast.basis === acc.basis) return;
-    if (!eqLast) {   // 行程剛起來:看檔尾,同一小時已經記過就不重記
-      const rows = eqRead(); const last = rows[rows.length - 1];
-      if (last && !last.reset && last.venue === acc.venue && Math.floor(last.ts / 3600) === bucket && eqBasis(last) === acc.basis) { eqLast = { venue: acc.venue, bucket, basis: acc.basis }; return; }
-    }
-    eqAppend({ ts, venue: acc.venue, equity: acc.equity, basis: acc.basis, currency: acc.currency, ...(acc.bound ? { bound: acc.bound } : {}) });
-    eqLast = { venue: acc.venue, bucket, basis: acc.basis };
+    eqIds(st.report).forEach((id) => eqNote(st.report, id));
   }
-  function eqRead() {
-    let txt = ""; try { txt = fs.readFileSync(eqFile, "utf8"); } catch (_) { return []; }
+  function eqNote(report, id) {
+    const acc = liveAccount(report, id); if (!acc || acc.partial) return;
+    const rows = eqLoad(); if (!rows) return;
+    // 剛解除、這份讀數還是解除之前讀的:記下去就是舊帳戶的錢接在新的一段前面
+    const cut = rows.filter((r) => eqCuts(r, id)).pop(); if (cut && report.account.read_at <= cut.ts) return;
+    const ts = Math.floor(Date.now() / 1000), bucket = Math.floor(ts / 3600);
+    /* 同一小時同一帳戶只記一筆,跟它自己這一段的最後一點比(檔尾可能是別的帳戶)。口徑換了(升級那一刻)、換了交易所帳戶照記,
+       新的第一個點不等到下一個整點 */
+    const { pts, since } = eqSegment(rows, id, report), last = pts[pts.length - 1];
+    if (last && Math.floor(last.ts / 3600) === bucket && eqBasis(last) === acc.basis) return;
+    eqAppend({ ts, venue: acc.venue, equity: acc.equity, basis: acc.basis, currency: acc.currency, ...(acc.bound ? { bound: acc.bound } : {}), ...(since ? { account_since: since } : {}) });
+  }
+  function eqLoad() {
+    let s, txt = "";
+    try { s = eqStat(); if (eqFresh(s)) return eqMem.rows; eqMem = null; txt = fs.readFileSync(eqFile, "utf8"); } catch (e) { eqMem = null; return e.code === "ENOENT" ? [] : null; }
     const out = [];
     for (const line of txt.split("\n")) { if (!line) continue; try { const r = JSON.parse(line); if (r && typeof r.ts === "number") out.push(r); } catch (_) { /* 壞行跳過 */ } }
+    if (!txt || txt.endsWith("\n")) eqMem = { ...s, rows: out };   // 最後一行沒寫完的不留:下一筆會接在它後面
     return out;
   }
-  /* 給畫面的形狀(renderer/trade.js 的 trLoadCurve):curve 只含最後一次 reset 之後、現在這個帳戶的點。
-     today = 今天(本地時間)第一個可用基準到現在的損益;本機帳戶讀取器沒有未實現,不帶 unrealized,畫面不畫那一格。
+  /* 不知道記哪一個帳戶(還沒有狀態檔、這一輪讀不到):從最後一個整點有記的那幾個裡挑,順序同 liveId。
+     只看那個整點:直接改連別家不寫 reset,更早那一家的舊點還在檔裡 */
+  function eqPick(rows, report) {
+    const open = new Map(), ta = acctList(report);
+    rows.forEach((r) => { if (!r.reset) open.set(r.venue, r.ts); else if (r.venue) open.delete(r.venue); else open.clear(); });
+    const hour = Math.floor(Math.max(...open.values()) / 3600);
+    return [...open.keys()].filter((id) => Math.floor(open.get(id) / 3600) === hour && (!ta || ta.some((x) => x && x.id === id)))
+      .sort((a, b) => acctSeq(a) - acctSeq(b) || (a < b ? -1 : 1))[0] || null;
+  }
+  /* 給畫面的形狀(renderer/trade.js 的 trLoadCurve):curve 只含現在這個帳戶這一段的點(eqSegment)。
+     today = 今天(本地時間)第一個可用基準到現在的損益,扣掉出入金;有解釋不了的資金進出是 null(dayPnl);本機帳戶讀取器沒有未實現,不帶 unrealized,畫面不畫那一格。
      total = 起算點之後的總筆數(裁區間之前);now = 現在的權益,畫面在區間只有一筆時拿來當線的終點,不寫進紀錄檔。
      venue = 這份屬於哪個帳戶(接了多個帳戶時畫面照它放在那個帳戶的頁);那個帳戶這一輪讀不到也是同一個 id、歷史照它篩,
-     連記哪一個都不知道(還沒有狀態檔)才是 null,那時照最後一筆那一家篩——有帳戶清單、它已經不在上面(解除了)就給空的,不掛在別的帳戶下面。currency:讀不到就用最後一筆的,都沒有是 null。
+     連記哪一個都不知道(還沒有狀態檔)才是 null,那時照 eqPick 挑的那一家篩——有帳戶清單、它已經不在上面(解除了)就給空的,不掛在別的帳戶下面。currency:讀不到就用最後一筆的,都沒有是 null。
      now 要跟紀錄同一種算法,對不上或讀不到就是 null:硬接會畫出假的漲跌(spec empty-no-sentences §3) */
   const EQ_NOW_MAX_S = 360;   // 帳戶每分鐘讀一次(runtime local_daemon.ACCOUNT_EVERY_S);超過就是連幾輪都沒讀到,不能叫「現在」
   function equity({ days } = {}) {
-    const rows = eqRead(); let from = 0;
-    rows.forEach((r, i) => { if (r.reset) from = i + 1; });
-    const st = status(), id = liveId(st.report), acc = liveAccount(st.report), bound = id ? boundTs(id) : null;
-    let pts = rows.slice(from).filter((r) => !r.reset && typeof r.equity === "number" && isFinite(r.equity));
-    const ta = acctList(st.report), last = pts.length ? pts[pts.length - 1].venue : null, venue = id || (!ta || ta.some((x) => x && x.id === last) ? last : null);
-    pts = pts.filter((r) => r.venue === venue);
+    const st = status(), rows = eqLoad() || [], id = liveId(st.report), acc = liveAccount(st.report), bound = id ? boundTs(id) : null;
+    let pts = eqSegment(rows, id || eqPick(rows, st.report), st.report).pts;
     let fresh = true;   // 有這次綁定的點;沒有時曲線照舊畫沒帶 bound 的舊點,但起算點給 null(畫面送「現在」,不拿換綁前的歷史算績效)
     if (bound) { const i = pts.findIndex((r) => r.bound === bound); fresh = i >= 0; pts = i >= 0 ? pts.slice(i).filter((r) => r.bound === bound) : pts.filter((r) => !r.bound); }
     const baseline = pts.length && fresh ? pts[0].ts : null;
@@ -581,8 +631,10 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     const before = same.filter((r) => r.ts < midS).pop(), first = same.find((r) => r.ts >= midS);
     // 「昨天最後一點」太舊(app 好幾天沒開)就不是今天的基準:退到今天第一點;兩個都沒有 → 不報當日損益
     const start = (before && midS - before.ts <= 12 * 3600 ? before : null) || first || null;
-    const today = acc && !acc.partial && start ? { pnl: acc.equity - start.equity, start_equity: start.equity } : null;
-    const total = pts.length, currency = (acc ? acc.currency : total && pts[total - 1].currency) || null, nowS = Math.floor(Date.now() / 1000), readAt = st.report && st.report.account && st.report.account.read_at;
+    const nowS = Math.floor(Date.now() / 1000), readAt = st.report && st.report.account && st.report.account.read_at;
+    const pnl = acc && !acc.partial && start ? dayPnl(id, same.slice(same.indexOf(start)), { ts: typeof readAt === "number" ? readAt : nowS, equity: acc.equity, currency: acc.currency }, st.report.account.venues[id].flows) : null;
+    const today = pnl === null ? null : { pnl, start_equity: start.equity };
+    const total = pts.length, currency = (acc ? acc.currency : total && pts[total - 1].currency) || null;
     const live = st.alive && acc && !acc.partial && typeof readAt === "number" && nowS - readAt <= EQ_NOW_MAX_S && (!total || (fresh && eqBasis(pts[total - 1]) === acc.basis));
     const d = days === "all" ? 3660 : Number(days) > 0 ? Math.min(Number(days), 3660) : 90;   // "all" = 總覽「全部」(全歷史)
     pts = pts.filter((r) => r.ts >= Date.now() / 1000 - d * 86400);
@@ -643,6 +695,31 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
 
   return { start, stop, send, pending, stopSeq, status, equity, events, noteQuit, lastCmd: () => lastCmd, sealPresident, sealCapital, twHeld, sealSinopac, sealFubon, brokerAccount: (v) => brokerAccount(status().report, v), openHyperliquid, sealHyperliquid, _eqTick: eqTick, isRunning: () => !!child };
 }
+/* 起點到現在的損益,扣掉這段的出入金。算法同雲端總覽(api openclaw/agent_overview.py venue_anomalies、_period_pnl):
+   信任的四家逐步扣掉落在那一步的流水,扣完還跳超過 max(前一筆 10%, 500 原幣) = 有不是賺賠的錢進出 → null,不給錯的數字。
+   下面四個常數 = 那邊的 FLOW_ENABLED_VENUES、ANOMALY_PCT、ANOMALY_MIN_USDT、_flow_to_usdt 的 1:1 那幾個,一邊改了另一邊跟著改。
+   跟雲端不同的兩處:流水是別的幣(BTC…)這台電腦沒有當時的價格 → null;模擬帳戶沒有外部資金進出,大賺大賠是真的,不套門檻。
+   pts = 起點起、同一個口徑的點;now = { ts 讀帳的時間, equity, currency } */
+const FLOW_VENUES = new Set(["binance", "bingx", "okx", "gateio"]), JUMP_PCT = 0.1, JUMP_MIN = 500, USD_LIKE = new Set(["USDT", "USDC", "BUSD", "FDUSD", "USD"]);
+function dayPnl(id, pts, now, flows) {
+  const start = pts[0], venue = acctVenue(id);
+  if (venue === "paper") return now.equity - start.equity;
+  const moved = FLOW_VENUES.has(venue) && Array.isArray(flows) ? flows.filter((f) => f && f.ts > start.ts) : [], steps = pts.concat({ ...now, ts: Math.max(now.ts, pts[pts.length - 1].ts) });
+  let net = 0;
+  for (let i = 1; i < steps.length; i++) {
+    const a = steps[i - 1], b = steps[i];
+    if (a.currency && b.currency && a.currency !== b.currency) return null;
+    let flow = 0;
+    for (const f of moved) {
+      if (!(f.ts > a.ts && f.ts <= b.ts)) continue;
+      if (f.currency !== b.currency && !(USD_LIKE.has(f.currency) && USD_LIKE.has(b.currency))) return null;
+      flow += (f.direction === "in" ? 1 : -1) * f.amount;
+    }
+    if (Math.abs(b.equity - a.equity - flow) > Math.max(JUMP_PCT * Math.abs(a.equity), JUMP_MIN)) return null;
+    net += flow;
+  }
+  return now.equity - start.equity - net;
+}
 /* close_all 的 ack(runtime command_listener._cmd_close_all):只有 started / already_running 真的有平倉程式在跑;
    halted_only、halted_capital_manual、nothing_closed、capital_manual 只掛了暫停(或什麼都沒送),事件列不能寫成在平倉 */
 // 解除綁定的 env 名 → 交易所 id(統一／群益是自己那一組名字,其餘 {ID}_API_KEY)
@@ -661,4 +738,4 @@ function unbindVenues(names) {
 /* 結果是「平倉已經開始(或本來就在跑)」;held、market_closed 那些也是 ok,但機器什麼都不會刪 */
 const CLOSING_RE = /^close_(?:all|then_unbind)=(?:restart_stopped:)?(?:started|already_running)$/, CLOSE_SENT_MS = 30000;
 function closeAllStarted(result) { return /^close_all=/.test(String(result || "")) && CLOSING_RE.test(String(result)); }
-module.exports = { CLOSING_RE, createDaemonHost, UI_COMMANDS, CMD_TIMEOUT_MS, MAIN_ONLY_COMMANDS, PRESIDENT_ENV, CAPITAL_ENV, SINOPAC_ENV, FUBON_ENV, argsOk, closeAllStarted, ACCT_ID_RE, acctNameOk, acctVenue, brokerAccount };
+module.exports = { CLOSING_RE, createDaemonHost, UI_COMMANDS, CMD_TIMEOUT_MS, MAIN_ONLY_COMMANDS, PRESIDENT_ENV, CAPITAL_ENV, SINOPAC_ENV, FUBON_ENV, argsOk, dayPnl, closeAllStarted, ACCT_ID_RE, acctNameOk, acctVenue, brokerAccount };

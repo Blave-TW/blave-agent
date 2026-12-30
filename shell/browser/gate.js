@@ -4,6 +4,7 @@
 // 輸入是 cdp.js 在 isolated world 讀出來的節點描述(describe()),頁面腳本改不到那個世界的 DOM 原型。
 "use strict";
 const { realLink, face } = require("./inpage");
+const { writeWord } = require("./writewords");
 
 // 按鈕名稱命中就停下來請用戶按(多語;英文按字界比對,中日韓按子字串)。
 const ACTION_WORDS_EN = [
@@ -31,6 +32,21 @@ const POSITION_SHORT_CJK = (s) => (s.match(/\p{Script=Han}/gu) || []).length <= 
 // 「Long BTC」「Short 10x」「Close 50%」:大寫代號、倍數、比例才算
 const POSITION_EN = /^\W*((long|short|Long|Short|LONG|SHORT)\s+([A-Z0-9]{2,15}([\/-][A-Z0-9]{2,10})?|\d+\s*[xX])|(close|Close|CLOSE)\s+\d+(\.\d+)?\s*%)\W*$/;
 const EN_RE = new RegExp("(^|[^a-z])(" + ACTION_WORDS_EN.map((w) => w.replace(/ /g, "\\s+")).join("|") + ")(?=$|[^a-z])", "i");
+/* 寫給別人看的欄位:可編輯區、多行欄位,或名字講的是留言、訊息。名字像搜尋、代號的單行或多行欄位不算;
+   可編輯區與留言類只認結構(type=search、role=searchbox、搜尋地標)——頻道名是別人取的,「Message #ticker-talk」不是搜尋框 */
+const COMPOSE = new RegExp("\\b(comment|repl(y|ies)|message|post(?! ?code)|tweet|what'?s (happening|new|on your mind)|chat|thoughts)\\b"
+  + "|留言|回覆|回复|評論|评论|訊息|消息|發文|貼文|在想什麼|想說", "i");
+const SEARCHY = new RegExp("\\b(search|find|filter|query|keyword|symbol|ticker|go to)\\b"
+  + "|搜尋|搜索|查詢|查询|篩選|筛选|關鍵字|关键字|股號|代號|商品", "i");
+const SEARCH_FIELD = /^(q|s|k|kw|query|search|keyword|keywords|term)$/i;
+/* 欄位的結構就是搜尋 */
+const searchBox = (d) => !!d.withinSearchLandmark || String(d.type || "").toLowerCase() === "search" || d.role === "searchbox";
+function composer(d) {
+  if (searchBox(d)) return false;
+  const said = [d.ariaLabel, d.placeholder, d.label, d.ax].filter(Boolean).join(" ");
+  if (d.editable || COMPOSE.test(said + " " + (d.fieldName || ""))) return true;
+  return d.tag === "textarea" && !SEARCHY.test(said) && !SEARCH_FIELD.test(d.fieldName || "");
+}
 /** 名稱是否命中動作關鍵字。先 NFKC(全形 Ｂｕｙ)、剝格式字元(B\u200Buy),再比。 */
 function actionWord(name) {
   const raw = String(name || "").normalize("NFKC").replace(/\p{Cf}/gu, ""), s = raw.toLowerCase();
@@ -39,7 +55,10 @@ function actionWord(name) {
   return EN_RE.test(s) || ACTION_WORDS_CJK.some((w) => s.includes(w)) || POSITION_CJK.test(s) || POSITION_SHORT_CJK(s) || POSITION_EN.test(raw) || WHOLE_WORDS_EN.includes(s.replace(/^[\s\p{P}\p{S}]+|[\s\p{P}\p{S}\d]+$/gu, ""));
 }
 /** 這個元素所有看得到 / 念得出的名稱都比:aria-label 寫「Next」、字寫「Confirm payment」也要抓到。 */
-function allNames(d) { return [d.name, d.text, d.label, d.ariaLabel, d.value, d.title, d.alt].filter(Boolean); }
+/* ax = 快照上寫的那個名字(圖片的 alt、aria-labelledby、::before 的字);agent 看得到的,分級也要看得到 */
+function allNames(d) { return [d.name, d.text, d.label, d.ariaLabel, d.value, d.title, d.alt, d.ax].filter(Boolean); }
+/** 發文、回覆、按讚、追蹤、加入。分頁籤不算(「Following」是一個分類) */
+function writes(d) { return !/^tab$/i.test(d.role || "") && allNames(d).some((n) => writeWord(n, { opens: d.opens, submit: d.isSubmit })); }
 /** 只寫價錢:貨幣符號加數字,沒有別的字(「$4.99」「NT$120」「120 元」)。商店常用它當購買鈕。
     篩選用的不算:兩個價錢的區間、後面比前面大(「$0 - $50」);開頭是大於小於(「< $20」)、結尾是加號(「$10+」)的,只在分頁、選單項目這類本來就是拿來挑的角色上不算(filter)。讀不準大小的當成價錢 */
 function amount(x) {
@@ -135,11 +154,24 @@ const sameFace = (a, b) => !!a === !!b && face(a) === face(b);
 /** 這個欄位 / 按鈕屬於搜尋:GET form、role=search 地標裡、type=search / role=searchbox,或 form 裡只有搜尋框。 */
 function searchContext(d) {
   if (!d) return false;
-  if (d.withinSearchLandmark || d.formIsSearch) return true;
-  if (String(d.type || "").toLowerCase() === "search" || d.role === "searchbox") return true;
+  if (d.withinSearchLandmark) return true;
+  // 表單裡有留言框:不是搜尋,不管 method 怎麼寫、旁邊有沒有搜尋格
+  if (d.formText || (d.inForm && COMPOSE.test(d.formHints || ""))) return false;
+  if (d.formIsSearch) return true;
+  if (searchBox(d)) return true;
   return d.inForm && String(d.formMethod || "get").toLowerCase() === "get" && !d.formHasPassword && !d.formHasFile;
 }
 
+/* 表單裡按 Enter 等於按它的送出鈕(d.enter:cdp.js focused 帶回來的):那顆點不得,Enter 也不行。
+   例外:欄位的結構就是搜尋,那顆又只寫 Submit、送出——很多搜尋框這樣寫,按 Enter 只是搜尋 */
+const JUST_SUBMIT = /^(submit|submit search|go|送出|送出搜尋|提交)$/i;
+function enterIn(d) {
+  if (!d.enter) return { ok: true };
+  const plain = allNames(d.enter).every((n) => JUST_SUBMIT.test(String(n).trim()));
+  if (plain && (searchBox(d) || SEARCH_FIELD.test(d.fieldName || ""))) return { ok: true };
+  const c = classify("click", d.enter);
+  return c.ok ? c : { ok: false, error: "needs_user", kind: "submit", write: c.write, by: d.enter };
+}
 /**
  * 分級。action: "click" | "fill" | "type" | "press" | "select";key 只在 press 用。
  * 回 { ok: true } | { ok: false, error: "needs_user", kind } | { ok: false, error: "sensitive_field" }。
@@ -156,15 +188,19 @@ function classify(action, d, key) {
   if (action === "press") {
     if (key !== "Enter") return { ok: true };
     if (d.tag === "iframe" || d.opaque) return { ok: false, error: "needs_user", kind: "action" };   // 焦點在別的 frame / closed shadow root 裡:看不到按的是什麼
-    if (buttonLike(d)) return classify("click", d);   // Enter 在按鈕 / 連結上 = 點它,照點擊的分級
+    // 焦點不在輸入欄:Enter 等於點它,照點擊的分級
+    if (!editableField(d)) { const c = classify("click", d); if (!c.ok || buttonLike(d)) return c; }
     if (sensitiveField(d)) return { ok: false, error: "needs_user", kind: "submit" };
-    if (!d.inForm) return { ok: true };   // 不在 form 裡的 Enter:由 POST 後盾接
-    return searchContext(d) ? { ok: true } : { ok: false, error: "needs_user", kind: "submit" };
+    if (d.inForm) return searchContext(d) ? enterIn(d) : { ok: false, error: "needs_user", kind: "submit" };
+    // 不在 form 裡:留言框、聊天框的 Enter 就是送出
+    return editableField(d) && composer(d) ? { ok: false, error: "needs_user", kind: "submit" } : { ok: true };
   }
   if (action === "click") {
     if (d.isFileInput || d.labelForFile) return { ok: false, error: "needs_user", kind: "file" };
+    if (d.tag === "iframe") return { ok: false, error: "needs_user", kind: "action" };   // 看不到裡面按的是什麼
     // 真的導到別頁的連結:名稱是文章標題居多(「Why investors buy bitcoin」),導覽本身是 GET、網址另過政策——不比對關鍵字
     if (!realLink(d) && namedAction(d)) return { ok: false, error: "needs_user", kind: "action" };
+    if (!realLink(d) && writes(d)) return { ok: false, error: "needs_user", kind: "action", write: true };
     if (d.isSubmit) return searchContext(d) ? { ok: true } : { ok: false, error: "needs_user", kind: "submit" };
     return { ok: true };
   }

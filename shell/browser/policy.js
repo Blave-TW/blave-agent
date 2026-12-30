@@ -422,6 +422,34 @@ function oauthPage(u) {
   return q.has("client_id") && (q.has("redirect_uri") || q.has("response_type"));
 }
 
+// 列名的社群站:agent 只讀(socialgate.js)。有路徑的只算那一段——同一個網站還有行情頁
+const SOCIAL = ["x.com", "twitter.com", "threads.com", "threads.net", "instagram.com", "facebook.com", "messenger.com", "reddit.com", "discord.com",
+  "telegram.org", "telegram.me", "t.me", "linkedin.com", "youtube.com", "tiktok.com", "bsky.app", "medium.com", "substack.com", "quora.com", "stocktwits.com",
+  "news.ycombinator.com", "dcard.tw", "plurk.com", "mobile01.com", "cmoney.tw/forum", "weibo.com", "weibo.cn", "xiaohongshu.com", "zhihu.com", "xueqiu.com", "line.me", "whatsapp.com", "pinterest.com"];
+function social(url) {
+  let u; try { u = new URL(String(url || "")); } catch (_) { return false; }
+  return SOCIAL.some((s) => {
+    const i = s.indexOf("/");
+    return i < 0 ? hostOn(u.hostname, s) : hostOn(u.hostname, s.slice(0, i)) && (u.pathname + "/").startsWith(s.slice(i) + "/");
+  });
+}
+// 列名站上打開就會做事、或直接把字放進發文框的網址:登出、投票、分享到……
+const INTENT = /^\/intent(\/|$)/, INVITE = /^\/(share|joinchat)(\/|$)|^\/\+/, X_POST = /^\/(intent|share|compose\/(post|tweet))(\/|$)/;
+const ACTS = [
+  ["news.ycombinator.com", /^\/(vote|hide|fave|flag|delete-confirm|delete-form)$/],
+  ["x.com", X_POST], ["twitter.com", X_POST],
+  ["threads.com", INTENT], ["threads.net", INTENT], ["bsky.app", INTENT],
+  ["facebook.com", /^\/(sharer|sharer\.php|share\.php|dialog)(\/|$)|^\/v[\d.]+\/dialog\/(?!oauth(\/|$))/], ["linkedin.com", /^\/(sharearticle|sharing)(\/|$)/i],
+  ["reddit.com", /^\/((r|u|user)\/[^/]+\/)?submit(\/|$)/], ["whatsapp.com", /^\/send(\/|$)/], ["t.me", INVITE], ["telegram.me", INVITE],
+  ["line.me", /^\/r\/(msg|share|ti|oamessage)(\/|$)/i], ["pinterest.com", /^\/pin\/create(\/|$)/], ["weibo.com", /^\/share(\/|$)/],
+];
+const LEAVE = /(^|\/)(log[-_]?(out|off)|sign[-_]?(out|off))(\.php)?(\/|$)/i;
+function socialAct(u) {
+  if (!social(u.href) || oauthPage(u)) return false;   // 授權頁有自己的原因與說明
+  let p = u.pathname; try { p = decodeURIComponent(p); } catch (_) { /* 解不開就照原樣比 */ }
+  p = p.replace(/[\/\\]+/g, "/");
+  return LEAVE.test(p) || ACTS.some(([d, re]) => hostOn(u.hostname, d) && re.test(p));
+}
 /**
  * 【工具層】agent 能不能對這個網址動手(開、讀、點)。回 null = 可以;否則 { reason, host }。
  * 先過 network(),再過 agent 專屬的清單。
@@ -431,6 +459,7 @@ function agent(raw) {
   if (n) return n;
   const u = new URL(String(raw)), h = lc(u.hostname);
   if (u.protocol !== "http:" && u.protocol !== "https:") return { reason: "scheme", host: h };
+  if (socialAct(u)) return { reason: "social_action", host: h };
   if (hostOn(h, "blave.org")) return { reason: "blave", host: h };
   if (AGENT_BLOCKLIST.some((d) => hostOn(h, d))) return { reason: "blocklist", host: h };
   if (oauthPage(u)) return { reason: "oauth", host: h };
@@ -455,13 +484,14 @@ function external(raw) {
 /**
  * 這個分頁要交給系統瀏覽器的網址,或 null(不開)。tab = 分頁紀錄;live = 分頁當下的網址(webContents.getURL())——
  * 頁面自己換過網址(pushState)之後以它為準;被擋下、打不開的頁停在 about:blank,用紀錄的那個。
+ * 換頁開始了、還沒換成(tab.moving:載入中、被取消、被擋下、打不開):不看 live,開網址列上的那一個(tab.refused 蓋過 tab.shown);不能開就不開。
  * 等用戶確認的網址(need.kind === "confirm")還沒放行:不開。renderer 只給分頁 id,網址從來不由它說。
  */
 function externalUrl(tab, live) {
   if (!tab || typeof tab !== "object") return null;
   if (tab.need && tab.need.kind === "confirm" && !tab.userDone) return null;
-  const now = typeof live === "string" && /^https?:\/\//i.test(live) ? live : "";
-  const url = now || (typeof tab.url === "string" ? tab.url : "");
+  const now = !tab.moving && typeof live === "string" && /^https?:\/\//i.test(live) ? live : "";
+  const url = now || (tab.refused && tab.refused.url) || tab.shown || (typeof tab.url === "string" ? tab.url : "");
   return url && !external(url) ? url : null;
 }
 
@@ -506,4 +536,4 @@ function citeUrl(raw) {
 }
 function decodeSafe(x) { try { return decodeURIComponent(x); } catch (_) { return x; } }
 
-module.exports = { GOOGLE_HOST, network, agent, external, externalUrl, EXTERNAL_DENY, citable, citeUrl, lookalike, SCAM_WORDS, privateHost, resolvesPrivate, exfilRisk, EXFIL_TAIL_MAX, registrable, hostOn, AGENT_BLOCKLIST, EXCHANGES, EXCHANGE_PUBLIC_SEGMENTS, EXCHANGE_BACKEND_SEGMENTS, BROKERS, BANKS, PAYMENTS, ADS };
+module.exports = { GOOGLE_HOST, network, agent, social, SOCIAL, external, externalUrl, EXTERNAL_DENY, citable, citeUrl, lookalike, SCAM_WORDS, privateHost, resolvesPrivate, exfilRisk, EXFIL_TAIL_MAX, registrable, hostOn, AGENT_BLOCKLIST, EXCHANGES, EXCHANGE_PUBLIC_SEGMENTS, EXCHANGE_BACKEND_SEGMENTS, BROKERS, BANKS, PAYMENTS, ADS };

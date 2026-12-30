@@ -130,9 +130,12 @@ function nsClose(toChat) {
   sc.classList.remove("open"); sc.hidden = true;
   $("view-ws").inert = false; $("set-scrim").inert = false;
   $("ns-msg").textContent = ""; NS.fail = false; nsExSel(null);
-  const o = NS.opener; NS.opener = null;
+  let o = NS.opener; NS.opener = null;
   if (toChat === true && nsFocusChat()) return;
-  if (o && o.isConnected && o.offsetParent) o.focus();
+  if (o && !o.isConnected && o.id) o = $(o.id);   // 框開著時那一頁重畫過(〔選擇策略〕跟著淨值重建):找現在那一顆
+  // 找不到能聚焦的(沒有 id 的連結被重畫掉、那顆停用了):退到現在這一頁的標題,不掉到 body
+  if (!(o && o.isConnected && o.offsetParent && !o.disabled)) o = [...document.querySelectorAll(".main-head-name")].find((h) => h.offsetParent);
+  if (o) o.focus();
 }
 // 回合開始 / 結束、換語言:框開著就重算(閘門句、預覽句的語言);找點子框同一條
 function nsSync() { if (!$("ns-scrim").hidden) nsRefresh(); if (!$("idea-scrim").hidden) ideaRefresh(); }

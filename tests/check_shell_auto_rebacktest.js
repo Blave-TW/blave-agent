@@ -204,6 +204,12 @@ const runRetry = async (ack) => {
   S.st.report = rep({ stale_backtest: [], auto_backtest: {} });
   C.psLive();
   ok("…跑完(不再 stale)→ 附註收掉、可勾", !bad.w.querySelector(".ps-note") && !bad.w.querySelector(".ps-cb").disabled);
+  { const cls = (w) => w.querySelector(".ps-name").children.filter((x) => x.className).map((x) => x.className.split(" ")[0]).join(), g = C.psRow({ name: "g", display: "G", locked: true, gone: true, auto: { k: "data" }, note: "auto" }, false, 10), first = cls(g);
+    C.psAutoPaint(g, { name: "g", display: "G", locked: true, gone: true, auto: { k: "wait" } });
+    ok("名稱與原因的間距是名稱那邊的空白:原因拆掉重接後還在原因前面、不重複;「已不存在」後面也有一格", cls(bad.w) === "ps-sp" && first === "ps-sp,ps-gone,ps-sp,ps-note" && cls(g) === first, [cls(bad.w), first, cls(g)].join(" | "));
+    const sheet = fs.readFileSync(path.join(R, "trade.css"), "utf8");
+    ok("CSS:間距只在 .ps-sp(空白折行時留在行尾),.ps-gone／.ps-note 沒有左外距,折行才跟名稱對齊",
+      /\.ps-sp \{ font-size: 0; word-spacing: var\(--space-8\); \}/.test(sheet) && !/\.ps-(gone|note)[^{}]*\{[^}]*margin-left/.test(sheet)); }
   { const fr = { name: "f", display: "F", locked: true, note: "auto", auto: { k: "fix", code: "LOOKAHEAD" } }, fw = C.psRow(fr, false, 9);
     list.appendChild(fw); fw.querySelector("button").focus();
     C.psAutoPaint(fw, Object.assign({}, fr, { auto: null, locked: false }));

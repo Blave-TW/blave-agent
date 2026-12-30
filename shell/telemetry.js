@@ -35,7 +35,7 @@ const NOTIF_KIND = {
   stop_records_unread: "rec_unread", stop_records_read: "back", order_unconfirmed: "unsure", order_unconfirmed_released: "late_fill", manual_close_required: "close_self",
   close_unconfirmed: "close_wait", close_quota_out: "close_wait", close_seen_filled: "close_seen", close_book_unclear: "close_book", position_left_open: "left_open", exit_leftover: "leftover",
   ledger_short: "book_short", ledger_short_unsure: "book_unsure", ledger_back: "book_back", netted_writeoff: "book_short", book_unplaced: "book_place", order_records_unread: "rec_unread",
-  hand_close_unread: "rec_unread", hand_close_broken: "hand_broken", clock_skew_hold: "clock_skew", tw_entry_hold: "entry_hold", tw_clock_unchecked: "clock_read", data_gap_exposed: "data_gap", strategy_failed: "data_gap",
+  settings_unread_all: "rec_unread", hand_close_unread: "rec_unread", hand_close_broken: "hand_broken", clock_skew_hold: "clock_skew", tw_entry_hold: "entry_hold", tw_clock_unchecked: "clock_read", data_gap_exposed: "data_gap", strategy_failed: "data_gap",
   hl_vault_deposit: "other", broker_cert_expiring_live: "login", venue_login_blocked: "login", hl_key: "login", binance_key: "login", machine_woke: "woke", more: "more",
   boot: "boot", hidden: "hidden", paused: "paused", phone_halt: "phone_pause",
 };
@@ -578,7 +578,11 @@ const EVENTS = {
     // 0.2.12 這台電腦接了兩個以上帳戶:總覽全部帳戶那一頁,按「組合績效」旁的鈕到有記錄的那個帳戶(renderer/trade.js trOvRecGo;api 先上)。不帶帳戶、交易所
     "ov_perf_acct",
     // 0.2.12 首頁〔畫線回測〕按下(renderer/welcome.js,api 白名單先上);圖表真的打開另記 tv_open
-    "wf_tv_open"] },
+    "wf_tv_open",
+    // 0.2.13 雲端視角的自動下單頁首顯示「第一次接真實帳戶先暫停」(renderer/trade.js;api 白名單先上):每次開 app 一次,不帶帳戶、策略
+    "hd_first_bind",
+    // 0.2.13 選擇策略框裡的〔新增策略〕按下(renderer/trade.js,api 白名單先上):帳戶只能下台指期、手上的策略都不是台指期時才有這顆
+    "pick_new"] },
   // 用戶要的標的或週期 Blave 沒有資料(同一份 spec §6.2;lib/drawings.py 寫檔、datagaps.js 讀、主行程送,api 先上):只有分類,不帶標的代號。
   // market 要在第一格:api 的表只有一欄,其餘三格進去重鍵
   data_gap: { market: ["crypto", "us_stock", "tw_stock", "tw_futures", "hk_stock", "cn_stock", "jp_stock", "futures", "forex", "index", "other"],

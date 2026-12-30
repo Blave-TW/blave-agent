@@ -37,7 +37,10 @@ function face(d, exact) {
   const names = [d.ariaLabel, d.text, d.value, d.label, d.alt].map(bare), path = d.path || [];
   const f = realLink(d) ? ["link", d.href] : [d.tag, d.role, d.type, names, d.href, !!d.isSubmit, path[0]];
   if (exact && !names.some(Boolean)) f.push(bare(d.title));
-  if (exact) f.push(path, String(d.pageUrl || "").replace(/[?#].*$/, ""), d.role, d.formMethod, [d.inForm, d.isSubmit, d.hasOnclick, d.editable, d.formIsSearch, d.withinSearchLandmark, d.formHasPassword, d.formHasFile, d.isFileInput, d.labelForFile].map(Boolean));
+  if (exact) {
+    f.push(path, String(d.pageUrl || "").replace(/[?#].*$/, ""), d.role, d.formMethod, d.formHints, d.placeholder, d.fieldName, d.labelledBy, d.consent, d.enterBy);
+    f.push([d.formText, d.opens, d.inForm, d.isSubmit, d.hasOnclick, d.editable, d.formIsSearch, d.withinSearchLandmark, d.formHasPassword, d.formHasFile, d.isFileInput, d.labelForFile].map(Boolean));
+  }
   return JSON.stringify(f);
 }
 /* 頁面不在畫面上時對目標元素按一下(this = 目標)。順序照真的一次點擊:有些鈕認的是 pointerdown／mousedown,只有 click 它不理。
@@ -154,6 +157,32 @@ function input(op, a) {
   const into = !!w && w.st === "out" && (w.at ? w.at.some((p) => frame(document.elementFromPoint(p.x, p.y))) : frame(focus()));
   return { doc: s.doc, id: w ? w.id : null, st: w ? w.st : null, why: (w && w.why) || null, other: s.other, into };
 }
+/* 點下去真正會按到誰(this = 目標)。目標旁邊的另一顆,不是目標自己;沒有回 null。
+   inner:(x,y) 上、目標裡面最近一層可按的東西(內嵌框架也算)。真滑鼠按到的是它
+   submit:在這張表單裡按 Enter 等於按哪一顆——第一顆送出鈕;沒有送出鈕、整張表單只有一顆鈕時就是那顆(describe 的 enterBy 用同一條規則)
+   outer:目標自己不是可按的東西時,往外最近一層可按的——點擊會往外傳到那裡 */
+function near(which, x, y) {
+  if (which === "submit") {
+    const form = this.form || (this.closest && this.closest("form")) || null; if (!form) return null;
+    const all = Array.from(form.querySelectorAll("button,[role=button]"));
+    return Array.from(form.getRootNode().querySelectorAll("button,input")).find((e) => e.form === form && /^(submit|image)$/.test(e.type)) || (all.length === 1 ? all[0] : null);
+  }
+  const PRESS = "a[href],button,input:not([type=hidden]),select,summary,label,[onclick],[tabindex]:not([tabindex='-1']),"
+    + "button link menuitem menuitemcheckbox menuitemradio switch checkbox radio option tab treeitem".split(" ").map((r) => "[role=" + r + "]").join(",");
+  const up = (n) => n.parentElement || (n.getRootNode && n.getRootNode().host) || null;
+  const hand = (n) => !!n && getComputedStyle(n).cursor === "pointer";
+  const can = (n) => (n.matches && n.matches(PRESS)) || (hand(n) && !hand(up(n)));   // 沒寫角色、只靠游標看得出來的:認最外面那一層
+  if (which === "outer") {
+    if (can(this)) return null;
+    for (let n = up(this), i = 0; n && n !== document.body && n !== document.documentElement && i < 40; n = up(n), i++) if (can(n)) return n;
+    return null;
+  }
+  let h = document.elementFromPoint(x, y);
+  for (let i = 0; i < 20 && h && h.shadowRoot; i++) { const k = h.shadowRoot.elementFromPoint(x, y); if (!k || k === h) break; h = k; }
+  const path = []; for (let n = h; n; n = up(n)) { if (n === this) break; path.push(n); if (!up(n)) return null; }
+  if (!h || h === this) return null;
+  return path.find((n) => /^(iframe|frame|object|embed)$/i.test(n.tagName) || can(n)) || null;
+}
 /* 用到上面幾個的,一起送進頁面 */
 const whole = (fn) => ({ toString: () => "function(){" + [realLink, bare, face, describe, input].map(String).join("\n") + "\nreturn (" + fn.toString() + ").apply(this,arguments)}" });
 /* agent 按完、選單或搜尋框關掉之後,焦點會回到它剛按的那顆鈕上,留一圈鍵盤焦點框。放掉它:只有 blur,不送任何鍵。
@@ -173,7 +202,32 @@ function describe() {
   const el = this, T = (s, n) => String(s == null ? "" : s).replace(/\s+/g, " ").trim().slice(0, n || 200);
   const tag = (el.tagName || "").toLowerCase();
   const fieldDirty = (e) => { const g = (e.tagName || "").toLowerCase(); if (e.__blaveTyped) return true; if (e.__blaveAgentFilled) return false; if (g === "select") return Array.from(e.options || []).some((o) => o.selected !== o.defaultSelected); if (g === "input" || g === "textarea") return !!e.value && e.value !== e.defaultValue; if (e.isContentEditable && e.querySelectorAll) { for (const x of e.querySelectorAll("*")) if (x.__blaveTyped) return true; } return false; };
-  const form = el.form || (el.closest && el.closest("form")) || null;
+  const form = el.form || (el.closest && el.closest("form")) || null, at = (e, k) => String((e.getAttribute && e.getAttribute(k)) || "");
+  // 表單裡寫給別人看的多行欄位:看不見的不算(驗證元件藏的那種);整張表單唯一的一個、而且它自己就是搜尋框的不算
+  const seen = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden";
+  const fields = !form ? [] : [...new Set(Array.from(form.elements).concat(Array.from(form.querySelectorAll("[contenteditable]"))))];
+  const longs = fields.filter((e) => (/^textarea$/i.test(e.tagName) || e.isContentEditable) && seen(e));
+  const seeks = (e) => /^searchbox$/i.test(at(e, "role")) || /^(q|s|k|kw|query|search|keywords?|term)$/i.test(at(e, "name"))
+    || /^\s*(search|搜尋|搜索|検索|검색|tìm kiếm|buscar|pesquisar)/i.test(at(e, "aria-label") || at(e, "placeholder"));
+  // 在這張表單裡按 Enter 等於按哪一顆(near 的 submit 同一條規則)
+  const enterBy = !form || !form.getRootNode ? null : (() => {
+    const all = Array.from(form.querySelectorAll("button,[role=button]"));
+    return Array.from(form.getRootNode().querySelectorAll("button,input")).find((e) => e.form === form && /^(submit|image)$/.test(e.type)) || (all.length === 1 ? all[0] : null);
+  })();
+  // 同意橫幅。box:外面有一層 id 或 class 寫著 cookie / consent、字不多、裡面沒有正文或選單、真的在講 cookie(包住整頁的那一層不算);
+  // talk:只是對話框裡有 cookie 這個字——那可能是別人取的名字
+  const consent = (() => {
+    const says = (n) => /cookie/i.test(String(n.textContent || ""));
+    const box = el.closest && el.closest("[role=dialog],[role=alertdialog],dialog");
+    if (box && !says(box)) return "";   // 自己這個對話框沒提到 cookie:外面那層怎麼寫都不算
+    const PAGE = "main,article,nav,[role=main],[role=article],[role=navigation],[role=feed]";
+    for (let n = el.parentElement, i = 0; n && n !== document.body && n !== document.documentElement && i < 30; n = n.parentElement, i++) {
+      if (!/cookie|consent/i.test(at(n, "id") + " " + at(n, "class"))) continue;
+      if (String(n.textContent || "").length <= 3000 && says(n) && !n.querySelector(PAGE)) return "box";
+      break;
+    }
+    return box ? "talk" : "";
+  })();
   let label = "";
   try { if (el.labels && el.labels.length) label = el.labels[0].innerText; } catch (_) { /* 不是可標籤元素 */ }
   const lab = el.closest && el.closest("label");
@@ -207,7 +261,11 @@ function describe() {
     ariaLabel: T(el.getAttribute && el.getAttribute("aria-label"), 120), autocomplete: T(el.getAttribute && el.getAttribute("autocomplete"), 80),
     value: tag === "input" && (inputType === "submit" || inputType === "button") ? T(el.value, 80) : "",
     href: tag === "a" ? String(el.href || "").slice(0, 2000) : "",
-    inForm: !!form, formMethod, isSubmit,
+    inForm: !!form, formMethod, isSubmit, opens: !!(el.hasAttribute && (el.hasAttribute("aria-expanded") || el.hasAttribute("aria-controls"))),
+    formText: longs.length > 0 && !(longs.length === 1 && seeks(longs[0])),
+    formHints: fields.filter((e) => e.tagName === "INPUT" && /^(|text)$/i.test(at(e, "type"))).slice(0, 8)
+      .map((e) => [at(e, "aria-label"), at(e, "placeholder"), at(e, "name")].join(" ")).join(" | ").slice(0, 300),
+    consent, enterBy: enterBy ? T(at(enterBy, "aria-label") || enterBy.innerText || enterBy.value, 120) : "",
     formIsSearch: !!form && (form.getAttribute("role") === "search" || !!form.querySelector("input[type=search],[role=searchbox]")),
     formHasPassword: !!form && !!form.querySelector("input[type=password]"),
     formHasFile: !!form && !!form.querySelector("input[type=file]"),
@@ -746,4 +804,4 @@ function treeEye() {
 }
 function marksVisible(on) { const h = document.getElementById("__blave_agent_marks"); if (h) h.style.setProperty("visibility", on ? "visible" : "hidden", "important"); return true; }
 
-module.exports = { mark, marksVisible, treeEyes, treeEye, pendingPictures, describe, fieldCandidates, dirtyFields, watchEdits, agentInput, realLink, bare, face, input: whole(input), pressDirect: whole(pressDirect), pressKeyDirect: whole(pressKeyDirect), dropFocus, maskFields, unmaskFields, clearField, focusTarget, selectOption, extract, serp, hasText, readable, scrollPage, progress, quiet };
+module.exports = { near, mark, marksVisible, treeEyes, treeEye, pendingPictures, describe, fieldCandidates, dirtyFields, watchEdits, agentInput, realLink, bare, face, input: whole(input), pressDirect: whole(pressDirect), pressKeyDirect: whole(pressKeyDirect), dropFocus, maskFields, unmaskFields, clearField, focusTarget, selectOption, extract, serp, hasText, readable, scrollPage, progress, quiet };

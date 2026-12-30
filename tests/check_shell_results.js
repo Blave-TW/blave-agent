@@ -121,18 +121,31 @@ function box(extra) {
   it.facts.grid_rows = tag.rows; it.facts.grid_cols = tag.cols; it.facts.tag = tag.tag;
   const f = S.resFmt(), line = (x, st) => S.resFacts(x, st || "ok", f).map((g) => g.map((s) => s.text).join("")).join(" | ");
   const by = (r) => items.find((x) => x.ref === r);
-  ok("② 新策略:「新策略， | 年化報酬 +15.12%、 | Sharpe 1.42、 | 最大回撤 −12.40%」——固定三個數字、固定順序(canon 聊天結果卡);年化 / 回撤 = 回測頁 fmtSignedPct,Sharpe = fmtFixed(不帶 %、不帶正號);新策略不帶版號、不再寫總報酬",
-    line(by("btc4h")) === "新策略， | 年化報酬 +15.12%、 | Sharpe 1.42、 | 最大回撤 −12.40%" && !("total_return" in by("btc4h").facts), line(by("btc4h")));
+  ok("② 新策略:「年化報酬 +15.12%、 | Sharpe 1.42、 | 最大回撤 −12.40%， | 新策略」——固定三個數字、固定順序、卡種最後(canon 聊天結果卡);年化 / 回撤 = 回測頁 fmtSignedPct,Sharpe = fmtFixed(不帶 %、不帶正號);新策略不帶版號、不再寫總報酬",
+    line(by("btc4h")) === "年化報酬 +15.12%、 | Sharpe 1.42、 | 最大回撤 −12.40%， | 新策略" && !("total_return" in by("btc4h").facts), line(by("btc4h")));
   { const nv = (version) => S.resStratItems(new Map(), [{ ...list[0], version }])[0];
-    ok("② 新策略這一輪就定到 v2 以上:「新策略 v3，」(版號 mono,同聊天裡那張圖的版號);只有 v1、沒有版號照舊「新策略，」(spec clarify-form-v2 A3 第 4 點)",
-      line(nv(3)).startsWith("新策略 v3， | ") && S.resFacts(nv(3), "ok", f)[0].some((s) => s.cls === "mono" && s.text === "v3")
-      && line(nv(1)).startsWith("新策略， | ") && !("version" in nv(1).facts) && line(nv(undefined)).startsWith("新策略， | ")
+    ok("② 新策略這一輪就定到 v2 以上:「…，新策略 v3」(版號 mono,同聊天裡那張圖的版號);只有 v1、沒有版號照舊「…，新策略」(spec clarify-form-v2 A3 第 4 點)",
+      line(nv(3)).endsWith("， | 新策略 v3") && S.resFacts(nv(3), "ok", f).at(-1).some((s) => s.cls === "mono" && s.text === "v3")
+      && line(nv(1)).endsWith("， | 新策略") && !("version" in nv(1).facts) && line(nv(undefined)).endsWith("， | 新策略")
       && STR.en["res.kind.newV"] === "New strategy {v}", [line(nv(3)), line(nv(1))].join(" / ")); }
-  ok("② 回測:這一輪定了新版才帶 v8(mono);Sharpe 負值 U+2212、兩位小數;子句接逗號、數字之間接頓號(canon 介面標點 2)", line(by("eth_fr")) === "回測 v8， | 年化報酬 +40.50%、 | Sharpe −0.34、 | 最大回撤 −27.81%" && S.resFacts(by("eth_fr"), "ok", f)[0].some((s) => s.cls === "mono" && s.text === "v8"), line(by("eth_fr")));
+  ok("② 回測:這一輪定了新版才帶 v8(mono);Sharpe 負值 U+2212、兩位小數;子句接逗號、數字之間接頓號(canon 介面標點 2)", line(by("eth_fr")) === "年化報酬 +40.50%、 | Sharpe −0.34、 | 最大回撤 −27.81%， | 回測 v8" && S.resFacts(by("eth_fr"), "ok", f).at(-1).some((s) => s.cls === "mono" && s.text === "v8"), line(by("eth_fr")));
   const legacy = { ...by("eth_fr"), facts: { has_bt: true, total_return: 38.2, max_dd: -12.4 } }, half = { ...by("btc4h"), facts: { has_bt: true, ann_return: null, sharpe: 1.42, max_dd: -12.4 } };
   ok("② 舊存檔(0.1.18 以前只有 total_return)照畫總報酬;年化算不出來(null)但有 Sharpe → 只畫 Sharpe + 最大回撤;數字全是 v(ink-2),不上紅綠",
-    line(legacy) === "回測更新， | 總報酬 +38.20%、 | 最大回撤 −12.40%" && line(half) === "新策略， | Sharpe 1.42、 | 最大回撤 −12.40%"
+    line(legacy) === "總報酬 +38.20%、 | 最大回撤 −12.40%， | 回測更新" && line(half) === "Sharpe 1.42、 | 最大回撤 −12.40%， | 新策略"
     && S.resFacts(by("eth_fr"), "ok", f).flat().filter((s) => /^[+−]?\d/.test(s.text)).every((s) => s.cls === "v"), line(legacy) + " / " + line(half));
+  // 選股類:年化後面用括號帶同期單純持有的年化;沒有可比的就整個括號不放(spec backtest-before-report §3.6)
+  { const sb = {}; vm.runInNewContext("const num = (v) => (typeof v === \"number\" && isFinite(v) ? v : null);\n" + cutFn(mainSrc, "stratBh") + "\nthis.B = stratBh;", sb);
+    const c = { kind: "tw_0050", symbol: "0050", ret_pct: 661.25, cagr_pct: 18.47 };
+    const mk = (st, over) => S.resStratItems(new Map(), [{ ...list[0], annReturn: 7.8, sharpe: 0.6, maxDrawdown: -30.13, bh: sb.B(st), ...over }])[0];
+    const tw = mk({ benchmark_bh: c }), btc = mk({ benchmark_bh: { ...c, symbol: "BTCUSDT", cagr_pct: 4.95 } }), plain = "年化報酬 +7.80%、 | Sharpe 0.60、 | 最大回撤 −30.13%， | 新策略";
+    ok("② 選股類:「年化報酬 +7.80%（0050 持有 +18.47%）、」括號前不接分隔字、自成一組;加密投組的代號去掉 USDT;代號 mono、同標籤色,數字 v",
+      line(tw) === "年化報酬 +7.80% | （0050 持有 +18.47%）、 | Sharpe 0.60、 | 最大回撤 −30.13%， | 新策略" && line(btc).includes(" | （BTC 持有 +4.95%）、 | ")
+      && S.resFacts(tw, "ok", f)[1].some((s) => s.cls === "mono" && s.text === "0050") && S.resFacts(tw, "ok", f)[1].some((s) => s.cls === "v" && s.text === "+18.47%"), line(tw) + " / " + line(btc));
+    ok("② 沒有可比的基準 → 整個括號不放:單一標的、隨機投組、null、cagr_pct null、帶 as_of、沒有代號、沒有年化報酬",
+      [{ "Benchmark Return [%]": 113 }, { benchmark_n: 1000, "Benchmark Rank [%]": 80 }, { benchmark_bh: null }, { benchmark_bh: { ...c, cagr_pct: null } }, { benchmark_bh: { ...c, as_of: "2026-12-20" } }, { benchmark_bh: { ...c, symbol: "" } }].every((st) => line(mk(st)) === plain)
+      && line(mk({ benchmark_bh: c }, { annReturn: null })) === "Sharpe 0.60、 | 最大回撤 −30.13%， | 新策略" && /bh: stratBh\(st\)/.test(mainSrc), line(mk({ benchmark_bh: null })));
+    const tEn = { ...f, t: (k) => STR.en[k] };
+    ok("② 英文括號半形、左括號前的空格由 :lang(en) 間距補(字串不帶);「之後有更新」仍在最後", S.resFacts(tw, "ok", tEn)[1].map((s) => s.text).join("") === "(0050 buy & hold +18.47%)," && line(tw, "later").endsWith("， | 新策略， | 之後有更新")); }
   // 主行程的年化跟回測頁同一條公式(兩份 code、一條 parity):Type C 自帶、Type A 由 start/end 推、沒日期退回 daily_dates、底數 ≤ 0 回 null
   { const sb = { isFinite, Math, Date, Array }; vm.runInNewContext("const num = (v) => (typeof v === \"number\" && isFinite(v) ? v : null);\n" + cutFn(mainSrc, "stratAnnReturn") + "\nthis.A = stratAnnReturn;", sb);
     const cases = [{ "Ann. Return [%]": 23.4, "Total Return [%]": 99, start: "2024-01-01", end: "2024-07-01" }, { "Total Return [%]": 38.2, start: "2024-01-01", end: "2025-01-01" },
@@ -217,14 +230,14 @@ function box(extra) {
   const a = mainSrc.indexOf("/* ── 聊天結果卡(renderer/results.js"), z = mainSrc.indexOf("// ── 聊天裡的圖");
   const M = { fs, path, BASE: tmp, okSessionId: (id) => typeof id === "string" && /^desktop-[a-z0-9]{4,16}$/.test(id), JSON, Number, Array, Object, isFinite };
   vm.createContext(M); vm.runInContext(mainSrc.slice(a, z).replace(/^const /gm, "var "), M);
-  const it = (o) => ({ kind: "strategy", env: "local", ref: "btc4h", ver: "200|0|5", sub: "new", title: "BTC 4 小時", facts: { has_bt: true, ann_return: 15.12, sharpe: 1.42, max_dd: -12.4 }, at: 1, ...o });
+  const it = (o) => ({ kind: "strategy", env: "local", ref: "btc4h", ver: "200|0|5", sub: "new", title: "BTC 4 小時", facts: { has_bt: true, ann_return: 15.12, sharpe: 1.42, max_dd: -12.4, bh_ann: 18.47, bh_sym: "0050" }, at: 1, ...o });
   const sid = "desktop-zzzz0001";
   ok("③ 存檔擋形狀:不認得的 kind / sub、非本 app 的 session id、facts 裡的物件值都不落地", M.saveTurnResults(sid, { ts: 100, items: [it(), it({ kind: "evil" }), it({ ref: "x", facts: { a: { b: 1 }, total_return: 1 } })] }) === true
     && M.saveTurnResults("../etc", { ts: 1, items: [it()] }) === false && M.saveTurnResults(sid, { ts: 200, items: [it({ sub: "hack" })] }) === false);
   M.saveTurnResults(sid, { ts: 100, items: [it({ kind: "report", ref: "etf", sub: "report", ver: "etf@1", title: "ETF", facts: { created_at: 1790000000, type: "research" } })] });
   M.saveTurnResults(sid, { ts: 300, items: [it({ ref: "gone_one", title: "被刪的那支" })] });
   const rows = M.loadTurnResults(sid);
-  ok("③ 讀檔:同一個 ts(雲端晚到 append 的那列)併回同一輪、照寫入順序;facts 裡的物件值被丟掉、ann_return / sharpe 落地讀回", rows.length === 2 && rows[0].ts === 100 && rows[0].items.map((x) => x.ref).join() === "btc4h,x,etf" && !("a" in rows[0].items[1].facts) && rows[0].items[1].facts.total_return === 1 && rows[0].items[0].facts.ann_return === 15.12 && rows[0].items[0].facts.sharpe === 1.42, JSON.stringify(rows));
+  ok("③ 讀檔:同一個 ts(雲端晚到 append 的那列)併回同一輪、照寫入順序;facts 裡的物件值被丟掉、ann_return / sharpe / 基準的年化與代號落地讀回", rows.length === 2 && rows[0].ts === 100 && rows[0].items.map((x) => x.ref).join() === "btc4h,x,etf" && !("a" in rows[0].items[1].facts) && rows[0].items[1].facts.total_return === 1 && rows[0].items[0].facts.ann_return === 15.12 && rows[0].items[0].facts.sharpe === 1.42 && rows[0].items[0].facts.bh_ann === 18.47 && rows[0].items[0].facts.bh_sym === "0050", JSON.stringify(rows));
   fs.rmSync(tmp, { recursive: true, force: true });
 
   // renderer:對現況 → 已刪除 / 之後有更新;照時間插回那一輪的回覆
@@ -244,7 +257,7 @@ function box(extra) {
     S.resRestore(hist[0].res);
     const cards = ai.querySelector(".res-group").children;
     ok("③ 重畫:掛在那一輪思考過程下的那則回覆裡(跳過後面的系統行)、舊卡不再播進場動畫;之後有更新的照畫當時的數字 + 「之後有更新」、鈕照常",
-      cards.length === 3 && cards.every((c) => c.classList.contains("is-still")) && texts(cards[0]).includes("新策略，年化報酬 +15.12%、Sharpe 1.42、最大回撤 −12.40%，之後有更新") && texts(cards[0]).endsWith("之後有更新看回測") && !!cards[0].querySelector("button"), cards.map(texts).join(" / "));
+      cards.length === 3 && cards.every((c) => c.classList.contains("is-still")) && texts(cards[0]).includes("年化報酬 +15.12%（0050 持有 +18.47%）、Sharpe 1.42、最大回撤 −12.40%，新策略，之後有更新") && texts(cards[0]).endsWith("之後有更新看回測") && !!cards[0].querySelector("button"), cards.map(texts).join(" / "));
     const you2 = El("div"); you2.className = "msg you"; CHAT.appendChild(you2);
     S.resRestore(hist[1].res);
     const host2 = CHAT.lastElementChild, gone = host2.querySelector(".res");
@@ -280,7 +293,7 @@ function box(extra) {
   const g = host.querySelector(".res-group"), cards = g.children.filter((c) => c.classList.contains("res"));
   const btn = cards[0].querySelector("button");
   ok("④ 切 en:結果卡當場換成英文(回測更新 → Backtest updated、總報酬 → Total Return、看回測 → View backtest),可及名稱用半形冒號",
-    texts(cards[0].querySelector(".m")).startsWith(STR.en["res.kind.btUpd"] + STR.en["res.sep"] + STR.en["bt.totalReturn"] + " +12.50%" + STR.en["res.sepList"]) && btn.textContent === STR.en["res.open.bt"] && btn.getAttribute("aria-label") === STR.en["res.open.bt"] + ": BTC SMA", texts(cards[0]) + " | " + (btn && btn.getAttribute("aria-label")));
+    texts(cards[0].querySelector(".m")).startsWith(STR.en["bt.totalReturn"] + " +12.50%" + STR.en["res.sepList"]) && texts(cards[0].querySelector(".m")).endsWith(STR.en["res.sep"] + STR.en["res.kind.btUpd"]) && btn.textContent === STR.en["res.open.bt"] && btn.getAttribute("aria-label") === STR.en["res.open.bt"] + ": BTC SMA", texts(cards[0]) + " | " + (btn && btn.getAttribute("aria-label")));
   ok("④ 狀態跟著留:已刪除那張仍是無鈕的已刪除態(英文)、之後有更新那張帶 Updated since、新策略那張是 New strategy",
     cards[1].classList.contains("is-gone") && !cards[1].querySelector("button") && texts(cards[1]).includes(STR.en["res.gone.strat"]) && texts(cards[3]).includes(STR.en["res.later"]) && texts(cards[2]).includes(STR.en["res.kind.new"]), cards.map(texts).join(" / "));
   ok("④ 重畫不重播進場動畫、展開過的保持展開、張數與順序不變、卡上沒有剩下的中文",

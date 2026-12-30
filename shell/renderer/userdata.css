@@ -140,6 +140,16 @@
 .sc-hm .colon { font-family: var(--font-mono); color: var(--ink-3); }
 .sc-sched [hidden] { display: none; }
 
+.sc-setup .ud-kv:lang(en) dt { flex-basis: 128px; }   /* 同詳情頁 */
+.sc-setup { scroll-padding-bottom: var(--space-16); }   /* 錯誤句、標「新增」那行捲進來時離框腳的線留 16 */
+/* 送出中名稱唯讀:前 0.2 秒不變;出環後(aria-busy)長相同 .f-input:disabled,跟旁邊停用的下拉一致 */
+.sc-setup .f-input[readonly] { color: var(--ink); }
+.sc-setup[aria-busy="true"] .f-input[readonly] { color: var(--ink-3); border-color: var(--border-hairline); background: var(--field-disabled-bg); cursor: not-allowed; }
+.sc-setup .ud-kv dd { overflow-wrap: anywhere; }   /* 長網址斷行,不撐出框 */
+.sc-setup[aria-busy="true"] .f-input[readonly]:focus { border-color: var(--ink); }
+.sc-setup #udm-new:focus-visible { outline-offset: 0; margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-4); }   /* 焦點環往左右讓,不壓到上一行字腳 */
+.sc-new { display: inline-flex; align-items: center; height: 18px; margin-left: var(--space-4); padding: 0 var(--space-6); border-radius: var(--radius-micro); background: var(--tag-neutral-bg); color: var(--tag-neutral-text); font-size: 11px; font-weight: 600; letter-spacing: .04em; line-height: 1; white-space: nowrap; vertical-align: middle; }   /* canon › Mini tag 中性款 */
+
 /* 設定卡左下〔刪除〕＋貼著控件的小確認框(canon overlays › 貼著控件的小確認框):鈕在框腳,下方是框外,所以翻到鈕上方、左緣對齊 */
 .sc-delw { position: relative; margin-right: auto; align-self: center; }
 .ud-modal .modal-body.sc-fail { min-height: 140px; }   /* 試跑失敗的短卡:名稱 40 字的問句三行,小框高約 130 加間距 10,要整個落在 body 裡、不被外框切、不蓋標題(視覺稽核 0174 M1) */

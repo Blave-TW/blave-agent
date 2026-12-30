@@ -946,8 +946,10 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
 .ps-cb:disabled ~ .ps-name { color: var(--ink-3); cursor: not-allowed; }   /* canon states.md › Disabled:控件豁免,label 照常過 AA(--ink-disabled 量到 light 3.3、dark 2.5) */
 /* 「已不存在」是資訊不是錯誤(用戶沒做錯事):--ink-2,不用 11px 紅字(darkCard 上 4.0:1 過不了小字 AA;§13-2) */
 /* inline-block:長名填滿一行時整段註記一起換行,不會第一個字掛在名字尾(設計稽核 should-fix) */
-.ps-gone { display: inline-block; margin-left: var(--space-8); font-size: 11px; color: var(--ink-2); }
-.ps-note { display: inline-block; margin-left: var(--space-8); font-size: 11px; color: var(--ink-3); word-break: keep-all; }   /* 只在標點後折行,不切斷詞 */
+/* 名稱與原因之間的 8:用空白不用 margin,原因折到下一行時空白留在行尾,原因才跟名稱對齊 */
+.ps-sp { font-size: 0; word-spacing: var(--space-8); }
+.ps-gone { display: inline-block; font-size: 11px; color: var(--ink-2); }
+.ps-note { display: inline-block; font-size: 11px; color: var(--ink-3); word-break: keep-all; }   /* 只在標點後折行,不切斷詞 */
 /* 自動重跑回測被擋:深一階的字 + 8×2 紅短橫;不用紅字(darkCard 上小字過不了 AA,同策略版本第 6 條) */
 .ps-note.is-block { color: var(--ink-2); }
 .ps-note .fault-mark { display: inline-block; margin: 0 var(--space-6) 0 0; vertical-align: .3em; }

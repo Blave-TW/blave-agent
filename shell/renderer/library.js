@@ -147,6 +147,19 @@ function libVisible(list, mkt, sort) {
     return y - x;
   });
 }
+// 市場選單列哪幾個市場:有上架中策略的;不到兩個就回空的(整個選單不出)
+function libMktsOn(list) { const on = LIB_MARKETS.filter((m) => libVisible(list, m).length > 0); return on.length > 1 ? on : []; }
+// 目前顯示的市場:mkt 是手動切過的值或主要市場;選單不出、或那個市場沒有策略,就是全部。只在畫的時候算,不寫回 bag(清單晚到、之後又上架會自己對)
+function libMktShown(list, mkt) { return libMktsOn(list).includes(mkt) ? mkt : "all"; }
+// 已下架那組:沒手動切過市場就整組列,不然主要市場不同的人找不到買過的那支
+function libOffShown(off, shown, picked) { return picked && shown !== "all" ? off.filter((s) => libMarket(s) === shown) : off; }
+// 選單的 ↑↓ Home End 要停在哪一項:藏著的跳過
+function libMenuStep(items, cur, key) {
+  const on = items.filter((x) => !x.hidden), i = on.indexOf(cur);
+  if (key === "Home") return on[0];
+  if (key === "End") return on[on.length - 1];
+  return on[(i + (key === "ArrowDown" ? 1 : on.length - 1)) % on.length];
+}
 // 關卡數值的字(抄 web library_rules.rate):費率 0.0005 → "0.05%"(最少 2 位、尾零去掉);p 的字是 libP(純邏輯區塊外面)
 function libRate(v) {
   if (typeof v !== "number" || !isFinite(v)) return "—";
@@ -761,14 +774,21 @@ function libPaint() {
   else { libChartDrop(); $("lib-det").hidden = true; $("lib-det").textContent = ""; libPaintDesc(); libPaintList(); $("lib-body").scrollTop = B.scroll || 0; }
   if (lost && libFocusFree()) $("lib-h").focus();
 }
-// 市場選單:選中的那項、觸發器上的值、每一項的支數(0 也印、照樣可選;網頁同一套)。清單還沒到就都不印;清單每重畫一次就跟著重算
+// 市場選單:選中的那項、觸發器上的值、每一項的支數;沒有策略的市場不列,有策略的不到兩個(或清單還沒到)整個選單不出。清單每重畫一次就跟著重算
 function libPaintMkt() {
   const B = libBag(), list = LIB.data ? LIB.data.strategies : null;
   if (B.mkt !== "all" && !LIB_MARKETS.includes(B.mkt)) B.mkt = "all";
+  const on = libMktsOn(list), shown = libMktShown(list, B.mkt), box = $("lib-mkt");
+  if (!on.length && !box.hidden) {
+    const held = box.contains(document.activeElement);
+    libMktClose(false); box.hidden = true;
+    if (held) $("lib-h").focus();
+  } else if (on.length) box.hidden = false;
   $("lib-mkt-menu").querySelectorAll(".ct-mi").forEach((b) => {
-    const on = b.dataset.mkt === B.mkt, n = list ? libVisible(list, b.dataset.mkt).length : 0;
-    b.setAttribute("aria-checked", on ? "true" : "false");
-    if (on) $("lib-mkt-v").textContent = b.querySelector(".l").textContent;
+    const cur = b.dataset.mkt === shown, n = list ? libVisible(list, b.dataset.mkt).length : 0;
+    b.hidden = b.dataset.mkt !== "all" && !on.includes(b.dataset.mkt);
+    b.setAttribute("aria-checked", cur ? "true" : "false");
+    if (cur) $("lib-mkt-v").textContent = b.querySelector(".l").textContent;
     b.querySelector(".ct-mv").textContent = list ? String(n) : "";
   });
 }
@@ -831,7 +851,7 @@ function libPaintDesc() {
   nw.append(libIdeaBtn("btn-quiet hit44", "idea.link", "lib_head"), LANG === "zh" ? "\u3002" : ".");
   d.appendChild(nw);
 }
-// 找點子的入口鈕(頁首 / 第一組空):市場預設照清單選的市場
+// 找點子的入口鈕(頁首 / 第一組空):市場預設照主要市場或手動切過的值,不是目前顯示的市場(那個市場沒有策略時,點子照樣找那個市場的)
 function libIdeaBtn(cls, key, from) {
   const b = libEl("button", cls, t(key)); b.type = "button";
   b.addEventListener("click", () => { if (typeof ideaOpen === "function") ideaOpen(b, from, libIdeaMkt(libBag().mkt)); });
@@ -946,18 +966,18 @@ function libPaintList() {
     }
     return;
   }
-  const v = libVisible(LIB.data.strategies, B.mkt, B.sort);
-  // 「已下架」組永遠在最後,只照市場篩、不照排序;沒有就整組不出。only = 這一塊(#lib-rows)裡只有這組
-  const off = libCtx().signedIn ? LIB.off.filter((s) => B.mkt === "all" || libMarket(s) === B.mkt) : [];
+  const shown = libMktShown(LIB.data.strategies, B.mkt), v = libVisible(LIB.data.strategies, shown, B.sort);
+  // 「已下架」組永遠在最後,手動切過市場才照市場篩、不照排序;沒有就整組不出。only = 這一塊(#lib-rows)裡只有這組
+  const off = libCtx().signedIn ? libOffShown(LIB.off, shown, B.mktUser) : [];
   const putOff = (only) => {
     if (!off.length) return;
     rows.classList.toggle("off-only", only);
     rows.append(libEl("h6", "lib-grp-h" + (v.length ? " lib-sink-h" : ""), t("lib.grp.delisted")), ...off.map(libOffRow));
   };
   if (!v.length && off.length) { putOff(true); return; }
-  // 市場分段整個空(§2.5):一行字;找點子開著時頁首說明句已有那個連結,這裡不再給一次(稽核 W4),關著才接〔新增策略〕
+  // 整份清單是空的(§2.5):一行字;找點子開著時頁首說明句已有那個連結,這裡不再給一次(稽核 W4),關著才接〔新增策略〕
   if (!v.length) {
-    state.hidden = false; state.append(t(LIB.data.strategies.length ? "lib.emptyMkt" : "lib.empty"));
+    state.hidden = false; state.append(t("lib.empty"));
     if (!libIdeaNow()) { const b = libEl("button", "btn-out", t("ns.chip")); b.type = "button"; b.addEventListener("click", () => { if (typeof nsOpen === "function") nsOpen(b); }); state.append(document.createElement("br"), b); }
     return;
   }
@@ -2114,10 +2134,9 @@ function libChartDraw(host, r) {
   g("lib-sort-menu").addEventListener("click", (e) => { const b = e.target.closest(".ct-mi[data-sort]"); if (b) libSortPick(b.dataset.sort); });
   // 鍵盤同換合約選單(portfolio.js ctMenuBuild);Esc 擋在這裡,不讓 app.js escTop 再收一次
   const menuKeys = (id, close) => g(id).addEventListener("keydown", (e) => {
-    const items = [...g(id).querySelectorAll(".ct-mi")], i = items.indexOf(document.activeElement);
+    const step = () => { e.preventDefault(); libMenuStep([...g(id).querySelectorAll(".ct-mi")], document.activeElement, e.key).focus(); };
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); }
-    else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus(); }
-    else if (e.key === "Home" || e.key === "End") { e.preventDefault(); items[e.key === "Home" ? 0 : items.length - 1].focus(); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") step();
     else if (e.key === "Tab") close(false);
   });
   menuKeys("lib-mkt-menu", libMktClose); menuKeys("lib-sort-menu", libSortClose);

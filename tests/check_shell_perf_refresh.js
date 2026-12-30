@@ -304,7 +304,7 @@ const constSrc = (src, name) => { const m = new RegExp("^const " + name + " = [^
     const ackWhy = async (code, lang) => { const q = rig(lang || "zh"); q.F.perfPaint(q.B); q.btn().click(); await flush(); q.acks[0]({ ok: true, result: { started: [], skipped: { momo: code } } }); await flush(); return q.fail() ? q.fail().title : null; };
     ok("ack 的其他 skip 碼各自一句:NOT_RUNNABLE「這類策略不能更新績效」、INDEX_BROKEN「版本索引讀不到，請先回測一次」、CONFIG_UNREADABLE「下單設定讀不到，沒有更新」;NO_STATS 仍是中途出錯",
       await ackWhy("NOT_RUNNABLE") === "這類策略不能更新績效" && await ackWhy("INDEX_BROKEN") === "版本索引讀不到，請先回測一次" && await ackWhy("CONFIG_UNREADABLE") === "下單設定讀不到，沒有更新" && await ackWhy("NO_STATS") === "中途出錯"
-      && await ackWhy("NOT_RUNNABLE", "en") === "This kind of strategy can't update its performance." && await ackWhy("INDEX_BROKEN", "en") === "The version index can't be read; run a backtest first." && await ackWhy("CONFIG_UNREADABLE", "en") === "The trading settings can't be read; nothing was updated.");
+      && await ackWhy("NOT_RUNNABLE", "en") === "This kind of strategy can't update its performance." && await ackWhy("INDEX_BROKEN", "en") === "The version index can't be read; run a backtest first." && await ackWhy("CONFIG_UNREADABLE", "en") === "The order settings can't be read; nothing was updated.");
   }
   // 回合進行中(0.1.44 放寬):更新績效不開對話回合,機器端有 .backtest.lock 擋同時寫;別條在跑照按
   {

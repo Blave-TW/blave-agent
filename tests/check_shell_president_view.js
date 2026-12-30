@@ -53,6 +53,20 @@ ok("測試單成功 → d-t-report;被拒 → d-t-order-fail", view(pc({ env: "t
 ok("測試主機登入失敗 → 同一組畫面(掛在測試那一列)", view(pc({ env: "test", cert: CERT_OK, probe: { status: "failed", state: "unknown", env: "test", at: S - 3 } })) === "d-UNKNOWN");
 ok("切了正式、還沒確認 → 回報那一步(營業員說開好了可以再按);測試主機那次的 ok 不算正式", view(pc({ env: "live", cert: CERT_OK })) === "d-t-report"
   && view(pc({ env: "live", cert: CERT_OK, probe: { status: "ok", state: "ok", env: "test", at: S - 3 } })) === "d-t-report");
+// 某一步在跑時 Blave 被關掉,重開後(runtime president_connect.sweep_at_start 寫的樣子)
+{ const cut = (o) => Object.assign({ status: "failed", error: "INTERRUPTED", state: "interrupted", cut_at: S - 40, at: S - 3 }, o || {});
+  const live = (o) => pc(Object.assign({ env: "live", cert: CERT_OK, probe: cut({ env: "live" }) }, o || {})), test = (o) => pc(Object.assign({ env: "test", cert: CERT_OK }, o || {}));
+  ok("被打斷:憑證 → d-cert(不是失敗);正式登入 → d-probe-cut", view(pc({ cert: { status: "failed", error: "INTERRUPTED", at: S - 3 } })) === "d-cert" && view(live()) === "d-probe-cut", view(live()));
+  ok("被打斷:測試登入 → d-t-host;測試單 → d-t-order(不說統一沒接受)", view(test({ probe: cut({ env: "test" }) })) === "d-t-host"
+    && view(test({ probe: { status: "ok", state: "ok", env: "test", at: S - 90 }, test_order: cut() })) === "d-t-order");
+  ok("被打斷:收盤時段重新確認登入 → 仍是等開盤", view(live({ worker: { status: "failed", error: "MARKET_CLOSED", at: S - 90, retry_at: S + 3600 } })) === "d-finish-closed");
+  ok("被打斷:停在原因不明、之後又確認到一半 → d-probe-cut;知道原因的照那個原因", view(live({ worker: { status: "failed", error: "LOGIN_FAILED:UNKNOWN", at: S - 90 } })) === "d-probe-cut"
+    && view(live({ worker: { status: "failed", error: "LOGIN_FAILED:PASSWORD", at: S - 90 } })) === "d-PASSWORD");
+  const stop = (at) => ({ login_stop: { kind: "PASSWORD", at } });
+  ok("被打斷之後統一的答案才寫下來(login_stop 不比那一步早)→ 照那一類;更早的不算", view(live(stop(S - 40))) === "d-PASSWORD" && view(live(stop(S - 41))) === "d-probe-cut"
+    && view(live(Object.assign({ worker: { status: "failed", error: "MARKET_CLOSED", at: S - 90, retry_at: S + 3600 } }, stop(S - 1)))) === "d-PASSWORD");
+  const adv = src.slice(src.indexOf("function presAdvance("), src.indexOf("// ── DOM"));
+  ok("被打斷的不自動送(presAdvance 不認這一態)", adv.length > 0 && adv.indexOf("probe-cut") < 0); }
 // 登入失敗的每一類(runtime LOGIN_STATES 的值 + no_credentials):只用來顯示,哪一類都停下來等「確認登入」
 const STATES = { password: "d-PASSWORD", unknown: "d-UNKNOWN", cert_mismatch: "d-CERT_MISMATCH", cert: "d-CERT",
   maintenance: "d-MAINTENANCE", timeout: "d-TIMEOUT", no_credentials: "d-NOCREDS" };

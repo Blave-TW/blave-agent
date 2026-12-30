@@ -75,7 +75,7 @@ const ti = (l) => l.map((x) => x.title.replace(/^[^：:]*[：:] ?/, "")), H = "�
   t("…重複提醒那幾則一樣:壞了不擋別的,下一輪再試", J(also) === J([S(0)]) && kept.length === 1 && kept[0].n === 2 && kept[0].rem === true && J(n.fail.reminded) === '["unreach_back"]' && !redo(n).length, [also, kept, n.fail.reminded]); }
 
 // 停損那一型的標題:每種情形用自己那一句(同 api notify._pick_title),不是都寫「沒跟上部位數量」。併的時候照標題分,標題錯了會把不同的事併在一起
-{ const T1 = (o) => ti(shell().see(miss(1, { venue: "coinw", stop_kind: "sl", stop_qty: "1 BTC", ...o })))[0].replace(" · S0USDT", ""), want = [[{}, H], [{ unsure: true }, "部位可能沒有停損"], [{ reason: "restored" }, "停損停利已補掛上"], [{ reason: "rejected" }, "停損停利單觸發後被拒絕"], [{ reason: "locked_full" }, "部位全被鎖住，停損停利可能無效"],
+{ const T1 = (o) => ti(shell().see(miss(1, { venue: "coinw", stop_kind: "sl", stop_qty: "1 BTC", ...o })))[0].replace(" · S0USDT", ""), want = [[{}, H], [{ unsure: true }, "部位可能沒有停損"], [{ unsure: true, paused: true }, "部位可能沒有停損"], [{ reason: "restored" }, "停損停利已補掛上"], [{ reason: "rejected" }, "停損停利單觸發後被拒絕"], [{ reason: "locked_full" }, "部位全被鎖住，停損停利可能無效"],
     [{ reason: "stop_short" }, "部位有一部分沒有停損"], [{ reason: "took_yours" }, "停損平到你自己的部位"], [{ reason: "stop_stuck" }, "停損撤不掉，要你自己撤"], [{ reason: "stops_alike", count: 2 }, "有 2 張一樣的停損"], [{ reason: "failed", change: "up", venue: "okx" }, "停損停利單沒跟上部位數量"], [{ reason: "partial", venue: "okx" }, "停損停利單沒跟上部位數量"]];
   const got = want.map(([o]) => T1(o)); t("停損的標題照情形選(" + want.length + " 種)", J(got) === J(want.map((x) => x[1])), got); }
 

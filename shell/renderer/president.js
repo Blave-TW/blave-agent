@@ -66,6 +66,10 @@ function presRunning(pc, sent, now) {
 }
 // 週末 = 週六夜盤收(05:00)到週一 08:30(台北):平日的 worker 不登入、確認登入也還沒實測的那一整段
 function presWeekend(ms) { const d = new Date(ms + 8 * 3600000), wd = d.getUTCDay(), m = d.getUTCHours() * 60 + d.getUTCMinutes(); return wd === 0 || (wd === 6 && m >= 300) || (wd === 1 && m < 510); }
+/* 登入到一半 Blave 被關掉、沒有答案(runtime president_connect.CUT):回到那一列給一顆鈕,不講原因。
+   那次登入的程式可能晚一步才寫下統一的答案:login_stop 不比那一步早 = 就是它的答案,照那一類講(同 runtime _login_answer) */
+const presCut = (sec) => sec.status === "failed" && sec.state === "interrupted";
+const presLateStop = (sec, ls) => (presCut(sec) && ls && typeof ls.at === "number" && typeof sec.cut_at === "number" && ls.at >= sec.cut_at ? "d-" + (PRES_STOP_VIEW[String(ls.kind || "")] || "UNKNOWN") : null);
 const presClosedConfirm = (now) => PRES_WEEKEND_CONFIRM || !presWeekend(now);
 /* (president_connect, 畫面自己的狀態, { win, now }) → 態的名字(mockup 的 d-* 家族)。順序有意義:在跑的最先(鈕全鎖),
    再來是要用戶做事的,最後才是往下一步 */
@@ -93,20 +97,22 @@ function presView(pc, ui, ctx) {
   if (worker.status === "ok") return "d-done";
   // 收盤時段走到最後一步(MARKET_CLOSED):之後按的〔重新確認登入〕有結果就照結果畫——過了往最後一步走,沒過畫那一類登入失敗;
   // 不這樣畫會停在休市那句,密碼錯看不到、用戶一直重按,每按一次真的登入一次(連錯會被統一鎖)
-  const confirmed = wErr === "MARKET_CLOSED" && (probe.at || 0) > (worker.at || 0) && (probe.status === "ok" || (probe.status === "failed" && typeof probe.state === "string"));
+  const confirmed = wErr === "MARKET_CLOSED" && (probe.at || 0) > (worker.at || 0) && (probe.status === "ok" || (probe.status === "failed" && typeof probe.state === "string" && (!presCut(probe) || presLateStop(probe, ls))));
   // worker.retry_at = 下一次登入的時刻:過了就不是休市,退回一般失敗那句(不自動送,登入由用戶按)
   if (worker.status === "failed" && wErr.indexOf("LOGIN_FAILED") !== 0 && !confirmed) return wErr === "MARKET_CLOSED" && !(typeof worker.retry_at === "number" && ctx.now >= worker.retry_at * 1000) ? "d-finish-closed" : "d-finish-fail";
-  if (cert.status === "failed") return "d-cert-err";
+  if (cert.status === "failed") return cert.error === "INTERRUPTED" ? "d-cert" : "d-cert-err";
   if (cert.status !== "ok") return "d-cert";
   // 下單程式登入失敗停下來了:同一組畫面,不自動重登(之後「確認登入」過了、比這個失敗新 = 往下走)
-  if (worker.status === "failed" && !confirmed && !(probe.status === "ok" && (probe.at || 0) > (worker.at || 0))) return "d-" + (PRES_STOP_VIEW[wErr.slice(13)] || "UNKNOWN");
+  // 原因不明的那一類,之後又按了確認、被關掉打斷:照打斷畫
+  if (worker.status === "failed" && !confirmed && !(wErr === "LOGIN_FAILED:UNKNOWN" && presCut(probe) && (probe.at || 0) > (worker.at || 0)) && !(probe.status === "ok" && (probe.at || 0) > (worker.at || 0))) return "d-" + (PRES_STOP_VIEW[wErr.slice(13)] || "UNKNOWN");
   // 登入結果:同一組畫面,掛在哪一列看 env(測試主機 → 測試段那一列;正式 → 正式那一列)
-  if (probe.status === "failed" && typeof probe.state === "string") return "d-" + (PRES_PROBE_VIEW[probe.state] || "UNKNOWN");
+  if (presCut(probe)) { const late = presLateStop(probe, ls); if (late) return late; if (env === "live") return "d-probe-cut"; }
+  else if (probe.status === "failed" && typeof probe.state === "string") return "d-" + (PRES_PROBE_VIEW[probe.state] || "UNKNOWN");
   if (env === "live") return probe.status === "ok" && probe.state === "ok" && probe.env === "live" ? "d-finish" : "d-t-report";
   // 測試環境(新帳號一律從這裡開始;統一規定先下測試單)
   const to = presSec(pc, "test_order");
   if (to.status === "ok") return "d-t-report";
-  if (to.status === "failed") return "d-t-order-fail";
+  if (to.status === "failed" && (!presCut(to) || presLateStop(to, ls))) return "d-t-order-fail";
   if (probe.status === "ok" && probe.state === "ok" && probe.env === "test") return "d-t-order";
   return "d-t-host";
 }
@@ -247,7 +253,7 @@ async function presStepSend(name, opts, me) {
   if (!(await presSettle(me))) return;
   const code = r && r.code, step = name === "host" ? "probe" : name;
   if (code === "OK" || code === "SENT") PRES.sent = { step, at: Date.now(), upd: pc ? pc.updated_at : null };
-  else if (code === "NO_CA_PW" || code === "SECRETS_STALE") PRES.recert = true;   // 主行程或 daemon 擋下:手上那組不是存著的這組,回選憑證
+  else if (code === "NO_CA_PW" || code === "SECRETS_STALE" || (code === "NO_SECRETS" && presSec(pc, "worker").status === "failed" && presCut(presSec(pc, "probe")))) PRES.recert = true;   // 主行程或 daemon 擋下:手上那組不是存著的這組,回選憑證(後者:換到一半被關掉,補交過、對不上)
   else PRES.msg = presErr(r, step);
   presBurst(); presPaint();
 }
@@ -524,6 +530,7 @@ function presRows(view, pc) {
   else add(capRow(live && !skipped ? "done" : "todo", t("pres.s.treport"), live && !skipped ? t("pres.s.treportDone") : skipRight));
   ph("pres.ph.live");
   if (view === "d-probe") add(runRow(t("pres.s.probe"), t("pres.s.probeRun")));
+  else if (view === "d-probe-cut") add(capRow(rowErr("probe") ? "bad" : "cur", t("pres.s.probe"), "", capFrag(rowErr("probe") ? capErr(rowErr("probe")) : null, capActs(capBtn("btn-fill", t("pres.err.confirm"), () => presStep("probe"), "pres-confirm", off)))));
   else if (live && (probeErr || view === "d-pw")) add(errRow(t("pres.s.probe")));
   else { const d = view.indexOf("d-finish") === 0; add(capRow(d ? "done" : "todo", t("pres.s.probe"), d ? t("pres.s.probeDone") : "")); }
   if (view === "d-finish" && rowErr("start")) add(presBadRow(t("pres.s.worker"), rowErr("start"), () => { PRES.startSent = true; presStep("start"); }, "pres-retry"));

@@ -29,6 +29,8 @@ t("讀不到新狀態(alive=false:連不上 / 回報過舊)→ 不講執行中�
 t("主機重開後對帳器停著(reconciler.stopped.reason = machine_restart)→ 已暫停(同畫面),不是不明",
   cloudLine(st({ report: { venues: { binance: V }, reconciler: { alive: false, stopped: { reason: "machine_restart", at: 1 } } } })).state === "paused"
   && cloudLine(st({ report: { venues: { binance: V }, reconciler: { alive: false, stopped: { reason: "other" } } } })).state === "notStarted"
+  // 沒有金額、主機上有策略照自己的排程在跑:不說尚未啟動;排程讀不到整行不出;有金額照舊
+  && [[["g"], {}, "ownRun"], [["g"], { a: 0 }, "ownRun"], [["g"], { a: 5 }, "notStarted"], [[], {}, "notStarted"], [null, {}, null], [null, { a: 5 }, "notStarted"]].every(([own, amounts, want]) => { const l = cloudLine(st({ report: { venues: { binance: V }, config: { amounts }, own_schedule: own, reconciler: { alive: false } } })); return (l && l.state) === want; })
   && cloudLine(st({ alive: false, report: { venues: { binance: V }, reconciler: { alive: false, stopped: { reason: "machine_restart" } } } })).state === "unknown");
 { const Cg = (o, halt) => st({ report: { venues: { binance: V }, halt: halt || {}, reconciler: { alive: false, stopped: { reason: "machine_restart", at: 1, ...o } } } });
   const LL = { ...L, stMayTrade: "可能仍在下單" };

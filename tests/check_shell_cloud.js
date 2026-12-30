@@ -45,7 +45,7 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
   const mk = (post) => createCloudHost({ apiBase: "https://x", getCreds: () => creds, post, onChange: (s) => { changes.push(s); }, now: () => clock, setTimer: () => 0, clearTimer: () => {} });
   const host = mk(async (u, b) => { calls.push({ u, b }); if (reply instanceof Error) throw reply; return reply; });
   await host.refresh();
-  t("請求:POST 到契約的路徑、兩顆憑證只在 body", calls.length === 1 && calls[0].u === "https://x" + ENDPOINT && JSON.stringify(Object.keys(calls[0].b).sort()) === '["app_secret","token"]');
+  t("請求:POST 到契約的路徑、兩顆憑證只在 body", calls.length === 1 && calls[0].u === "https://x" + ENDPOINT && JSON.stringify(Object.keys(calls[0].b).sort()) === '["app_secret","settings_unread","token"]' && calls[0].b.settings_unread === 1);
   const st = host.status();
   t("status() 跟本機宿主同形狀({alive, running, report}),trade.js 直接吃;策略清單在 cloud.strategies", st.alive === true && st.running === true && st.report.reconciler.alive === true && "lastExit" in st && "restarts" in st && st.cloud.strategies.length === 1 && !("report" in st.cloud));
   t("憑證不出現在任何往上交的東西裡", !JSON.stringify(host.snapshot()).includes("acct-T") && !JSON.stringify(st).includes("appsec-S") && !JSON.stringify(changes).includes("acct-T") && !JSON.stringify(changes).includes("appsec-S"));

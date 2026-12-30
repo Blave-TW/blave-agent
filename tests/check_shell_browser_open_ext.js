@@ -41,6 +41,13 @@ const T = (o) => Object.assign({ id: "p1", url: "https://www.tradingview.com/cha
   ok("分頁已經不在(沒有 view)但有網址:用紀錄的那個", r.open("p1") === true && r.opened.join() === "https://example.com/a"); }
 { const r = rig([T({ url: "https://www.binance.com/en/my/dashboard", status: "blocked", reason: "sensitive_domain" })], { p1: "about:blank" });
   ok("被擋下的頁停在 about:blank:用紀錄的那個網址;敏感網域(交易所後台)照開", r.open("p1") === true && r.opened.join() === "https://www.binance.com/en/my/dashboard", r.opened); }
+{ const post = "https://x.com/intent/post?text=hello", at = { p1: "https://forum.example/event" }, r = rig([T({ url: at.p1, status: "blocked", moving: true, refused: { url: post } })], at);
+  ok("頁面自己轉走被擋的那一頁:開的是網址列顯示的那個,不是還停著的這一頁", r.open("p1") === true && r.opened.join() === post, r.opened);
+  const bad = ["javascript:alert(1)", "https://user:pass@example.com/", "http://127.0.0.1/"].filter((url) => rig([T({ url: at.p1, status: "blocked", moving: true, refused: { url } })], at).open("p1") !== false);
+  ok("…那個網址不能開就不開,不會改開別的", bad.length === 0, bad); }
+{ const at = { p1: "https://other.example/x" };
+  const got = [{ shown: "https://a.test/doc?p=2" }, {}].map((o) => { const r = rig([T(Object.assign({ url: "https://a.test/doc", moving: true }, o))], at); r.open("p1"); return r.opened.join(); });
+  ok("換頁還沒換成:開的是網址列上的那一頁", got.join() === "https://a.test/doc?p=2,https://a.test/doc", got); }
 // ---- 2
 { const BAD = ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,<b>x</b>", "blob:https://example.com/1", "blave://open", "vscode://file/x", "ftp://example.com/", "about:blank", "chrome://settings", "ws://example.com/", ""];
   const hits = BAD.filter((u) => { const r = rig([T({ url: u })], { p1: u }); return r.open("p1") !== false || r.opened.length; });

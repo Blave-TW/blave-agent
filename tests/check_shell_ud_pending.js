@@ -99,7 +99,8 @@ ok("ud_sc_draft_go renderer 送:點待啟用列", /trackFeature\("ud_sc_draft_go
 function el(tag) {
   const e = { tagName: tag.toUpperCase(), children: [], parent: null, className: "", id: "", dataset: {}, attrs: {}, listeners: {}, hidden: false, disabled: false, value: "", _text: "",
     classList: { add: (c) => { const s = new Set(e.className.split(/\s+/).filter(Boolean)); s.add(c); e.className = [...s].join(" "); }, remove: (c) => { e.className = e.className.split(/\s+/).filter((x) => x && x !== c).join(" "); },
-      contains: (c) => e.className.split(/\s+/).includes(c) },
+      contains: (c) => e.className.split(/\s+/).includes(c), toggle: (c, on) => { if (on) e.classList.add(c); else e.classList.remove(c); } },
+    scrollIntoView() { e.scrolled = (e.scrolled || 0) + 1; },
     append(...ns) { for (const n of ns) { const x = typeof n === "string" ? { text: n, children: [] } : n; if (x.parent && x.parent.children) x.parent.children = x.parent.children.filter((c) => c !== x); x.parent = e; e.children.push(x); } },
     appendChild(n) { e.append(n); return n; }, insertBefore(n, ref) { e.append(n); e.children.pop(); const i = ref ? e.children.indexOf(ref) : -1; if (i < 0) e.children.push(n); else e.children.splice(i, 0, n); return n; },
     get firstChild() { return e.children[0] || null; },
@@ -308,18 +309,27 @@ ok("CSS:待啟用 --ink-3、hover 一起升 --ink-2;不新增 token", /\.ud-st\.
     ok("重讀保留捲軸(稽核 B2):背景重讀整頁重建後捲軸照原位;被別的讀取蓋掉的那份不動捲軸", after === 640 && S.painted === null && S.top === null && /UD\.keep = \{ seq: UD\.seq \+ 1, k: udFocusKey\(\), top: \$\("ud"\)\.scrollTop \};/.test(ud)); }
 
   /* ── ⑥ 設定卡:時分下拉、〔刪除〕小確認框(C4、C7)── */
-  const SETUP = [line(ud, /^const udEl = [^\n]+$/m), line(ud, /^const udBtn = [^\n]+$/m), line(ud, /^const SC_DOW = [^\n]+$/m), line(ud, /^const SC_KINDS = [^\n]+$/m), line(ud, /^const scSrc = [^\n]+$/m),
-    ...["udSelw", "udFoot", "udModalHead", "scMinutes", "scSetupPaint", "scSetupSync", "scDelSlot", "scDelAsk", "scDelClose", "scDiscardGo", "udFull", "udGroup", "udPubSelect", "udPubField"].map((n) => cut(ud, n))].join("\n");
+  // 規則、送出、等待(app.js 的鈕內等待與 btnBusy)都用原文;時間用假時鐘,Date.now 跟著走
+  const between = (src, a, b) => { const x = src.indexOf(a), y = src.indexOf(b, x); if (x < 0 || y < 0) throw new Error("no block " + a); return src.slice(x, y); };
+  const appSrc = fs.readFileSync(path.join(R, "app.js"), "utf8");
+  const SETUP = [line(ud, /^const udEl = [^\n]+$/m), line(ud, /^const udBtn = [^\n]+$/m), line(ud, /^const SC_DOW = [^\n]+$/m), line(ud, /^const SC_KINDS = [^\n]+$/m), line(ud, /^const scSrc = [^\n]+$/m), line(ud, /^const SC_WHY = [^\n]+$/m),
+    between(ud, "/* ── 啟用框的規則", "/* ── 規則到此 ── */"), between(appSrc, "const RP_WAIT_DELAY_MS", "/* ── 鈕內等待到此 ── */"), cut(appSrc, "btnBusy"),
+    ...["udSelw", "udFoot", "udKv", "udModalHead", "scMinutes", "scSetupPaint", "scSetupSync", "scErrSlot", "scRetryBtn", "scSend", "scGo", "scEnabled", "scOpenNew", "scTryLoad", "scFocus", "scCronKind", "scErrKey", "scChoice", "scHuman", "scHm", "scDelSlot", "scDelAsk", "scDelClose", "scDiscardGo", "udFull", "udGroup", "udPubSelect", "udPubField"].map((n) => cut(ud, n))].join("\n");
+  const flush = async () => { for (let k = 0; k < 20; k++) await new Promise((r) => setImmediate(r)); };
   function setup(m) {
     const ROOT = el("div"), box = el("div"); box.id = "udm"; ROOT.appendChild(box);
-    const S = { closed: 0, loads: 0, head: 0, said: [], discard: [], res: { ok: true, draft: m.cd, removed: true } };
-    const ctx = { document: doc, t: T, LANG: "zh", UD: { m }, $: (id) => ROOT.querySelector("#" + id), udModalClose: () => { S.closed++; ctx.UD.m = null; }, udLoad: async () => { S.loads++; }, udFocusHead: () => { S.head++; },
-      srSay: (x) => S.said.push(x), scConfirm: () => {}, scKeyPaint: () => {}, udFieldVals: () => "", udDay: (x) => x,
-      window: { blave: { scDiscard: async (cd) => { S.discard.push(cd); return S.res; } } } };
+    const S = { closed: 0, loads: 0, head: 0, said: [], discard: [], sent: [], tries: 0, opened: [], done: [], res: { ok: true, draft: m.cd, removed: true }, send: { ok: true, id: "ud_newnew01" }, tryRes: null };
+    const clock = { now: 1000, q: [] };
+    clock.go = async (ms) => { const end = clock.now + ms; await flush(); for (;;) { const n = clock.q.filter((x) => x.at <= end).sort((a, b) => a.at - b.at)[0]; if (!n) break; clock.q.splice(clock.q.indexOf(n), 1); clock.now = n.at; n.f(); await flush(); } clock.now = end; await flush(); };
+    const go = (what) => (...a) => { S.sent.push([what, ...a]); return typeof S.send === "function" ? S.send() : Promise.resolve(S.send); };
+    const ctx = { document: doc, t: T, LANG: "zh", UD: { m }, $: (id) => ROOT.querySelector("#" + id), udModalClose: () => { if (ctx.UD.m && F.scLocked(ctx.UD.m)) return; S.closed++; const was = ctx.UD.m; ctx.UD.m = null; if (was && was.after) was.after(); }, udLoad: async () => { S.loads++; }, udFocusHead: () => { S.head++; },
+      srSay: (x) => S.said.push(x), scKeyPaint: () => {}, udFieldVals: () => "", udDay: (x) => x, scCardDone: (cd) => S.done.push(cd), udDirty: () => {}, udOpenDetail: async (id) => { S.opened.push(id); },
+      setTimeout: (f, ms) => { const x = { at: clock.now + ms, f }; clock.q.push(x); return x; }, clearTimeout: (x) => { clock.q = clock.q.filter((y) => y !== x); }, Date: { now: () => clock.now },
+      window: { blave: { scDiscard: async (cd) => { S.discard.push(cd); return typeof S.res === "function" ? S.res() : S.res; }, scEnable: go("enable"), scReconfirm: go("reconfirm"), scTry: async () => { S.tries++; return S.tryRes; } } } };
     const names = Object.keys(ctx);
-    const F = new Function(...names, SETUP + "\nreturn { scSetupPaint, scMinutes, scDelClose };")(...names.map((k) => ctx[k]));
+    const F = new Function(...names, SETUP + "\nreturn { scSetupPaint, scMinutes, scDelClose, scLocked, scWhyNot, scTryLoad };")(...names.map((k) => ctx[k]));
     F.scSetupPaint();
-    return { F, box, S, ctx };
+    return { F, box, S, ctx, clock };
   }
   const SHOW = { name: "外資未平倉", schedule: { cron: "7 15 * * 1-5", human: "每個交易日 15:07" }, domains: ["www.taifex.com.tw"] };
   const RES = { status: "ok", fields: [{ label: "值" }], older: 0, missing_keys: [] };
@@ -350,28 +360,28 @@ ok("CSS:待啟用 --ink-3、hover 一起升 --ink-2;不新增 token", /\.ud-st\.
     pop.querySelectorAll("button")[0].click();
     ok("C4〔取消〕:小框關掉、焦點回〔刪除〕", !box.querySelector(".sc-pop") && doc.activeElement === del && del.attrs["aria-expanded"] === "false" && ctx.UD.m.delAsk === false);
     del.click(); box.querySelector(".sc-pop").querySelectorAll("button")[1].click();
-    await new Promise((r) => setImmediate(r));
+    await flush();
     ok("C4 確認刪除:discard 這份草稿 → 關設定卡、重讀清單、焦點交給標題、念「已刪除」", S.discard.join() === "cd_aaaaaaaaaaaa" && S.closed === 1 && S.loads === 1 && S.head === 1 && S.said.join() === "ud.deleted"); }
   { const { box, S } = setup(ready()); S.res = { ok: false, error: "TIMEOUT" };
     box.querySelector(".sc-delw button").click(); box.querySelector(".sc-pop").querySelectorAll("button")[1].click();
-    await new Promise((r) => setImmediate(r));
+    await flush();
     const err = box.querySelector("#udm-errs");
     ok("discard 失敗(不是已經不在):框留著、錯誤句寫在框裡(role alert)、小框收起焦點回〔刪除〕;不重讀、不念「已刪除」(稽核 B3)", S.closed === 0 && S.loads === 0 && S.said.length === 0
       && !!err && err.textContent === "sc.err.discard" && err.attrs.role === "alert" && !box.querySelector(".sc-pop") && doc.activeElement === box.querySelector("#udm-del")); }
   { const { box, S } = setup(ready()); S.res = { ok: false };
     box.querySelector(".modal-body").remove(); const foot = box.querySelector(".modal-foot");
     box.querySelector(".sc-delw button").click(); box.querySelector(".sc-pop").querySelectorAll("button")[1].click();
-    await new Promise((r) => setImmediate(r));
+    await flush();
     const p = box.querySelector("#udm-errs");
     ok("稽核 N2 刪除失敗、框裡連 body 都沒有:錯誤句照樣出(放在框腳前面、role alert),不靜默消失", !!p && p.textContent === "sc.err.discard" && p.attrs.role === "alert" && box.children.indexOf(p) === box.children.indexOf(foot) - 1 && S.closed === 0); }
   { const { box, S } = setup(ready({ step: "fail", err: "sc.err.try" })); S.res = null;
     box.querySelector(".sc-delw button").click(); box.querySelector(".sc-pop").querySelectorAll("button")[1].click();
-    await new Promise((r) => setImmediate(r));
+    await flush();
     const errs = box.querySelectorAll(".ud-err").map((x) => x.textContent);
     ok("試跑失敗那一步刪除失敗:框裡沒有錯誤槽也會補一句", S.closed === 0 && errs.includes("sc.err.discard"), JSON.stringify(errs)); }
   { const { box, S } = setup(ready()); S.res = { ok: true, draft: "cd_aaaaaaaaaaaa", removed: false };
     box.querySelector(".sc-delw button").click(); box.querySelector(".sc-pop").querySelectorAll("button")[1].click();
-    await new Promise((r) => setImmediate(r));
+    await flush();
     ok("已經不在(lib 回 ok、removed false = NO_DRAFT)照成功處理:關框、重讀", S.closed === 1 && S.loads === 1); }
   { const { box } = setup(ready({ replace: "ud_script01" }));
     box.querySelector(".sc-delw button").click();
@@ -381,6 +391,93 @@ ok("CSS:待啟用 --ink-3、hover 一起升 --ink-2;不新增 token", /\.ud-st\.
   { const { box } = setup(ready({ step: "fail", err: "sc.err.try", name: null, show: undefined, label: "期交所外資未平倉" }));
     box.querySelector(".sc-delw button").click();
     ok("試跑失敗拿不到草稿名:問句用入口上的名字", box.querySelector(".sc-pop").children[0].textContent === 'ud.del.q{"name":"期交所外資未平倉"}'); }
+  /* 兩框併一框(spec data-collect-sentiment-2026-12-29 §2;設計 setup-box-copy-final) */
+  const FULL = { ...SHOW, domains: ["www.taifex.com.tw", "api.example.com"] }, KEYS = { DATA_EX_KEY: ["api.example.com"] };
+  const wait = () => { let fin; const p = new Promise((r) => { fin = r; }); return { f: () => p, fin }; };
+  const btns = (box) => ({ go: box.querySelector("#udm-save"), del: box.querySelector("#udm-del"), no: box.querySelector(".modal-btns").children[0], x: box.querySelector(".modal-close"), nm: box.querySelector("#udm-name"), sel: box.querySelectorAll("select") });
+  const rowsOf = (box) => box.querySelectorAll("dl").flatMap((dl) => dl.children.map((w) => [w.children[0].textContent, w.children[1].textContent]));
+  { const { box } = setup(ready({ show: FULL, res: { ...RES, keys: KEYS } })), kids = box.querySelector(".modal-body").children, r = rowsOf(box);
+    ok("一個框就看得到:只連到哪些網站(一個一行)、金鑰只送到哪、關著時怎樣;順序在「多久跑一次」後面、錯誤槽在最後", r.map((x) => x[0]).join() === "sc.f.gotK,sc.f.sitesK,sc.kv.keys,sc.f.closedK"
+      && box.querySelectorAll("dl")[1].children[0].children[1].children.map((d) => d.textContent).join() === "www.taifex.com.tw,api.example.com" && r[2][1] === 'sc.f.keyTo{"src":"EX","host":"api.example.com"}' && r[3][1] === "sc.f.closed"
+      && kids.map((k) => k.className || k.tagName).join() === "fld,ud-kv,fld,ud-kv,ud-err,sr-only" && !box.querySelector(".sc-new"), JSON.stringify([r, kids.map((k) => k.className)])); }
+  { const { box } = setup(ready({ replace: "ud_script01", show: FULL, res: { ...RES, keys: KEYS }, old: { name: "用戶取的名字", domains: ["www.taifex.com.tw"], keys: [] } })), r = rowsOf(box);
+    ok("重新確認:名稱是清單第一列、只讀,用資料現在的名稱;多出來的網站與金鑰標「新增」,舊的不標", !box.querySelector("#udm-name") && r[0].join() === "ud.f.name,用戶取的名字"
+      && r.find((x) => x[0] === "sc.f.sitesK")[1] === "www.taifex.com.twapi.example.com sc.f.new" && r.find((x) => x[0] === "sc.kv.keys")[1].endsWith(" sc.f.new") && box.querySelectorAll(".sc-new").length === 2, JSON.stringify(r)); }
+  { const { box, S, ctx, clock } = setup(ready()), w = wait(), b = btns(box); S.send = w.f; b.go.focus(); b.go.click(); b.go.click();
+    await clock.go(150);
+    const body = box.querySelector(".modal-body"), early = !b.go.classList.contains("is-busy") && !("aria-disabled" in b.go.attrs) && !b.no.disabled && body.inert === true;
+    b.del.click(); b.no.click(); b.x.click();
+    ok("送出 200ms 內:畫面不變,但已經鎖住——再按啟用、〔刪除〕、取消、✕ 都沒反應,欄位點不到", early && S.sent.length === 1 && !box.querySelector(".sc-pop") && S.closed === 0 && S.discard.length === 0);
+    await clock.go(100);
+    ok("200ms 還沒回來:主鈕出圓環、aria-disabled、焦點留著、不寫原因;其他真停用,名稱唯讀", b.go.classList.contains("is-busy") && !!b.go.querySelector(".spin16") && b.go.textContent.trim() === "sc.enable" && b.go.attrs["aria-disabled"] === "true" && !b.go.disabled && !("title" in b.go.attrs)
+      && [b.del, b.no, b.x, ...b.sel].every((x) => x.disabled) && b.nm.readOnly === true && !b.nm.disabled && body.inert === false && doc.activeElement === b.go);
+    b.go.click(); w.fin({ ok: true, id: "ud_newnew01" }); await clock.go(100);
+    ok("成功了但圓環還沒滿 300ms:框還在、環還在轉,再按不送第二次", S.closed === 0 && b.go.classList.contains("is-busy") && S.sent.length === 1);
+    await clock.go(300);
+    ok("成功:關框、換卡上的鈕、開那筆的詳情、焦點到標題;送出去的只有草稿 id 與用戶的選擇", S.closed === 1 && ctx.UD.m === null && S.done.join() === "cd_aaaaaaaaaaaa" && S.opened.join() === "ud_newnew01" && S.head === 1
+      && JSON.stringify(S.sent) === JSON.stringify([["enable", "cd_aaaaaaaaaaaa", { name: "外資未平倉", schedule: { kind: "tdays", hh: 15, mm: 7, dow: 1 }, human: 'sc.s.tdays{"hm":"15:07"}' }]]), JSON.stringify(S.sent)); }
+  { const { box, S, ctx, clock } = setup(ready({ pub: "30", res: { ...RES, older: 240, needs_publish: true } })), b = btns(box);
+    b.nm.value = "我改的"; b.nm.dispatchEvent({ type: "input" }); const before = box.querySelector(".modal-body");
+    S.send = { ok: false, error: "TIMEOUT" }; b.go.focus(); b.go.click(); await clock.go(0);
+    const err = box.querySelector("#udm-errs"), t1 = err.textContent;
+    ok("啟用失敗:框留著、同一批元素沒重畫、原因捲到看得見;填過的都在、公布時間沒有跳回「請選擇」,焦點在主鈕", S.closed === 0 && t1 === "sc.err.generic" && err.scrolled === 1 && box.querySelector(".modal-body") === before && b.nm.value === "我改的" && ctx.UD.m.pub === "30"
+      && box.querySelector(".ud-pub select").value === "30" && doc.activeElement === b.go && !("aria-disabled" in b.go.attrs) && !b.no.disabled && before.inert === false, t1);
+    S.send = { ok: true, id: "ud_newnew01" }; b.go.click(); await clock.go(0);
+    ok("失敗後直接再按就啟用得了,送的公布時間是選過的那個", S.closed === 1 && S.opened.join() === "ud_newnew01" && S.sent[1][2].publish === 30 && S.sent[1][2].name === "我改的"); }
+  { const { box, S, clock } = setup(ready({ replace: "ud_script01", old: { name: "x", domains: SHOW.domains, keys: [] } })), b = btns(box);
+    S.send = { ok: false, error: "X" }; b.go.click(); await clock.go(0); const g = box.querySelector("#udm-errs").textContent;
+    S.send = { ok: false, error: "FIELDS_CHANGED" }; b.go.click(); await clock.go(0); const n = S.sent.length; b.go.click(); await clock.go(0);
+    ok("重新確認失敗用自己的句子;新版本欄位不同 → 說要另做一筆,主鈕變灰、再按不送", g === "sc.err.genericRe" && box.querySelector("#udm-errs").textContent === "sc.err.fields" && b.go.attrs["aria-disabled"] === "true" && S.sent.length === n && S.sent[0][0] === "reconfirm" && S.sent[0][1] === "ud_script01"); }
+  { const { box, S, ctx, clock } = setup(ready({ pub: "7", res: { ...RES, older: 3, needs_publish: true } })), b = btns(box);
+    ctx.UD.m.name = "我改的"; ctx.UD.m.choice.hh = 9; S.send = { ok: false, error: "DRAFT_CHANGED" }; b.go.click(); await clock.go(0);
+    const err = box.querySelector("#udm-errs"), re = err.querySelector("button");
+    ok("腳本又被改過:那句後面有〔重新試跑〕,主鈕變灰、按了不送", err.textContent === "sc.err.changed sc.retry" && b.go.attrs["aria-disabled"] === "true" && (b.go.click(), S.sent.length === 1));
+    S.tryRes = { ok: true, show: { ...SHOW, replace: null }, old: null, result: { ...RES, older: 3, needs_publish: true }, need: [], keyOnly: false };
+    re.click(); const mid = box.querySelector(".ud-say"); await clock.go(0); const b2 = btns(box);
+    ok("重新試跑:先出圓環與「試跑中…」,回到同一個框;名稱、時間、公布時間都在,焦點在主鈕、自己再按", !!mid && !!mid.querySelector(".spin16") && S.tries === 1 && b2.nm.value === "我改的" && ctx.UD.m.choice.hh === 9 && box.querySelector(".ud-pub select").value === "7"
+      && doc.activeElement === b2.go && !("aria-disabled" in b2.go.attrs) && S.sent.length === 1); }
+  { const { box, S, clock } = setup(ready()); S.send = { ok: false, error: "NO_DRAFT" }; btns(box).go.click(); await clock.go(0);
+    ok("草稿不在了:換成只有錯誤句的短框,一顆〔知道了〕、拿到焦點", box.querySelector(".ud-err").textContent === "sc.err.expired" && !box.querySelector("#udm-save") && !box.querySelector(".sc-delw") && doc.activeElement === box.querySelector("#udm-ok")); }
+  { const { box, S, ctx, clock } = setup(ready({ name: "" })), b = btns(box), err = () => box.querySelector("#udm-errs").textContent, quiet = err();
+    const tip = b.go.attrs.title === "ud.needName" && b.go.attrs["aria-describedby"] === "udm-why" && box.querySelector("#udm-why").textContent === "ud.needName";
+    b.go.click(); const said = err(); b.nm.value = "a"; b.nm.dispatchEvent({ type: "input" });
+    ok("名稱空白:先不出字、主鈕有 tooltip 與讀屏說明;按了才寫「先填名稱」;補上就收掉", quiet === "" && tip && said === "ud.needName" && err() === "" && !("aria-disabled" in b.go.attrs) && !("title" in b.go.attrs) && S.sent.length === 0); }
+  { const { box, S } = setup(ready({ res: { ...RES, older: 2, needs_publish: true } })), b = btns(box), sel = box.querySelector(".ud-pub select"), err = () => box.querySelector("#udm-errs").textContent;
+    b.go.click(); const said = err(); sel.value = "0"; sel.dispatchEvent({ type: "change" });
+    ok("缺公布時間:按了寫「先選公布時間」,選了(當天也算)就收掉、可以按", said === "ud.pub.why" && err() === "" && !("aria-disabled" in b.go.attrs) && S.sent.length === 0); }
+  { const { box, S } = setup(ready({ res: { ...RES, missing_keys: ["DATA_EX_KEY", "DATA_EX_SECRET"] } })), b = btns(box); b.go.click();
+    ok("缺金鑰:同一個來源只出一句、主鈕灰、tooltip「先加金鑰」,按了不多寫一句", box.querySelectorAll(".sc-miss").length === 1 && b.go.attrs.title === "sc.err.keys" && box.querySelector("#udm-errs").textContent === "" && S.sent.length === 0); }
+  { const { F, box, S, clock } = setup(ready()), w = wait(), b = btns(box); S.res = w.f; b.del.click();
+    const [no2, yes] = box.querySelector(".sc-pop").querySelectorAll("button"); yes.focus(); yes.click(); yes.click(); b.go.click(); no2.click(); F.scDelClose(true); await clock.go(250);
+    ok("刪除送出中:只送一次;啟用、小框的取消、Esc、✕ 都不動,圓環在小框的〔刪除〕上", S.discard.length === 1 && S.sent.length === 0 && !!box.querySelector(".sc-pop") && yes.classList.contains("is-busy") && !yes.disabled && [no2, b.no, b.x, b.del, b.nm].every((x) => x.disabled) && b.go.attrs["aria-disabled"] === "true" && S.closed === 0);
+    w.fin({ ok: false }); await clock.go(300);
+    ok("刪除失敗:全部恢復、寫原因、焦點回〔刪除〕", !box.querySelector(".sc-pop") && [b.no, b.x, b.del, b.nm].every((x) => !x.disabled) && !("aria-disabled" in b.go.attrs) && box.querySelector("#udm-errs").textContent === "sc.err.discard" && doc.activeElement === b.del); }
+  { const { box, S, clock } = setup(ready()); S.res = { ok: false, error: "ENABLED", id: "ud_landed01" }; box.querySelector("#udm-del").click(); box.querySelector(".sc-pop").querySelectorAll("button")[1].click(); await clock.go(0);
+    ok("按刪除才發現剛才那次其實啟用成功:不說「已刪除」,開那筆的詳情", S.said.length === 0 && S.opened.join() === "ud_landed01" && S.closed === 1); }
+  /* 重新試跑之後的標記與焦點(設計 setup-box-copy-final §7) */
+  { const site = (box) => box.querySelectorAll("dl")[1].children[0].children[1].children, news = (box) => site(box).filter((d) => d.querySelector(".sc-new")).map((d) => d.children[0] && d.textContent.split(" ")[0]);
+    const res = (domains, o) => ({ ok: true, show: { ...SHOW, replace: null, domains, ...(o || {}) }, old: null, result: RES, need: [], keyOnly: false });
+    const again = async (x, r) => { x.S.send = { ok: false, error: "DRAFT_CHANGED" }; btns(x.box).go.focus(); btns(x.box).go.click(); await x.clock.go(0); x.S.tryRes = r; x.box.querySelector("#udm-errs").querySelector("button").click(); await x.clock.go(0); };
+    const x = setup(ready()), A = "www.taifex.com.tw", first = news(x.box).length;
+    await again(x, res([A]));
+    ok("重新試跑沒有多:不標、焦點在主鈕", first === 0 && news(x.box).length === 0 && doc.activeElement === btns(x.box).go);
+    await again(x, res([A, "b.example.com"])); const row = site(x.box)[1], n = x.S.sent.length;
+    ok("重新試跑多一個網站:標「新增」,焦點在那一行、捲到看得見,不在主鈕(按 Enter 沒作用)", news(x.box).join() === "b.example.com" && doc.activeElement === row && row.id === "udm-new" && row.attrs.tabindex === "-1" && row.scrolled === 1 && !(row.listeners.click || []).length && !(row.listeners.keydown || []).length);
+    await again(x, res([A, "b.example.com", "c.example.com"]));
+    ok("連改兩次:兩個都還標著,焦點在第一個;tabindex 只給那一行", news(x.box).join() === "b.example.com,c.example.com" && doc.activeElement === site(x.box)[1] && !("tabindex" in site(x.box)[2].attrs) && x.S.sent.length === n + 1); }
+  { const short = async (replace) => { const x = setup(ready({ step: "fail", err: "sc.err.changed", stale: "changed", show: undefined, res: undefined, name: null, choice: null, replace }));
+      x.S.tryRes = { ok: true, show: { ...SHOW, replace }, old: replace ? { name: "x", domains: [], keys: [] } : null, result: RES, need: [], keyOnly: false };
+      x.box.querySelector(".ud-err").querySelector("button").click(); await x.clock.go(0); return [doc.activeElement.id, x.box.querySelectorAll(".sc-new").length]; };
+    const a = await short(null), b = await short("ud_script01");
+    ok("清單還沒畫過、從短框按〔重新試跑〕:焦點跟第一次開一樣(啟用放名稱,重新確認放「多久跑一次」),不在主鈕;啟用不標新增", JSON.stringify([a, b]) === '[["udm-name",0],["udm-sched",1]]', JSON.stringify([a, b])); }
+  { const land = async () => { const x = setup(ready({ replace: "ud_script01", old: { name: "x", domains: SHOW.domains, keys: [] } })); x.S.res = { ok: false, error: "ENABLED", id: "ud_script01", again: true };
+      btns(x.box).del.click(); x.box.querySelector(".sc-pop").querySelectorAll("button")[1].click(); await x.clock.go(0); return x; };
+    const x = await land(), ok1 = x.box.querySelector("#udm-ok"), p = x.box.querySelector(".ud-err");
+    ok("重新確認按刪除、新版本其實已經在用:換成短框,一句＋〔知道了〕(拿到焦點),沒有〔刪除〕,還不開詳情、不說「已刪除」", p.textContent === "sc.err.enabled" && p.attrs.role === "alert" && x.box.querySelectorAll(".modal-foot button").length === 1 && doc.activeElement === ok1 && x.S.opened.length === 0 && x.S.closed === 0 && x.S.said.length === 0);
+    ok1.click(); await x.clock.go(0); const y = await land(); y.box.querySelector(".modal-close").click(); await y.clock.go(0);
+    ok("按〔知道了〕或 ✕:關掉才開那筆的詳情,換卡上的鈕、焦點到標題,只開一次", [x, y].every((z) => z.S.closed === 1 && z.S.opened.join() === "ud_script01" && z.S.done.length === 1 && z.S.head === 1)
+      && /if \(o && o\.isConnected && o\.offsetParent\) o\.focus\(\);\n\s*if \(m && m\.after\) m\.after\(\);/.test(cut(ud, "udModalClose"))); }
+  ok("關框的鎖在 udModalClose 開頭,✕、取消、Esc 都走它", /if \(UD\.m && UD\.m\.kind === "sc" && scLocked\(UD\.m\)\) return;/.test(cut(ud, "udModalClose")) && cut(ud, "udModalClose").indexOf("scLocked") < cut(ud, "udModalClose").indexOf("UD.m = null"));
   ok("C4 Esc 先關小框(焦點回〔刪除〕),再按一次才關設定卡;點框外關小框", /if \(UD\.m && UD\.m\.delAsk\) scDelClose\(true\); else udModalClose\(\);/.test(line(ud, /^  sc\.addEventListener\("keydown", .*$/m))
     && /if \(!\(UD\.m && UD\.m\.delAsk\) \|\| e\.target\.closest\("\.sc-delw"\)\) return;\n\s*scDelClose\(false\);\n\s*if \(!e\.target\.closest\("button, input, select, textarea, a\[href\], \[tabindex\]"\)\) setTimeout\(\(\) => \{ const b = \$\("udm-del"\); if \(b && UD\.m\) b\.focus\(\); \}, 0\);/.test(ud));
   { // 視覺稽核 0174:點小框外的空白處 → 焦點回〔刪除〕;點到別的控件 → 不搶
@@ -402,21 +499,14 @@ ok("CSS:待啟用 --ink-3、hover 一起升 --ink-2;不新增 token", /\.ud-st\.
     const rules = [...(app + "\n" + css).matchAll(/[^\n{}]*\{ inset: auto; left: 50%; top: 50%; width: max\(44px, calc\(100% \+ 8px\)\); height: 44px;[^}]*\}/g)].map((m) => m[0]);
     ok("稽核精簡:app.css＋userdata.css 的 44×44 熱區只有一條規則(.hit44sq 與三組既有容器共用),兩顆〔刪除〕不再掛沒作用的 hit44", rules.length === 1 && app.includes(".btn-quiet.hit44sq::before, .rp-ho-acts .btn-quiet::before, .ph-links .btn-quiet::before, .busy-fix::before " + SQ)
       && !/#udm-del::before|\.ud-del::before/.test(css) && !/"btn-quiet hit44[ "].*ud\.del/.test(ud), JSON.stringify(rules)); }
-  { const mid = (lang) => new Function("LANG", line(ud, /^const SC_PROPER = [^\n]+$/m) + "\n" + cut(ud, "scMidCase") + "\nreturn scMidCase;")(lang);
-    const en = mid("en"), zh = mid("zh");
-    ok("複查 P3-3 英文確認框排程句在句中首字小寫;星期開頭、縮寫照原樣", en("Every trading day at 15:07") === "every trading day at 15:07" && en("Every hour") === "every hour" && en("Wednesdays at 09:00") === "Wednesdays at 09:00"
-      && en("Monday 09:00") === "Monday 09:00" && en("TAIEX close") === "TAIEX close" && /t\("sc\.cf\.when", \{ sched: scMidCase\(c\.human\) \}\)/.test(cut(ud, "scConfirm")));
-    ok("複查二 P3-3 星期／月份整個字比對:Monthly、Daily、Marketwide 不會被當成 Mon／Mar 留大寫", en("Monthly on the 1st") === "monthly on the 1st" && en("Sundown check") === "sundown check" && en("Marketwide close") === "marketwide close" && en("May 1 at 09:00") === "May 1 at 09:00");
-    const STRz = (() => { const raw = fs.readFileSync(path.join(R, "strings.js"), "utf8"); return (0, eval)("(" + raw.slice(raw.indexOf("{", raw.indexOf("const STRINGS")), raw.lastIndexOf("}") + 1) + ")"); })();
-    const when = (x) => STRz.zh["sc.cf.when"].split("{sched}").join(zh(x));
-    ok("複查二 P3-2 zh 確認框:{sched} 直接接「抓一次」;排程句結尾是英數字才補一個半形空格", STRz.zh["sc.cf.when"].includes("{sched}抓一次") && when("每小時") === "Blave 開著時，每小時抓一次。"
-      && when("每個交易日 15:30") === "Blave 開著時，每個交易日 15:30 抓一次。" && when("每週 FRED") === "Blave 開著時，每週 FRED 抓一次。" && zh("每天") === "每天"); }
+  { const STRz = (() => { const raw = fs.readFileSync(path.join(R, "strings.js"), "utf8"); return (0, eval)("(" + raw.slice(raw.indexOf("{", raw.indexOf("const STRINGS")), raw.lastIndexOf("}") + 1) + ")"); })();
+    ok("確認框拿掉了:兩語沒有 sc.cf.*,renderer 沒有第二個確認框", !["zh", "en"].some((l) => Object.keys(STRz[l]).some((k) => k.startsWith("sc.cf."))) && !/sc\.cf\.|scConfirm|scMidCase/.test(ud)); }
   { const hum = (lang, c) => { const S = { zh: { "sc.s.weekly": "每週{d} {hm}", "sc.dow.3": "三", "sc.dowL.3": "三" }, en: { "sc.s.weekly": "Every {d} at {hm}", "sc.dow.3": "Wed", "sc.dowL.3": "Wednesday" } }[lang];
       const tt = (k, v) => { let x = S[k] || k; for (const n in v || {}) x = x.split("{" + n + "}").join(v[n]); return x; };
       return new Function("t", cut(ud, "scHm") + "\n" + cut(ud, "scHuman") + "\nreturn scHuman;")(tt)(c, ""); };
     const STRd = (() => { const raw = fs.readFileSync(path.join(R, "strings.js"), "utf8"); return (0, eval)("(" + raw.slice(raw.indexOf("{", raw.indexOf("const STRINGS")), raw.lastIndexOf("}") + 1) + ")"); })();
     const full = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], abbr = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    ok("複查二 P3-1 排程句用 sc.dowL 全名(確認框、詳情頁「多久跑一次」);下拉仍用 sc.dow 縮寫;zh 兩組同字", hum("en", { kind: "weekly", dow: 3, hh: 9, mm: 30 }) === "Every Wednesday at 09:30" && hum("zh", { kind: "weekly", dow: 3, hh: 9, mm: 30 }) === "每週三 09:30"
+    ok("複查二 P3-1 排程句用 sc.dowL 全名(詳情頁「多久跑一次」);下拉仍用 sc.dow 縮寫;zh 兩組同字", hum("en", { kind: "weekly", dow: 3, hh: 9, mm: 30 }) === "Every Wednesday at 09:30" && hum("zh", { kind: "weekly", dow: 3, hh: 9, mm: 30 }) === "每週三 09:30"
       && full.every((d, i) => STRd.en["sc.dowL." + i] === d && STRd.en["sc.dow." + i] === abbr[i] && STRd.zh["sc.dowL." + i] === STRd.zh["sc.dow." + i])
       && /SC_DOW\.forEach\(\(d\) => \{ const o = udEl\("option", "", t\("sc\.dow\." \+ d\)\)/.test(cut(ud, "scSetupPaint"))); }
   { // 稽核 B4:〔刪除〕由加金鑰框每次重畫時的 onPaint 插回去(srcKeep 自己重畫也在),重畫時 delAsk 歸零
@@ -438,7 +528,11 @@ ok("CSS:待啟用 --ink-3、hover 一起升 --ink-2;不新增 token", /\.ud-st\.
   const WANT = { "ud.st.pending": ["待啟用", "Not Enabled"], "sc.re.pending": ["新版本還沒確認。", "A new version isn't confirmed yet."], "sc.discard.re": ["刪除這個新版本？", "Delete this new version?"],
     "sc.f.hour": ["時", "Hour"], "sc.err.discard": ["沒有刪除成功，再試一次。", "Couldn't delete. Try again."], "sc.f.min": ["分", "Minute"], "ud.deleted": ["已刪除", "Deleted"], "sc.st.first": ["正在跑第一次", "First Run"], "sc.dow.3": ["三", "Wed"], "sc.dow.4": ["四", "Thu"], "lib.sort.installs": ["安裝最多", "Most Installed"], "sc.kv.nextIn": ["下次 {t}", "Next {t}"],
     "sc.kv.lastOkIn": ["上次成功 {t}", "Last success {t}"], "ud.kv.histFrom": ["{date} 起", "Since {date}"], "ud.kv.histForced": ["{start}–{end} 沒對上，你選擇照補", "{start}–{end} didn't match; filled anyway"],
-    "tc.st.starting": ["連接中", "Connecting"], "tc.d.matchAt": ["{time} 檢查", "checked {time}"], "ud.sec.users": ["用它的策略", "Strategies Using It"] };
+    "tc.st.starting": ["連接中", "Connecting"], "tc.d.matchAt": ["{time} 檢查", "checked {time}"], "ud.sec.users": ["用它的策略", "Strategies Using It"],
+    "sc.f.sitesK": ["只連到", "Connects Only To"], "sc.f.keyTo": ["{src} 只送到 {host}", "{src} goes only to {host}"], "sc.f.closedK": ["Blave 關著時", "Blave Closed"], "sc.f.closed": ["不抓，下次打開先補抓一次", "Skips, then catches up once when opened"],
+    "sc.f.new": ["新增", "New"], "sc.retry": ["重新試跑", "Try Again"], "sc.err.genericRe": ["沒有換成新版本，再試一次。", "The new version wasn't applied. Try again."], "sc.err.generic": ["沒有啟用，再試一次。", "It wasn't enabled. Try again."],
+    "sc.err.fields": ["新版本的欄位不一樣，請 agent 另做一筆新資料。", "The new version has different fields. Ask the agent to make it a new data set."],
+    "sc.err.changed": ["試跑後腳本又被改過。", "The script changed after the try."], "sc.err.try": ["試跑沒成功，請 agent 修好。", "The try didn't work. Ask the agent to fix it."] };
   const off = Object.keys(WANT).filter((k) => STR.zh[k] !== WANT[k][0] || STR.en[k] !== WANT[k][1]);
   ok("設計稿字表兩語逐字", off.length === 0, off.join());
   const GONE = ["sc.kv.users", "sc.kv.lastOk", "sc.kv.next", "ud.histSince", "ud.histForced", "ud.none"];

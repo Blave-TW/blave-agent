@@ -585,8 +585,8 @@ function spGoCheck(S) {
   const v = spView(S.env === "cloud"); if (!v || v.name !== g.name) return;
   if (v.st === "running") { drop(); return; }
   // 暫停中(HALT)不自動開:暫停是用戶自己的決定,不替他再問一次要不要恢復;〔啟動下單〕就在原位(設計稽核 sp-autotrade §4-2,Wei 照建議)。
-  // 首綁不會觸發 HALT(runtime 只有換綁才 trip_halt),正常的模擬首綁照開
-  // 解除連接那筆是機器自己掛的,不算用戶的決定:照樣接(用戶還要在框裡選、再按一次)
+  // 模擬首綁不會觸發 HALT,照開。解除連接那筆、第一次接真實帳戶時已經有自己排程的策略那筆(first bind)是機器自己掛的,
+  // 不算用戶的決定:照樣接(用戶還要在框裡選、再按一次)
   const unbound = trHaltUnbound((S.st || {}).report);
   if (!unbound && (v.acct ? v.halted : trWith(S, () => trExecState(S.st)) === "halted")) { drop(); return; }
   if (v.st !== "start" || !v.btn || v.btn.off || v.btn.key !== "tr.start") return;

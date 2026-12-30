@@ -103,6 +103,8 @@ ok("精靈開著 / 找憑證中 / Mac:只有取消;私鑰用不了:只有關閉(
     ["l-setup-fail", cc({ setup: { status: "failed", at: S2 - 2 } })],
     ["l-probe-idle", cc()], ["l-probe", cc({ probe: { status: "running", at: S2 - 2 } })], ["l-probe", cc(), { sent: { step: "bind", at: NOW2 } }],
     ["l-pw-err", cc(P("pw_wrong"))], ["l-pw-err", cc(P("no_credentials"))], ["l-pw-locked", cc(P("pw_locked"))], ["l-pw-unlock-wait", cc(P("pw_locked")), { unlockOpened: true }], ["l-pw-change", cc(P("pw_locked")), { unlockOpened: true, unlockUsed: true }], ["l-pw-err", cc(P("pw_wrong")), { unlockOpened: true }], ["l-pw-change", cc(P("pw_locked")), { unlockUsed: true }],
+    // 確認帳密到一半 Blave 被關掉(runtime 寫 interrupted):自己一態,不自動送;停在原因不明的,之後那次被打斷也一樣
+    ["l-probe-cut", cc(P("interrupted", { error: "INTERRUPTED" }))], ["l-probe-cut", UNK(P("interrupted", { error: "INTERRUPTED" }))],
     ["l-pw", cc(P("pw_wrong")), { recheck: true }], ["l-pw-change", cc(P("pw_locked")), { recheck: true, unlockUsed: true }],
     ["l-verify", cc(P("verify_needed"))], ["l-sign", cc(P("no_accounts"))], ["l-sign-wait", cc(P("no_accounts")), { signOpened: true }], ["l-sign-none", cc(P("no_accounts")), { signOpened: true, signChecked: true }],
     ["l-cert-bad", cc(P("cert_old"))], ["l-cert-bad", cc(P("cert_expired")), { old: { n: 0, keep: null } }], ["l-old-row", cc(P("cert_old")), { old: { n: 1, keep: "2027/10/20" } }],
@@ -134,6 +136,8 @@ ok("精靈開著 / 找憑證中 / Mac:只有取消;私鑰用不了:只有關閉(
     const got = [run(cs, "capUnlockOpen", "capTrack", "CAP_FEATURE", "CAP"), run(src, "caplUnlockOpen", "caplTrack", "CAPL_FEATURE", "CAPL")];
     ok("〔到群益解鎖〕兩個視角都有埋點,每開一次框一次;頁照開", got[0] === "U,cap_unlock_open,U/true" && got[1] === "U,capl_unlock_open,U/true", got); }
   ok("重存交易密碼:解鎖那兩個記號一起清(還沒去解鎖,主鈕不能是〔我已解鎖〕)", /CAPL\.unlockUsed = false; CAPL\.unlockOpened = false;/.test(src.slice(src.indexOf("async function caplRecheck()"))) && fv(cc(P("pw_locked")), { unlockOpened: false }) === "l-pw-locked");
+  { const adv = src.slice(src.indexOf("function caplAdvance("), src.indexOf("\n}\n", src.indexOf("function caplAdvance(")));
+    ok("flow:被打斷的登入不自動送(caplAdvance 不認這一態),鈕跟等確認那一態同一顆", adv.length > 0 && adv.indexOf("l-probe-cut") < 0 && /view === "l-probe-idle" \|\| view === "l-probe-cut"\) add\(capRow\("cur"/.test(src)); }
   ok("flow:在跑卡 25 分鐘以上不算在跑", caplRunning(cc({ updated_at: S2 - 3600, probe: { status: "running", at: S2 - 3600 } }), null, NOW2) === null);
   ok("flow:每一態的腳只有關閉;完成 = 完成鈕 + 「Blave 開著才下單」那句、沒有取消", ctx.CAPL_FLOW.filter((s) => s !== "l-done").every((s) => F(s) === JSON.stringify({ msg: null, anyway: false, go: null, cancel: "set.close" }))
     && F("l-done") === JSON.stringify({ msg: "local", anyway: false, go: "cap.finish", cancel: null }));

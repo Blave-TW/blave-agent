@@ -71,6 +71,11 @@ const scCardP = (async () => {   // 收集腳本〔啟用〕卡只在寫出草�
 const chat = read("chattabs.js"), mainSrc = fs.readFileSync(path.join(R, "..", "main.js"), "utf8"), pre = fs.readFileSync(path.join(R, "..", "preload.js"), "utf8");
 ok("設計稽核 M1:詳情表固定欄寬(colgroup 136／96×欄／剩下／88,min-width 照算),真的溢出才可聚焦橫捲", /col\(136\); D\.fields\.forEach\(\(\) => col\(96\)\); col\(0\); col\(88\);/.test(src) && /\.ud-dtbl \{ table-layout: fixed; \}/.test(css)
   && /tbl\.style\.minWidth = \(136 \+ 96 \* D\.fields\.length \+ 88 \+ 112\) \+ "px"/.test(src) && /wrap\.setAttribute\("role", "region"\)/.test(src));
+{ // 詳情表「什麼時候知道」:標記跟時間之間要有地方斷行(英文的空白不能包在不換行的 span 裡),不然整段不拆、後半被格子切掉
+  const el = (tag, cls, text) => ({ cls, kids: text == null ? [] : [text], appendChild(c) { this.kids.push(c); }, append(...c) { this.kids.push(...c); }, setAttribute() {}, dataset: {} });
+  const from = src.indexOf("function udViewRow("), row = (lang) => new Function("udEl", "udBtn", "t", "LANG", "udDay", "udNum", "udStamp", src.slice(from, src.indexOf("\nfunction udEditRow(", from)) + "\nreturn udViewRow;")(el, () => el(), (k) => ({ "ud.tag.assumed": "TAG" }[k] || k), lang, String, String, () => "12/27 00:00")({ fields: [] }, { date: "d", values: {}, known_at: "k", tag: "assumed" }, "d").kids[1].kids;
+  const en = row("en"), zh = row("zh");
+  ok("詳情表的標記:英文的空白在兩個不換行的 span 中間、中文直接接全形括號", en.length === 3 && en[0].cls === "nw" && en[1] === " " && en[2].cls === "nw" && en[2].kids[0] === "(TAG)" && zh.length === 2 && zh[1].kids[0] === "（TAG）"); }
 ok("設計稽核 M2:差異表掛 ud-tbl(只留表頭一條線)、列高 32", /udEl\("table", "pf-tbl ud-tbl ud-diff"\)/.test(src) && /\.ud-diff td \{ height: 32px; \}/.test(css));
 ok("設計稽核 M3:兩個下拉都包 .f-selw", /function udSelw\(sel\) \{ const w = udEl\("span", "f-selw"\);/.test(src) && /udSelw\(fs\)/.test(src) && /udSelw\(sel\)\);/.test(src));
 ok("設計稽核 M4:框點遮罩一律不關", !/sc\.addEventListener\("mousedown"/.test(src));

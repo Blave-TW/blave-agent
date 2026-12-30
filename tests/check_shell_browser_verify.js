@@ -140,9 +140,18 @@ async function pure() {
   const F = (name) => new Function("BR", "brTab", "brBlockNew", "brAppend", "brObserve", "brAddRow", "scrollChat", "brPaintHead", cut(br, "function " + name + "(") + "; return " + name + ";");
   const can = F("brCanOpenExt")();
   t("驗證頁不提供「用系統瀏覽器開」(在外面過驗證對內建瀏覽器沒有用)", !can({ url: "https://www.google.com/sorry/index", need: { kind: "captcha" } }) && !can({ url: "https://www.google.com/sorry/index", verify: true }) && can({ url: "https://a.test/" }));
-  { const tabs = new Map([["s", { id: "s", search: true, need: { kind: "captcha" }, user: true }], ["p", { id: "p", need: { kind: "login" }, user: true }]]);
-    const needs = (ids) => new Function("BR", cut(br, "function brNeedsUser(") + "; return brNeedsUser();")({ cur: { live: true, ids }, tabs });
-    t("狀態列「等你操作」:搜尋驗證這一種,用戶動手之後仍然算在等;其他種類接手後照舊不算", needs(["s"]) === true && needs(["p"]) === false); }
+  { const kinds = ["captcha", "login", "submit", "file", "consent", "confirm", "action"], tabs = new Map();
+    const needs = (ids, live) => new Function("BR", cut(br, "function brNeedsUser(") + "; return brNeedsUser();")({ cur: { live: live !== false, ids }, tabs });
+    const bad = kinds.filter((kind) => [false, true].some((user) => { tabs.set("p", { id: "p", need: { kind }, user }); return needs(["p"]) !== true || needs(["p"], false) !== false; }));
+    t("狀態列「等你操作」:每一種要用戶做的事,接手前、接手後都算在等;回合結束就不算", bad.length === 0, bad);
+    tabs.set("p", { id: "p", need: null, user: true }); tabs.set("q", { id: "q", need: null, user: false });
+    t("狀態列「等你操作」:交還或略過之後不算;沒人要他做事、他自己接手的頁也不算", needs(["p", "q"]) === false && needs(["gone"]) === false); }
+  { const tab = { id: "p", ph: "open" }, tabs = new Map([["p", tab]]), BR = { cur: { live: true, ids: ["p"] }, tabs }, line = [], later = [], painted = [];   // 跑真的 brOnEvent
+    const stub = { BR, brTab: (id) => tabs.get(id), brVerifyRow: () => {}, brPaint: (id) => painted.push(id), srSay: () => {}, t: (s) => s, setTimeout: (f) => later.push(f), actApply: () => line.push(api.needs()), sessionId: null };
+    const api = new Function(...Object.keys(stub), cut(br, "function brOnEvent(") + cut(br, "function brNeedsUser(") + "; return { on: brOnEvent, needs: brNeedsUser };")(...Object.values(stub));
+    const say = (ev) => { painted.length = 0; api.on(Object.assign({ id: "p" }, ev)); later.splice(0).forEach((f) => f()); return [line[line.length - 1], painted.length]; };
+    const a = say({ type: "need_user", kind: "login" }), b = say({ type: "page_closed" }), n = line.length, c = say({ type: "page_closed" });
+    t("agent 關掉在等用戶的那一頁:「等你操作」跟著收,那一列重畫;沒在等的頁關掉不動狀態列", String(a) === "true,1" && String(b) === "false,1" && !tab.need && line.length === n, [a, b, c, tab]); }
   t("請求卡:說明句帶搜尋引擎的名字;出口鈕的字與送出的選擇跟著引擎走(Google → 改用 DuckDuckGo / ddg;DuckDuckGo → 這次不搜尋 / skip)",
     /captcha: t\("br\.ask\.captcha\.p", \{ engine: sum \|\| "Google" \}\)/.test(br) && /t\(k !== "captcha" \? "br\.ask\.skip" : lastEngine \? "br\.ask\.noSearch" : "br\.ask\.ddg"\)/.test(br)
     && /browserUserDone\(x\.id, k === "captcha" && !lastEngine \? "ddg" : "skip"\)/.test(br));

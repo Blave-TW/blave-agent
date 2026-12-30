@@ -51,7 +51,7 @@ const got = (o) => [o[HL], o[STATE], o[SEND]].map((b) => b && b.app_version).con
   t("端點常數都在", [HL, STATE, SEND].every((e) => typeof e === "string" && e), [HL, STATE, SEND]);
   const p = await sendAll({ packaged: true, version: () => "0.2.8" });
   t("打包版:四條路都帶 app.getVersion()", J(got(p)) === J(Array(4).fill("0.2.8")), got(p));
-  t("欄位恰好是這些(只多版號,沒有別的裝置資訊)", J(keys(p[STATE])) === '["app_secret","app_version","token"]' && J(keys(p[SEND])) === '["app_secret","app_version","args","cmd","request_id","token"]'
+  t("欄位恰好是這些(只多版號與「認得下單設定讀不到那兩種列」,沒有別的裝置資訊)", J(keys(p[STATE])) === '["app_secret","app_version","settings_unread","token"]' && p[STATE].settings_unread === 1 && J(keys(p[SEND])) === '["app_secret","app_version","args","cmd","request_id","token"]'
     && J(keys(p[HL])) === '["account","app_secret","app_version","lang","request_id","token"]' && J(keys(p[STATUS])) === '["X-Blave-App-Version","X-Blave-Telemetry","x-api-key"]', p);
   const d = await sendAll({ packaged: false, version: () => "44.13.3" });
   t("開發版:帶 shell/package.json 的版號,不是 Electron 的", J(got(d)) === J(Array(4).fill(PKG)), got(d));

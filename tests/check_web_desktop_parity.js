@@ -194,7 +194,7 @@ for (const lang of ["zh", "en"]) {
 }
 // 停損不見(protect_not_resized reason missing)、停放的停損停利單觸發了(stop_fired):同上,網頁上了就逐字比
 { const MISS = { evUnconfirmedReleasedStop: "unconfirmed_released_stop", evUnconfirmedReleasedStopOpen: "unconfirmed_released_stop_open", evProtectMissing: "protect_missing", evProtectMissingNote: "protect_missing_note", evProtectMissingPausedNote: "protect_missing_paused_note", evProtectMissingUnsure: "protect_missing_unsure",
-    evProtectMissingUnsureNote: "protect_missing_unsure_note", evProtectResizeUnseenNote: "protect_resize_unseen_note",
+    evProtectMissingUnsureNote: "protect_missing_unsure_note", evProtectMissingUnsurePausedNote: "protect_missing_unsure_paused_note", evProtectResizeUnseenNote: "protect_resize_unseen_note",
     evProtectLeftSize: "protect_left_size", evProtectLeftClosed: "protect_left_closed", evProtectLeftSizeNote: "protect_left_size_note", evProtectLeftSizeWasNote: "protect_left_size_was_note", evProtectLeftSizeSameNote: "protect_left_size_same_note",
     evProtectLeftClosedNote: "protect_left_closed_note", evProtectLeftClosedMaybeNote: "protect_left_closed_maybe_note",
     evProtectTook: "protect_took", evProtectTookNote: "protect_took_note", evProtectTookAllNote: "protect_took_all_note",
@@ -350,6 +350,11 @@ print(json.dumps(dict(cases=[N["close_case"](r["kind"], r) for r in rows], known
   for (const f of ["_close_unx.js", "_close_act.js", "fixtures/close_rows_mismatch.json"]) { const body = (d) => { try { return fs.readFileSync(path.join(d, "tests", f), "utf8"); } catch (_) { return null; } };
     ok("帳戶對不上:兩個 repo 的 tests/" + f + " 是同一份", body(path.join(__dirname, "..")) !== null && body(path.join(__dirname, "..")) === body(webDir), ""); }
   ok("平倉沒做成:讀得到 api 的 close_case、級別表與文案(設 BLAVE_API_DIR 指到有這幾種的 api)", !!A, String(run.stderr || run.error || "").trim().split("\n").slice(-1)[0]);
+  // 加密交易所的快照落後(api notify._MANUAL_CLOSE_LAG_CRYPTO):中文整句同電腦版兩句接起來。{symbols_zh}、{app_zh} 自己帶空格
+  { const S = new Function(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8") + "; return STRINGS;")(), a = /_MANUAL_CLOSE_LAG_CRYPTO = \([\s\S]*?"🚨 ([^"]+)",\n\)/.exec(fs.existsSync(path.join(apiDir, "notify.py")) ? fs.readFileSync(path.join(apiDir, "notify.py"), "utf8") : "");
+    const en = /_MANUAL_CLOSE_LAG_CRYPTO = \(\s*"🚨 ([^"]+)"\s*"([^"]+)"/.exec(fs.existsSync(path.join(apiDir, "notify.py")) ? fs.readFileSync(path.join(apiDir, "notify.py"), "utf8") : "");
+    ok("…英文也是", !!en && (en[1] + en[2]).replace("{symbols_en}", "{symbol}").replace("{firm_en}", "{venue}") === S.en["tr.ov.evLagCrypto"] + " " + S.en["tr.ov.evLagCryptoDo"], en && en[1] + en[2]);
+    ok("加密交易所還沒讀到最新的部位:api 與電腦版逐字同", !!a && a[1].replace("{symbols_zh}", "{symbol} ").replace("{app_zh}", " {venue} app ") === S.zh["tr.ov.evLagCrypto"] + S.zh["tr.ov.evLagCryptoDo"], a && a[1]); }
   if (A) {
     const bad = CR.ROWS.filter((r, i) => [A.cases[i], D.trCloseCase(r.row.kind, r.row), M(r.row.kind, r.row), W.pfCloseCase(r.row.kind, r.row)].some((x) => x !== r.kase));
     ok(`平倉沒做成是哪一種:四份逐格同(${CR.ROWS.length} 格)`, bad.length === 0, bad.map((r) => r.id).join(", "));
@@ -528,6 +533,7 @@ const SINO_DESKTOP_ONLY = {
   "sp.s.workerRetry": "網頁失敗列只看 worker.status,可以直接重按",
   "sp.perm": "本機視角:權限句寫「不設 IP」;雲端是 sp.permCloud", "sp.store": "本機視角的存放句;雲端是 sp.storeCloud", "sp.storeTip": "本機視角;雲端是 sp.storeTipCloud",
   "sp.sim.closed": "本機視角 08:00–20:00;雲端是 sp.sim.closedCloud", "sp.sim.twIp": "本機才有 s-twip(18:00 後只收台灣網路),網頁單主機沒有",
+  "sp.sim.cut": "本機視角:審核查到一半 Blave 被關掉;雲端照舊只有 INTERRUPTED",
   "sp.err.clock": "「這台電腦的時間」只在本機;雲端落 r-unknown", "sp.err.clockHint": "同 sp.err.clock",
   "sp.err.noSeal": "這台電腦的加密儲存(本機 safeStorage)", "sp.err.rebound": "這台電腦存的那組對不上(本機 sinopac_local)",
   "sp.rekeyNote": "設定列〔換金鑰〕只在本機視角", "sp.done.n1": "完成頁「關機就不下單」只在本機(雲端 done 沒有 n1)", "sp.acct.down": "本機:講重開 Blave",
@@ -787,14 +793,20 @@ for (const lang of ["zh", "en"]) {
   ok("清單空的卡:電腦版 trOnbPick 不再限本機視角(雲端視角同 web)", !/state !== "noaccount" \|\| TR\.env !== "local"/.test(desk)); }
 // 對話分頁(0.1.37;技術方案 §1.4、§4):對著雲端主機、名額滿了的排隊行與〔取消排隊〕,電腦版 chattabs.js tabsQueued 與網頁 csShowQueued 同一句;
 // 歷史清單的狀態字(回覆中／排隊中／做完，還沒看)與分組(今天／昨天／更早)也跟網頁 workspace_cs_* 同一組
-// 聊天結果卡第二行(一句話:分隔字、報告句、卡專用類型與落點字,設計師 0.1.48 標點複查):兩邊逐字一致。en 的分隔字電腦版是「,」、空格由 CSS 間距補,web 寫進字串,所以分隔字只比去掉空白後的字
-{ const RES_PAIRS = { "res.sep": "workspace_res_sep", "res.sepList": "workspace_res_sep_list", "res.report": "workspace_res_report",
+// 兩邊各自拿同一份 fixture 測畫出來的列(「策略外」:check_shell_own_positions.js、web check_pf_own_book.js)。
+// web 的 tests/fixtures/ 每一份這邊都要有、逐字相同:只併了網頁那半就紅。只有網頁用的測資不放那個資料夾
+{ const dir = path.join("tests", "fixtures"), wd = path.join(webDir, dir), list = fs.existsSync(wd) ? fs.readdirSync(wd).filter((f) => /\.json$/.test(f)) : [];
+  const body = (f) => { try { return fs.readFileSync(f, "utf8"); } catch (_) { return null; } };
+  for (const f of new Set(["outside_lots_view.json", ...list])) { const w = body(path.join(wd, f)), d = body(path.join(__dirname, "..", dir, f));
+    ok("共用的 fixture 兩個 repo 逐字相同(" + f + ")", !!w && w === d, (w ? "" : "網頁沒有這份 ") + (d ? "" : "電腦版沒有這份")); } }
+// 聊天結果卡第二行(一句話:分隔字、報告句、卡專用類型與落點字,設計師 0.1.48 標點複查):兩邊逐字一致。en 的分隔字電腦版是「,」、空格由 CSS 間距補,web 寫進字串,所以分隔字與策略卡的括號只比去掉空白後的字
+{ const RES_PAIRS = { "res.sep": "workspace_res_sep", "res.sepList": "workspace_res_sep_list", "res.bh": "workspace_res_bh", "res.report": "workspace_res_report",
     "res.type.research": "workspace_res_type_research", "res.type.morning": "workspace_res_type_morning", "res.type.performance": "workspace_res_type_performance",
     "res.pos.peak": "workspace_res_pos_peak", "res.pos.inside": "workspace_res_pos_inside", "res.pos.outside": "workspace_res_pos_outside",
     "res.pos.outscan": "workspace_res_pos_outscan", "res.pos.atPlateau": "workspace_res_pos_atplateau",
     "res.kind.new": "workspace_res_kind_new", "res.kind.newV": "workspace_res_kind_new_v", "res.kind.bt": "workspace_res_kind_bt", "res.kind.btUpd": "workspace_res_kind_bt_upd", "res.kind.scan": "workspace_res_kind_scan",
     "res.kind.code": "workspace_res_kind_code", "res.noBt": "workspace_res_no_bt", "res.notRerun": "workspace_res_not_rerun", "res.later": "workspace_res_later" };
-  const SEP = new Set(["res.sep", "res.sepList"]);
+  const SEP = new Set(["res.sep", "res.sepList", "res.bh"]);
   for (const lang of ["zh", "en"]) {
     const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
     const bad = Object.entries(RES_PAIRS).filter(([d, w]) => typeof dp[d] !== "string" || typeof wp[w] !== "string" || (SEP.has(d) ? dp[d].trim() !== wp[w].trim() : dp[d] !== wp[w]));
@@ -861,15 +873,15 @@ for (const lang of ["zh", "en"]) {
   // 帳戶少了、出場後還有剩那三型:電腦版查表(TR_SHORT_HEAD)
   if (/e\.kind in TR_SHORT_HEAD/.test(rows)) for (const m of (/const TR_SHORT_HEAD = \{([^}]*)\}/.exec(desk) || ["", ""])[1].matchAll(/([a-z_]+): "/g)) dSet.add(m[1]);
   const wSet = types(seg(web, "function ovEventRow(", "\n        function "));
-  // 帳本那八種:兩邊都查表,不寫 `type ===`。級別、部位表的句子與紅不紅、事件列怎麼拆,逐種比
-  { let D = null, W = null, err = ""; const K = ["order_records_unread", "signal_gate_unread", "hand_close_broken", "close_book_unclear", "position_left_open", "close_seen_filled", "hand_close_unread", "book_unplaced"];
+  // 帳本與設定那十種:兩邊都查表,不寫 `type ===`。級別、部位表的句子與紅不紅、事件列怎麼拆,逐種比
+  { let D = null, W = null, err = ""; const K = ["order_records_unread", "settings_unread", "settings_unread_all", "signal_gate_unread", "hand_close_broken", "close_book_unclear", "position_left_open", "close_seen_filled", "hand_close_unread", "book_unplaced"];
     const wf = (n) => seg(web, "        function " + n + "(", "\n        }\n") + "\n        }\n", df = (n) => { const i = desk.indexOf("function " + n + "("), nl = desk.indexOf("\n", i), one = desk.slice(i, nl); return /\}\s*$/.test(one) ? one : desk.slice(i, desk.indexOf("\n}", i) + 2); };
     try { D = new Function((/^const TR_ACCT_SCOPED_RE = .*$/m.exec(desk) || [""])[0] + "\n" + (/^const TR_BOOK_KIND = .*$/m.exec(desk) || [""])[0] + "\n" + (/^const TR_BOOK_SELF = .*$/m.exec(desk) || [""])[0] + "\n" + (/^const trSpotCoin = .*$/m.exec(desk) || [""])[0] + "\n" + ["trAcctVenue", "trBookKind", "trBookLevel", "trBookRow"].map(df).join("\n") + "\nreturn { keys: Object.keys(TR_BOOK_KIND), of: (e, live) => { const r = trBookRow(e, live); return [trBookLevel(e.kind, e), r.line, r.red, r.head, r.note || '', r.code === null]; } };")();
       W = new Function("I18N", "stampMs", (/^        const PF_ACCT_SCOPED_RE = .*$/m.exec(web) || [""])[0] + "\n" + ["pfAcctVenue", "pfCloseAllBody", "pfBookKind", "pfBookSelf", ...(web.includes("function pfSpotCoin(") ? ["pfSpotCoin"] : []), "pfBookLevel", "pfBookSay", "pfBookSplit", "pfQuotaRow"].map(wf).join("\n") + "const pfOrderErrLine = (function () { const pfCloseDeferred = function () { return null; };\n" + wf("pfOrderErrLine").replace(/^\s*function pfOrderErrLine/, "return function") + "})();\nreturn { has: (k) => !!pfBookKind(k), of: (e, live) => { const s = pfBookSplit(pfBookSay(e.error)), l = pfOrderErrLine(e, live); return [pfBookLevel(e.kind, e), l.text, /err/.test(l.cls), s.head, s.note, pfBookSelf(e.kind)]; } };")({}, (ts) => Date.parse(ts + "Z") || 0);
     } catch (e) { err = e.message; }
     const SAY = ["讀不到下單紀錄，什麼單都先不送。要平倉，到券商 app 再平。", "close-all: This symbol wasn't closed. In your app, close 2330.TW.", "一句而已。", "no stop", "部分標的先不送：讀不到。再平。", "Some exits on hold: can't tell. If not, at 13:45 close."], off = [];
     if (D && W) for (const kind of K) for (const exchange of ["binance", "okx__a2", "paper", "paper__a2"]) for (const live of [false, true]) for (const error of SAY) for (const symbols of kind === "hand_close_unread" ? [["TMF"], "TMF", [], "", undefined] : [undefined]) { const e = { kind, exchange, symbol: "BTCUSDT", error, symbols }, a = JSON.stringify(D.of(e, live)), b = JSON.stringify(W.of(e, live)); if (a !== b) off.push(kind + " " + exchange + " " + live + ":" + a + " vs " + b); }
-    ok("帳本那八種(order_errors 的 kind):級別、部位表那句與紅不紅、事件列的標題與說明兩邊一致", !!D && !!W && JSON.stringify(D.keys) === JSON.stringify(K) && K.every(W.has) && !off.length, err + off.slice(0, 4).join(" | "));
+    ok("帳本與設定那十種(order_errors 的 kind):級別、部位表那句與紅不紅、事件列的標題與說明兩邊一致", !!D && !!W && JSON.stringify(D.keys) === JSON.stringify(K) && K.every(W.has) && !off.length, err + off.slice(0, 4).join(" | "));
     if (/trBookRow\(e\)/.test(rows)) K.forEach((k) => dSet.add(k)); if (/pfBookKind\(type\)/.test(seg(web, "function ovEventRow(", "\n        function "))) K.forEach((k) => wSet.add(k)); }
   const DESK_ONLY = new Set(["halt_close", "resume_wait", "downtime_paused", "accounts_runtime_missing"]);   // accounts_runtime_missing:電腦版 F 第二刀先畫,網頁 ovEventRow 由主 session 另案補(補上後這一項拿掉)
   const onlyD = [...dSet].filter((x) => !wSet.has(x) && !DESK_ONLY.has(x)), onlyW = [...wSet].filter((x) => !dSet.has(x));

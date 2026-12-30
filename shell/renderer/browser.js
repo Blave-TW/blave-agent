@@ -274,10 +274,9 @@ function brPaintHead(b) {
   h.append(act);
   brOrder(b);
 }
-/* 回合狀態列(app.js actApply)問:這一輪有沒有頁在等用戶操作 */
+/* 回合狀態列(app.js actApply)問:這一輪有沒有頁在等用戶操作。接手中也算:need 要到交還、略過或回合結束才清掉,那之前 agent 都還在等他 */
 function brNeedsUser() {
-  // 搜尋驗證這一種,用戶動手之後仍然算在等:他還在過驗證,agent(那一次搜尋)確實還在等
-  const b = BR.cur; return !!(b && b.live && b.ids.some((id) => { const x = BR.tabs.get(id); return x && x.need && (!x.user || x.need.kind === "captcha"); }));
+  const b = BR.cur; return !!(b && b.live && b.ids.some((id) => { const x = BR.tabs.get(id); return x && x.need; }));
 }
 /* 搜尋分頁平常不進清單;在等用戶過驗證的期間當成一列 need 攤開(不算頁數、不進圖示疊——x.search 照舊是 true),
    驗證結束(過了、逾時、按了出口)就離開清單 */
@@ -444,6 +443,7 @@ async function brExpand(id, reopened) {
   if (res && res.user) brTab(id).user = true;
   if (res && (res.by === "user" || res.by === "agent")) brTab(id).by = res.by;
   if (res) { brTab(id).tvd = res.tv === true; }
+  if (res && res.refused) brTab(id).blocked = { kind: "domain", reason: res.refused.reason, like: null, host: res.refused.host, url: res.refused.url };   // 從舊對話點回來:畫面忘了,主行程還記得
   bw.hidden = false;
   brPaintOverlay();
   BR.blocks.forEach(brPaintHead);
@@ -674,7 +674,7 @@ function brPaintOverlay() {
   });
   // 確認網址:網址列顯示被擋下的那個網址(含 # 之後),換警示三角(canon 第 3 條:被擋／可疑時)
   const held = x.need && x.need.kind === "confirm" && x.need.url;
-  const url = held ? brAddr(x.need.url, true, true) : brAddr(x.url, x.blocked);
+  const url = held ? brAddr(x.need.url, true, true) : brAddr((x.blocked && x.blocked.url) || x.url, x.blocked);   // 頁面自己轉走被擋的:顯示沒去成的那個網址
   if (exp.live && !held) brAddrEditable(url, x.id);
   /* 「用系統瀏覽器開」:對這一頁做的事,跟重新載入同一列(標題列只有一顆 ✕)。只送分頁 id——網址由主行程從那個分頁自己拿、自己檢查。
      內建那一頁留著不關、不收回展開層;不加回饋(系統瀏覽器跳到前面就是回饋),焦點留在這顆鈕上。停用不隱藏:藏起來網址欄寬度會跳 */
@@ -693,7 +693,7 @@ function brPaintOverlay() {
   if (x.blocked) {
     const sens = x.blocked.kind === "domain", r = x.blocked.reason;
     const why = sens
-      ? t(r === "blocklist" ? "br.blk.list.p" : r === "blave" ? "br.blk.blave.p" : r === "oauth" ? "br.blk.oauth.p" : "br.blk.domain.p")
+      ? t(r === "blocklist" ? "br.blk.list.p" : r === "blave" ? "br.blk.blave.p" : r === "oauth" ? "br.blk.oauth.p" : r === "social_action" ? "br.blk.social.p" : "br.blk.domain.p")
       : r === "lookalike" ? (x.blocked.like ? t("br.blk.like.p", { host: x.blocked.host || brHost(x.url), like: x.blocked.like }) : t("br.blk.mixed.p", { host: x.blocked.host || brHost(x.url) })) : t("br.blk.addr.p");
     brEmptyPage(page, "ban", t(sens ? "br.blk.domain.h" : "br.blk.addr.h"), why,
       // 有危害的網站名單不往系統瀏覽器送(同網址列那顆 icon 鈕的規則)
@@ -717,7 +717,7 @@ function brWallTile(id) {
 function brOverlaySig(exp) {
   if (exp.mode !== "one") return null;
   const x = BR.tabs.get(exp.id) || {};
-  return JSON.stringify([exp.id, !!exp.live, !!x.need && x.need.kind, x.need ? x.need.summary : "", x.need ? x.need.url || "" : "", !!x.user, x.by || "", x.dl || "", !!x.blocked, x.blocked ? x.blocked.reason || "" : "", x.fail || "", x.url || "", typeof tvSig === "function" ? tvSig(exp.id) : ""]);
+  return JSON.stringify([exp.id, !!exp.live, !!x.need && x.need.kind, x.need ? x.need.summary : "", x.need ? x.need.url || "" : "", !!x.user, x.by || "", x.dl || "", !!x.blocked, x.blocked ? x.blocked.reason || "" : "", x.blocked ? x.blocked.url || "" : "", x.fail || "", x.url || "", typeof tvSig === "function" ? tvSig(exp.id) : ""]);
 }
 function brPaintTabStrip(bw) {
   bw.querySelectorAll(".bv-tab").forEach((tb) => {
@@ -771,11 +771,12 @@ function brOnEvent(ev) {
     case "page_fail": x.fail = ["timeout", "dns", "http_4xx", "http_5xx"].includes(ev.reason) ? ev.reason : "network"; break;
     case "page_blocked":
       if (ev.kind === "download") x.dl = String(ev.detail || "");
-      else { x.blocked = { kind: ev.kind === "domain" ? "domain" : "addr", reason: ev.reason || null, like: typeof ev.like === "string" ? ev.like : null, host: String(ev.detail || "") }; }
+      else { x.blocked = { kind: ev.kind === "domain" ? "domain" : "addr", reason: ev.reason || null, like: typeof ev.like === "string" ? ev.like : null, host: String(ev.detail || ""), url: typeof ev.url === "string" ? ev.url : "" }; }
       break;
     case "page_discarded": if (ev.snapshot_id) x.snap = ev.snapshot_id; if (BR.exp && BR.exp.mode === "one" && BR.exp.id === id) brExpand(id); return;
-    case "page_closed": return;
     case "need_user": x.need = { kind: String(ev.kind || "action"), summary: String(ev.summary || ""), url: typeof ev.url === "string" ? ev.url : "" }; if (x.need.kind === "captcha") brVerifyRow(id, true); srSay(t("br.waiting")); if (typeof actApply === "function") setTimeout(() => actApply(true), 0); break;
+    case "page_closed": if (!x.need) return;   // 在等用戶的那一頁被關掉:沒有東西要等了,照 need_clear 收
+    // falls through
     case "need_clear": x.need = null; brVerifyRow(id, false); if (typeof actApply === "function") setTimeout(() => actApply(true), 0); break;
     case "user_takeover": x.user = true; if (!x.tracked && !x.tvd) { x.tracked = true; trackFeature("browser_takeover"); } if (typeof tvOnEvent === "function") tvOnEvent(ev); break;
     case "handback": x.user = false; x.need = null; brVerifyRow(id, false); if (typeof actApply === "function") setTimeout(() => actApply(true), 0); break;

@@ -509,6 +509,9 @@ ok("dead 分兩種:監督者被叫去跑(wanted:true)= 異常;沒有 wanted / �
     const reds = (live, o) => K.map((k) => (trBookRow(R(k, o), live).red ? 1 : 0)).join("");
     ok("帳本那五種:整個帳戶的沒有差額也掛,一種一行、一個帳戶一行;讀回來(released)就收掉", keys([R(K[0]), R(K[1]), R(K[0], { ts: "2026-12-23T03:00:00" })]) === "*order_records_unread|binance,*signal_gate_unread|binance"
       && keys([R(K[0], { exchange: "okx" }), R(K[0], { exchange: "okx", account: "okx__a2" })]) === "*order_records_unread|okx,*order_records_unread|okx__a2" && keys([R(K[0], { released: true })]) === "");
+    { const C = ["settings_unread", "settings_unread_all"], reds2 = (o) => C.map((k) => (trBookRow(R(k, o), true).red ? 1 : 0)).join("");
+      ok("…下單設定讀不到那兩種:同一格一列,照印機器的句子,平倉照送的那種不紅,模擬都不紅;讀回來就收掉", keys([R(C[0])]) === "*settings_unread|binance" && keys([R(C[1])]) === "*settings_unread_all|binance" && keys(C.map((k) => R(k, { released: true }))) === ""
+        && C.every((k) => trBookRow(R(k)).line === say && trBookRow(R(k)).code === null) && reds2() === "01" && reds2({ exchange: "paper" }) === "00", [C.map((k) => keys([R(k)])), reds2()]); }
     ok("…自己平掉的紀錄壞了:帳本還有部位才掛;可能有部位沒平到:帳戶還有才掛,跟差額無關", keys([R(K[2])]) === "" && keys([R(K[2])], { open: ["ETHUSDT"] }) === "*hand_close_broken|binance" && keys([R(K[4])], { held: ["BTCUSDT"] }) === "BTCUSDT" && keys([R(K[4])], {}, "BTCUSDT") === "");
     ok("…平倉後帳本不確定:帳本是 0、帳戶還有就掛;下單中不掛;一般平倉失敗照舊只看帳本", keys([R(K[3])], { held: ["BTCUSDT"] }) === "BTCUSDT" && keys([R(K[3])], { held: ["BTCUSDT"], running: true }) === "" && keys([R(K[3])]) === "" && keys([E("BTCUSDT", "close-all: x")], { held: ["BTCUSDT"] }) === "");
     { const W = R(K[3], { symbol: "*", error: "close-all: 沒有平倉：讀不到下單設定，分不出哪些部位是 Blave 開的。到交易所或券商 app，平掉不是你開的部位。" }), one = "*close_book_unclear|binance", b = trBookRow(W);
@@ -1474,7 +1477,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && J(pe({ reason: "locked_full" })) === J(["tr.ov.evProtectLockedFull", "tr.ov.evProtectLockedFullNote", 1])
         && J(pe({ reason: "missing" })) === J(["tr.ov.evProtectMissing", "tr.ov.evProtectMissingNote", 1])
         && J(pe({ reason: "missing", paused: true })) === J(["tr.ov.evProtectMissing", "tr.ov.evProtectMissingPausedNote", 1])
-        && J(pe({ reason: "missing", paused: true, unsure: true })) === J(["tr.ov.evProtectMissingUnsure", "tr.ov.evProtectMissingUnsureNote", 1])
+        && J(pe({ reason: "missing", paused: true, unsure: true })) === J(["tr.ov.evProtectMissingUnsure", "tr.ov.evProtectMissingUnsurePausedNote", 1])
+        && J(pe({ reason: "missing", unsure: true })) === J(["tr.ov.evProtectMissingUnsure", "tr.ov.evProtectMissingUnsureNote", 1])
         && J(pe({ reason: "resize_unseen" })) === J(["tr.ov.evProtectNotResized", "tr.ov.evProtectResizeUnseenNote", 2])
         && J(pe({ reason: "failed", unsure: true, price: "62,000/70,000", stop_qty: "0.5 BTC", stop_kind: "both" })) === J(["tr.ov.evProtectUnread" + J({ stop: "tm.stopBoth" }), "tr.ov.evProtectUnreadNote" + J({ price: "62,000／70,000" }), 2])
         && J(pe({ reason: "failed", unsure: true, stop_kind: "tp" })) === J(["tr.ov.evProtectUnread" + J({ stop: "tm.stopTp" }), null, 2])
@@ -1688,7 +1692,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("0.1.27 凍結:trMayFire 為 false(暫停中存金額不會立刻下單);舊 lib 的單純 HALT 照舊 true",
       trMayFire(F("web"), null) === false && trMayFire(H("web"), null) === true);
     const head = (fnS("trPaintHeadText") + fnS("trPaintHead"));
-    ok("A′ / B / B0 與帳戶對不上的原因行升正文墨色,用原因句本身定位(前面有「串接失敗 · 」也照升)", /const inkReason = hp\.ink \? text : state === "halted" && \(trRestartKind\(hr\) \|\| \(trHaltStopsAll\(hr\.halt\) && !\(trHaltFreeze\(hr\) && trHaltByUser\(hr\.halt\)\)\) \|\| trAcctAsk\(hr\) \|\| trHaltUnexplained\(hr\.halt\)\.length\) \? trHaltReasonText\(hr, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\) : "";/.test(head)   // B0 不再有那句(設計簡化複看 §1:改寫「已暫停 · 還沒連接交易所」)
+    ok("A′ / B / B0 與帳戶對不上的原因行升正文墨色,用原因句本身定位(前面有「串接失敗 · 」也照升)", /const inkReason = hp\.ink \? \(typeof hp\.ink === "string" \? hp\.ink : text\) : state === "halted" && \(trRestartKind\(hr\) \|\| \(trHaltStopsAll\(hr\.halt\) && !\(trHaltFreeze\(hr\) && trHaltByUser\(hr\.halt\)\)\) \|\| trAcctAsk\(hr\) \|\| trHaltUnexplained\(hr\.halt\)\.length\) \? trHaltReasonText\(hr, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\) : "";/.test(head)   // B0 不再有那句(設計簡化複看 §1:改寫「已暫停 · 還沒連接交易所」)
       && /const inkAt = inkReason \? vis\.indexOf\(inkReason\) : -1;/.test(head) && !/full === text && !trFailedIds/.test(head.slice(head.indexOf("const inkReason"))));
     ok("事件列(0.1.62):halt 列與 UI 補的 HALT 列,什麼單都不送的暫停只留標題(不帶「什麼單都不送」);平倉照常的舊 lib 暫停照帶 evHaltNote",
       /note = trHlTag\(d\.reason\) \? t\(TR_HL_HALT\[trHlTag\(d\.reason\)\]\) : d\.source === "hang_watch" \? t\("tr\.ov\.evHaltHangNote"\) : trHaltUnconfirmedSym\(d\) != null \? trHaltUnconfirmedNote\(d, evAcct\(d\)\) : closes \? null\n\s+: trHaltStopsAll\(d\) \|\| trHaltFreeze\(r\) \? null : t\(trEvHaltHlKey\(ev, d, r, evAcct\(d\)\) \|\| "tr\.ov\.evHaltNote"\);/.test(src)
@@ -3198,6 +3202,13 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         ok("這台電腦:快照落後、排隊、身分三種走 trEventText 那一句,紅字、帶標的,不印原文",
           lag.t === 'tr.ov.evManualCloseLag|{"broker":"tr.ov.brokerCapital"} MXF, TMF' && lag.cls === "err" && /^tr\.ov\.evManualCloseQueued\|/.test(que.t) && idn.t === "tr.ov.evManualClose MXF, TMF — tr.ov.evManualCloseNote"
           && ![lag, que, idn].some((x) => /RAW|evErr/.test(x.t)), J([lag, que, idn]));
+        // 加密交易所的快照落後:兩句接起來、點名標的,紅字;看雲端也是(api 給頁面的是下單失敗,不畫)。沒有標的的照舊印原文
+        { const C = (o) => MC({ exchange: "binance", symbol: "BTCUSDT,ETHUSDT", symbols: "BTCUSDT,ETHUSDT", ...o }), v = '|{"symbol":"BTCUSDT, ETHUSDT","venue":"Binance"}', zh = vm.runInContext("LANG", ctx) === "zh";
+          const one = evOf("local", [], C())[0], cl = evOf("cloud", [{ ts: now - 20, type: "order_error", data: { exchange: "binance", symbol: "BTCUSDT,ETHUSDT", error: "close-all: RAW" } }], C()), none = evOf("local", [], C({ symbols: "" }))[0], vz = zh ? v.replace(", E", "、E") : v;
+          ok("加密交易所的快照落後:自己一句、點名標的,紅字,不印原文;沒有標的的照舊", one.t.startsWith("tr.ov.evLagCrypto" + vz) && one.t.includes("tr.ov.evLagCryptoDo" + vz) && one.cls === "err" && !/RAW|evErr/.test(one.t)
+            && cl.length === 1 && cl[0].t === one.t && /RAW/.test(none.t), J([one, cl, none]));
+          ok("…全部平倉平得比紀錄少(close_all)、帳戶裡還有部位的是 P1;只剩停損停利單、一般扣帳、現貨少賣、模擬帳戶照舊(同 api level_for)", J([{ rest: "position" }, { rest: "both" }, { rest: "stops" }, {}, { rest: "both", close_all: "true" }, { rest: "both", close_all: undefined }, { rest: "both", symbol: "ETHUSDT@spot" }, { rest: "both", exchange: "paper" }]
+            .map((o) => vm.runInContext("trEvLevel", ctx)("ledger_short", { symbol: "BTCUSDT", exchange: "coinw", close_all: true, ...o }))) === J([1, 1, 2, 2, 2, 2, 2, 3])); }
         const odd = evOf("local", [], MC({ exchange: "president", reason: "identity" }))[0];
         ok("認不得的組合照舊印原文(統一沒有身分問題)", /RAW/.test(odd.t), J(odd));
         // 開盤前那幾種、沒回報、沒成交(tests/_close_rows.js):一種一整句,顏色照級別;認不得的組合照舊印原文

@@ -135,11 +135,14 @@ t("系統通知:market_hold 這種只帶單一 strategy 的也帶策略,名稱�
     a.length === 1 && a[0].type === "tw_clock_unchecked" && a[0].payload.clock === "unmeasured" && b[0].payload.clock === "far"
     && c[0].payload.clock === "far_halt" && !("clock" in d[0].payload) && !("error" in a[0].payload)
     && P1_TYPES.includes("tw_clock_unchecked") && !P1_EVENT_TYPES.includes("tw_clock_unchecked"));
-  { const K = ["position_left_open", "order_records_unread", "hand_close_broken", "close_book_unclear", "close_seen_filled", "book_unplaced"];
+  { const K = ["position_left_open", "order_records_unread", "hand_close_broken", "close_book_unclear", "close_seen_filled", "book_unplaced", "settings_unread_all"];
     const shown = K.map((kind) => st1([{ ts: NOW - 4, symbol: kind === "position_left_open" || kind === "book_unplaced" ? "BTCUSDT" : kind.startsWith("close_") ? "TMF" : "*", exchange: "okx", kind, error: "close-all: 那一句" }])[0] || { payload: {} });
-    t("帳本與紀錄那六種:自成型別、不叫下單失敗;symbol 是 * 的標題不帶標的;內文照機器那句、不帶 close-all",
-      shown.map((e) => e.type).join() === K.join() && shown.map((e) => e.payload.symbol).join() === "BTCUSDT,*,*,TMF,TMF,BTCUSDT" && /e\.payload\.symbol !== "\*" \?/.test(src)
+    t("帳本、紀錄與設定那七種:自成型別、不叫下單失敗;symbol 是 * 的標題不帶標的;內文照機器那句、不帶 close-all",
+      shown.map((e) => e.type).join() === K.join() && shown.map((e) => e.payload.symbol).join() === "BTCUSDT,*,*,TMF,TMF,BTCUSDT,*" && /e\.payload\.symbol !== "\*" \?/.test(src)
       && shown.map((e) => e.payload.say).join() === K.map(() => "那一句").join() && K.every((k) => P1_TYPES.includes(k) && !P1_EVENT_TYPES.includes(k)));
+    // 下單設定讀不到:平倉照送的那型(P2)不叫,也不落成下單失敗;修好後補標 released 的不叫
+    t("settings_unread:真帳戶、模擬帳戶都不叫;什麼都不送的那型模擬帳戶不叫", ["okx", "paper"].every((exchange) => !st1([{ ts: NOW - 4, symbol: "*", exchange, kind: "settings_unread", error: "新倉先不送，平倉與停損照常。" }]).length)
+      && !st1([{ ts: NOW - 4, symbol: "*", exchange: "paper", kind: "settings_unread_all", error: "x" }]).length);
     // 讀不到手動平倉紀錄:名單有標的才叫(P1);空的只停新倉,模擬帳戶都不叫
     const hu = (symbols, exchange = "okx") => st1([{ ts: NOW - 4, symbol: "*", exchange, kind: "hand_close_unread", ...(symbols === undefined ? {} : { symbols }), error: "那一句" }]);
     t("hand_close_unread:有標的叫自己的型別、內文照機器那句;名單空的、模擬帳戶不叫", hu("BTCUSDT,TMF").length === 1 && hu("BTCUSDT@spot")[0].type === "hand_close_unread" && hu("BTCUSDT")[0].payload.say === "那一句"
@@ -150,6 +153,8 @@ t("系統通知:market_hold 這種只帶單一 strategy 的也帶策略,名稱�
     // 帳戶少了、紀錄已扣:自己的型別、內文是機器那句,不是下單失敗;P2 不亮數字;模擬帳戶不叫
     { const ls = (o) => st1([{ ts: NOW - 4, symbol: "BTCUSDT", exchange: "okx", kind: "ledger_short", side: "long", qty: 0.1, unit: "base", mixed: true, paused: false, error: "那一句", ...o }]), one = ls();
       t("ledger_short:自己的型別、內文照機器那句、不算 P1;模擬帳戶不叫", one.length === 1 && one[0].type === "ledger_short" && one[0].payload.say === "那一句" && p2Notify(one[0]) && !P1_TYPES.includes("ledger_short") && ls({ exchange: "paper" }).length === 0);
+      t("…全部平倉平得比紀錄少(close_all)、帳戶裡還有部位的亮數字;只剩停損停利單、一般扣帳、現貨少賣照舊", ["position", "both"].every((rest) => { const e = ls({ close_all: true, rest }); return e.length === 1 && e[0].type === "ledger_short" && !p2Notify(e[0]) && e[0].payload.say === "那一句"; })
+        && [{ close_all: true }, { close_all: true, rest: "stops" }, { rest: "both" }, { close_all: "true", rest: "both" }, { close_all: true, rest: "both", symbol: "ETHUSDT@spot", coin: "ETH" }].every((o) => p2Notify(ls(o)[0])) && ls({ close_all: true, rest: "both", exchange: "paper" }).length === 0);
       t("…紀錄沒扣、出場後還有剩也各是自己的型別", ["ledger_short_unsure", "ledger_back", "exit_leftover", "netted_writeoff"].every((kind) => { const e = ls({ kind }); return e.length === 1 && e[0].type === kind && p2Notify(e[0]) && !P1_TYPES.includes(kind) && ls({ kind, exchange: "paper" }).length === 0; })); }
     // 機器端那一列最長 300 字(lib/portfolio._record_order_error):最後一步(取消停損)不能被切掉
     { const s = "a".repeat(296) + "LAST"; t("ledger_short:300 字的句子整句進通知,最後一步還在", st1([{ ts: NOW - 4, symbol: "BTCUSDT", exchange: "okx", kind: "ledger_short", error: s }])[0].payload.say === s); }
@@ -164,7 +169,7 @@ t("系統通知:market_hold 這種只帶單一 strategy 的也帶策略,名稱�
       const go = (rows) => all(rows).map((x) => x.body).join(), titles = (rows, accts) => all(rows, accts).map((x) => x.title.replace(/^.*?標題/, "標題"));
       const W = (kind, exchange, account, error, ago = 4) => ({ ts: NOW - ago, symbol: "*", exchange, kind, symbols: "BTCUSDT", error, ...(account ? { account } : {}) });
       const K = P1_SAY_KINDS.filter((k) => k !== "close_seen_filled");
-      t("兩個帳戶同一分鐘都讀不到:各叫一則(同一家兩個帳戶、沒帶帳戶的兩家);同一個帳戶 60 秒內還是一則", K.length === 11 && K.every((k) => go([W(k, "okx", "okx", "甲"), W(k, "okx", "okx__a2", "乙")]) === "甲,乙"
+      t("兩個帳戶同一分鐘都讀不到:各叫一則(同一家兩個帳戶、沒帶帳戶的兩家);同一個帳戶 60 秒內還是一則", K.length === 12 && K.every((k) => go([W(k, "okx", "okx", "甲"), W(k, "okx", "okx__a2", "乙")]) === "甲,乙"
         && go([W(k, "okx", null, "甲"), W(k, "binance", null, "乙")]) === "甲,乙" && go([W(k, "okx", "okx__a2", "甲"), W(k, "okx", "okx__a2", "乙", 3)]) === "甲"));
       const AC = [{ id: "okx", name: "主力" }, { id: "okx__a2", name: "波段" }, { id: "binance", name: "Binance" }], L = (symbol, account, exchange = "okx") => ({ ...W("position_left_open", exchange, account, symbol + " 那句"), symbol });
       const eq = (m, got, want) => t(m + (JSON.stringify(got) === JSON.stringify(want) ? "" : " " + JSON.stringify(got)), JSON.stringify(got) === JSON.stringify(want));
@@ -348,6 +353,10 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
   t("manual_close_required:統一、永豐盤中的 queued(沒帶 open)同群益,不叫交易所拒單;只帶 open 的認不得",
     ["president", "sinopac"].every((exchange) => { const x = pick(MC({ exchange, reason: "queued", until: 1793899200 }));
       return x.type === "manual_close_required" && x.payload.reason === "queued" && x.payload.broker === exchange && pick(MC({ exchange, reason: "queued", open: 1793899200 })).type === "order_error"; }));
+  t("manual_close_required:加密交易所的 snapshot_lag 也叫自己的型別(同 api notify.lag_crypto);沒有標的、模擬帳戶、別的 reason 照舊",
+    ["binance", "coinw", "hyperliquid"].every((exchange) => { const x = pick(MC({ exchange, reason: "snapshot_lag", symbols: "BTCUSDT" })); return x.type === "manual_close_required" && x.payload.crypto === true && x.payload.broker === exchange; })
+    && !("crypto" in lag.payload) && [{ symbols: "" }, { symbols: " , " }, { reason: "queued" }, { reason: "identity" }, { exchange: "touchance" }, { exchange: "*" }].every((o) => pick(MC({ exchange: "coinw", reason: "snapshot_lag", symbols: "BTCUSDT", ...o })).type === "order_error")
+    && !pick(MC({ exchange: "paper", reason: "snapshot_lag", symbols: "BTCUSDT" })));
   t("manual_close_required:認不得的組合照舊當拒單(統一沒有身分問題、新 reason)",
     pick(MC({ exchange: "president", reason: "identity" })).type === "order_error" && pick(MC({ reason: "new_one" })).type === "order_error");
   t("本機通知的標題與內文按 reason 換",
@@ -365,13 +374,14 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
     for (const m of tr.matchAll(/\b((?:ev_(?:manual_close_required|close_unconfirmed|order_error|order_unconfirmed\w*|close_quota_out\w*|halt_unexplained|unx|hl_vault_deposit)\w*)|broker(?:Capital|President|Sinopac|Fubon)|stop_(?:tp|ask_sl|ask_both)): t\("([^"]+)"\)/g)) L[m[1]] = STR[lang][m[2]];
     for (const m of tr.matchAll(/\b(ev_(?:order_unconfirmed_close|close_unconfirmed|close_quota_out)\w*): pn\(\[([^\]]+)\]\)/g)) L[m[1]] = [...m[2].matchAll(/t\("([^"]+)"\)/g)].map((x) => STR[lang][x[1]]).join(lang === "zh" ? "" : " ");
     for (const m of tr.matchAll(/\b(ev_broker_cert_expiring_live\w*|tw_day): t\("([^"]+)"/g)) L[m[1]] = STR[lang][m[2]];
+    for (const m of tr.matchAll(/\b(ev_manual_close_required_lag_crypto_n): pn\(\[([^\]]+)\]\)/g)) L[m[1]] = [...m[2].matchAll(/t\("([^"]+)", PN\)/g)].map((x) => STR[lang][x[1]]).join(lang === "zh" ? "" : " ");
     const T0 = CR.OPEN * 1000 - 299000; class D extends Date { static now() { return T0; } }
     const N = Object.assign(function (x) { out.push(x); return { on() {}, show() {} }; }, { isSupported: () => true });
     new Function("Notification", "tmLabels", "uiLang", "rows", "Date", "D0", "accts", "rep", `
       const _tradeHost = { status: () => ({ alive: true, report: { venues: {}, events: [], trade_accounts: accts, order_errors: rows, halt: { halted: false }, ...rep } }) }, app = {}, BrowserWindow = {};
       let p1Marks = { id: 0, halt: 0, err: 0, unx: [], rem: {} }, p1Badge = 0; const p1LastShown = {}, p1ErrCool = {}, p1Alive = new Set(), p1Num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
       const p1Save = () => {}, p1Remind = () => ({ show: [], rem: {} }), p1RemindEvents = () => ({ show: [], rem: {} }), remLabelsIn = () => true, remNotify = () => {}, notifWatch = () => {}, showMain = () => {}, tradePaperOnly = () => false, p1StratLabel = null, venueName = (x) => ({ capital: "群益期貨", sinopac: "永豐期貨" }[x] || x);
-      ${rem}\n${body}\np1Sync();`.replace(/^/, "const { p1Pick, p1FromState, p1Cooling, p1CoolStamp, p2Notify, p1HangAcct, protectVariant, p1Fill, p1WithStrat, P1_AMR_REASONS, P1_SAY_KINDS, P1_UNSURE_TYPES, p1Throttle, TT } = D0;"))(N, L, lang, rows, D,
+      ${/^const p1Str = .*$/m.exec(src)[0]}\n${rem}\n${body}\np1Sync();`.replace(/^/, "const { p1Pick, p1FromState, p1Cooling, p1CoolStamp, p2Notify, p1HangAcct, protectVariant, p1Fill, p1WithStrat, P1_AMR_REASONS, P1_SAY_KINDS, P1_UNSURE_TYPES, p1Throttle, TT } = D0;"))(N, L, lang, rows, D,
       { p1Pick, p1FromState, p1Cooling, p1CoolStamp, p2Notify, p1HangAcct: () => "", protectVariant, p1Fill: (n, p) => (p && "usdc" in p ? p1Fill(n, p) : n), p1WithStrat: (_s, n) => n, P1_AMR_REASONS, P1_SAY_KINDS, P1_UNSURE_TYPES, p1Throttle, TT, DAEMON: require("../shell/daemon.js") }, accts, rep);
     return out; };
   const BR = { zh: { capital: "群益", president: "統一", sinopac: "永豐", fubon: "富邦" }, en: { capital: "Capital", president: "President", sinopac: "SinoPac", fubon: "Fubon" } };   // 內文逐字照 designer close-rows-review §7.3
@@ -387,6 +397,14 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
     if (!okRow) bad.push(lang + " " + r.id + " " + JSON.stringify(got)); }
   t("平倉沒做成每一種 × 每一家 × 兩語的系統通知(" + CR.ROWS.concat(CR.FUBON).length * 2 + " 格):開盤前那幾種不叫,沒回報、還在等、沒成交(盤中)叫自己的標題與內文,認不得的照舊叫拒單", bad.length === 0);
   if (bad.length) console.log(bad.join("\n"));
+  // 加密交易所的快照落後:點名標的、先請他核對;對不上帳時也是這句。台灣券商那句在上面(D2)
+  { const L = { symbol: "BTCUSDT,ETHUSDT", symbols: "BTCUSDT,ETHUSDT", ts: new Date(CR.OPEN * 1000 - 304000).toISOString().replace("Z", ""), exchange: "coinw", kind: "manual_close_required", reason: "snapshot_lag", error: "close-all: RAW" };
+    const unx = { halt: { halted: true, at: new Date(CR.OPEN * 1000 - 400000).toISOString().replace("Z", ""), unexplained: [{ park_id: "z", venue: "coinw", at: "2020-01-01T00:00:00" }] } };
+    const z = say("zh", [L]), e = say("en", [L]), m = say("zh", [L], [], unx).filter((x) => /沒平倉/.test(x.title));
+    t("加密交易所的快照落後:標題同一個、內文點名標的先請他核對,不印機器原文", z.length === 1 && z[0].title === "部位這次沒平倉 · BTCUSDT,ETHUSDT"
+      && z[0].body === "BTCUSDT、ETHUSDT 還沒讀到最新的部位，這次沒有平倉。先到 CoinW app 核對部位。Blave 的還在，就過 1 分鐘再跟 AI 說「全部平倉」。" && m.length === 1 && m[0].body === z[0].body
+      && e.length === 1 && e[0].body === "Not closed: BTCUSDT, ETHUSDT. Blave hasn’t read the latest positions yet. Check CoinW’s app first. If Blave’s part is still open, tell the AI “close all positions” again after 1 minute.", JSON.stringify([z, e, m]));
+    t("…英文退路跟字串表逐字同", src.includes("ev_manual_close_required_lag_crypto_n: " + JSON.stringify(STR.en["tr.ov.evLagCrypto"] + " " + STR.en["tr.ov.evLagCryptoDo"]))); }
   // 平倉結果不明:真的 p1Sync 跑出來的內文與 api agent_event_copy 那幾張表逐字同(去掉記號與「下單結果不明」那段開頭);標題同 api 的 _CLOSE_PART_TITLE
   { const apiNotify = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "notify.py"), at = CR.OPEN - 299 - 4;
     const run = fs.existsSync(apiNotify) && require("child_process").spawnSync(process.env.BLAVE_PYTHON || "python3", ["-I", "-c", `
@@ -720,7 +738,7 @@ t("狀態:全部平倉延到開盤與取消延後不發,水位線照推;要再�
   x = st([E({ exchange: "paper", kind: "order_unconfirmed", ts: NOW - 7 }), E({ exchange: "paper", kind: "manual_close_required", reason: "x", ts: NOW - 6 }), E({})]);
   t("模擬帳戶帶 kind 的列照舊各自的型別(order_unconfirmed 照叫;manual_close 認不得退回拒單 → 模擬不叫);真帳戶拒單照叫",
     x.show.map((e) => e.type + "/" + e.payload.symbol).join() === "order_unconfirmed/2330@spot,order_error/2330@spot");
-  { const K = ["position_left_open", "order_records_unread", "hand_close_broken", "close_book_unclear", "close_seen_filled", "book_unplaced"], of = (exchange) => st(K.map((kind) => E({ kind, exchange, error: "x" })));
+  { const K = ["position_left_open", "order_records_unread", "hand_close_broken", "close_book_unclear", "close_seen_filled", "book_unplaced", "settings_unread_all"], of = (exchange) => st(K.map((kind) => E({ kind, exchange, error: "x" })));
     const p = of("paper"), real = of("okx");
     t("模擬帳戶的帳本與紀錄那幾型都不叫,水位線照推;真帳戶照叫", !p.show.length && p.err === NOW - 5 && real.show.map((e) => e.type).join() === K.join()); }
   t("沒有 exchange 的舊列照叫(分不出模擬或真帳戶)", st([E({ exchange: undefined })]).show.length === 1);
@@ -866,7 +884,7 @@ print(json.dumps([ns["stop_covers"](r) for r in json.load(sys.stdin)]))`, py], {
     && [[{ reason: "failed", change: "up" }, "_up"], [{ reason: "failed", change: "down" }, "_down"], [{ reason: "failed" }, "_unaligned"], [{ reason: "failed", unsure: true, price: "62,000", stop_qty: "1 BTC" }, "_failed_unsure"], [{ reason: "failed", unsure: true }, "_failed_unsure_any"], [{ reason: "partial" }, "_partial"],
       [{ reason: "partial", venue: "bitunix" }, "_partial"], [{ reason: "rejected", replaced: false, past: false }, "_rejected"], [{ reason: "rejected", past: true }, "_rejected_past"],
       [{ reason: "rejected", replaced: true, past: true }, "_rejected_replaced"], [{ reason: "rejected_gave_up" }, "_rejected_gave_up"], [{ reason: "locked_full" }, "_locked_full"], [{ reason: "locked" }, "_locked"],
-      [{ reason: "missing" }, "_missing"], [{ reason: "missing", paused: true }, "_missing_paused"], [{ reason: "missing", paused: true, unsure: true }, "_missing_unsure"], [{ reason: "resize_unseen" }, "_resize_unseen"], [{ reason: "took_yours" }, "_took_yours"], [{ reason: "took_yours", stop_qty: "2 BTC", qty: "1 BTC" }, "_took_yours"], [{ reason: "took_yours", stop_qty: "2 BTC", qty: "2 BTC" }, "_took_yours_all"],
+      [{ reason: "missing" }, "_missing"], [{ reason: "missing", paused: true }, "_missing_paused"], [{ reason: "missing", unsure: true }, "_missing_unsure"], [{ reason: "missing", paused: true, unsure: true }, "_missing_unsure_paused"], [{ reason: "resize_unseen" }, "_resize_unseen"], [{ reason: "took_yours" }, "_took_yours"], [{ reason: "took_yours", stop_qty: "2 BTC", qty: "1 BTC" }, "_took_yours"], [{ reason: "took_yours", stop_qty: "2 BTC", qty: "2 BTC" }, "_took_yours_all"],
       ...["closed", "moved", "both"].flatMap((c) => [[STUCK(c), "_stop_stuck_" + c], [STUCK(c, { stop_qty: "" }), "_stop_stuck_bare"], [STUCK(c, { price: "" }), "_stop_stuck_bare_any"], [STUCK(c, { paused: true }), "_stop_stuck_" + c + (c === "moved" ? "_paused" : "")]]), [STUCK("x"), "_stop_stuck_bare"], [STUCK(), "_stop_stuck_bare"],
       ...["stuck", "fired"].flatMap((c) => [[SHORT(c), "_stop_short_" + c], [SHORT(c, { qty: "" }), "_stop_short_bare"], [SHORT(c, { paused: true }), "_stop_short_" + c + (c === "stuck" ? "_paused" : "")]]), [SHORT("x"), "_stop_short_bare"],
       ...["up", "down", "down_all", "closed"].flatMap((c) => [[{ reason: "left_to_user", change: c }, "_left_to_user_" + c], [{ reason: "left_to_user", change: c, unsure: true }, "_left_to_user_" + c + "_unsure"]]),
@@ -877,7 +895,7 @@ print(json.dumps([ns["stop_covers"](r) for r in json.load(sys.stdin)]))`, py], {
   const trSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
   const keys = ["ev_protect_not_resized", "ev_protect_not_resized_up_n", "ev_protect_not_resized_down_n", "ev_protect_not_resized_partial_n", "side_long", "side_short",
     "ev_protect_not_resized_restored", "ev_protect_not_resized_restored_n", ...["rejected", "rejected_n", "rejected_past_n", "rejected_replaced_n", "rejected_gave_up", "rejected_gave_up_n", "locked_full", "locked_full_n",
-      "locked", "locked_n", "unaligned_n", "missing", "missing_n", "missing_paused_n", "missing_unsure", "missing_unsure_n", "resize_unseen_n",
+      "locked", "locked_n", "unaligned_n", "missing", "missing_n", "missing_paused_n", "missing_unsure", "missing_unsure_n", "missing_unsure_paused_n", "resize_unseen_n",
       "took_yours", "took_yours_n", "took_yours_all_n", "stop_stuck", "stop_short", "failed_unsure", "failed_unsure_any", "old_price", "over_unread", "alike", "not_done", "maybe_closed", "maybe_size", "not_placed", "unread_maybe", "user_cancelled", "user_resized", "put_back", "enlarged", "larger_paused", ...["enlarged", "larger_paused", "larger_paused_was", "maybe_down_was", "maybe_down_more", "maybe_up_more", "unread_maybe", "unread_maybe_any", "user_cancelled", "user_resized", "user_resized_bare", "put_back", "put_back_bare", "failed_unsure", "failed_unsure_any", "stop_stuck_closed", "stop_stuck_moved", "stop_stuck_moved_paused", "stop_stuck_both", "old_price", "over_unread", "alike", "not_done", "maybe_closed", "maybe_closed_many", "maybe_down", "maybe_down_many", "maybe_up", "maybe_up_many", "not_placed", "stop_stuck_bare", "stop_stuck_bare_any", "stop_short_stuck", "stop_short_stuck_paused", "stop_short_fired", "stop_short_bare"].map((c) => c + "_n"), "left_to_user", "left_to_user_closed", "left_to_user_closed_unsure", "left_to_user_same_n", ...["up", "down", "down_all", "closed"].flatMap((c) => ["left_to_user_" + c + "_n", "left_to_user_" + c + "_unsure_n"])].map((k) => "ev_protect_not_resized_" + k)];
   const pushed = (k) => new RegExp("\\b" + k + ": (t|pn)\\(").test(trSrc);
   const dflt = (/^let tmLabels = \{[\s\S]*?\n\};/m.exec(src) || [""])[0], lab = (k) => (new RegExp("\\b" + k + ': "([^"]*)"').exec(dflt) || [])[1];
@@ -893,7 +911,7 @@ print(json.dumps([ns["stop_covers"](r) for r in json.load(sys.stdin)]))`, py], {
     rejected_replaced: ["tm.evProtectRejected", "tm.evProtectRejectedReplaced"], rejected_gave_up: ["tm.evProtectGaveUp", "tm.evProtectGaveUpStop", "tm.evProtectGaveUpFix"], locked_full: ["tm.evProtectLockedFull", "tm.evProtectLockedFullFix"],
     locked: ["tm.evProtectLocked", "tm.evProtectLockedFix"], unaligned: ["tm.evProtectUnaligned", "tm.evProtectRetry"],
     missing: ["", "Why", "Retry", "Fix"].map((k) => "tm.evProtectMissing" + k), missing_paused: ["", "Why", "Paused", "Fix"].map((k) => "tm.evProtectMissing" + k),
-    missing_unsure: ["Unsure", "UnsureWhy", "UnsureFix", "Fix"].map((k) => "tm.evProtectMissing" + k), resize_unseen: ["tm.evProtectResizeUnseen", "tm.evProtectResizeUnseenFix"],
+    missing_unsure: ["Unsure", "UnsureWhy", "UnsureFix", "Fix"].map((k) => "tm.evProtectMissing" + k), missing_unsure_paused: ["Unsure", "UnsureWhy", "UnsurePausedFix", "UnsurePaused", "Fix"].map((k) => "tm.evProtectMissing" + k), resize_unseen: ["tm.evProtectResizeUnseen", "tm.evProtectResizeUnseenFix"],
     took_yours: ["", "How", "Fix"].map((k) => "tm.evProtectTook" + k), took_yours_all: ["", "AllHow", "Fix"].map((k) => "tm.evProtectTook" + k) };
   for (const [c, ks] of Object.entries({"failed_unsure": "Unread UnreadIf UnreadFix UnreadHold", "failed_unsure_any": "UnreadAny UnreadIf UnreadFix UnreadHold", "stop_stuck_closed": "StuckClosed StuckClosedHow StuckFix", "stop_stuck_moved": "StuckMoved StuckMovedHow StuckFixNoNew", "stop_stuck_moved_paused": "StuckMoved StuckMovedHow StuckFix StuckMovedPaused", "stop_stuck_both": "StuckBoth StuckBothHow StuckBothFix", "stop_stuck_bare": "StuckBare StuckFix", "stop_stuck_bare_any": "StuckBareAny StuckFix", "stop_short_stuck": "LeftGrew ShortStuck ShortRetry ShortStuckFix", "stop_short_stuck_paused": "LeftGrew ShortStuck ShortPaused ShortStuckFix", "stop_short_fired": "ShortFired ShortFiredHow ShortFiredFix", "stop_short_bare": "ShortBare ShortBareFix",
     old_price: "OldPrice ShortRetry", over_unread: "OverUnread OverUnreadWas ShortRetry ShortStuckFix", alike: "Alike AlikeWho AlikeFix", not_done: "NotDone NotDoneFix", maybe_closed: "MaybeClosed MaybeClosedOne MaybeKeep MaybeCancelFix", maybe_closed_many: "MaybeClosed MaybeClosedMany MaybeKeepMany MaybeCancelFixMany", maybe_down: "MaybeShrank MaybeDown MaybeNoChange MaybeSetFix", maybe_down_many: "MaybeShrank MaybeDownMany MaybeNoChangeMany MaybeSetFixMany", maybe_up: "MaybeGrew MaybeUp MaybeNoChange MaybeSetFix", maybe_up_many: "MaybeGrew MaybeUpMany MaybeNoChangeMany MaybeSetFixMany", maybe_down_was: "MaybeShrank MaybeDownWas MaybeNoChange MaybeSetFix", maybe_down_more: "MaybeShrank MaybeDownMany MaybeNoChangeMany MaybeSetFixMore", maybe_up_more: "MaybeGrew MaybeUpMany MaybeNoChangeMany MaybeSetFixMore",
@@ -917,7 +935,7 @@ print(json.dumps([ns["stop_covers"](r) for r in json.load(sys.stdin)]))`, py], {
     && /pn = \(parts\) => parts\.join\(LANG === "zh" \? "" : " "\);/.test(trSrc));
   t("停損不見:標題只有「讀不到」那一種另外一個,暫停中用同一個;畫面交過來的字也用那幾個 key 接", lab("ev_protect_not_resized_missing") === S.en["tr.ov.evProtectMissing"]
     && lab("ev_protect_not_resized_missing_unsure") === S.en["tr.ov.evProtectMissingUnsure"] && lab("ev_protect_not_resized_missing_paused") === undefined
-    && lab("ev_protect_not_resized_resize_unseen") === undefined && ["missing", "missing_paused", "missing_unsure", "resize_unseen", "took_yours", "took_yours_all", ...Object.keys(CASES).filter((c) => /^(left|stop|failed|old|over|alike|not|maybe|unread|user|put|enl)/.test(c))].every((c) => { const m = new RegExp("ev_protect_not_resized_" + c + "_n: pn\\(\\[(.*)\\]\\),").exec(trSrc); return !!m && JSON.stringify(m[1].match(/tm\.\w+/g)) === JSON.stringify(CASES[c]); }));
+    && lab("ev_protect_not_resized_resize_unseen") === undefined && ["missing", "missing_paused", "missing_unsure", "missing_unsure_paused", "resize_unseen", "took_yours", "took_yours_all", ...Object.keys(CASES).filter((c) => /^(left|stop|failed|old|over|alike|not|maybe|unread|user|put|enl)/.test(c))].every((c) => { const m = new RegExp("ev_protect_not_resized_" + c + "_n: pn\\(\\[(.*)\\]\\),").exec(trSrc); return !!m && JSON.stringify(m[1].match(/tm\.\w+/g)) === JSON.stringify(CASES[c]); }));
   // 主行程的英文預設字(畫面交字之前用)跟 en 接出來的句子同一份
   t("main.js 英文預設每種 = en 接出來的句子(代入前)", Object.keys(CASES).every((c) =>
     lab("ev_protect_not_resized_" + c + "_n") === CASES[c].map((k) => S.en[k]).join(" ")));
@@ -931,7 +949,7 @@ print(json.dumps([ns["stop_covers"](r) for r in json.load(sys.stdin)]))`, py], {
     const API = { up: tuple(/\n    "protect_not_resized": \(([\s\S]*?)\n    \),/), down: tuple(/\n_PROTECT_SHRUNK = \(([\s\S]*?)\n\)/), partial: tuple(/\n_PROTECT_PARTIAL = \(([\s\S]*?)\n\)/),
       restored: tuple(/\n_PROTECT_RESTORED = \(([\s\S]*?)\n\)/) };
     for (const [c, n] of [["rejected", "REJECTED"], ["rejected_past", "REJECTED_PAST"], ["rejected_replaced", "REJECTED_REPLACED"], ["rejected_gave_up", "GAVE_UP"], ["locked_full", "LOCKED_FULL"], ["locked", "LOCKED"],
-      ["unaligned", "UNALIGNED"], ["missing", "MISSING"], ["missing_paused", "MISSING_PAUSED"], ["missing_unsure", "MISSING_UNSURE"], ["resize_unseen", "RESIZE_UNSEEN"], ["took_yours", "TOOK_YOURS"], ["took_yours_all", "TOOK_YOURS_ALL"], ["left_to_user_same", "LEFT_SAME"]]) API[c] = tuple(new RegExp("\\n_PROTECT_" + n + " = \\(([\\s\\S]*?)\\n\\)"));
+      ["unaligned", "UNALIGNED"], ["missing", "MISSING"], ["missing_paused", "MISSING_PAUSED"], ["missing_unsure", "MISSING_UNSURE"], ["missing_unsure_paused", "MISSING_UNSURE_PAUSED"], ["resize_unseen", "RESIZE_UNSEEN"], ["took_yours", "TOOK_YOURS"], ["took_yours_all", "TOOK_YOURS_ALL"], ["left_to_user_same", "LEFT_SAME"]]) API[c] = tuple(new RegExp("\\n_PROTECT_" + n + " = \\(([\\s\\S]*?)\\n\\)"));
     // stop_stuck、stop_short:照 change 選的在表裡;欄位不齊的另一句,api 把「哪一張」當欄位填({that_*})
     for (const [r, table, cs] of [["stop_stuck", "STUCK", ["closed", "moved", "moved_paused", "both"]], ["stop_short", "SHORT", ["stuck", "stuck_paused", "fired"]]]) {
       const tb = (new RegExp("\n_PROTECT_" + table + " = (\\{[\\s\\S]*?\n\\})").exec(py) || [])[1] || "";
