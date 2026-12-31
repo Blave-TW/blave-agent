@@ -7,7 +7,7 @@ let red = 0; const ok = (n, c, d) => { console.log((c ? "PASS  " : "FAIL  ") + n
 const src = read("shell", "renderer", "trade.js"), raw = read("shell", "renderer", "strings.js");
 const STR = (0, eval)("(" + raw.slice(raw.indexOf("{", raw.indexOf("const STRINGS")), raw.lastIndexOf("}") + 1) + ")");
 const cut = (head) => { const i = src.indexOf(head); if (i < 0) throw new Error("no " + head); let d = 0; for (let k = src.indexOf("{", i); k < src.length; k++) { if (src[k] === "{") d++; else if (src[k] === "}" && --d === 0) return src.slice(i, k + 1); } };
-const ctx = { LANG: "zh", BITGET_VERIFIED_MODES: [], BITUNIX_VERIFIED_MODES: [], COINW_VERIFIED_MODES: [], SINOPAC_LOCAL_ON: true, PAPER: "paper", trFmt: String, trCcy: () => "USDT" };
+const ctx = { LANG: "zh", BITGET_VERIFIED_MODES: [], BITUNIX_VERIFIED_MODES: [], COINW_VERIFIED_MODES: [], KUCOIN_VERIFIED_MODES: [], SINOPAC_LOCAL_ON: true, PAPER: "paper", trFmt: String, trCcy: () => "USDT" };
 ctx.t = (k, v) => Object.entries(v || {}).reduce((s, [a, b]) => s.split("{" + a + "}").join(b), STR[ctx.LANG][k] === undefined ? k : STR[ctx.LANG][k]);
 vm.createContext(ctx);
 vm.runInContext(["const TR_HL_HALT =", "const TR_REJECT_TEXT =", "const CX_VENUES ="].map((h) => cut(h).replace("const ", "var ")).concat(["trHlTag", "trErrToken", "trPaperTwCashRow", "trPaperSellRow", "trOrderErrParse", "trTwBroker",

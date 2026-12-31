@@ -29,7 +29,7 @@ function outcome(o) {
   return HELD[o.why] || "g_other";
 }
 
-/* 開 app 後的那一輪。o:{ now(), hidden() = 視窗還沒給人看過, state() → updater 狀態, check(), failed(版號), sig(), judge(run) → Promise<{ go, why }>, done(r) }
+/* 開 app 後的那一輪。o:{ now(), hidden() = 視窗還沒給人看過, state() → updater 狀態, check(), failed(版號), sig(), dlFailed?() = 下載失敗過, judge(run) → Promise<{ go, why }>, done(r) }
    一般開 app 判 60 秒;開機自動啟動、視窗還藏著時 10 分鐘(剛登入時網路常常還沒好),中途被點開就剩 60 秒(跟原本的取較早)。
    時間過了才下載好的不裝。tick() 由呼叫端每 TICK_MS 叫一次;回 true = 不用再叫 */
 function createBootRun(o) {
@@ -41,8 +41,8 @@ function createBootRun(o) {
     if (over || busy) return over;
     const st = o.state(), ready = st.phase === "ready" || st.phase === "blocked";
     if (run.late()) return finish(st);
-    // 驗章不過的重抓也不會過,不重試
-    if (run.hidden() && st.phase === "error" && !o.sig() && o.now() - checkAt >= RECHECK_MS) { checkAt = o.now(); o.check(); return false; }
+    // 驗章不過的重抓也不會過,不重試;下載失敗過的照 updater.js 的 5／15／60 分鐘,不在這裡每 60 秒重抓一整包
+    if (run.hidden() && st.phase === "error" && !o.sig() && !(o.dlFailed && o.dlFailed()) && o.now() - checkAt >= RECHECK_MS) { checkAt = o.now(); o.check(); return false; }
     if (!ready) { why = null; return false; }
     busy = true;
     let d = null;
@@ -90,6 +90,7 @@ function createBootLog(o) {
     add(r, was) { if (!o.enabled() || load().length >= LOG_MAX) return; list.push({ r, was, id: o.launch }); save(); flush(); },
     ungo() { if (load().some(mine)) { list = list.filter((x) => !mine(x)); save(); } },   // 安裝程式當場就沒叫起來:這次不算去裝了
     release() { released = true; flush(); },
+    clear() { if (load().length) { list = []; save(); } },   // 關掉使用資料:沒送的一起清
     flush,
   };
 }

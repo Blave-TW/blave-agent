@@ -25,6 +25,7 @@ for (const f of hits) {
   if (!/\bGATE\.bin\(SHELL\b/.test(s)) bad.push("Electron 的路徑沒有走 GATE.bin(SHELL)");
   if (OWN_PATH.test(s)) bad.push("自己組 Electron 的路徑(繞過守門)");
   for (const m of s.matchAll(/new BrowserWindow\(([^\n]{0,200})/g)) if (!/show: false/.test(m[1])) bad.push("BrowserWindow 沒有 show: false(要顯示請之後呼叫 showInactive())");
+  if (/\.showInactive\(\)/.test(s) && !/opacity: 0\b/.test(s) && !/\.setAlwaysOnTop\(true\)/.test(s)) bad.push("顯示的視窗不是全透明(守門只把全透明的放最上層),也沒有自己放:被別的視窗蓋住就不畫");
   if (/\bapp\.focus\(|\.moveTop\(\)|app\.dock\.show\(/.test(s)) bad.push("搶前景的呼叫(app.focus / moveTop / dock.show)");
   t(f, !bad.length, bad.join(";"));
 }
@@ -45,6 +46,12 @@ for (const f of hits) {
   t("在 Electron 裡:沒開關就結束、不進 Dock、show 改 showInactive、focus 不動作",
     /if \(process\.versions\.electron\) \{\s*\n[^\n]*\n\s*if \(!allowed\(\)\) \{ console\.log\(SKIP_LINE\); process\.exit\(0\); \}/.test(src)
     && /app\.dock\.hide\(\)/.test(src) && /win\.show = \(\) => win\.showInactive\(\);/.test(src) && /win\.focus = \(\) => \{\};/.test(src)); }
+
+// 全透明的一顯示就在最上層(先放、再顯示);看得見的只顯示
+{ const G = require("./" + GATE_FILE), src = fs.readFileSync(path.join(DIR, GATE_FILE), "utf8");
+  const did = (op) => { const d = []; G.showOver({ getOpacity: () => op, setAlwaysOnTop: (v) => d.push("top:" + v) }, () => d.push("show")); return d.join(); };
+  t("在 Electron 裡:全透明的測試視窗一顯示就在最上層,看得見的不放", did(0) === "top:true,show" && did(1) === "show"
+    && /const show = win\.showInactive\.bind\(win\); win\.showInactive = \(\) => showOver\(win, show\);\n\s*win\.show = /.test(src), [did(0), did(1)].join(" / ")); }
 
 t("掃得到東西(清單是空的 = 掃描壞了)", hits.length >= 24, "只掃到 " + hits.length);
 

@@ -1,14 +1,14 @@
 // 側欄已選中的那一項再點一次(Wei 09-28):沒被瀏覽器展開層蓋著 → 收掉那一頁回預設畫面(這台電腦 welcome / 雲端自動下單頁);
-// 0.1.60(spec p3-0160 R5-11):策略庫、策略組合、自動下單三個導覽項改成冪等——詳情先回列表、已在列表什麼都不做(leave 傳 null),不再回歡迎頁;策略列與報告照舊;
+// 0.1.60(spec p3-0160 R5-11):靈感捕捉(0.2.14 前是策略庫)、策略組合、自動下單三個導覽項(0.2.14 起加上資料收集)改成冪等——在它開出來的頁先回它、已在那一頁什麼都不做(leave 傳 null),不再回歡迎頁;策略列與報告照舊;
 // 蓋著 → 只收展開層、露出那一頁;框開著 / 組字中(envCanSwitch 為假)什麼都不動。
 //   ① trade.js sideReclick 本體照上面三條走
-//   ② 四個側欄入口(自動下單、策略庫、這台電腦的策略列、雲端策略列)與左下選單「報告」(0.1.57,rptMenuGo)的 click handler 從原文切出來跑:沒選中 → 照舊開;選中 → 經 sideReclick
+//   ② 四個側欄入口(自動下單、靈感捕捉、這台電腦的策略列、雲端策略列)與左下選單「報告」(0.1.57,rptMenuGo)的 click handler 從原文切出來跑:沒選中 → 照舊開;選中 → 經 sideReclick
 //   ④ 從一支策略點到另一支、切視角、結果卡與對話裡的鈕:先收展開層(browser.js brYield)
 // 跑法:node tests/check_shell_side_reclick.js(不開 Electron)
 const fs = require("fs"), path = require("path"), vm = require("vm");
 const R = path.join(__dirname, "..", "shell", "renderer");
 const read = (f) => fs.readFileSync(path.join(R, f), "utf8");
-const trSrc = read("trade.js"), appSrc = read("app.js"), libSrc = read("library.js"), rptSrc = read("reports.js");
+const trSrc = read("trade.js"), appSrc = read("app.js"), insSrc = read("inspiration.js"), rptSrc = read("reports.js");
 let red = 0; const ok = (n, c, d) => { console.log((c ? "PASS  " : "FAIL  ") + n + (c || d === undefined ? "" : "  ← " + JSON.stringify(d))); if (!c) red++; };
 const cutFn = (s, name) => { const i = s.indexOf("function " + name + "("); if (i < 0) throw new Error("no " + name); let d = 0; for (let k = s.indexOf("{", i); k < s.length; k++) { if (s[k] === "{") d++; else if (s[k] === "}" && --d === 0) return s.slice(i, k + 1); } throw new Error("unbalanced " + name); };
 // anchor 之後那個 addEventListener("click", <這一段>) 的 handler 原文
@@ -43,9 +43,10 @@ const entry = (src, anchor, env) => {
   return log.join();
 };
 {
-  const env = (open, detail) => (log) => ({ libBag: () => ({ open, detail }), libOpen: () => log.push("open"), libLeave: (e) => log.push("leave:" + e), libBack: () => log.push("back") });
-  const r = [entry(libSrc, 'g("lib-nav")', env(false)), entry(libSrc, 'g("lib-nav")', env(true)), entry(libSrc, 'g("lib-nav")', env(true, true))];
-  ok("② 策略庫:沒開 → libOpen;開著在列表 → 不動(R5-11);在詳情 → 回列表", r.join("|") === "yield,open|reclick,stay|reclick,back", r);
+  const env = (lib, ins) => (log) => ({ libBag: () => ({ open: lib }), insBag: () => ({ open: ins }), insShown: () => ins, $: () => ({ hidden: !lib }), insOpen: () => log.push("open") });
+  const go = (o) => entry('addEventListener("click", (() => { ' + cutFn(insSrc, "insNavGo") + " return insNavGo; })())", "addEventListener", o);
+  const r = [go(env(false, false)), go(env(false, true)), go(env(true, false))];
+  ok("② 靈感捕捉:沒開 → insOpen;開著 → 不動(R5-11);在策略庫(從這一頁進去的,列表或詳情)→ 回靈感捕捉;接線就是這一支", r.join("|") === "yield,open|reclick,stay|reclick,open" && /g\("ins-nav"\)\.addEventListener\("click", insNavGo\);/.test(insSrc), r);
 }
 {
   const env = (cur, current) => (log) => ({ ENV: { cur }, $: () => ({ hasAttribute: (a) => a === "aria-current" && current }), trOpen: () => log.push("open"), trLeave: (e) => log.push("leave:" + e) });
@@ -71,6 +72,14 @@ const entry = (src, anchor, env) => {
   const env = (cur) => (log) => ({ $: () => ({ hasAttribute: () => cur }), poOpen: () => log.push("open") });
   const r = [entry(trSrc, '$("po-nav")', env(false)), entry(trSrc, '$("po-nav")', env(true))];
   ok("② 策略組合:沒選中 → poOpen;選中 → 不動", r.join("|") === "yield,open|reclick,stay", r);
+}
+
+{
+  const run = (open, id) => { const log = [], ctx = { log, UD: { open, id }, $: () => ({ hidden: false }), ENV: { cur: "local" }, envGated: () => null, envSwitchGuarded: () => true, brYield: () => log.push("yield"), udOpen: async () => { log.push("open"); return false; },
+    udLeave: () => log.push("leave"), udBackToList: () => log.push("back"), trackFeature() {}, sideReclick: (leave, back) => { log.push("reclick"); if (back) back(); else if (leave) leave(); else log.push("stay"); } };
+    vm.runInNewContext("async " + cutFn(read("userdata.js"), "udMenuGo") + "\nudMenuGo();", ctx); return log.join(); };
+  const r = [run(false, null), run(true, null), run(true, "d1")];
+  ok("② 資料收集:沒開 → udOpen;在清單 → 不動;在詳情 → 回清單", r.join("|") === "yield,open|reclick,stay|reclick,back", r);
 }
 
 // ── ④ 從一支策略點到另一支:#rp 一直開著,MutationObserver 看不到變化,要靠點擊先收展開層 ──
@@ -113,7 +122,7 @@ const entry = (src, anchor, env) => {
     return at < 0 || a < 0 || b < 0 || at < a || at > b || /BR\.exp && typeof brCollapse/.test(read(f)); }).map((x) => x[1]);
   ok("④ 結果卡、比較卡、程式碼卡、搬家、報告、資料、公開連結、兩種系統通知:同一支 brYield,排在檢查之後、開頁之前", miss.length === 0, miss);
   const goPos = [appSrc, trSrc].map((x) => (x.match(/label: t\("cdel\.goPos"\), onOk: \(\) => ([^\n]*?) \}[ ,]/) || [])[1]);
-  ok("④ 刪不掉時的〔前往策略組合〕(兩邊)、新增策略框的策略庫鈕:也先收", goPos.every((x) => /^\{ brYield\(\); poOpen\("cfg"\);/.test(x || "")) && /nsClose\(\); brYield\(\); libOpen\(\);/.test(read("newstrategy.js")), goPos);
+  ok("④ 刪不掉時的〔前往策略組合〕(兩邊)、新增策略框的〔靈感捕捉〕:也先收", goPos.every((x) => /^\{ brYield\(\); poOpen\("cfg"\);/.test(x || "")) && /nsClose\(\); ideaGo\(o, "ns"\);/.test(read("newstrategy.js")) && /if \(!libFindOn\(\)\) \{ brYield\(\); insOpen\(\); return; \}/.test(cutFn(read("newstrategy.js"), "ideaGo")), goPos);
 }
 
 // 報告的入口 0.1.57 搬進左下選單(spec first-strategy-sidebar §A2):reports.js rptMenuGo 先判擋不擋、再判開沒開,命中就停
@@ -156,7 +165,7 @@ const MENU_CASES = [
     const S = (() => { const sb = {}; vm.runInNewContext(fs.readFileSync(path.join(R, "strings.js"), "utf8") + "\nthis.S = STRINGS;", sb); return sb.S; })();
     const home = async (o) => {
       const node = (hidden) => { const n = { hidden, attrs: {}, setAttribute: (k, v) => { n.attrs[k] = String(v); }, removeAttribute: (k) => { delete n.attrs[k]; } }; return n; };
-      const dom = { "main-empty": node(!o.atHome), "cv-empty": node(!o.gated), "tr-home": node(false), "po-nav": node(false), "tr-nav": node(false), "lib-nav": node(false) };
+      const dom = { "main-empty": node(!o.atHome), "cv-empty": node(!o.gated), "tr-home": node(false), "po-nav": node(false), "tr-nav": node(false), "ins-nav": node(false), "ud-nav": node(false) };
       (o.marked || []).forEach((id) => dom[id].setAttribute("aria-current", "page"));
       const log = [], bags = { local: { env: "local" }, cloud: { env: "cloud" } }, ENV = { cur: o.env || "local" };
       const ctx = { log, ENV, TR: bags[ENV.cur], TR_BAGS: bags, $: (id) => dom[id], BR: o.br ? { exp: { mode: "one" }, bw: { hidden: false } } : {},
@@ -164,10 +173,10 @@ const MENU_CASES = [
         libLeave: (e) => log.push("libLeave:" + e), rptLeave: (e) => log.push("rptLeave:" + e), trLeave: (e) => log.push("trLeave:" + e),
         envShowMain: () => { log.push("show"); dom["main-empty"].hidden = false; }, envSwitch: () => log.push("SWITCH"), trackFeature: (n) => log.push("tm:" + n) };
       await vm.runInNewContext("(async () => { " + cutFn(trSrc, "envAtHome") + "\n" + cutFn(trSrc, "envHomeSync") + "\n async " + cutFn(trSrc, "envGoHome") + "\n await envGoHome(); })()", ctx);
-      return { log: log.join(), cur: ENV.cur, aria: dom["tr-home"].attrs["aria-current"] || null, navs: ["po-nav", "tr-nav", "lib-nav"].filter((id) => dom[id].attrs["aria-current"]) };
+      return { log: log.join(), cur: ENV.cur, aria: dom["tr-home"].attrs["aria-current"] || null, navs: ["po-nav", "tr-nav", "ins-nav", "ud-nav"].filter((id) => dom[id].attrs["aria-current"]) };
     };
-    const a = await home({ marked: ["lib-nav"] });
-    ok("③ 這台電腦、在策略庫(詳情)/報告/組合/自動下單:收掉策略選取、策略庫、報告、自動下單,落到歡迎頁;記 top_home;首頁鈕 aria-current=page、側欄三項都不亮;不換視角",
+    const a = await home({ marked: ["ins-nav"] });
+    ok("③ 這台電腦、在策略庫(詳情)/報告/組合/自動下單:收掉策略選取、策略庫、報告、自動下單,落到歡迎頁;記 top_home;首頁鈕 aria-current=page、側欄各項都不亮;不換視角",
       a.log === "select:null,libLeave:local,rptLeave:local,trLeave:local,show,tm:top_home" && a.aria === "page" && a.navs.length === 0 && a.cur === "local", a);
     const c = await home({ env: "cloud", marked: ["tr-nav"] });
     ok("③ 雲端視角:收的是雲端那一袋(rpCloudSelect(null)…trLeave(cloud)),視角維持雲端、不呼叫 envSwitch", c.log === "cselect:null,libLeave:cloud,rptLeave:cloud,trLeave:cloud,show,tm:top_home" && c.cur === "cloud" && c.aria === "page", c);
@@ -180,12 +189,12 @@ const MENU_CASES = [
     const x = await home({ can: false });
     ok("③ 框開著／組字中(envCanSwitch 為假):什麼都不動", x.log === "", x);
     { const node = (hidden) => ({ hidden, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } });
-      const dom = { "main-empty": node(false), "cv-empty": node(true), "tr-home": node(false), "po-nav": node(false), "tr-nav": node(false), "lib-nav": node(false) };
-      dom["lib-nav"].setAttribute("aria-current", "page"); dom["po-nav"].setAttribute("aria-current", "page");
+      const dom = { "main-empty": node(false), "cv-empty": node(true), "tr-home": node(false), "po-nav": node(false), "tr-nav": node(false), "ins-nav": node(false), "ud-nav": node(false) };
+      dom["ins-nav"].setAttribute("aria-current", "page"); dom["po-nav"].setAttribute("aria-current", "page");
       vm.runInNewContext(cutFn(trSrc, "envAtHome") + "\n" + cutFn(trSrc, "envHomeSync") + "\nenvHomeSync();", { ENV: { cur: "local" }, $: (id) => dom[id] });
-      const on = dom["tr-home"].attrs["aria-current"], navs = ["po-nav", "tr-nav", "lib-nav"].filter((id) => dom[id].attrs["aria-current"]);
+      const on = dom["tr-home"].attrs["aria-current"], navs = ["po-nav", "tr-nav", "ins-nav", "ud-nav"].filter((id) => dom[id].attrs["aria-current"]);
       dom["main-empty"].hidden = true; vm.runInNewContext(cutFn(trSrc, "envAtHome") + "\n" + cutFn(trSrc, "envHomeSync") + "\nenvHomeSync();", { ENV: { cur: "local" }, $: (id) => dom[id] });
-      ok("③ 中欄是歡迎頁時側欄不得還亮著(sidebar-reclick §4):envHomeSync 清掉三個導覽項的 aria-current、首頁鈕標 page;離開歡迎頁拿掉 page",
+      ok("③ 中欄是歡迎頁時側欄不得還亮著(sidebar-reclick §4):envHomeSync 清掉各導覽項的 aria-current、首頁鈕標 page;離開歡迎頁拿掉 page",
         on === "page" && navs.length === 0 && !("aria-current" in dom["tr-home"].attrs), [on, navs]); }
     ok("③ 接線:#main-empty／#cv-empty 的 hidden 一變就 envHomeSync(不論哪條路翻 DOM);#tr-home click → envGoHome",
       /const mo = new MutationObserver\(\(\) => envHomeSync\(\)\); \["main-empty", "cv-empty"\]\.forEach\(\(id\) => mo\.observe\(\$\(id\), \{ attributes: true, attributeFilter: \["hidden"\] \}\)\);/.test(trSrc)

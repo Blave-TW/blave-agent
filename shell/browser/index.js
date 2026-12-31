@@ -19,6 +19,7 @@ const VF = require("./verify");
 const { TV_CHART } = require("./pine");
 const tvg = require("./tvgate");
 const soc = require("./socialgate");
+const IT = require("./ideaturn");
 
 const PARTITION = "persist:agent-browser";
 const LOAD_TIMEOUT_MS = 20000, WAIT_MAX_MS = 25000, AGENT_WINDOW_MS = 3000, PRESS_MS = 5000 /* 按下去之後多久內開的視窗算他按的,同瀏覽器 */, SEARCH_LOAD_MS = 12000;
@@ -36,6 +37,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /**
  * o: { electron: { WebContentsView, session, nativeImage }, stateDir, getWin(), uiLang(), openWeb(url), track(name),
  *      loadPrefs() → {enabled}, savePrefs(p), version, reducedMotion(), notify(kind)?(app 不在前景時的系統通知),
+ *      ideas?(靈感捕捉的歷史,shell/ideas.js),
  *      userPresent()?(視窗在不在畫面上;沒給就自己問視窗), engines?(搜尋引擎表,預設 verify.js 的 ENGINES) }
  */
 function createBrowser(o) {
@@ -57,6 +59,10 @@ function createBrowser(o) {
   const snaps = createSnapshots(o.stateDir);
   let prefs = Object.assign({ enabled: true }, (o.loadPrefs && o.loadPrefs()) || {});
   let mcp = null;
+  const ideaTurns = IT.createTurns((row, mine) => (o.ideas ? o.ideas.add(row, mine) : null));
+  /* agent 能不能對這個網址動手:網址政策之外,〔找靈感〕那一輪沒勾的渠道也不行(ideaturn.js)。用戶自己的分頁不歸後面那條管。
+     find 不給 = 拿著租約的這一輪,而且只管它那條對話的分頁;還沒拿租約的(openPage)自己帶 */
+  const agentNo = (url, t, find) => policy.agent(url) || (own(t) ? null : IT.offList(find !== undefined ? find : cur && (!t || t.scope === cur.sessionId) ? cur.find : null, url));
   const engines = o.engines || VF.ENGINES;
   const searchGate = VF.createGate({ now: () => Date.now(), sleep });
 
@@ -112,7 +118,7 @@ function createBrowser(o) {
       const acting = agentActive(wcId), t = main && id ? tabs.get(id) : null;
       const pass = !!t && !!t.allowOnce && t.allowOnce === d.url; if (pass) t.allowOnce = null;   // 「仍要開啟」只算這一次載入:請求一出來就用掉,不管接下來放不放
       if (t && !acting && !pass && wentToAct(t, d.url)) return cb({ cancel: true });
-      if (t && !(acting && toAct(d.url))) {
+      if (t && !(acting && toAct(t, d.url))) {
         if (pass) seeHost(d.url);
         else if (holdForConfirm(t, d.url)) { if (wcId !== undefined) backstop.set(wcId, { kind: "confirm" }); return cb({ cancel: true }); }
       }
@@ -125,7 +131,7 @@ function createBrowser(o) {
           if (!frame && (d.uploadData || []).some((u) => u && u.file)) { backstop.set(wcId, { kind: "file" }); return cb({ cancel: true }); }
           if (frame && !(v && v.page.guarded())) {
             if (d.method !== "GET" && d.method !== "HEAD") { backstop.set(wcId, { kind: "submit" }); return cb({ cancel: true }); }
-            if (main) { const a = policy.agent(d.url); if (a) { backstop.set(wcId, { kind: "blocked", reason: a.reason, host: a.host }); return cb({ cancel: true }); } }
+            if (main) { const a = agentNo(d.url, t); if (a) { backstop.set(wcId, { kind: "blocked", reason: a.reason, host: a.host }); return cb({ cancel: true }); } }
           }
         }
       }
@@ -171,14 +177,15 @@ function createBrowser(o) {
     needUser(t, "confirm", null, x.host, null, url);
     return true;
   }
-  const toAct = (url) => { const a = policy.agent(url); return a && a.reason === "social_action" ? a : null; };
+  const toAct = (t, url) => { const a = agentNo(url, t); return a && (a.reason === "social_action" || a.reason === IT.NOT_PICKED) ? a : null; };
   /** 頁面自己轉到「開了就生效」的網址(agent 的分頁、用戶沒在操作):不去,那一格變成擋下頁。agent 按出來的由 markAgent 的守門擋。
       回合結束後也判:那時 cur 是空的,事件不帶對話代號,跟 page_nav 一樣 */
   function wentToAct(t, url) {
     const v = t && views.get(t.id);
     if (!v || t.by !== "agent" || t.userControl || Date.now() - v.pressedAt < PRESS_MS) return false;
-    const a = toAct(url); if (!a) return false;
-    v.refusedFor = a.reason; countGate(url);
+    const a = toAct(t, url); if (!a) return false;
+    v.refusedFor = a.reason; if (a.reason === IT.NOT_PICKED) { t.moving = true; return true; }   // 沒勾的渠道:不變成擋下頁,那一格在 did-fail-load 收掉
+    countGate(url);
     // 帶著沒去成的那個網址:擋下頁與網址列講的是它。這種取消會讓分頁換成一張錯誤頁,但分頁記的網址還是前一頁的,所以另外記在 t.refused
     emit("page_blocked", { id: t.id, kind: "domain", reason: a.reason, like: null, detail: C.scrub(a.host, 200), url: C.scrub(url, 2000) });
     t.refused = { url: String(url), reason: a.reason, host: a.host }; t.moving = true;
@@ -193,7 +200,7 @@ function createBrowser(o) {
     return v.page.guard(AGENT_WINDOW_MS, (req) => {
       if (req.method !== "GET" && req.method !== "HEAD") { backstop.set(wcId, { kind: "submit" }); return false; }
       if (req.main && own(t) && !pine.busy()) { backstop.set(wcId, { kind: "leave" }); return false; }   // 用戶開著的那一頁不替他換網址
-      if (req.main) { const a = policy.agent(req.url); if (a) { backstop.set(wcId, { kind: "blocked", reason: a.reason, host: a.host }); return false; } }
+      if (req.main) { const a = agentNo(req.url, t); if (a) { backstop.set(wcId, { kind: "blocked", reason: a.reason, host: a.host }); return false; } }
       return true;
     }).then(() => true, () => false);
   }
@@ -258,7 +265,7 @@ function createBrowser(o) {
       // 其餘 popup 一律不開新視窗;過了網路層就在瀏覽器裡開一個新分頁(計入名額)
       if (!policy.network(url, "main")) {
         if (!by) return { action: "deny" };
-        if (by === "agent" && policy.agent(url)) return { action: "deny" };
+        if (by === "agent" && agentNo(url, t)) return { action: "deny" };
         let host = ""; try { host = policy.registrable(new URL(url).hostname); } catch (_) { return { action: "deny" }; }
         if (tv.sameTab(t.id, url, disposition)) { setImmediate(() => { if (views.get(t.id) === v) wc.loadURL(url).catch(() => {}); }); return { action: "deny" }; }   // 開在背景的話,用戶看起來像沒反應
         setImmediate(() => tabs.open(url, host, by));
@@ -287,7 +294,7 @@ function createBrowser(o) {
         v.loadTimer = setTimeout(() => { v.loadTimer = null; if (t.status === "loading") { t.partial = true; tabs.loaded(t.id, C.scrub(wc.getTitle(), 300)); emit("page_loaded", { id: t.id, title: t.title, partial: true }); } }, LOAD_TIMEOUT_MS);
       }
     });
-    wc.on("did-navigate", (_e, url, code) => { if (priming(url)) return; t.url = url; v.http = code || 0; v.navs++; t.userTyped = false; v.pressedAt = 0; t.moving = false; emit("page_nav", { id: t.id, url: C.scrub(url, 2000), http: v.http }); early(t, v); tv.navigated(t.id).catch(() => {}); });
+    wc.on("did-navigate", (_e, url, code) => { if (priming(url)) return; t.url = url; v.http = code || 0; v.navs++; t.userTyped = false; v.pressedAt = 0; t.moving = false; emit("page_nav", { id: t.id, url: C.scrub(url, 2000), http: v.http }); early(t, v); tv.navigated(t.id).catch(() => {}); if (t.onHttp) { const f = t.onHttp; t.onHttp = null; f(v.http); } });
     wc.on("page-favicon-updated", (_e, favs) => { if (priming(wc.getURL())) return; fetchFavicon(t, v, favs).catch(() => {}); });
     wc.on("page-title-updated", (_e, title) => { if (priming(wc.getURL())) return; t.title = C.scrub(title, 300); emit("page_title", { id: t.id, title: t.title }); });
     wc.on("did-stop-loading", () => {
@@ -302,10 +309,12 @@ function createBrowser(o) {
     wc.on("did-fail-load", (_e, code, _desc, url, isMain) => {
       if (isMain && t.allowOnce === url) t.allowOnce = null;                       // 請求還沒出來就失敗:「仍要開啟」也不留到下一次
       if (priming(url) || !isMain || code === -3) return;                          // -3 = 被新的導覽取代
+      t.onHttp = null;   // 點來源的那一次沒開成:同一格之後的結果不算它的
       if (code === -20 || code === -27) {                          // 我們自己取消的(網路層政策 / 後盾;已發 page_blocked 或由工具回報)
         if (v.loadTimer) { clearTimeout(v.loadTimer); v.loadTimer = null; }
         // 已經有一份文件(導覽被取消,原頁還在)→ 回到 ready;第一次載入就被擋 → 這一格是擋下頁
         if (t.status === "loading") { if (!v.refusedFor && (t.hadDoc || (t.need && t.need.kind === "confirm"))) t.status = "ready"; else { t.status = "blocked"; t.reason = v.refusedFor || "policy"; } }
+        if (v.refusedFor === IT.NOT_PICKED && t.status === "blocked") setImmediate(() => { if (views.get(t.id) === v) { destroyView(t); emit("page_closed", { id: t.id }); tabs.pump(); } });
         return;
       }
       const reason = code === -105 || code === -137 ? "dns" : code === -7 || code === -118 ? "timeout" : "network";
@@ -351,7 +360,7 @@ function createBrowser(o) {
     const same = () => views.get(t.id) === v && v.navs === nav && t.status === "loading";
     const tick = async () => {
       if (!same()) return;
-      if (!t.userControl && !t.verify && !policy.agent(pageUrl(t, v))) {
+      if (!t.userControl && !t.verify && !agentNo(pageUrl(t, v), t)) {
         let n = 0; try { n = Number(await within(v.page.run(IP.readable), 1500)) || 0; } catch (_) { n = 0; }
         if (!same()) return;
         if (n >= READY_TEXT_MIN && n === last) {
@@ -400,7 +409,7 @@ function createBrowser(o) {
      判不出來一律不交還(稽核 P1-2 fail-closed):這一道是自動交還唯一的人工確認替代品,錯就錯在留給用戶那一邊 */
   async function handable(t) {
     const v = views.get(t.id); if (!v) return false;
-    const open = () => !verifying(t) && !policy.agent(pageUrl(t, v));
+    const open = () => !verifying(t) && !agentNo(pageUrl(t, v), t);
     if (!open()) return false;
     let f; try { f = await within(v.page.focused(), 1500); } catch (_) { return false; }
     if (!f || !f.desc || !f.desc.tag) return false;   // 頁面沒有 activeElement / evaluate 沒回物件 / 描述是空的:判不出
@@ -443,10 +452,11 @@ function createBrowser(o) {
       if (w && ["x", "y", "w", "h"].some((k) => Math.abs(w.box[k] - m.box[k]) > 1)) { m.box = w.box; await draw(); }
     }
   }
-  function needUser(t, kind, ref, summary, box, url, b) {
+  /* d = 要用戶按的那個元素的描述:還要他自己填密碼的多帶 secret,要按的是送出鈕的多帶 send(renderer brNeedWhat 看這兩個決定狀態列的字);kind 不變 */
+  function needUser(t, kind, ref, summary, box, url, b, d) {
     t.need = { kind, ref: ref || null, summary: summary || "" }; t.userDone = null;
     // url:確認網址那一態要顯示的是「被擋下的那個網址」,不是分頁現在的頁(用戶要看的就是它帶了什麼)
-    emit("need_user", Object.assign({ id: t.id, kind, target_ref: ref || null, summary: C.scrub(summary || "", 300) }, url ? { url: C.scrub(url, 2000) } : {}));
+    emit("need_user", Object.assign({ id: t.id, kind, target_ref: ref || null, summary: C.scrub(summary || "", 300) }, url ? { url: C.scrub(url, 2000) } : {}, gate.wantsSecret(d) ? { secret: true } : {}, kind === "action" && gate.sendsOff(d) ? { send: true } : {}));
     const v = views.get(t.id);
     if (v && box) markNeed(v, b, box).catch(() => {});
   }
@@ -560,7 +570,9 @@ function createBrowser(o) {
     const t = tabs.get(expanded), v = t && views.get(t.id);
     if (!v || !t.visible || (t.status !== "loading" && t.status !== "ready") || (!own(t) && t.scope !== sessionId)) return null;
     const url = pageUrl(t, v);
-    const a = policy.agent(url);
+    const f = opts.find || null; if (IT.toolOff(f, "")) return null;   // 只勾策略庫:這一輪什麼頁都不看
+    const a = agentNo(url, t, f);
+    if (a && a.reason === IT.NOT_PICKED) return null;
     if (a && a.reason === "social_action") return { id: t.id, blocked: true, why: a.reason };   // 只有這一種帶原因:那句話不一樣(runtime user_page_note)
     if (a || verifying(t)) return { id: t.id, blocked: true };
     let host = ""; try { host = new URL(url).hostname; } catch (_) { return null; }
@@ -651,7 +663,7 @@ function createBrowser(o) {
     needs_user_verification: VF.REFUSED,
     confirm_url: "this address goes to a site not seen in this turn and carries a long query or text read from a page; the user must confirm it before it opens. Tell them what the link is for, then browser_wait until=user_done",
   };
-  const blockedMsg = (r) => ({ sensitive_domain: "this page is off limits to the agent: exchange, broker, bank and payment pages, and the user's private pages (mail, document lists, photos, notes, private messages). One shared Google document by its own link still opens", blocklist: "this site is on the harmful-site list", social_action: "this address acts on a social site as the user (sign out, vote, share, compose, join); it is theirs to open", blave: "use lib/data.py for Blave data instead of the Blave website", private_address: "local and private network addresses are blocked", scheme: "only http(s) pages can be opened", port: "only ports 80/443 are allowed", credentials_in_url: "URLs with credentials are blocked", ads: "ad/tracking domains are blocked", lookalike: "this address imitates a protected site (possible phishing)", oauth: "sign-in and app-authorization pages are for the user to handle" }[r] || "blocked by policy");
+  const blockedMsg = (r) => ({ not_picked: "the user did not pick this source for this search; use only the sources they picked", sensitive_domain: "this page is off limits to the agent: exchange, broker, bank and payment pages, and the user's private pages (mail, document lists, photos, notes, private messages). One shared Google document by its own link still opens", blocklist: "this site is on the harmful-site list", social_action: "this address acts on a social site as the user (sign out, vote, share, compose, join); it is theirs to open", blave: "use lib/data.py for Blave data instead of the Blave website", private_address: "local and private network addresses are blocked", scheme: "only http(s) pages can be opened", port: "only ports 80/443 are allowed", credentials_in_url: "URLs with credentials are blocked", ads: "ad/tracking domains are blocked", lookalike: "this address imitates a protected site (possible phishing)", oauth: "sign-in and app-authorization pages are for the user to handle" }[r] || "blocked by policy");
 
   /** 搜尋引擎的結果頁只能經 browser_search 開(它才有 Google 每分鐘 4 次的速率、驗證頁處理與退路) */
   function searchUrl(raw) {
@@ -676,7 +688,7 @@ function createBrowser(o) {
     if (verifying(t)) return { e: ERR("needs_user_verification", MSG.needs_user_verification, { tab: t.alias }) };
     if (held(t)) {
       // 他停在 agent 不能去的網址(登入後的帳戶頁):叫他按「交還 agent」也沒用,照實回被擋(只帶主機名,跟 browser_tabs 一樣)
-      const uv = views.get(t.id), ua = uv ? policy.agent(pageUrl(t, uv)) : null;
+      const uv = views.get(t.id), ua = uv ? agentNo(pageUrl(t, uv), t) : null;
       if (ua) return { e: ERR("blocked_policy", blockedMsg(ua.reason), { tab: t.alias, reason: ua.reason, host: ua.host }) };
       return { e: ERR("user_in_control", MSG.user_in_control, { tab: t.alias }) };
     }
@@ -684,7 +696,7 @@ function createBrowser(o) {
     if (t.status === "failed") return { e: ERR("load_failed", "the page could not be opened", { tab: t.alias, reason: t.reason }) };
     if (t.status === "discarded" || t.status === "queued") return { e: ERR("not_found", t.status === "queued" ? "the tab is still queued; call browser_wait" : "the tab was closed to free memory; open the URL again", { tab: t.alias }) };
     const v = views.get(t.id); if (!v) return { e: ERR("not_found", MSG.not_found) };
-    const a = policy.agent(pageUrl(t, v));
+    const a = agentNo(pageUrl(t, v), t);
     if (a) return { e: ERR("blocked_policy", blockedMsg(a.reason), { tab: t.alias, reason: a.reason, host: a.host }) };
     tabs.use(t.id);   // 前面回合留下來的分頁:過了上面每一關(照當下的網址與狀態判)才算這一輪接上
     return { t, v };
@@ -702,9 +714,10 @@ function createBrowser(o) {
   }
   function openUrl(url, by) {
     let u; try { u = new URL(String(url || "").slice(0, 2000)); } catch (_) { return { error: "invalid_args" }; }
-    const a = by === "agent" ? policy.agent(u.href) : policy.network(u.href, "main");
+    const a = by === "agent" ? agentNo(u.href, null) : policy.network(u.href, "main");
     const host = policy.registrable(u.hostname);
     if (a && a.reason === "social_action") { countGate(u.href); return { blocked: a }; }   // 登出、投票、分享這類網址:只回給 agent,不開一個擋下的分頁
+    if (a && a.reason === IT.NOT_PICKED) return { blocked: a };
     if (a) {
       const t = tabs.addBlocked(u.href, host, by, a.reason);
       emit("page_blocked", { id: t.id, kind: ["private_address", "scheme", "port", "credentials_in_url", "lookalike"].includes(a.reason) ? "scheme" : "domain", reason: a.reason, like: a.like || null, detail: C.scrub(u.hostname, 200) });
@@ -720,20 +733,20 @@ function createBrowser(o) {
   }
   /* 用戶自己那一頁:動作做完把目標框收掉、焦點放掉,不留東西蓋住他的圖。「由你按」的框不收;他動過手就不碰 */
   async function tidy(t, v, focus) {
-    if (!own(t) || v.wc.isDestroyed() || policy.agent(pageUrl(t, v))) return;
+    if (!own(t) || v.wc.isDestroyed() || agentNo(pageUrl(t, v), t)) return;
     const mine = focus && !t.need, hands = v.hands || 0;   // 正請他按某一顆:焦點與滑鼠是他的(回合收尾會清掉 need,一進來就要記)
     if (!v.marked) await v.page.run(IP.mark, ["unframe"]).catch(() => {});
     if (mine && (v.hands || 0) === hands) { await v.page.run(IP.dropFocus).catch(() => {}); if (!v.strayed) await v.page.away().catch(() => {}); }
   }
   /* 頁面沒收到(或問不出來):守門留著照原本的時間收——晚到的那一下一樣擋得住;帶他離開、要他接手那幾種照實回,其餘一律回沒按到。
      sent = false:根本沒送出去,沒有東西會晚到。msg = cut:按下去之後變了,後半沒給頁面;into_frame:那個位置後來是內嵌框架,可能按到別的東西(頁面這時看不看得進去都要講) */
-  async function notLanded(t, v, before, sent, msg) {
+  async function notLanded(t, v, before, sent, msg, d) {
     if (!sent) { await standDown(v); await v.page.run(IP.mark, ["clear"]).catch(() => {}); return ERR("not_landed", MSG.not_landed, { tab: t.alias }); }
-    const r = await afterAction(t, v, before, null, true); let x = null; try { x = JSON.parse(r.content[0].text); } catch (_) { /* 當成沒按到 */ }
+    const r = await afterAction(t, v, before, null, true, d); let x = null; try { x = JSON.parse(r.content[0].text); } catch (_) { /* 當成沒按到 */ }
     return x && x.error && !(msg === "into_frame" && x.error === "sensitive_field") ? r : ERR(msg === "cut" ? "cut" : "not_landed", MSG[msg || "not_landed"], { tab: t.alias });
   }
-  /* unread:回的快照不會交給 agent(名字不記) */
-  async function afterAction(t, v, before, key, unread) {
+  /* unread:回的快照不會交給 agent(名字不記)。d:這次動的那個元素 */
+  async function afterAction(t, v, before, key, unread, d) {
     const b = await settle(v);
     if (!(cur && cur.stopped)) await tidy(t, v, key === "Enter");
     if (b) {
@@ -742,12 +755,12 @@ function createBrowser(o) {
       if (b.kind === "blocked") return ERR("blocked_policy", blockedMsg(b.reason), { tab: t.alias, reason: b.reason, host: b.host });
       if (b.kind === "download") return ERR("download_blocked", "downloads are blocked; tell the user the file name if they want it", { filename: b.detail || "" });
       if (b.kind === "confirm") return ERR("needs_user", MSG.confirm_url, { kind: "confirm", tab: t.alias });
-      needUser(t, b.kind === "file" ? "file" : "submit", null, b.kind === "file" ? "upload" : "form submission");
+      needUser(t, b.kind === "file" ? "file" : "submit", null, b.kind === "file" ? "upload" : "form submission", null, null, null, d);
       return ERR("needs_user", "this action submits data; the user must do it themselves. Explain what you prepared and wait with browser_wait until=user_done", { kind: b.kind === "file" ? "file" : "submit", tab: t.alias });
     }
     const url = v.wc.getURL();
     // 稽核 S5b:動作後以「當下」網址重判——SPA pushState 進後台、bfcache 回到後台都沒有網路請求,只有這裡接得到
-    const now = policy.agent(url);
+    const now = agentNo(url, t);
     if (now) return ERR("blocked_policy", blockedMsg(now.reason), { tab: t.alias, reason: now.reason, host: now.host });
     // 動作把頁面帶到驗證頁、或落定的這段時間用戶接手了:那一頁的內容不回
     if (verifying(t)) return ERR("needs_user_verification", MSG.needs_user_verification, { tab: t.alias });
@@ -771,7 +784,7 @@ function createBrowser(o) {
   // 稽核 S9:用戶接手中、或當下網址被政策擋的分頁,只回主機名、不回標題
   const tabInfo = (t) => {
     const v = views.get(t.id), url = v ? (own(t) ? policy.citeUrl(pageUrl(t, v)) : pageUrl(t, v)) : t.url;
-    const hide = held(t) || !!policy.agent(url) || verifying(t);
+    const hide = held(t) || !!agentNo(url, t) || verifying(t);
     let host = ""; try { host = new URL(url).hostname; } catch (_) { /* 不是網址 */ }
     return { tab: t.alias, status: status(t), url: hide ? host : C.scrub(url, 2000), title: hide ? "" : C.scrub(t.title, 300), partial: !!t.partial, http_status: v && v.http >= 400 ? v.http : undefined, reason: t.reason || undefined,
       from_previous_turn: (!own(t) && t.turn !== tabs.turn()) || undefined, user_page: own(t) || undefined, note: held(t) && !verifying(t) ? MSG.user_in_control : undefined };
@@ -932,7 +945,7 @@ function createBrowser(o) {
       if (until === "networkidle") { const v = views.get(t.id); return !v || Date.now() - v.lastReq > 500; }
       if (until === "text") {
         const v = views.get(t.id);
-        if (!v || !inView(t) || policy.agent(v.wc.getURL()) || verifying(t) || (await pageNo(t, v))) return true;   // 被擋的頁、驗證頁不拿來逐字試探
+        if (!v || !inView(t) || agentNo(v.wc.getURL(), t) || verifying(t) || (await pageNo(t, v))) return true;   // 被擋的頁、驗證頁不拿來逐字試探
         try { return await v.page.hasText(String(args.value || "")); } catch (_) { return false; }
       }
       return true;
@@ -1005,10 +1018,11 @@ function createBrowser(o) {
   // 任何一種 browser_read(與 browser_capture:引用圖的出處頁)都算「讀了」:存快照、進這一輪的來源清單——摘要列的「讀了 N 頁」就是數這份清單(renderer brTakeSources)
   async function noteRead(t, v, ex) {
     if (own(t)) { if (cur) t.readTurn = cur.turnKey; emit("page_done", { id: t.id, snapshot_id: null, read: true }); return; }   // 用戶開著的那一頁不存快照
+    const at = v.wc.getURL();
     if (!t.snapshotId || (cur && t.snapTurn !== cur.turnKey)) await saveSnapshot(t, v, ex);   // 前面回合存的快照是那一輪看到的樣子:這一輪讀就另存一份
     // 只停在中繼頁:不進來源、不算讀過(回合紀錄也不記 done)。settled = 這一頁載完了、之後沒再走(還在載 / 逾時算好的 partial 都不算)
     const relay = C.isRelay(ex, v.wc.getTitle(), t.status === "ready" && !t.partial);
-    if (!relay) { t.readEver = true; if (cur) t.readTurn = cur.turnKey; }   // 讀過就算,之後這一格再導覽也不收回;readTurn:哪一輪讀的(回合紀錄)
+    if (!relay) { t.readEver = true; if (cur) { t.readTurn = cur.turnKey; ideaTurns.readPage(cur.turnKey, at, policy.citeUrl(at)); } }   // 讀過就算,之後這一格再導覽也不收回;readTurn:哪一輪讀的(回合紀錄)
     if (cur && !relay && t.snapshotId && !cur.sources.some((x) => x.snapshot_id === t.snapshotId)) {
       const src = { id: t.id, url: C.scrub(v.wc.getURL(), 2000), title: C.scrub(ex.meta.title || v.wc.getTitle(), 300), snapshot_id: t.snapshotId };
       const same = cur.sources.findIndex((x) => x.url === src.url); if (same >= 0) cur.sources[same] = src; else cur.sources.push(src);
@@ -1020,7 +1034,7 @@ function createBrowser(o) {
   // 報告引用圖(browser_capture):流程在 capture.js
   const doCapture = createCapture({
     nativeImage: E.nativeImage, reportsDir: o.reportsDir, getWin: () => o.getWin && o.getWin(), uiLang: () => o.uiLang(), reducedMotion: () => (o.reducedMotion ? o.reducedMotion() : false),
-    ERR, R, MSG, blockedMsg, emit, viewSize, withMask, noteRead, recheck, cur: () => cur, expanded: () => expanded,
+    ERR, R, MSG, blockedMsg, agentNo, emit, viewSize, withMask, noteRead, recheck, cur: () => cur, expanded: () => expanded,
     colorSpace: () => { try { const w = o.getWin && o.getWin(); return w && E.screen ? E.screen.getDisplayMatching(w.getBounds()).colorSpace : null; } catch (_) { return null; } },
   }).doCapture;
   // 截圖一律 best-effort:拍不到就只留文字,絕不擋工具結果(分級與網域規則才是不能壞的)
@@ -1165,7 +1179,7 @@ function createBrowser(o) {
         if (x === undefined && key === "Enter") return ERR("changed", MSG.changed, { tab: t.alias });   // 讀不到游標停在哪:不知道會按到什麼,不按
         const g = grade("press", t, v, x ? x.desc : { inForm: false }, key);
         if (g.error === "not_allowed" || g.error === "own_page") return refused(t, g);
-        if (!g.ok) { tally(t, v, g); needUser(t, g.kind, null, "Enter"); return ERR("needs_user", "pressing Enter here submits a form; the user must do it", { kind: g.kind, tab: t.alias }); }
+        if (!g.ok) { tally(t, v, g); needUser(t, g.kind, null, "Enter", null, null, null, x && x.desc); return ERR("needs_user", "pressing Enter here submits a form; the user must do it", { kind: g.kind, tab: t.alias }); }
         return x && userField(t, v, x.desc) ? ERR("needs_user", UNSAVED_FIELD_MSG, { kind: "unsaved_input", tab: t.alias }) : null;
       };
       { const no = judge(f); if (no) return no; }
@@ -1183,10 +1197,10 @@ function createBrowser(o) {
       }));
       bumpThumb(t);
       if (r.error === "held") { await standDown(v); if (!v.marked) await v.page.run(IP.mark, ["unframe"]).catch(() => {}); return r.r; }
-      if (r.error === "not_landed") return notLanded(t, v, before, !!r.miss, r.into ? "into_frame" : null);
-      if (r.error === "cut") return notLanded(t, v, before, true, "cut");
+      if (r.error === "not_landed") return notLanded(t, v, before, !!r.miss, r.into ? "into_frame" : null, f && f.desc);
+      if (r.error === "cut") return notLanded(t, v, before, true, "cut", f && f.desc);
       if (r.error) return ERR("invalid_args", "unsupported key");
-      return afterAction(t, v, before, key);
+      return afterAction(t, v, before, key, false, f && f.desc);
     }
     const b = v.page.node(args.ref);
     if (b === null) return ERR("stale_ref", MSG.stale_ref, { tab: t.alias });
@@ -1206,7 +1220,7 @@ function createBrowser(o) {
       if (g.error === "not_allowed" || g.error === "own_page") return refused(t, g);
       if (g.error === "sensitive_field") return ERR("sensitive_field", "passwords, one-time codes, card and ID numbers are typed by the user, not by you", { tab: t.alias, ref: args.ref });
       tally(t, v, g);
-      needUser(t, g.kind, args.ref, d.name || d.label || "", pos && !pos.error ? pos.box : null, null, b);
+      needUser(t, g.kind, args.ref, d.name || d.label || "", pos && !pos.error ? pos.box : null, null, b, d);
       return ERR("needs_user", g.kind === "file" ? "uploads are done by the user" : "the user must press this themselves; tell them what you filled in and what to check, then browser_wait until=user_done", { kind: g.kind, tab: t.alias, ref: args.ref });
     };
     if (!g.ok) return refuse(g);
@@ -1245,7 +1259,7 @@ function createBrowser(o) {
     if (action === "click") {
       const c = await strike(t, v, (ready) => v.page.click(b, pos, glide, ready), look);
       v.pace.end();   // 點擊落地=結束(不含環的 0.45s;沒按下去也算收掉)
-      if (c.error === "not_landed" || c.error === "cut") { await v.page.run(IP.mark, ["clear"]).catch(() => {}); bumpThumb(t); return notLanded(t, v, before, c.error === "cut" || !!c.miss, c.error === "cut" ? "cut" : c.into ? "into_frame" : null); }
+      if (c.error === "not_landed" || c.error === "cut") { await v.page.run(IP.mark, ["clear"]).catch(() => {}); bumpThumb(t); return notLanded(t, v, before, c.error === "cut" || !!c.miss, c.error === "cut" ? "cut" : c.into ? "into_frame" : null, d); }
       if (c.error) {
         // 沒按下去:這個動作不存在,守門與 agent 窗口立刻收掉——不然接下來 3 秒內用戶自己按的送出會被當成 agent 觸發而取消
         await standDown(v);
@@ -1266,7 +1280,7 @@ function createBrowser(o) {
       if (f.error) return ERR(f.error, f.message, { tab: t.alias });
     }
     bumpThumb(t);
-    return afterAction(t, v, before);
+    return afterAction(t, v, before, null, false, d);
   }
   /** agent 自己送的輸入在送出期間與之後 600ms 不算用戶接手(CDP 的輸入也會觸發 input-event,而且可能晚到);
       頁內的 watchEdits 同一個窗口內也不記(不然 agent 自己填的欄位會被當成用戶改過的)。 */
@@ -1296,7 +1310,7 @@ function createBrowser(o) {
       if (args.tab) {
         const x = tabFor(args.tab); if (x.e) return x.e;
         if (own(x.t)) return refused(x.t, { error: "own_page" });
-        const a = policy.agent(String(args.url || ""));
+        const a = agentNo(String(args.url || ""), x.t);
         if (a && a.reason === "social_action") countGate(String(args.url));
         if (a) return ERR("blocked_policy", blockedMsg(a.reason), { reason: a.reason, host: a.host, like: a.like });
         let host = ""; try { host = policy.registrable(new URL(String(args.url)).hostname); } catch (_) { return ERR("invalid_args", "url must be an absolute http(s) URL"); }
@@ -1387,17 +1401,33 @@ function createBrowser(o) {
     return ERR("invalid_args", "unknown tool");
   }
 
+  const IDEA_MSG = { browser_off: "this turn has ended", invalid_args: "give idea, name, and exactly one of url, library_id or tab",
+    source_unread: "that source was not read in this turn. tab: only the page the user has open beside the conversation, after you looked at it in this turn (snapshot, read or screenshot). any other page: browser_read it, then pass its source_url as url (list pages are refused). library_id: one from this turn's list. Fix that and call once more; refused again → leave this idea unsaved and write the reply",
+    idea_limit: "no more ideas can be saved in this turn (or from this source); write the reply", save_failed: "could not be saved; do not retry, write the reply" };
+  /* 不碰瀏覽器就回得了的:存點子、這一輪勾的渠道用不到的工具。在拿租約與長出瀏覽卡之前就分出去(mcp.js noLease) */
+  const turnOf = (ctx) => (ctx && ctx.turnId !== undefined ? ctx.turnId : cur ? cur.turnKey : null);
+  const noLease = (name, key) => name === "idea_save" || IT.toolOff(ideaTurns.find(key), name);
+  function direct(name, args, ctx) {
+    if (name !== "idea_save") return ERR("blocked_policy", blockedMsg(IT.NOT_PICKED), { reason: IT.NOT_PICKED });
+    const e = ctx.live() ? ideaTurns.save(turnOf(ctx), args) : "browser_off";
+    return e ? ERR(e, IDEA_MSG[e]) : R({ ok: true });
+  }
   async function counted(name, args, ctx) {
+    if (noLease(name, turnOf(ctx))) return direct(name, args, ctx);
     const t = args && args.tab ? tabs.byAlias(args.tab) : null, site = own(t) ? siteOf(t) : "";
     const r = await call(name, args, ctx);
-    if (own(t)) { const a = outcome(name, r); if (a) tell(t, a, site); }
+    if (own(t)) {
+      const a = outcome(name, r); if (a) tell(t, a, site);
+    }
+    // 這一輪開始時開著的那一頁(agent 開的也算):看過就記交出去那一刻的網址,他之後換頁,存的還是看的那一頁
+    if (t && (own(t) || (cur && cur.turnKey === turnOf(ctx) && cur.open === t.id)) && outcome(name, r) === "read") { try { ideaTurns.readTab(turnOf(ctx), t.alias, policy.citeUrl(JSON.parse(r.content[0].text).source_url)); } catch (_) { /* 沒有出處:不算讀過 */ } }
     return r;
   }
 
   /* 租約(0.1.37 對話分頁並行):瀏覽器只有一個,同時只給一輪用。每一輪開跑都照樣掛 MCP、各一顆 token(pend),
      **第一次呼叫瀏覽器工具時**才拿租約、這一輪結束才還——大部分回合不碰瀏覽器,開跑就佔會擋住別條。
      拿到租約那一刻才設 cur、開新一輪的分頁 scope、自動交還、看報告資料夾(以前在 beginTurn 做的那幾件)。
-     別條拿著時原地等(FIFO),第一次等時告訴主行程(onWait:那個分頁的狀態列換字);等滿 LEASE_WAIT_MS 回 browser_busy。
+     別條拿著時原地等(FIFO),告訴主行程這一輪開始等、等完了(onWaiting:那個分頁的狀態列換字、換回;onWait:一輪只記第一次);等滿 LEASE_WAIT_MS 回 browser_busy。
      LEASE_WAIT_MS + 最長的工具上限(搜尋 SEARCH_HARD_MAX_MS)要短於引擎那端的 600 秒(mcpcode BROWSER_TOOL_TIMEOUT_MS) */
   const LEASE_WAIT_MS = o.leaseWaitMs || 240000;   // o.leaseWaitMs 只給測試縮短
   const pend = new Map();   // turnKey → { sessionId, turnKey, noUser, userSent, waitSaid, inputs }
@@ -1408,7 +1438,7 @@ function createBrowser(o) {
     // seen / readText:外送檢查用(policy.exfilRisk)——這一輪開過的網域、讀過的字
     // noUser:這一輪是從雲端視角送出的(畫面上不是這台電腦的對話)→ 遇到驗證頁不問,直接走退路
     // noVerify:新增報告框送出的回合——人在,但看的是報告頁,不是瀏覽器(QA 0.1.59 R3-14:等驗證等了 3.5 分鐘、報告頁卡在寫作中)→ 遇到驗證頁同樣不問
-    const c = cur = { sessionId: p.sessionId, turnKey: p.turnKey, used: false, captchas: 0, skipGoogle: false, verifyEnd: null, noUser: p.noUser, noVerify: p.noVerify, noImage: p.noImage, sources: [], seen: new Set(), readText: "" };
+    const c = cur = { sessionId: p.sessionId, turnKey: p.turnKey, used: false, captchas: 0, skipGoogle: false, verifyEnd: null, noUser: p.noUser, noVerify: p.noVerify, noImage: p.noImage, find: p.find, open: p.open, sources: [], seen: new Set(), readText: "" };
     tabs.newTurn(p.sessionId, p.share);
     for (const v of views.values()) v.pace.newTurn();   // 跨回合重置:每回合第一動作完整效果(canon 第 9 條)
     watchReports(c);
@@ -1417,6 +1447,12 @@ function createBrowser(o) {
     return curReady;
   }
   const BUSY_MSG = "the built-in browser is being used by another conversation on this computer and did not free up in time. Do not call it again right away";
+  // 同一輪可能有兩支工具一起等:第一支開始等、最後一支等完才講。只給畫面換字用
+  function waiting(p, d) {
+    const was = p.waits || 0; p.waits = was + d;
+    if (!was === !p.waits || !o.onWaiting) return;
+    try { o.onWaiting(p.sessionId, p.waits > 0); } catch (_) { /* 主行程那邊壞掉不擋等待 */ }
+  }
   /* 回 null = 這一輪拿著租約了;回一個工具結果 = 拿不到(這一輪已結束、等太久) */
   async function acquire(key, ctx) {
     if (cur && cur.turnKey === key) { if (curReady) await curReady; return null; }
@@ -1424,11 +1460,13 @@ function createBrowser(o) {
     if (!p) return ERR("browser_off", "this turn has ended");
     if (!cur && !leaseQ.length) { await activate(p); return null; }
     if (!p.waitSaid) { p.waitSaid = true; if (o.onWait) { try { o.onWait(p.sessionId); } catch (_) { /* 主行程那邊壞掉不擋等待 */ } } }
+    waiting(p, 1);
     const got = await new Promise((resolve) => {
       const w = { key, resolve, connected: ctx && ctx.connected ? ctx.connected : () => true,
         timer: setTimeout(() => { const i = leaseQ.indexOf(w); if (i >= 0) leaseQ.splice(i, 1); resolve("busy"); }, LEASE_WAIT_MS) };
       leaseQ.push(w);
     });
+    waiting(p, -1);
     if (got === "busy") { if (o.onBusy) { try { o.onBusy(p.sessionId); } catch (_) { /* 同上 */ } } return ERR("browser_busy", BUSY_MSG); }
     if (got !== "ok") return ERR("browser_off", "this turn has ended");
     if (curReady) await curReady;
@@ -1579,11 +1617,18 @@ function createBrowser(o) {
     width: (t, v) => pineLayout.width(t, v), widen: (t, v, w) => pineLayout.widen(t, v, w), narrow: (t, v) => pineLayout.narrow(t, v),
   });
 
+  const tvSignedIn = async () => (await session().cookies.get({ url: TV_CHART, name: TV_LOGIN })).length > 0;
+  const hub = require("./hub").createHub({
+    open: (url) => openUrl(url, "user"), go: (_t, v, url) => { try { v.wc.loadURL(url).catch(() => {}); } catch (_) { /* 已關 */ } },
+    tab: (id) => tabs.get(id), view: (id) => views.get(id) || null, url: (t, v) => pageUrl(t, v), allowed: (url) => !policy.network(url, "main"),
+    at: (url) => { const t = tabs.all().find((x) => x.url === url && views.has(x.id) && x.status !== "blocked" && x.status !== "failed"); return t ? { t, v: views.get(t.id) } : null; },
+    busy: () => pine.busy(), enabled: () => !!prefs.enabled, emit,
+  });
   const tv = require("./tv").createTv({
     open: (url) => openUrl(url, "user"), go: (_t, v, url) => { try { v.wc.loadURL(url).catch(() => {}); } catch (_) { /* 已關 */ } },
     tab: (id) => tabs.get(id), view: (id) => views.get(id) || null, url: (t, v) => pageUrl(t, v),
     busy: () => pine.busy(), enabled: () => o.tvDraw === true && !!prefs.enabled, emit, sleep, log: o.tvLog ? (x) => jsonLog(o.tvLog, x) : null,
-    signed: async () => (await session().cookies.get({ url: TV_CHART, name: TV_LOGIN })).length > 0,
+    signed: tvSignedIn,
     touched: (v) => (v.touches || 0) > 0,
   });
   /* 那一格現在看得到的畫面,PNG、base64。先走 CDP:有浮層壓著時那一格停在視窗外(bounds away),capturePage 會回空圖。
@@ -1607,7 +1652,7 @@ function createBrowser(o) {
     // 這一輪開的(關掉的只留讀過的),加上前面回合留下來、這一輪讀過的分頁(稽核 P2-7:只記這一輪開的,重開 app 時那一輪的格子是空的、
     // 整頁快照也不升級)。前面回合的分頁這一輪只操作沒讀:不進格子,跟即時的瀏覽卡一樣
     const readNow = (t) => t.readTurn === c.turnKey;
-    const rows = tabs.inTurn().filter((t) => (t.turn === tabs.turn() && t.status !== "closed") || readNow(t)).map((t) => ({ id: t.id, url: C.scrub(own(t) ? policy.citeUrl(t.url) : t.url, 2000), title: C.scrub(t.title, 300), status: t.status === "blocked" ? "blocked" : t.status === "failed" ? "failed" : readNow(t) ? "done" : "open", snapshot_id: t.snapshotId || null, search: !!t.isSearch }));
+    const rows = tabs.inTurn().filter((t) => (t.turn === tabs.turn() && t.status !== "closed" && t.reason !== IT.NOT_PICKED) || readNow(t)).map((t) => ({ id: t.id, url: C.scrub(own(t) ? policy.citeUrl(t.url) : t.url, 2000), title: C.scrub(t.title, 300), status: t.status === "blocked" && t.reason !== IT.NOT_PICKED ? "blocked" : t.status === "failed" ? "failed" : readNow(t) ? "done" : "open", snapshot_id: t.snapshotId || null, search: !!t.isSearch }));
     const sources = c.sources.slice();
     // ts = agent 第一次用瀏覽器的時間,不是回合開始:回合開始比 runtime 寫進逐字稿的那句用戶訊息早,
     // 重開對話時區塊會排到那句的上面
@@ -1635,6 +1680,11 @@ function createBrowser(o) {
   return {
     PARTITION,
     tvOpen: () => { win = o.getWin() || win; return tv.open(); },
+    /** 圖表網站在這個瀏覽器登入過沒有;問不到當有 */
+    tvSigned: async () => { try { return await tvSignedIn(); } catch (_) { return true; } },
+    /** 靈感捕捉的 TradingView 格、網頁格(key),與點來源開的那一格(hub.js) */
+    hubOpen: (key) => { win = o.getWin() || win; return hub.home(key); },
+    sourceOpen: (url, http) => { win = o.getWin() || win; return hub.source(url, http); },
     pineInstall: (job) => { win = o.getWin() || win; return pine.install(job); },
     enabled: () => !!prefs.enabled,
     /** 中欄現在是不是一張 agent 看得了的圖表(輸入框的提示字用):跟送出那一刻同一套判斷,接著券商、還沒載到說得出來的都不算 */
@@ -1646,21 +1696,23 @@ function createBrowser(o) {
     async beginTurn(w, sessionId, opts) {
       if (!prefs.enabled) return null;
       win = w || win;
-      if (!mcp) { mcp = createMcpServer({ tools: TOOLS, call: counted, acquire, instructions: INSTRUCTIONS, version: o.version, maxMs: (name) => (name === "browser_search" ? SEARCH_HARD_MAX_MS : 0) }); await mcp.start(); }
+      if (!mcp) { mcp = createMcpServer({ tools: TOOLS, call: counted, acquire, noLease, instructions: INSTRUCTIONS, version: o.version, maxMs: (name) => (name === "browser_search" ? SEARCH_HARD_MAX_MS : 0) }); await mcp.start(); }
       // turnKey 也是這一輪的開始時間(logTurn 的 ts 退路):兩輪同一毫秒開跑時往後推一毫秒,不撞號
       const turnKey = lastKey = Math.max(Date.now(), lastKey + 1);
       for (const v of views.values()) if (v.marked) unmark(v);   // 上一輪留下的「由你按」
+      const find = (opts && opts.find) || null, ideas = ideaTurns.begin(turnKey, find, opts && opts.libIds);
       const page = openPage(sessionId, opts);   // 送出那一刻開著的那一頁:這一輪只認它,之後換頁不跟
       // 租約不在這裡拿(見 acquire):這裡只記下這一輪,第一次呼叫瀏覽器工具時才變成 cur
-      pend.set(turnKey, { sessionId, turnKey, noUser: !!(opts && opts.noUser), noVerify: !!(opts && opts.noVerify), noImage: !!(opts && opts.noImage), userSent: !!(opts && opts.userSent === true), share: page && page.own ? page.id : null, waitSaid: false,
+      pend.set(turnKey, { sessionId, turnKey, noUser: !!(opts && opts.noUser), noVerify: !!(opts && opts.noVerify), noImage: !!(opts && opts.noImage), find, userSent: !!(opts && opts.userSent === true), share: page && page.own ? page.id : null, open: page && !page.blocked ? page.id : null, waitSaid: false,
         inputs: new Map([...views].map(([id, v]) => [id, v.userInputs || 0])) });   // 送出當下的輸入計數(autoHandback 比對)
-      return { url: mcp.url(), token: mcp.beginTurn(turnKey), key: turnKey, page: page && (page.blocked ? { blocked: true, why: page.why } : { tab: page.tab, host: page.host, chart: page.chart }) };
+      return { url: mcp.url(), token: mcp.beginTurn(turnKey), key: turnKey, ideas, page: page && (page.blocked ? { blocked: true, why: page.why } : { tab: page.tab, host: page.host, chart: page.chart }) };
     },
     /** 回合結束(key = beginTurn 回的那一輪):作廢那一輪的 token;拿著租約的那一輪另外記下分頁與來源(endLeaseTurn)、
         還租約、交給下一個在等的。沒帶 key 不做事 */
     endTurn(key) {
       if (key === undefined || key === null) return;
       if (mcp) mcp.endTurn(key);
+      ideaTurns.end(key);
       pend.delete(key); dropTurnWaits(key);
       const k = key;
       if (!cur || cur.turnKey !== k) return;
@@ -1714,7 +1766,7 @@ function createBrowser(o) {
       const t = tabs.get(String(id || "")); if (!t) return false;
       const v = views.get(t.id); if (v) { v.wc.reload(); return true; }
       if (t.status === "discarded") return tabs.revive(t.id);
-      if (t.status === "failed") { const r = openUrl(t.url, "user"); if (r.tab && !r.blocked) { tv.adopt(t.id, r.tab.id); return r.tab.id; } return false; }
+      if (t.status === "failed") { const r = openUrl(t.url, "user"); if (r.tab && !r.blocked) { tv.adopt(t.id, r.tab.id); hub.adopt(t.id, r.tab.id); return r.tab.id; } return false; }
       return false;
     },
     openLive(sessionId, snapshotId) { const s = snaps.load(sessionId, snapshotId); if (!s) return null; const r = openUrl(s.url, "user"); return r.tab && !r.blocked ? r.tab.id : null; },

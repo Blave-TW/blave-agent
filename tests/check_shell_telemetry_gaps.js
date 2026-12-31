@@ -21,7 +21,7 @@ const NEW = {
   app_quit: ["screen", ["connect", "workspace", "library", "settings", "other"]],
   app_crash: ["kind", ["rend_crash", "rend_oom", "rend_killed", "rend_launch", "gpu_gone", "main_exc", "main_rej", "unresp", "unclean_exit"]],
   engine_fail: ["why", ["pre", "ws_disk", "ws_perm", "ws_other", "venv_spawn", "venv_ensurepip", "venv_exit", "venv_timeout", "sdk_net", "sdk_nowheel", "sdk_resolve", "sdk_hash", "sdk_disk", "sdk_perm", "sdk_other", "sdk_timeout", "pkg_net", "pkg_nowheel", "pkg_resolve", "pkg_hash", "pkg_disk", "pkg_perm", "pkg_other", "pkg_timeout"]],
-  turn_fail_why: ["why", ["no_reply", "exit_nonzero", "err_chunk", "err_card", "timeout", "network"]],
+  turn_fail_why: ["why", ["no_reply", "exit_nonzero", "err_chunk", "err_card", "timeout", "network", "limit", "credit", "plan", "model", "http4xx", "wall_clock"]],
 };
 
 (async () => { try {
@@ -67,8 +67,8 @@ const NEW = {
   { const SRC = ["function crashTrack(", "function crashWatch(", "function rendGone("].map((h) => cut(mainSrc, h)).join("\n");
     const rig = (o = {}) => {
       const tracked = [], reloads = [];
-      const ctx = { quitDone: false, quitting: false, quitConfirmed: false, restarting: null, _crash: null, isOurPageUrl: (u) => u === "file:///index.html",
-        app: { isReady: () => o.ready !== false, once: (ev, f) => { if (ev === "ready") ctx.later = f; } },
+      const ctx = { quitDone: false, quitting: false, quitConfirmed: false, restarting: null, _crash: null, GPU_BOOT: { off: false }, isOurPageUrl: (u) => u === "file:///index.html",
+        app: { isReady: () => o.ready !== false, hasSingleInstanceLock: () => true, once: (ev, f) => { if (ev === "ready") ctx.later = f; } },
         tm: () => ({ track: (ev, p) => tracked.push(ev + ":" + p.kind) }), require: (m) => (m === "./telemetry" ? T : require(m)), ...o.ctx };
       new Function("ctx", "with (ctx) { " + SRC + "\n ctx.rendGone = rendGone; ctx.crashTrack = crashTrack; }")(ctx);
       const wc = (url, destroyed) => ({ getURL: () => url, isDestroyed: () => !!destroyed, reload: () => reloads.push(url) });
@@ -92,7 +92,7 @@ const NEW = {
 
   // 主行程的接線:只聽不改(Monitor、warning),不掛 uncaughtException / unhandledRejection 的處理器
   t("接線:render-process-gone → rendGone、child-process-gone → childGone、視窗 unresponsive → unresp(只認主視窗)",
-    /app\.on\("render-process-gone", \(_e, wc, d\) => \{ try \{ rendGone\(wc, d\); \}/.test(mainSrc) && /app\.on\("child-process-gone", \(_e, d\) => \{ if \(!quitting\) crashWatch\(\)\.childGone\(d && d\.type, d && d\.reason\); \}\);/.test(mainSrc)
+    /app\.on\("render-process-gone", \(_e, wc, d\) => \{ try \{ rendGone\(wc, d\); \}/.test(mainSrc) && /app\.on\("child-process-gone", \(_e, d\) => \{ if \(!quitting\) crashWatch\(\)\.childGone\(d && d\.type, d && d\.reason, d && d\.exitCode\); \}\);/.test(mainSrc)
     && /win\.on\("unresponsive", \(\) => \{ try \{ if \(isOurPageUrl\(win\.webContents\.getURL\(\)\)\) crashTrack\("unresp"\); \}/.test(mainSrc));
   t("接線:未接的例外用 uncaughtExceptionMonitor(origin 分 main_exc / main_rej)、warn 模式的 Promise 聽 warning;沒有掛會改變預設行為的處理器",
     /process\.on\("uncaughtExceptionMonitor", \(_err, origin\) => crashTrack\(origin === "unhandledRejection" \? "main_rej" : "main_exc"\)\);/.test(mainSrc)
@@ -118,13 +118,80 @@ const NEW = {
     // sessionBoot 真的切出來跑:上次沒正常結束 → 補一則 unclean_exit;新安裝 BASE 還不在 → 建成 0700(同引擎安裝那一步)
     // tradeStop:trade_stopped 的在跑記號(tests/check_shell_telemetry.js 另外測);這裡只看 sessionOpen 那一次的回傳值原樣交過去
     const stopBoots = [];
-    const boot = (base) => { const tracked = []; const ctx = { BASE: base, fs, require: (m) => (m === "./telemetry" ? T : require(m)), sessionFile: () => path.join(base, "state", "session.json"), crashTrack: (k) => tracked.push(k),
+    const boot = (base) => { const tracked = []; const ctx = { BASE: base, fs, require: (m) => (m === "./telemetry" ? T : require(path.join(__dirname, "..", "shell", m))), sessionFile: () => path.join(base, "state", "session.json"), setInterval: () => 0,
+      // 存待送記號的那一刻,session.json 還是上次那份(先存再蓋)
+      uncleanLog: () => ({ add: () => tracked.push(JSON.parse(fs.readFileSync(path.join(base, "state", "session.json"), "utf8")).clean === false ? "unclean_exit" : "too late"), flush: () => {} }),
       tradeStop: () => ({ boot: (u) => { stopBoots.push(u); return false; } }), startStep: (_w, fn) => fn(), setTimeout };
       new Function("ctx", "with (ctx) { " + cut(mainSrc, "function sessionBoot(") + "\n ctx.boot = sessionBoot; }")(ctx); ctx.boot(); return tracked; };
     const nb = path.join(ROOT, "newhome", "Blave");
     t("sessionBoot:新安裝不報;再開一次(上一次沒走到 will-quit)報 unclean_exit;trade_stopped 拿到同一個值(false、true)",
       boot(nb).length === 0 && boot(nb).join() === "unclean_exit" && JSON.stringify(stopBoots) === "[false,true]");
+    { const f = path.join(ROOT, "s-throw", "state", "session.json"); T.sessionOpen(f); const boots = [], ctx = { BASE: path.dirname(path.dirname(f)), fs, require: (m) => (m === "./telemetry" ? T : require(path.join(__dirname, "..", "shell", m))), sessionFile: () => f, setInterval: () => 0,
+        uncleanLog: () => { throw new Error("prefs"); }, tradeStop: () => ({ boot: (u) => { boots.push(u); return false; } }), startStep: (_w, fn) => fn(), setTimeout };
+      new Function("ctx", "with (ctx) { " + cut(mainSrc, "function sessionBoot(") + "\n sessionBoot(); }")(ctx); t("…存或送那一步拋例外:trade_stopped 那一步照跑、拿到同一個值", boots.join() === "true"); }
     if (process.platform !== "win32") t("…BASE 由它先建時是 0700", (fs.statSync(nb).mode & 0o777) === 0o700, (fs.statSync(nb).mode & 0o777).toString(8)); }
+
+  // ── unclean_exit 先存再送(spec desktop-update-retry-2026-12-30 §2-2)──
+  { const world = (disk, o = {}) => { const sent = []; const log = T.createUncleanLog({ version: "0.2.14", now: () => 1000, read: () => disk.u, write: (l) => { if (o.full) throw new Error("ENOSPC"); disk.u = JSON.parse(JSON.stringify(l)); }, enabled: () => o.on !== false,
+      track: (done, at) => { if (o.no) return false; sent.push(at); Promise.resolve().then(() => done(o.res)); return true; } }); return { log, sent, o, disk }; };
+    for (const [name, res, kept] of [["離線", null, 1], ["429", { status: 429 }, 1], ["5xx", { status: 503 }, 1], ["2xx", { status: 200 }, 0], ["其他 4xx", { status: 400 }, 0]]) {
+      const w = world({}, { res }); w.log.add(); const saved = JSON.stringify(w.disk.u); w.log.flush(); await sleep(2);
+      t("unclean_exit 送出後(" + name + "):" + (kept ? "留著" : "清掉"), saved === '[{"at":1000,"v":"0.2.14"}]' && w.sent.length === 1 && w.disk.u.length === kept, w.disk);
+      if (name === "離線") { w.log.flush(); await sleep(2); const again = world(JSON.parse(JSON.stringify(w.disk)), { res: { status: 200 } }); again.log.flush(); await sleep(2);
+        t("…下一輪再送;下次開 app 也讀得回來、送的是當時記下的時間、送到就清", w.sent.length === 2 && again.sent.join() === "1000" && again.disk.u.length === 0); } }
+    { const w = world({}, { on: false }); w.log.add(); w.log.flush(); t("使用資料關著:不存、不送", w.disk.u === undefined && w.sent.length === 0); }
+    { const w = world({ u: [{ at: 5, v: "0.2.13" }] }, { no: true }); w.log.flush(); t("存著的時候關掉開關、或今天已經送過:清掉、不留著", w.disk.u.length === 0); }
+    { const w = world({ u: { bad: 1 } }, { res: { status: 200 } }); w.log.add(); w.log.flush(); await sleep(2); t("存的東西壞了:當沒有,照樣記這一次", w.sent.join() === "1000"); }
+    { const w = world({}, { full: true, res: { status: 200 } }); w.log.add(); w.log.flush(); await sleep(2); t("記不下(磁碟滿):這次啟動照樣送、不拋", w.sent.length === 1); }
+    // 接真的 createTelemetry 與真的 ui-prefs 讀寫:斷線、503、送到。同一天重送不能被每日去重當成「送過了」丟掉
+    { const dir = fs.mkdtempSync(path.join(ROOT, "ue-")), prefs = path.join(dir, "ui-prefs.json"), DAY = 86400000, posts = [], plan = ["throw", 503, 200]; let clock = Date.UTC(2026, 11, 30, 1);
+      fs.writeFileSync(prefs, JSON.stringify({ theme: "dark" }));
+      const patch = new Function("ctx", "with (ctx) { " + cut(mainSrc, "function uiPrefsPatch(") + "\n return uiPrefsPatch; }")({ fs, uiPrefsPath: () => prefs }), readAll = () => JSON.parse(fs.readFileSync(prefs, "utf8"));
+      const boot = (v) => { const tm = T.createTelemetry({ dir, endpoint: "https://x/t", appVersion: v, osVersion: "15.5", lang: "zh-TW", now: () => clock, post: (_u, b) => { posts.push(b); const r = plan.shift(); return r === "throw" ? Promise.reject(new Error("offline")) : Promise.resolve({ status: r }); } });
+        return T.createUncleanLog({ version: v, now: () => clock, read: () => readAll().uncleanExit, write: (l) => patch({ uncleanExit: l }), enabled: () => tm.isEnabled(), track: (done, at) => tm.track("app_crash", { kind: "unclean_exit" }, done, at) }); };
+      const at0 = clock, first = boot("0.2.14"); first.add(); first.flush(); await sleep(5); const k1 = readAll().uncleanExit.length;
+      clock += 600000; first.flush(); await sleep(5); const k2 = readAll().uncleanExit.length;
+      clock += DAY; const next = boot("0.2.15"); next.flush(); await sleep(5); const end = readAll(); next.flush(); await sleep(5);
+      t("真的那兩支接起來:斷線與 503 都留著、同一天就重送、隔天下次開 app 送到才清;事件帶發現的時間與送的那一刻的版號;別的偏好不動", k1 === 1 && k2 === 1 && posts.length === 3 && end.uncleanExit.length === 0 && end.theme === "dark"
+        && posts.every((b) => b.client_ts === at0 && JSON.stringify(b.props) === '{"kind":"unclean_exit"}') && posts[2].app_version === "0.2.15", { k1, k2, n: posts.length }); }
+    // 關掉使用資料:兩份留著沒送的當場清掉。main.js 原文(uncleanLog、bootLog、telemetry-set)接真的 createTelemetry 與 ui-prefs;關掉馬上又開,下一輪重送不能還送得出去
+    { const dir = fs.mkdtempSync(path.join(ROOT, "off-")), prefs = path.join(dir, "ui-prefs.json"), posts = [], H = {}; let status = 503;
+      const tmI = T.createTelemetry({ dir, endpoint: "https://x/t", appVersion: "0.2.14", osVersion: "15.5", lang: "zh-TW", post: (_u, b) => { posts.push(b.event); return Promise.resolve({ status }); } });
+      const ctx = { fs, uiPrefsPath: () => prefs, uiPrefsRead: () => { try { return JSON.parse(fs.readFileSync(prefs, "utf8")); } catch (_) { return {}; } }, app: { getVersion: () => "0.2.14" }, telemetryLive: () => true, tm: () => tmI, _unclean: null, _bootLog: null,
+        fromOurPage: () => true, accountStatus() {}, ipcMain: { handle: (n, f) => { H[n] = f; } }, require: (m) => (m[0] === "." ? require("../shell/" + m.slice(2)) : require(m)) };
+      const L2 = new Function("ctx", "with (ctx) { " + ["function uiPrefsPatch(", "function uncleanLog(", "function bootLog("].map((h) => cut(mainSrc, h)).join("\n") + "\n" + mainSrc.match(/ipcMain\.handle\("telemetry-set"[^\n]*/)[0] + "\n return { uncleanLog, bootLog }; }")(ctx);
+      const kept = () => { const p = ctx.uiPrefsRead(); return (p.uncleanExit || []).length + "," + (p.updBoot || []).length; };
+      L2.uncleanLog().add(); L2.uncleanLog().flush(); L2.bootLog().add("off", "quit"); await sleep(5); const before = kept();
+      H["telemetry-set"](null, false); const off = kept(); H["telemetry-set"](null, true); posts.length = 0; status = 200;
+      L2.uncleanLog().flush(); L2.bootLog().flush(); await sleep(5);
+      t("關掉使用資料:留著沒送的「沒正常結束」與「新版安裝結果」當場清掉,馬上又開也不會再送", before === "1,1" && off === "0,0" && !posts.includes("app_crash") && !posts.includes("upd_boot"), { before, off, posts });
+      L2.uncleanLog().add(); L2.uncleanLog().flush(); await sleep(5); const again = posts.includes("app_crash");
+      status = 503; L2.bootLog().add("later", "os"); await sleep(5); H["telemetry-set"](null, true);
+      t("…重新打開之後的照記照送;本來就開著(按成開)不清", again && kept() === "0,1", { posts, k: kept() }); }
+    const sb = cut(mainSrc, "function sessionBoot("), i = (x) => sb.indexOf(x);
+    t("接線:先讀上次怎麼結束 → 存 → 才蓋掉 session.json → 送;之後每 10 分鐘再送;事件帶發現時的時間", i("sessionEnd(") > 0 && i("uncleanLog().add()") > i("sessionEnd(") && i("sessionOpen(") > i("uncleanLog().add()") && i("uncleanLog().flush()") > i("sessionOpen(")
+      && /send\(\);\n  const rt = setInterval\(send, require\("\.\/bootupdate"\)\.RESEND_MS\)/.test(sb) && require("../shell/bootupdate.js").RESEND_MS === 600000
+      && /track: \(done, at\) => tm\(\)\.track\("app_crash", \{ kind: "unclean_exit" \}, done, at\)/.test(mainSrc) && !/crashTrack\("unclean_exit"\)/.test(mainSrc)); }
+
+  // ── gpu_gone／rend_* 的原因、結束代碼、鎖、硬體加速(同一份 spec §2-1)──
+  { const X = T.EXTRA.app_crash, E = (o) => T.crashExtra({ reason: "crashed", code: 0, lock: true, hwOff: false, ...o });
+    t("EXTRA.app_crash 四格都是列舉;每個值 ≤16 字、不含 ':',組起來放得進 api 的去重鍵(64 字)", Object.keys(X).join() === "why,code,lock,hw" && Object.values(X).flat().every((v) => v.length <= 16 && !v.includes(":"))
+      && "app_crash:rend_launch:".length + Object.values(X).reduce((a, vs) => a + Math.max(...vs.map((v) => v.length)) + 1, 0) + 8 <= 64);
+    const py = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "desktop_telemetry.py"), txt = fs.existsSync(py) ? fs.readFileSync(py, "utf8") : "";
+    const m = /"app_crash": \{\s*"why": \(([^()]*)\),\s*"code": \(([^()]*)\),\s*"lock": \(([^()]*)\),\s*"hw": \(([^()]*)\),?\s*\}/.exec(txt);
+    if (!m) console.log("SKIP  api EXTRA_PROPS app_crash 比對(找不到 api,或那一份 api 還沒有)");
+    else t("api EXTRA_PROPS[\"app_crash\"] = 外殼這份(逐字逐序;api 要先上)", JSON.stringify(m.slice(1).map((x) => [...x.matchAll(/"([^"]*)"/g)].map((y) => y[1]))) === JSON.stringify(Object.values(X)));
+    t("原因:Electron 給的七種各對一個,沒見過的 other", ["abnormal-exit", "killed", "crashed", "oom", "launch-failed", "integrity-failure", "memory-eviction", "brand-new", undefined, "constructor"].map((r) => E({ reason: r }).why).join() === "abnormal,killed,crashed,oom,launch,integrity,evict,other,other,other");
+    t("結束代碼:小數字與 34 原樣、18 送 other、Windows 的 NTSTATUS(負數或無號)轉十六進位、表外與讀不到的 other", E({ code: 11 }).code === "11" && E({ code: 34 }).code === "34" && E({ code: -1073741819 }).code === "c0000005" && E({ code: 3221225477 }).code === "c0000005" && E({ code: 123456 }).code === "other" && E({ code: 18 }).code === "other" && E({ code: undefined }).code === "other" && E({ code: NaN }).code === "other");
+    t("每一種組合都在列舉內", [true, false].every((lock) => [true, false].every((hwOff) => { const r = E({ lock, hwOff }); return Object.keys(X).every((k) => X[k].includes(r[k])) && r.lock === (lock ? "yes" : "no") && r.hw === (hwOff ? "off" : "on"); }))); }
+  { const SRC = ["function crashTrack(", "function crashWatch("].map((h) => cut(mainSrc, h)).join("\n"), run = (lock, off) => { const got = [];
+      const ctx = { quitDone: false, quitting: false, _crash: null, GPU_BOOT: { off }, app: { isReady: () => true, hasSingleInstanceLock: () => lock }, tm: () => ({ track: (ev, p) => got.push(p) }), require: () => T, d: { type: "GPU", reason: "launch-failed", exitCode: 18 } };
+      new Function("ctx", "with (ctx) { " + SRC + "\n crashWatch().childGone(d.type, d.reason, d.exitCode); crashTrack(\"main_exc\"); }")(ctx); return JSON.stringify(got); };
+    t("沒拿到鎖的那一份照樣送 gpu_gone,只是記成 lock=no;其他種類不帶這四格", run(false, false) === '[{"kind":"gpu_gone","why":"launch","code":"other","lock":"no","hw":"on"},{"kind":"main_exc"}]' && run(true, true) === '[{"kind":"gpu_gone","why":"launch","code":"other","lock":"yes","hw":"off"},{"kind":"main_exc"}]', run(false, false)); }
+  { const sent = [], tm = T.createTelemetry({ dir: fs.mkdtempSync(path.join(ROOT, "cx-")), endpoint: "https://x/t", appVersion: "0.2.14", osVersion: "15.5", lang: "zh-TW", post: (_u, b) => { sent.push(b); return Promise.resolve({ status: 200 }); } });
+    const x = T.crashExtra({ reason: "crashed", code: 5, lock: true, hwOff: false });
+    tm.track("app_crash", { kind: "gpu_gone", ...x }); await sleep(2); const again = tm.track("app_crash", { kind: "gpu_gone", ...x, code: "6" }); tm.track("app_crash", { kind: "main_exc", ...x, why: "C:\\Users\\SECRET" }); await sleep(2);
+    t("真的送出去的那一則帶四格;同一天同一種換了代碼也不再送(列數口徑照舊);不在列舉的整組不帶、事件照送", JSON.stringify(sent.map((b) => b.props)) === '[{"kind":"gpu_gone","why":"crashed","code":"5","lock":"yes","hw":"on"},{"kind":"main_exc"}]' && again === false, sent.map((b) => b.props)); }
 
   // ── app_quit + first_abort:before-quit 那段等待 ──
   { const SRC = ["function quitScreenRead(", "function quitTelOnce(", "function quitTelemetry("].map((h) => cut(mainSrc, h)).join("\n");
@@ -193,18 +260,19 @@ const NEW = {
     t("…回傳的值都在 app_quit 白名單上", [{ "view-connect": true }, { "set-scrim": true }, { lib: true }, { "view-ws": true }, {}].every((v) => EVENTS.app_quit.screen.includes(q(v)))); }
 
   // ── turn_fail_why:renderer/app.js turnFailWhy ──
-  { const re = appSrc.match(/\nconst TURN_NET_RE = [^\n]+/)[0];
+  { const re = appSrc.match(/\nconst TURN_NET_RE = [^\n]+/)[0] + appSrc.match(/\nconst TURN_REASONS = [^\n]+/)[0];
     const f = new Function(re + "\n" + cut(appSrc, "function turnFailWhy(") + "; return turnFailWhy;")();
     const C = [[[1, "Error: connect ECONNREFUSED 127.0.0.1:443", false, false], "network"], [[0, "", true, true], "err_card"], [[0, "", false, true], "err_chunk"],
       [[1, "Traceback (most recent call last):\n  await asyncio.wait_for(x, timeout=30)\nRuntimeError: boom\n", false, false], "exit_nonzero"],
       [[1, "  r = fetch(url)  # Connection error handling\nValueError: bad\n", false, false], "exit_nonzero"],
       [[1, "Traceback ...\nasyncio.exceptions.TimeoutError\n", false, false], "timeout"],
       [[1, "Traceback ...\nRuntimeError: boom", false, false], "exit_nonzero"], [[0, "", false, false], "no_reply"], [[1, "spawn timed out after 30s", false, false], "timeout"],
-      [[1, "getaddrinfo ENOTFOUND api.blave.org", true, true], "network"], [[0, undefined, false, false], "no_reply"]];
+      [[1, "getaddrinfo ENOTFOUND api.blave.org", true, true], "network"], [[0, undefined, false, false], "no_reply"],
+      [[0, "", true, true, "limit"], "limit"], [[1, "timed out", true, true, "credit"], "credit"], [[0, "", false, true, "sk-secret"], "err_chunk"], [[0, "", false, true, null], "err_chunk"]];
     t("turnFailWhy:errTail 最後一行的連線字樣 → network、逾時 → timeout(前面的原始碼行不算),其次錯誤卡 > error chunk > 非 0 結束 > 沒有真的回覆", C.every(([a, want]) => f(...a) === want), C.map(([a]) => f(...a)));
-    const outs = new Set(); for (const code of [0, 1]) for (const tail of ["", "ECONNRESET", "timed out", "x"]) for (const fa of [true, false]) for (const er of [true, false]) outs.add(f(code, tail, fa, er));
-    t("…列舉出來的值 = api 白名單那六個(一個不多、一個不少)", outs.size === EVENTS.turn_fail_why.why.length && [...outs].every((v) => EVENTS.turn_fail_why.why.includes(v)), [...outs]);
-    t("送出點:只在 turn_failed 記 other 的那一輪另送,緊接在 turn_failed 之後", /if \(reason\) trackEvent\("turn_failed", \{ reason \}\);\n\s*if \(reason === "other"\) \{ const why = turnFailWhy\(r\.code, r\.errTail, turnFaulted, turnErrored\); trackEvent\("turn_fail_why", \{ why \}\); \}/.test(appSrc)); }
+    const outs = new Set(); for (const code of [0, 1]) for (const tail of ["", "ECONNRESET", "timed out", "x"]) for (const fa of [true, false]) for (const er of [true, false]) for (const why of [null, ...EVENTS.turn_fail_why.why, "zzz"]) outs.add(f(code, tail, fa, er, why));
+    t("…列舉出來的值 = api 白名單那十二個(一個不多、一個不少)", outs.size === EVENTS.turn_fail_why.why.length && [...outs].every((v) => EVENTS.turn_fail_why.why.includes(v)), [...outs]);
+    t("送出點:turn_failed 記 other 的那一輪另送,緊接在 turn_failed 之後(有回覆的 wall_clock 是另一處,見 check_shell_turn_fault.js)", /if \(reason\) trackEvent\("turn_failed", \{ reason \}\);\n\s*if \(reason === "other"\) \{ const why = turnFailWhy\(r\.code, r\.errTail, turnFaulted, turnErrored, turnReason \|\| \(turnLimit \? "limit" : null\)\); trackEvent\("turn_fail_why", \{ why \}\); \}/.test(appSrc)); }
 
   // ── data_card_shown:renderer/app.js dataCardState 的兩態 + dataCardSync 送出 ──
   { const st = cut(appSrc, "function dataCardState(");

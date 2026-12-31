@@ -52,7 +52,7 @@ const TR_HOST_RETRY_MS = 90 * 1000;   // 宿主退避重啟 2+4+8+16+30 秒 = 60
 const TR_STALE_MS = 10 * 60 * 1000;   // 對帳快照超過這個年紀就不拿來當「實際」(同雲端 REPORT_STALE_MS 的用途)
 
 // 已綁定的交易所 id:金鑰成對、下單與讀帳兩支 lib 都在(同雲端 pfHasAccount 的 venues 分支)。
-// 宿主 daemon.js 的 liveId 判準比這寬(不看 pair / order)——它只決定「權益記在哪一個帳戶名下」,畫面讀它回的 venue(trOvRec),不從這裡推;其餘以這裡為準。
+// 宿主 daemon.js 的 liveId 判準比這寬(不看 pair / order)——它只決定「沒指定帳戶時給哪一個帳戶的權益」,畫面讀它回的 venue(trOvRec),不從這裡推;其餘以這裡為準。
 // 連上的帳戶:金鑰成對(pair)、lib 在、讀得到帳戶。main.js / traytext.js 同一條
 function trVenueIds(r) {
   const v = (r && r.venues) || {};
@@ -89,13 +89,14 @@ function trWalletRows(e) {
 /* 連上了但帳戶是空的(同雲端 buildAccountBlock):回那一句的 key,不該出回 null。每個錢包這一輪都讀到、都是 0,交易所與帳本上都沒有部位才出。
    表 = 用金鑰連的加密貨幣交易所,值 = 讀到時一定會列的錢包:lib 讀失敗只是少一列、不一定標 accounts_partial,少了就不能當 0。
    Gate.io 不在表上:它的 lib 不列 0 的錢包,分不出是 0 還是沒讀到 */
-const TR_EMPTY_WALLETS = { binance: [], okx: ["funding"], bybit: ["fund"], bingx: ["spot", "fund", "std_futures"], bitget: [], stockcoin: [], bitunix: ["spot"], coinw: ["spot"] };
+const TR_EMPTY_WALLETS = { binance: [], okx: ["funding"], bybit: ["fund"], bingx: ["spot", "fund", "std_futures"], bitget: [], stockcoin: [], bitunix: ["spot"], coinw: ["spot"], kucoin: [] };
 function trEmptyKey(r, id, e) {
   const need = Object.prototype.hasOwnProperty.call(TR_EMPTY_WALLETS, id) ? TR_EMPTY_WALLETS[id] : null, a = e && e.accounts;
   const zero = (v) => typeof v === "number" && isFinite(v) && Math.abs(v) < 0.005;
-  if (!need || !trEqOk(e) || e.accounts_partial === true || !zero(e.equity) || !a || typeof a !== "object" || Array.isArray(a)) return null;
+  const part = id === "kucoin";   // 入金先進資金帳戶:別的錢包有錢、沒讀到,合約是 0 都照講
+  if (!need || !trEqOk(e) || (e.accounts_partial === true && !part) || !zero(e.equity) || !a || typeof a !== "object" || Array.isArray(a)) return null;
   const ks = Object.keys(a);
-  if (!ks.every((k) => zero(a[k])) || !need.every((k) => ks.indexOf(k) >= 0)) return null;
+  if (!(part ? zero(a.futures) : ks.every((k) => zero(a[k]))) || !need.every((k) => ks.indexOf(k) >= 0)) return null;
   if (!e.positions || typeof e.positions !== "object" || Object.keys(e.positions).length || trBookRows(r).length) return null;
   return ks.some((k) => k === "futures" || k === "swap") ? "tr.acctEmpty.futures" : ks.some((k) => k === "trading" || k === "unified") ? "tr.acctEmpty.trading" : null;
 }
@@ -221,6 +222,14 @@ function trHeldPast(r, d, ms, ui) {
   if (row) return row.released === true;
   return rows.some((x) => trMs(x.ts) > ms) || ui.some((ev) => { if (!ev || !(ev.ts * 1000 > ms)) return false;
     const x = trEvPayload(ev); return /^stop_records_|^order_unconfirmed$/.test(ev.type) ? trHeldLeg(r, x) === leg : /^(halt|halt_close|resume|resume_wait)$/.test(ev.type) && x.unexplained !== true && (!x.account || x.account === id); });
+}
+/* 「讀不到下單設定」那一列過去了沒:機器標了 released(不是跟著帳戶拿掉的)、同一個帳戶沒有另一列還沒解除、設定現在讀得到,全部成立才算。
+   換成只平倉／什麼都不送的另一種也會標 released,所以要看另一列;多帳戶沒寫帳戶的舊列認交易所,寫不出是哪一家的當成同一個 */
+const TR_CFG_UNREAD = ["settings_unread", "settings_unread_all"];
+function trCfgPast(r, e) {
+  if (!TR_CFG_UNREAD.includes(e.kind) || e.released !== true || e.account_removed === true || !r.config) return false;
+  const acct = (x) => String(x.account || (x.exchange !== "*" && x.exchange) || ""), mine = acct(e);
+  return !(r.order_errors || []).some((x) => !!x && x !== e && TR_CFG_UNREAD.includes(x.kind) && x.released !== true && (!mine || !acct(x) || acct(x) === mine));
 }
 const TR_OWN_WORDS = ["book_unclear", "stop_records_unread", ...Object.keys(TR_BOOK_KIND)];
 // 帶 why 的 book_unclear 換成自己的字(同網頁);認不得的 why 照印機器原句
@@ -622,9 +631,9 @@ function trHaltUnconfirmedSym(h) {
 }
 /* 事件列「已自動暫停下單 — 」後面那句:帶標的;讀不到標的用沒有標的的那句。acct:只停了那一個帳戶,跟送單時卡住同一句 */
 function trHaltUnconfirmedNote(h, acct) {
-  const sym = trHaltUnconfirmedSym(h);
-  if (acct) return sym ? t("tr.ov.evExecHangAcctNote", { sym }) : t("tr.ov.evExecHangAcctNoteNosym");
-  return sym ? t("tr.ov.evHaltUnconfirmedNote", { sym }) : t("tr.ov.evHaltUnconfirmedNoteNosym");
+  const d = { account: acct, venue: h && h.venue }, sym = trFbSyms(d, trHaltUnconfirmedSym(h));
+  if (acct) return sym ? trFbTidy(d, t("tr.ov.evExecHangAcctNote", { sym })) : t("tr.ov.evExecHangAcctNoteNosym");
+  return sym ? trFbTidy(d, t("tr.ov.evHaltUnconfirmedNote", { sym })) : t("tr.ov.evHaltUnconfirmedNoteNosym");
 }
 /* 已暫停時(多半是用戶自己按的)停放單帳戶讀 3 次對不上:對帳器不改 HALT 的原因,記進 halt.unexplained(lib/guard.annotate_halt,
    runtime halt_state 帶出)[{park_id, venue, symbol, at, reason}]。雲端的 halt 事件帶 data.unexplained、park_id,沒有 venue */
@@ -852,11 +861,26 @@ function trReroute(r) {
   const un = trUnrouted(r);
   return !!r && unbound && !live && r.can_wait_start === true && !trMulti(r) && un.length > 0 && !un.some((n) => r.config.exchanges[n]) && trTradableFunded(r, true) > 0;
 }
-/* 解除連接時清過帳本、還沒重新啟動(HALT 還是解除連接那一筆):runtime 那本帳已經空了,對帳快照的 ledger 還是解除前那份(credentials_remove 不動
-   last_reconcile.json),拿它算的補齊會少列。這段期間補齊停用、講存好金額後再列(§3.1、§9)。舊 lib(沒有 reset_venue_book)不清帳本,不算 */
+/* 解除連接時清過帳本、還沒重新啟動(HALT 還是解除連接那一筆):runtime 那本帳已經空了、對帳快照也刪了,機器照整份下單。
+   帳戶上又有部位時,畫面分不出那是誰的,補齊會疊上去:只給等新訊號;都是 0 才給補齊(trResetClean)。舊 lib(沒有 reset_venue_book)不清帳本,不算 */
 function trBookReset(r) {
   const h = r && r.halt;
   return !!h && !!h.halted && /^exchange unbound/.test(String(h.reason || "")) && r.unbind_clears_book === true && !trMulti(r);
+}
+/* trBookReset 那一態能不能補齊:要下的標的,帳戶上每一個都是 0(方向不拘),而且是解除之後、用現在這組連線讀到的。這時列得出的單就是機器會送的單。
+   有現貨策略(帳戶那邊的現貨不在部位裡)、不只一家有金鑰(別家的帳本還在;下單程式齊不齊、金鑰成不成對都算)、唯一那家下單程式不齊、對帳快照是解除前的或帳本還有東西、看不出策略下什麼標的:都算不行。
+   台灣期貨券商的 positions 不列 Blave 不交易的月份,另看 positions_left_out;舊主機沒有這一欄 = 不知道,也不行 */
+function trResetClean(r) {
+  const ids = trVenueIds(r), keyed = Object.keys((r && r.venues) || {}).filter((id) => r.venues[id] && r.venues[id].credentials), tw = trTwBroker(ids[0]);
+  const cut = trMs(r.halt && r.halt.at), read = trMs(r.account && r.account.read_at), last = r.last_reconcile, e = ids.length === 1 && keyed.length === 1 ? trLiveEntry(r, ids[0]) : null;
+  if (!trBookReset(r) || r.self_ledger !== true || r.can_wait_start !== true || trUnrouted(r).length || trPosUnknown(r)) return false;
+  if (cut == null || read == null || read <= cut || Date.now() - read > TR_STALE_MS) return false;
+  if (!e || e.ok !== true || !e.positions || typeof e.positions !== "object" || e.positions_untrusted || (tw && !Array.isArray(e.positions_left_out))) return false;
+  if (last && !(trMs(last.ts) > cut && last.ledger && typeof last.ledger === "object" && !Object.keys(last.ledger).length)) return false;
+  const stored = trStored() || {}, mix = trSigMix(r, stored), funded = Object.keys(stored).filter((n) => Number(stored[n]) > 0), rows = trContribs(stored, mix.states, trContracts()), syms = Object.keys(rows);
+  if (mix.hold || !funded.length || syms.some((k) => /@spot$/.test(k)) || !funded.every((n) => syms.some((k) => rows[k].some((c) => c.name === n)))) return false;
+  const canon = tw ? trTwFutCanon : trCanonSym, held = Object.keys(e.positions).filter((k) => trSigned(e.positions[k])).concat(tw ? e.positions_left_out : []).map(canon);
+  return !syms.some((k) => held.indexOf(canon(k)) >= 0);
 }
 /* 選了策略、金額全是 0(含路由空著的):頁首〔設定金額〕在本頁開框,存了直接啟動(§3.2)。讀不到設定、一支都沒選不算 */
 function trSetupZ(r) {
@@ -1222,6 +1246,16 @@ function trSentSettled(sent, report, ageMs, before, ctOk) {
    台幣數字標成 USDT 等於把曝險放大約 30 倍(設計稽核第二輪 R2-S2)。群益主機只接這一家,表上不會混別的幣別 */
 const TR_TXF_CCY = "TWD";
 const TR_TXF_SPECS = { TMF: { cv: 10, prod: "tr.txfProd.tmf" }, MXF: { cv: 50, prod: "tr.txfProd.mxf" }, TXF: { cv: 200, prod: "tr.txfProd.txf" } };
+// 富邦的事件、通知與沿用金額那框寫商品名,不寫代號(designer fubon-market-open copy-lots §1);別家照舊。syms 可能是逗號串起的幾個
+const TR_FB_PROD = { TXF: "fb.prod.txf", MXF: "fb.prod.mxf", TMF: "fb.prod.tmf" };
+function trFbProd(sym) { const k = String(sym || "").trim(), m = /^(TXF|MXF|TMF)(?:[A-L]\d)?$/.exec(k); return m ? t(TR_FB_PROD[m[1]]) : k; }   // 後面可能帶月份碼(TMFA7)
+const trIsFb = (d) => !!d && [d.exchange, d.venue, d.account, String(d.park_id || "").split(":")[0]].some((v) => trAcctVenue(String(v || "")) === "fubon");
+// 句子裡的商品名是中文,前後不留空格
+const trFbTidy = (d, s) => (trIsFb(d) ? s.replace(/([\u3400-\u9fff]) (?=[\u3400-\u9fff])/g, "$1") : s);
+function trFbSyms(d, syms) {
+  if (!syms || !trIsFb(d)) return syms;
+  return String(syms).split(",").map(trFbProd).join(LANG === "zh" ? "、" : ", ");
+}
 // 淨值倍數:千分位、兩位小數(4,494.68×;同網頁)
 function trMultFmt(x) { return x.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 /* 金額表「訊號」欄(units spec §3.3、§8.2,同網頁 pfSignalText):×1.00 / ×−1.00(U+2212);拿不到、沒部位都是 ×0。
@@ -1921,6 +1955,9 @@ function trRouteBlank(n) {
    各成員還綁著的路由只有一家就是它,否則只綁一家就是那家,都不是 = ""(沒路由,對帳器不下)。 */
 // 報告帶 save_routing(新 runtime;runtime save_routing.report:存檔真的用的那套 .env ∩ 綁定清單,不看 lib):{bound, default, routes}
 function trSaveRouting(r) {
+  // 帳戶視圖,與策略組合頁正在看的那個帳戶:存檔存進它那一欄,路由一律是它。save_routing 是整機那一份,不能拿來判一個帳戶的列(= 網頁 pfLensVenue)
+  const a = r && typeof trMulti === "function" && trMulti(r) ? r.__acct || (TR.view === "po" && typeof trPoAcct === "function" ? trPoAcct(r) : null) : null;
+  if (a) return { bound: [trAcctVenue(a)], default: trAcctVenue(a), routes: {} };
   const s = r && r.save_routing;
   return s && typeof s === "object" && Array.isArray(s.bound) && typeof s.default === "string" && s.routes && typeof s.routes === "object" && !Array.isArray(s.routes) ? s : null;
 }
@@ -2231,6 +2268,9 @@ function trErrToken(err) {
   // Bitget 統一帳戶還沒開放:lib 標 key_permission,不先認會講成「交易所拒絕這把金鑰」(同 cloudcmd 的 MODE_UNVERIFIED 判法)
   if (/\[bitget_account_mode:uta\]/.test(e) && BITGET_VERIFIED_MODES.indexOf("uta") < 0) return "bitget_uta_unsupported";
   if (/\[coinw_split_layout\]/.test(e)) return "coinw_split_layout";   // CoinW 分倉(lib/account_coinw.SPLIT_TAG):帳戶設定,不是金鑰的問題
+  if (/\[kucoin_account_mode:unified\]/.test(e)) return "kucoin_uta_unsupported";   // KuCoin 統一帳戶(lib/account_kucoin.MODE_TAG)
+  const kk = /\[(kucoin_key_(?:site|third_party|expired|no_futures|old|newer))\]/.exec(e); if (kk) return kk[1];   // KuCoin 金鑰的種類(同檔 *_TAG),只有連接時會問
+  if (/\[order_reject:region_blocked\]/.test(e)) return "region_blocked";   // KuCoin 因地區限制拒絕;連接時前面還有別的字
   // lib/order_reject 的拒單分類(spec-0.1.13-order-copy #14):lib 放在最前面;舊 lib 沒有 → 照舊認下面那兩個或原文。market_closed = 全部平倉休市被拒(manager/flatten)
   const hl = trHlTag(e); if (hl) return hl;   // 同上要先認:lib 也標 key_permission
   const r = /^(?:close-all:\s*)?\[order_reject:(insufficient_margin|below_min_size|symbol_unavailable|key_permission|reduce_only_rejected|paper_margin|market_closed)\]/.exec(e);
@@ -2240,9 +2280,9 @@ function trErrToken(err) {
 }
 // 拒單分類 → 那一句的 key(每句自己帶標的)
 const TR_REJECT_TEXT = { insufficient_margin: "tr.err.margin", below_min_size: "tr.err.minSize", symbol_unavailable: "tr.err.symbol",
-  key_permission: "tr.err.key", reduce_only_rejected: "tr.err.reduceOnly", paper_margin: "tr.err.paperMargin", market_closed: "tr.err.marketClosed",
+  key_permission: "tr.err.key", reduce_only_rejected: "tr.err.reduceOnly", paper_margin: "tr.err.paperMargin", market_closed: "tr.err.marketClosed", region_blocked: "tr.err.region",
   agreement_binance: "tr.err.agreeBinance", agreement_bybit: "tr.err.agreeBybit", agreement_okx: "tr.err.agreeOkx", close_not_sent: "tr.err.closeNotSent",
-  bitget_account_eligibility: "tr.err.bitgetEligibility", bitget_uta_unsupported: "tr.err.bitgetUta",
+  bitget_account_eligibility: "tr.err.bitgetEligibility", bitget_uta_unsupported: "tr.err.bitgetUta", kucoin_uta_unsupported: "tr.err.kucoinUta",
   ...TR_HL_HALT, bitget_copy_trading_key: "tr.err.bitgetCopyKey", paperCash: "tr.err.paperCash", paperSell: "tr.err.paperSell" };
 /* 模擬帳戶現貨的現金不夠(lib/order_paper.py:台股與加密現貨都只能用現金買;spec paper-tw-cash-short §1,句子不提台股):要整列
    (order_errors[] 那一列)才判得出——token 是 insufficient_margin、路由 paper、標的是現貨(帶 @spot 或台股代號;台指期與合約不算,
@@ -2567,7 +2607,7 @@ function trRejectCode(err) {
   const mk = /\u662f(\u53f0\u6307\u671f|\u500b\u80a1\u671f\u8ca8|\u53f0\u80a1)\u7b56\u7565/.exec(rest);   // MARKET_VENUE 反方向:「是台指期／個股期貨／台股策略」
   // VENUE_SYMBOL:「的下單標的 A、B[ 等 7 檔] 在 OKX 沒有可下單的合約／現貨」(runtime _venue_symbol_refusal 最多列五檔;N 是全部幾檔)
   const vs = m[1] === "VENUE_SYMBOL" ? /^\u7684\u4e0b\u55ae\u6a19\u7684 (\S+?)(?: \u7b49 (\d+) \u6a94)? \u5728 (\S+) \u6c92\u6709\u53ef\u4e0b\u55ae\u7684(\u5408\u7d04|\u73fe\u8ca8)\u3002/.exec(rest) : null;
-  return { code: m[1], name: m[2], names, market: mk ? mk[1] : null, crypto: /\u52a0\u5bc6\u8ca8\u5e63\u4ea4\u6613\u6240/.test(rest), sinopac: /\u6c38\u8c50\u671f\u8ca8\u53ea\u80fd\u4e0b\u53f0\u6307\u671f/.test(rest),   // NOT_TXF 原句寫「永豐期貨只能下台指期」就寫永豐
+  return { code: m[1], name: m[2], names, market: mk ? mk[1] : null, crypto: /\u52a0\u5bc6\u8ca8\u5e63\u4ea4\u6613\u6240/.test(rest), sinopac: /\u6c38\u8c50\u671f\u8ca8\u53ea\u80fd\u4e0b\u53f0\u6307\u671f/.test(rest), fubon: /\u5bcc\u90a6\u671f\u8ca8\u53ea\u80fd\u4e0b\u53f0\u6307\u671f/.test(rest),   // NOT_TXF 原句寫「永豐期貨只能下台指期」就寫永豐,富邦同
     venueSymbol: vs ? { syms: vs[1].split("\u3001"), total: vs[2] ? Number(vs[2]) : null, venue: vs[3], spot: vs[4] === "\u73fe\u8ca8" } : null };
 }
 // 其餘拒絕照原文放進「沒有接受這個指令(…)」:去掉 Python 的例外名與開頭的代碼(同 trAskAccount、網頁)
@@ -2595,6 +2635,15 @@ function trPoSt(S) {
   const r = S.st && S.st.report, id = r && !r.__acct && typeof trPoAcct === "function" ? trPoAcct(r) : null, v = id ? trAcctLens(r, id) : null;
   return v ? Object.assign({}, S.st, { report: v }) : S.st;
 }
+/* 策略組合頁算「這個帳戶的單」時整段跑在它的帳戶視圖上(trLensRun):帳上有什麼、對帳快照、在等的標的都照它自己的,不是整機回報頂層原本那個帳戶的。
+   單帳戶照原樣跑;剛新增、回報還沒帶到的帳戶當還沒連上,不拿別的帳戶的帳算 */
+function trPoRun(fn) {
+  const id = trPoAcctHere();
+  return !id ? fn() : trLensRun({ id }, fn, () => { const st0 = TR.st, none = { __acct: id, venues: {}, account: null, last_reconcile: null };
+    TR.st = Object.assign({}, st0, { report: Object.assign({}, st0.report, none) }); try { return fn(); } finally { TR.st = st0; } });
+}
+// 策略組合頁那個帳戶的對帳快照(下單門檻、換倉中)
+function trPoLast() { return trPoRun(() => (trReport() || {}).last_reconcile || null); }
 function trCfFiring(st, pending) { return trMayFire(st, pending) && (trExecState(st) !== "halted" || trStartPending(pending)); }
 // 一支策略撐的標的(部位表的 key):訊號／預覽的權重或 SYMBOL,沒有就退清單的 UNIVERSE／SYMBOL;判不出回 null
 function trCfSymsOf(n, s, contracts) {
@@ -3568,6 +3617,9 @@ const BITGET_VERIFIED_MODES = ["classic", "uta"];
 const BITUNIX_VERIFIED_MODES = ["one_way", "hedge"];
 /* CoinW 閘門 = cloudcmd.COINW_VERIFIED_MODES = lib/venue_traits.py coinw 列(tests/check_coinw_surfaces.py 釘住同值)。空 = 兩個視角都不列 */
 const COINW_VERIFIED_MODES = ["cross", "isolated"];
+/* KuCoin 閘門 = cloudcmd.KUCOIN_VERIFIED_MODES = lib/venue_traits.py kucoin 列(tests/check_kucoin_surfaces.py 釘住同值)。空 = 兩個視角都不列。
+   全倉、逐倉一起開關:只開一種的話,另一種被擋沒有句子。雲端視角另看 cxCloudOpen */
+const KUCOIN_VERIFIED_MODES = ["cross", "isolated"];
 /* 磚的順序看下面的 CX_TILE_ORDER,不看這裡的鍵。keyUrl = 「到 X 建金鑰」開的 API 管理頁,沒有就不出那顆鈕;
    不帶語系段(各家自己轉到用戶語系,網頁實測後選的),兩邊同值(tests/check_web_desktop_parity.js)。Bitget 不出這顆鈕(Wei 定案),所以沒有 keyUrl */
 const CX_VENUES = { binance: { label: "Binance", env: "BINANCE", ccy: "USDT", keyUrl: "https://www.binance.com/my/settings/api-management" },
@@ -3578,8 +3630,9 @@ const CX_VENUES = { binance: { label: "Binance", env: "BINANCE", ccy: "USDT", ke
   bitget: { label: "Bitget", env: "BITGET", pass: true, ccy: "USDT", modes: BITGET_VERIFIED_MODES },
   stockcoin: { label: "StockCoin", env: "STOCKCOIN", ccy: "USDT" },
   bitunix: { label: "Bitunix", env: "BITUNIX", ccy: "USDT", modes: BITUNIX_VERIFIED_MODES, keyUrl: "https://www.bitunix.com/account/api-management" },
-  coinw: { label: "CoinW", env: "COINW", ccy: "USDT", modes: COINW_VERIFIED_MODES, keyUrl: "https://www.coinw.com/my/api" } };
-const CX_LOCAL_REAL = ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "coinw"];
+  coinw: { label: "CoinW", env: "COINW", ccy: "USDT", modes: COINW_VERIFIED_MODES, keyUrl: "https://www.coinw.com/my/api" },
+  kucoin: { label: "KuCoin", env: "KUCOIN", pass: true, ccy: "USDT", modes: KUCOIN_VERIFIED_MODES, keyUrl: "https://www.kucoin.com/account/api" } };
+const CX_LOCAL_REAL = ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "coinw", "kucoin"];
 /* Hyperliquid(用錢包連接,沒有金鑰欄):= cloudcmd.HYPERLIQUID_VERIFIED_MODES = lib/venue_traits.py hyperliquid 列(tests/check_hyperliquid_surfaces.js 釘住)。
    空 = 磚、幣別都不列;改這個常數就連 cloudcmd 那份一起改;跟網頁比磚的測試只讀上面的字面表,這一家要另外對。開發版接測試網時照開(preload hlTestnet) */
 const HYPERLIQUID = "hyperliquid", HYPERLIQUID_VERIFIED_MODES = ["standard"];
@@ -3587,13 +3640,15 @@ const HL_ON = HYPERLIQUID_VERIFIED_MODES.length > 0 || (typeof window !== "undef
 if (HL_ON) { CX_VENUES[HYPERLIQUID] = { label: "Hyperliquid", env: "HYPERLIQUID", ccy: "USDC", wallet: true }; CX_LOCAL_REAL.push(HYPERLIQUID); }
 /* 雲端主機的 workspace 太舊、lib 還沒開閘的交易所(api /cloud/state 的 config_supports_<id>,同網頁 configSupportsBitget):
    選了就講先更新主機程式、出〔更新雲端主機〕,主鈕停用。這台電腦的 lib 跟 app 同包,不看這個 */
-const CX_CLOUD_CFG_GATED = ["bitget", "bitunix", "coinw", "hyperliquid"];
+const CX_CLOUD_CFG_GATED = ["bitget", "bitunix", "coinw", "kucoin", "hyperliquid"];
 // Hyperliquid 那一欄 api 另外看人:還沒對這個人開放(hyperliquid_open false)也是 false,那時更新沒有用,不算太舊(按了由 api 回還沒開放;同網頁 hlShown)
 const cxCloudBehind = (id) => { const c = (TR_BAGS.cloud.st && TR_BAGS.cloud.st.cloud) || {}; return CX_CLOUD_CFG_GATED.indexOf(id) >= 0 && c["config_supports_" + id] !== true && !(id === "hyperliquid" && c.hyperliquid_open === false); };
 const cxVenueOpen = (id) => !Array.isArray(CX_VENUES[id].modes) || CX_VENUES[id].modes.length > 0;
 // 磚的順序(網頁同一份,tests/check_web_desktop_parity.js);沒開的那家不在 CX_VENUES 裡,後面的往前補
-const CX_TILE_ORDER = ["okx", "binance", "hyperliquid", "bybit", "bingx", "gateio", "bitget", "stockcoin", "bitunix", "coinw"];
-const cxVenuesFor = (env) => CX_TILE_ORDER.filter((id) => CX_VENUES[id] && cxVenueOpen(id) && (env === "cloud" || CX_LOCAL_REAL.indexOf(id) >= 0));
+const CX_TILE_ORDER = ["okx", "binance", "hyperliquid", "bybit", "bingx", "gateio", "bitget", "stockcoin", "bitunix", "coinw", "kucoin"];
+// 雲端主機還沒開放的那家(api /cloud/state 的 <id>_open):雲端視角不列磚
+const cxCloudOpen = (id) => id !== "kucoin" || ((TR_BAGS.cloud.st && TR_BAGS.cloud.st.cloud) || {}).kucoin_open === true;
+const cxVenuesFor = (env) => CX_TILE_ORDER.filter((id) => CX_VENUES[id] && cxVenueOpen(id) && (env === "cloud" ? cxCloudOpen(id) : CX_LOCAL_REAL.indexOf(id) >= 0));
 /* 統一期貨入口:0.1.18 藏、統一行情(lib/president_quote 實盤 tick)驗過後開。關著時只藏連接框的下拉那一項,其餘(帳戶列、
    部位頁、狀態句、開通中／開通過的「繼續」鈕)對已綁定的機器照舊。tests/check_shell_connect_venues 讀這個值決定期望清單 */
 const PRES_LOCAL_ON = true;
@@ -3608,7 +3663,7 @@ const cxCaplListed = () => CAPL_LOCAL_ON || CXF.venue === CAPITAL;
 const SINOPAC_LOCAL_ON = true;
 /* 富邦期貨入口(renderer/fubon.js),只有「這台電腦」視角。= main.js FUBON_LOCAL_ON,翻開要跟 runtime 的可讀開關(venue_traits _FUBON_READ)同一版
    (tests/check_shell_fubon_local.js 釘)。關著 = 磚、雲端視角那一句、帳戶列與頁首那幾態一律不出;解除連接不看旗標 */
-const FUBON_LOCAL_ON = false;
+const FUBON_LOCAL_ON = true;
 // 不在 CX_VENUES 裡的帳戶(lib/account_paper.py、account_capital.py、account_president.py;永豐旗標開才算)
 const TR_VENUE_CCY_OTHER = Object.assign({ paper: "USDT", capital: "TWD", president: "TWD" }, SINOPAC_LOCAL_ON ? { sinopac: "TWD" } : {});
 if (FUBON_LOCAL_ON) TR_VENUE_CCY_OTHER.fubon = "TWD";
@@ -3807,7 +3862,7 @@ function trPushLabels() {
     movePauseFirst: t("tm.move.pauseFirst"), movePauseFirstBody: t("tm.move.pauseFirstBody"), moveClosingBody: t("tm.move.closingBody"), moveClosingUnsureBody: t("tm.move.closingUnsureBody"), moveJobBody: t("tm.move.jobBody"), moveWaitEngine: t("tm.move.waitEngine"), moveTurn: t("tm.move.turn"), moveFail: t("tm.move.fail"),   // 同一種提示框:下單中、平倉中、長工作在跑、引擎還在裝、回合剛開始、搬移失敗
     // 本機 P1 通知的字:跟總覽時間軸同一組(trEventText),只有拒單的註解是通知專用
     ev_halt: t("tr.ov.evHaltAuto"), ev_halt_n: t("tr.ov.evRestartStoppedNote"),   // 本機的 lib 隨 app 出貨:0.1.27 起 HALT 是完全凍結
-    ev_order_error: t("tr.ov.evErr"), ev_order_error_n: t("tm.evOrderErrNote"),
+    ev_order_error: t("tr.ov.evErr"), ev_order_error_n: t("tm.evOrderErrNote"), fb_TXF: t("fb.prod.txf"), fb_MXF: t("fb.prod.mxf"), fb_TMF: t("fb.prod.tmf"),   // 富邦的通知寫商品名
     ...trOrderWordLabels(),
     ev_order_error_unseen: t("tr.ov.evCloseUnfilled"), ev_order_error_unseen_n: t("tr.ov.evCloseUnfilledNote"),
     ev_hl_vault_deposit: t("tr.ov.evHlVault"), ev_hl_vault_deposit_n: t("tm.evHlVaultNote"), ev_hl_vault_deposit_no_amt_n: t("tm.evHlVaultNoteNoAmt"),
@@ -3830,6 +3885,8 @@ function trPushLabels() {
     ev_protect_not_resized_missing: t("tr.ov.evProtectMissing"),
     ev_protect_not_resized_missing_n: pn([t("tm.evProtectMissing", PN), t("tm.evProtectMissingWhy"), t("tm.evProtectMissingRetry"), t("tm.evProtectMissingFix", PN)]),
     ev_protect_not_resized_missing_paused_n: pn([t("tm.evProtectMissing", PN), t("tm.evProtectMissingWhy"), t("tm.evProtectMissingPaused"), t("tm.evProtectMissingFix", PN)]),
+    ev_protect_not_resized_missing_past_n: pn([t("tm.evProtectMissing", PN), t("tm.evProtectMissingPast"), t("tm.evProtectRejectedFix", PN)]),
+    ev_protect_not_resized_missing_region_n: pn([t("tm.evProtectMissing", PN), t("tm.evProtectMissingRegion", PN)]),
     ev_protect_not_resized_missing_unsure: t("tr.ov.evProtectMissingUnsure"),
     ev_protect_not_resized_missing_unsure_paused_n: pn([t("tm.evProtectMissingUnsure", PN), t("tm.evProtectMissingUnsureWhy"), t("tm.evProtectMissingUnsurePausedFix", PN), t("tm.evProtectMissingUnsurePaused"), t("tm.evProtectMissingFix", PN)]),
     ev_protect_not_resized_missing_unsure_n: pn([t("tm.evProtectMissingUnsure", PN), t("tm.evProtectMissingUnsureWhy"), t("tm.evProtectMissingUnsureFix", PN), t("tm.evProtectMissingFix", PN)]),
@@ -3882,12 +3939,30 @@ function trPushLabels() {
     ev_protect_not_resized_user_resized: t("tr.ov.evProtectShort", PN),
     ev_protect_not_resized_put_back: t("tr.ov.evProtectPutBack", PN),
     ev_protect_not_resized_enlarged: t("tm.evProtectEnlargedTitle", PN),
+    ev_protect_not_resized_closed_by_blave: t("tr.ov.evProtectClosed"),
+    ev_protect_not_resized_closed_by_blave_n: pn([t("tm.evProtectClosed", PN), t("tm.evProtectClosedPrice")]),
+    ev_protect_not_resized_no_tp: t("tm.evProtectNoTpTitle", PN),
+    ev_protect_not_resized_no_tp_n: t("tm.evProtectNoTp", PN),
+    ev_protect_not_resized_many_over_n: pn([t("tm.evProtectManyShrank", PN), t("tm.evProtectMany", PN), t("tm.evProtectManyFix", PN), t("tm.evProtectManyRest")]),
+    ev_protect_not_resized_many_over_all_n: pn([t("tm.evProtectManyShrank", PN), t("tm.evProtectMany", PN), t("tm.evProtectManyAllFix", PN), t("tm.evProtectManyNone")]),
+    ev_protect_not_resized_many_frozen_n: pn([t("tm.evProtectManyFrozen", PN), t("tm.evProtectMany", PN), t("tm.evProtectManyFix", PN), t("tm.evProtectManyRest")]),
+    ev_protect_not_resized_many_frozen_all_n: pn([t("tm.evProtectManyFrozen", PN), t("tm.evProtectMany", PN), t("tm.evProtectManyAllFix", PN), t("tm.evProtectManyNone")]),
+    ev_protect_not_resized_many_unread_n: pn([t("tm.evProtectManyUnread", PN), t("tm.evProtectManyWas", PN), t("tm.evProtectManyUnreadFix", PN), t("tm.evProtectManyRest")]),
+    ev_protect_not_resized_many_unread_all_n: pn([t("tm.evProtectManyUnread", PN), t("tm.evProtectManyWas", PN), t("tm.evProtectManyUnreadAllFix", PN), t("tm.evProtectManyNone")]),
+    ev_protect_not_resized_many_over: t("tm.evProtectLargerPausedTitle", PN),
+    ev_protect_not_resized_many_frozen: t("tm.evProtectLargerPausedTitle", PN),
+    ev_protect_not_resized_many_unread: t("tr.ov.evProtectUnread", PN),
+    ev_protect_not_resized_one_over_n: pn([t("tm.evProtectOneShrank", PN), t("tm.evProtectOne", PN), t("tm.evProtectOneFix", PN), t("tm.evProtectManyNone")]),
+    ev_protect_not_resized_one_frozen_n: pn([t("tm.evProtectOneFrozen", PN), t("tm.evProtectOne", PN), t("tm.evProtectOneFix", PN), t("tm.evProtectManyNone")]),
+    ev_protect_not_resized_one_unread_n: pn([t("tm.evProtectOneUnread", PN), t("tm.evProtectOneWas", PN), t("tm.evProtectOneUnreadFix", PN), t("tm.evProtectManyNone")]),
     ev_protect_not_resized_larger_paused: t("tm.evProtectLargerPausedTitle", PN),
     ev_protect_not_resized_larger_paused_n: pn([t("tm.evProtectMaybeShrank", PN), t("tm.evProtectMaybeDown", PN), t("tm.evProtectLargerPausedNo"), t("tm.evProtectShortStuckFix", PN)]),
     ev_protect_not_resized_larger_paused_was_n: pn([t("tm.evProtectMaybeShrank", PN), t("tm.evProtectMaybeDownWas", PN), t("tm.evProtectLargerPausedNo"), t("tm.evProtectShortStuckFix", PN)]),
     ev_protect_not_resized_not_placed_n: pn([t("tm.evProtectNotPlaced", PN), t("tm.evProtectNotPlacedMay"), t("tm.evProtectNotPlacedFix", PN), t("tm.evProtectMissingFix", PN)]),
     qty_contracts: t("tm.qtyContracts", { qty: "{qty}", c: "{c}" }), qty_contract: t("tm.qtyContract", { qty: "{qty}" }),   // 要用戶到 app 填的數量,見 main.js p1Set
     ev_protect_not_resized_stop_short_fired_n: pn([t("tm.evProtectShortFired", PN), t("tm.evProtectShortFiredHow", PN), t("tm.evProtectShortFiredFix", PN)]),
+    ev_protect_not_resized_stop_short_unfilled: t("xw.booked"),
+    ev_protect_not_resized_stop_short_unfilled_n: pn([t("tm.evProtectUnfilled", PN), t("tm.evProtectUnfilledLeft", PN), t("tm.evProtectUnfilledFix", PN)]),
     ev_protect_not_resized_stop_short_bare_n: pn([t("tm.evProtectShortBare", PN), t("tm.evProtectShortBareFix", PN)]),
     ev_protect_not_resized_left_to_user: t("tr.ov.evProtectLeftSize", PN), ev_protect_not_resized_left_to_user_closed: t("tr.ov.evProtectLeftClosed", PN), ev_protect_not_resized_left_to_user_closed_unsure: t("tr.ov.evProtectLeftClosed", PN),
     stop_sl: t("tm.stopSl"), stop_tp: t("tm.stopTp"), stop_both: t("tm.stopBoth"),
@@ -3913,6 +3988,7 @@ function trPushLabels() {
     ev_execution_stuck: t("tr.ov.evExecStuck"), ev_execution_stuck_n: t("tr.ov.evExecStuckNote"),
     ev_machine_restart_stopped: t("tr.ov.evRestartStopped"), ev_machine_restart_stopped_n: t("tm.evRestartStoppedNote"), ev_machine_restart_stopped_paper_n: t("tm.evRestartStoppedNotePaper"), ev_machine_restart_stopped_hl_n: t("tm.evRestartStoppedNoteHl"),
     ev_venue_stops_missing: t("tm.evBitgetNoStop"), ev_venue_stops_missing_n: t("tr.ov.evBitgetNoStopNote"),
+    ev_close_order_cut: t("tr.ov.evCloseCut"), ev_close_order_cut_n: t("tr.ov.evCloseCutNote"),
     ev_data_gap_exposed: t("tr.ov.evDataGap"), ev_data_gap_exposed_n: t("tm.evDataGapNote"),
     ev_strategy_failed: t("tr.ov.evHistoryShort"), ev_strategy_failed_n: t("tr.ov.evHistoryShortNote"),
     ev_venue_login_blocked: t("tr.ov.evPresStopped"), ev_venue_login_blocked_n: t("tr.ov.evPresStoppedNote"),
@@ -3939,6 +4015,7 @@ function trPushLabels() {
     ev_order_unconfirmed_close_waits_short_n: pn([t("tr.err.closeMayFilled"), t("tr.err.closeWaitShort")]), ev_order_unconfirmed_close_waits_short_part_n: pn([t("tr.err.closePartFilled"), t("tr.err.closeWaitShortPart")]),
     ev_close_quota_out: t("tm.evCloseQuotaOut"), ev_close_quota_out_n: pn([t("tm.evCloseQuotaOutNote"), t("tm.evCloseQuotaOutDo")]), ev_close_quota_out_one_n: pn([t("tm.evCloseQuotaOutNoteOne"), t("tm.evCloseQuotaOutDoOne")]), ev_close_quota_out_again: t("tm.evCloseQuotaOutAgain"),
     ev_order_unconfirmed_close_sent_n: pn([t("tr.err.closeMayFilled"), t("tr.err.closeWaitNone")]), ev_order_unconfirmed_close_sent_part_n: pn([t("tr.err.closePartFilled"), t("tr.err.closeWaitNone")]),
+    ev_order_unconfirmed_overdue_close_n: t("tr.err.overdueClose"), ev_order_unconfirmed_overdue_entry_n: t("tr.err.overdueEntry"),
     ev_order_unconfirmed_entry_waits_n: t("tr.err.unconfirmedEntryWaits"), ev_order_unconfirmed_entry_streak_n: t("tr.err.unconfirmedEntryStreak"), ev_order_unconfirmed_close_streak_n: pn([t("tr.err.closeStreak"), t("tr.err.closeStreakDo")]),
     // 停放的是「停損有沒有觸發」(p1StopAsk):{stop}{qty}{held}{venue} 由主行程填
     ev_stop_ask: t("tr.ov.evStopAsk"), ev_stop_ask_shrunk_n: t("tr.ov.evStopAskShrunk"), ev_stop_ask_gone_n: t("tr.ov.evStopAskGone"),
@@ -3968,7 +4045,7 @@ function trPushLabels() {
     stratOne: t("tr.ov.evStratOne", { name: "{name}" }), stratTwo: t("tr.ov.evStratTwo", { a: "{a}", b: "{b}" }),
     stratMany: t("tr.ov.evStratMany", { name: "{name}", n: "{n}", more: "{more}" }), withStrat: t("tm.evWithStrat", { strat: "{strat}", note: "{note}" }),
     // 選單列兩行狀態、app 選單「顯示」兩項與官網、結束攔截多的那一句、通知標題的前綴(主行程:traytext.js / main.js)
-    stDayPnl: t("tm.stDayPnl", { v: "{v}" }), stFills: t("tm.stFills", { n: "{n}" }), stFill: t("tm.stFill"),   // 狀態行尾的當日損益與成交(traytext.dayTail;spec retention-p1 §5)
+    stDayPnl: t("tm.stDayPnl", { v: "{v}" }), stDayExcl: (LANG === "zh" ? "（{x}）" : " ({x})").replace("{x}", () => t("macct.eqExcl", { name: "{name}" })), stDayExclN: (LANG === "zh" ? "（{x}）" : " ({x})").replace("{x}", () => t("macct.eqExclN", { n: "{n}" })), stFills: t("tm.stFills", { n: "{n}" }), stFill: t("tm.stFill"),   // 狀態行尾的當日損益與成交(traytext.dayTail;spec retention-p1 §5)
     lang: LANG, stLocal: t("tm.stLocal"), stLocalOnly: t("tm.stLocalOnly"), noAccount: t("tr.noAccount"), runningZ: t("tr.runningZ"), stCloud: t("tm.stCloud"), stOn: t("tm.stOn"), stPaused: t("tm.stPaused"), stUnknown: t("tm.stUnknown"), stMayTrade: t("tm.stMayTrade"), stLoginStopped: t("tr.s.presStopped"), stReadFailing: t("tm.stReadFailing"), stNotStarted: t("tr.notStarted"), stOwnRun: t("tr.ownRun"),
     // 重複提醒(主行程 remNotify;spec halt-silent-b §4)與句子裡的台灣期貨商短名
     remHaltTitle: t("tm.remHaltTitle"), remHaltSince: t("tm.remHaltSince"), remHaltWhy: t("tm.remHaltWhy"), remHaltUp: t("tm.remHaltUp"), remHaltDown: t("tm.remHaltDown"),
@@ -4628,8 +4705,11 @@ function trScopeParts(p) {
   if (!v || v.word === "unknown") return null;
   if (p.cfg && (v.word === "run" || v.word === "wait")) return null;   // 下單設定讀不到、只平倉:列上的「執行中」講不到新倉停著,照原句
   const w = trAcctWord(v.word), out = (tail, lead) => ({ ...p, top: w, lead: lead === undefined ? w : lead, tail: tail || "", fail: null, bad: false, z: false, on: v.word === "run" });
+  // 讀不到滿 30 分:跟只接一個帳戶時的頁首同一句(後果、哪一家、重試中)
+  const lostKey = [t("tr.hl.lostHead"), t("tr.hl.haltLost")].indexOf(p.tail) >= 0;
+  if (v.word === "unreach" && !lostKey && trReadFailRun("running", r)) return { ...out(trReadFailText(r), null), ink: true, read: false, tip: null };
   // 讀不到帳:頁首接同一句短句;Hyperliquid 自動暫停照舊寫整句,找不到私鑰的那句本來就有後果
-  if (why && [t("tr.hl.lostHead"), t("tr.hl.haltLost")].indexOf(p.tail) < 0 && (why === t("macct.why.key") || why === t("macct.why.unread") || (hl && v.word !== "auto"))) return { ...out(why), read: false, tip: null };
+  if (why && !lostKey && (why === t("macct.why.key") || why === t("macct.why.unread") || (hl && v.word !== "auto"))) return { ...out(why), read: false, tip: null };
   if (say) return out(say);
   if (v.word === "noamt" || p.z || p.bad) return out("");
   // 整句以狀態詞開頭的(「已暫停，停損也不執行」):跟列上同一個詞就照留整句;不同(列上是「已自動暫停」)才去掉那個詞,前面接列上的詞
@@ -4890,7 +4970,7 @@ function trRejectSentence(rc, kind) {
   // 點名好幾支時最多列三支,其餘「等 N 支」(句子裡的名字寫顯示名;引號在字串裡,多的那段接在引號外)
   const ns = (rc.names && rc.names.length ? rc.names : [rc.name]).map(trDisplay), name = ns.slice(0, 3).join(t("tr.rejNameSep")), more = ns.length > 3 ? t("tr.rejMore", { n: ns.length - 3 }) : "";
   if (rc.code === "TYPE_B") return t("tr.typeB.rejected", { name, more });
-  if (rc.code === "NOT_TXF") return t("tr.notTxf.rejected", { name, more, venue: trTwVenueName(rc.sinopac ? "sinopac" : "president") });
+  if (rc.code === "NOT_TXF") return t("tr.notTxf.rejected", { name, more, venue: trTwVenueName(rc.sinopac ? "sinopac" : rc.fubon ? "fubon" : "president") });
   if (rc.code === "READ_ONLY_VENUE") return t("fb.readOnly.rejected", { name, more });
   if (rc.code === "NEEDS_ROUTING") return t("tr.needsRouting.rejected", { name, more });
   if (rc.code === "BAD_ROUTE") return t(kind === "start" ? "tr.badRoute.startRejected" : "tr.badRoute.rejected", { name, more });   // runtime 原句帶檔案路徑、只有中文:留給 agent 與 log
@@ -6088,13 +6168,16 @@ const TR_CHANGED_ARM_MS = 600;
    trCatchPlan 算得出來之後原地重畫,補齊變可選。trPaint 每一輪叫;重畫不自動預選補齊(用戶要自己選),重畫後 600ms 內的點擊不算(同單變了)。
    讀到帳、等訊號那一段(spec add-then-start-0160 補記):框開著時 2 秒讀一次(trPoll 看 trStartWaitOn)、最多 1 分鐘,到了還算不出就原地換成逾時那句 */
 const TR_START_POLL_MS = 2000, TR_START_WAIT_MS = 60000;
-/* 補齊列不出單的原因(重畫時比這個,換了就原地重畫):rc 重算中、err 讀帳失敗、lag 等交易所回報部位、read 還沒讀到帳、sig 等訊號 */
-function trStartKind(r) { return trRecomputing(r) ? "rc" : trStartAny(r, trStartUnread) || "sig"; }
+/* 補齊列不出單的原因(重畫時比這個,換了就原地重畫):rc 重算中、err 讀帳失敗、lag 等交易所回報部位、read 還沒讀到帳、book 沒有帳本可看(trCatchPlan)、sig 等訊號 */
+function trStartKind(r) { return trRecomputing(r) ? "rc" : trStartAny(r, trStartUnread) || trStartAny(r, trCatchNoBook) || "sig"; }
+function trCatchNoBook(r) { const why = {}; trCatchPlan(r, false, why); return why.book ? "book" : null; }
 function trStartUnread(r) {
   const bad = trPosErrId(r); if (bad) return trVenueWait(r, bad) ? "read" : "err";   // 等開盤、重試登入、連接中:停用照舊,只是不講成讀不到
   if (trPosLagId(r)) return "lag";
   return !trHasAccount(r) || trPosUnread(r) ? "read" : null;
 }
+// 送單後等哪一家回報部位:券商寫短名,同事件列與通知
+function trPosWaitSay(id) { return trVenueFill(t("tr.posPending"), trReadVenue(id)); }
 function trPosLagId(r) { return trVenueIds(r).find((id) => trPosPending(trLiveEntry(r, id))) || null; }
 // 整台的框:在每個會起來的帳戶視圖上問,回第一個有答案的;其他框照那一份報告(= 網頁 pfCatchAny)
 function trStartAny(r, fn) {
@@ -6295,9 +6378,12 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
       delCtx.startBox = true; }
     return;
   }
-  // 解除連接後又連回來:先存金額再啟動(spec trade-header-simplify §3.1)。清過帳本、還沒啟動過也走那個框:對帳快照的帳本是解除前那份,補齊的單列不準
+  // 解除連接後又連回來:先存金額再啟動(spec trade-header-simplify §3.1)。清過帳本、還沒啟動過也走那個框,除非帳戶上要下的標的都是 0(trResetClean)
   // 帳戶範圍不走這條(它送整份舊形狀的 amounts):視圖的路由一律這家、整機的清帳本只在單帳戶(trBookReset)
-  if (!acct && ((trReroute(r) && !trRerouted(TR)) || trBookReset(r))) { trAskSaveStart(opener); return; }
+  if (!acct && ((trReroute(r) && !trRerouted(TR)) || (trBookReset(r) && !trResetClean(r)))) {
+    if ((changed || refresh) && delCtx && delCtx.startBox) delCtx.acted = true;   // 一般的框開著時帳戶上多了部位:原地換成這個框,不算取消
+    TR.startUnread = null; trAskSaveStart(opener, { changed: changed === true, err }); return;
+  }
   /* 順序照雲端:先送所選指令(resume_wait 的 gate 要先落地),對帳器沒在跑再叫它起來。
      **雲端不順帶送 restart_reconciler**:那份報告可能是一分鐘前的,照它判等於瞎猜;而主機重開後對帳器停著的情況,
      機器端的 resume / resume_wait 自己會把它起來(command_listener._start_after_restart_stop)。
@@ -6334,7 +6420,8 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
     twMix: whole && !wv.every(trTwBroker) && wv.some(trTwBroker) ? trPadLatin(trWholeVenueText(r, true, trTwBroker, true)) : "", stop: trStopKind(whole ? wv : trStopVens(r, acct)), pres: !cloud && trVenueId() === "president", win: window.blave.platform === "win32" });
   const txfLate = trTxfLate(r, acct ? trStored() : trWholeAmounts(r));
   if (txfLate) notes.details[notes.details.length - 1].items.push(t("tr.det.txfLate"));
-  if (!cloud) notes.details[notes.details.length - 1].items.push(trAwakeCloudGo());   // 要 24 小時跑:去雲端那一袋(K4)
+  // 要 24 小時跑:去雲端那一袋(K4)。富邦只能在這台電腦連,框裡有富邦就不出
+  if (!cloud && (whole ? wv : [trAcctVenue(String(trVenueId() || ""))]).indexOf("fubon") < 0) notes.details[notes.details.length - 1].items.push(trAwakeCloudGo());
   // 兩個選項的機制說明收進〔細節〕,選項底下只講「現在會怎樣」(Wei 12-15 簡化稽核 #3);兩條提醒也收進去(#2)
   /* 整機框(多帳戶)有的帳戶一律市價(台灣期貨券商;限價追價時的 Hyperliquid)、其他帳戶不是:兩種下法分開講(設計稽核 r3 §3,macct.catchDescMix);每家結果相同照原句 */
   const atMkt = (v) => trExecAt(r, v) === "market", other = wv.find((v) => !atMkt(v)), mix = !!other && wv.some(atMkt);
@@ -6356,8 +6443,8 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
   // changed(按下時單變了,§1.5):預選不動錢的「等新訊號」,補齊照樣可選、選了要重新按一次(canon confirm-modal ❌「兩個都不選＋主鈕停用」;
   // 雙擊的第二下由 armMs／dblGuard 擋,稽核 0158 M1,同網頁)。pre 記的是第一次開框時的預選(埋點 trade_started.pre),重畫不改
   const waitOpen = !!trStartAny(r, (x) => trVenueIds(x).some((id) => trWaitOpenId(x, id)));
-  // over:帳戶同方向比紀錄多(或算不出來),補齊會再加上去 → 也預選等新訊號(Wei 12-24)
-  const preCatch = !changed && !refresh && !recomputing && known && !waitOpen && !!plan0 && plan0.n > 0 && !plan0.over && rkS !== "app";
+  // over:帳戶同方向比紀錄多(或算不出來),補齊會再加上去 → 也預選等新訊號(Wei 12-24)。清過帳本、還沒重新啟動也是
+  const preCatch = !changed && !refresh && !recomputing && known && !waitOpen && !!plan0 && plan0.n > 0 && !plan0.over && rkS !== "app" && !trBookReset(r);
   // 列不出要下哪些單(trCatchPlan 回 null):還沒讀到帳(第一次讀帳在等、沒連帳戶,R1),或讀到帳但訊號還沒算出來。
   // 補齊停用、講原因,算得出來後 trStartReadRefresh 重畫——補齊永遠只送畫面上列過的單
   const catchOff = recomputing || !plan0;
@@ -6383,8 +6470,8 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
   const catchWhy = recomputing ? t("tr.cloud.recomputing")
     : trUnrouted(r).length ? t("tr.opt.catchAfterSave")
     : kind === "err" ? trTidyZh(t("tr.opt.catchReadErr", { venue: vName(trStartAny(r, trPosErrId)) }))
-    : posWait ? waitWhy(t("sp.posPending"), trTidyZh(t("tr.opt.catchPosLate", { venue: vName(lagId) })))
-    : !read || kind === "read" ? t("tr.opt.catchNeedRead") : sigFail ? trStartFailWhy(sigFail) : sigAfter ? t("tr.opt.catchAfter") : sigWait ? waitWhy(t("tr.opt.catchComputing"), t("tr.opt.catchLate")) : null;
+    : posWait ? waitWhy(trPosWaitSay(lagId), trTidyZh(t("tr.opt.catchPosLate", { venue: vName(lagId) })))
+    : !read || kind === "read" ? t("tr.opt.catchNeedRead") : kind === "book" ? t("tr.opt.catchNoBook") : sigFail ? trStartFailWhy(sigFail) : sigAfter ? t("tr.opt.catchAfter") : sigWait ? waitWhy(t("tr.opt.catchComputing"), t("tr.opt.catchLate")) : null;
   // 開框時補齊因為部位未知停用(spec 0162 §6;feature_used 沒有 prop,拆兩個名字)。重畫不算
   if (!changed && !refresh && (kind === "lag" || kind === "err")) trackFeature(kind === "lag" ? "start_pos_lag" : "start_pos_err");
   const pre = pre0 || (preCatch ? "catch" : "wait");
@@ -6460,8 +6547,8 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
 }
 
 /* ── 先存金額再啟動(spec trade-header-simplify §3.1、§3.4;Wei 12-15 簡化稽核 #5–#7、裁示 10)──────────────
-   解除連接後又連回來、金額還在(trReroute),或清過帳本還沒重新啟動(trBookReset)。這兩態都列不出準的補齊單(路由空著時沒路由的成員算 0;
-   帳本清過時對帳快照還是解除前那份),而且帳本清過就不准補齊——只有一條路:等新訊號,不出選項。
+   解除連接後又連回來、金額還在(trReroute),或清過帳本還沒重新啟動(trBookReset)、帳戶上又有部位或看不出來(不符 trResetClean)。
+   這兩態都列不出準的補齊單(路由空著時沒路由的成員算 0;帳本清過時分不出帳戶上的部位是誰的)——只有一條路:等新訊號,不出選項。
    框裡:「沿用解除連接前的金額，合計 X，下到 {交易所}。」＋行尾〔到策略組合改〕(關框、跳策略組合、焦點在第一個金額格;框裡不再有金額格),
    下一行列策略(最多三支＋和另外 N 支),再一句「現在不會下單，等新訊號才進場。」。
    主鈕先送 amounts(原樣,runtime 存檔時繼承唯一連著的那家,路由就補上),ack 成功再送 resume_wait。路由已經好了(只成功一半、或清過帳本那條路)只送啟動。
@@ -6494,7 +6581,7 @@ function trAskSaveStart(opener, st) {
     if (!saved && trAmountsKey(now) !== trAmountsKey(stored)) { redraw({ changed: true }); return; }
     trSaveStart(S, { sending: saved ? null : Object.assign({}, stored), cmd: "resume_wait", how: "start:wait:wait", redraw, track: true });
   };
-  const lines = [], venue = trPadLatin(trVenueLabel(trVenueId(), true)), rt = trReuseTotals(stored);
+  const lines = [], venue = trPadLatin(trVenueLabel(trVenueId(), true)), rt = trReuseTotals(stored), fubon = trAcctVenue(String(trVenueId() || "")) === "fubon";
   if (!saved) {
     /* 沿用句＝計畫句,一律帶合計(真錢底線:清單只列三支,合計是用戶按下前看得到這一筆錢的地方;設計複看必改 1)。幣別混用時分幣並列。
        有策略看不出幣別(合計算不出來)就不准啟動、講原因。〔到策略組合改〕在句尾:金額一律在策略組合改 */
@@ -6502,8 +6589,10 @@ function trAskSaveStart(opener, st) {
     go.addEventListener("click", (e) => { e.preventDefault(); if (delCtx) delCtx.acted = true; delClose(false); trZGo("amt"); });
     row.append(trTidyZh(t("tr.reuse.plan", { total: rt.text || "—", venue })) + (LANG === "zh" ? "" : " "), go);
     lines.push(row);
+    // 富邦的口數前面寫商品名:大台與微台差 20 倍
+    const prod = (n) => { const k = fubon ? trCtStored(n) : null; return k ? trFbProd(k) + " " : ""; };
     // 每支都寫「名稱 金額 幣別」,最多三支,其餘「 和另外 N 支」(前面空一格,同網頁)
-    lines.push(trEl("span", "cf-reuse-l", rt.rows.slice(0, 3).map((x) => trDisplay(x.n) + " " + trFmt(x.v) + (x.unit ? " " + x.unit : "")).join(LANG === "zh" ? "、" : ", ")
+    lines.push(trEl("span", "cf-reuse-l", rt.rows.slice(0, 3).map((x) => trDisplay(x.n) + " " + prod(x.n) + trFmt(x.v) + (x.unit ? " " + x.unit : "")).join(LANG === "zh" ? "、" : ", ")
       + (rt.rows.length > 3 ? " " + t("tr.rejMore", { n: rt.rows.length - 3 }).trim() : "")));
   } else {
     /* 金額剛存好、回報還沒帶回新路由(trRerouted):照現況讀,空路由會算成 0 支、整句不見,還指著舊交易所的會算錯幣別與金額;
@@ -6520,7 +6609,7 @@ function trAskSaveStart(opener, st) {
   const paper = trIsPaper(), real = envMoney(TR.st) === "real";
   const notes = trStartNotes({ awake: typeof AWAKE === "undefined" || AWAKE !== false, cloud, paper, real, own: r.self_ledger === true, book: trBookBaseline(r), v: cloud ? planVars() : null, mo: cloud && planMo(), venue: paper ? "" : trPadLatin(trVenueLabel(trVenueId(), true)), tw: trTwBroker(trVenueId()), stop: trStopKind(trStopVens(r)), pres: !cloud && trVenueId() === "president", win: window.blave.platform === "win32" });
   if (txfLate) notes.details[notes.details.length - 1].items.push(t("tr.det.txfLate"));
-  if (!cloud) notes.details[notes.details.length - 1].items.push(trAwakeCloudGo());
+  if (!cloud && !fubon) notes.details[notes.details.length - 1].items.push(trAwakeCloudGo());   // 同 trAskStart
   trStartKeepToDetails(notes);
   const onCancel = () => { if (typeof spStartClosed === "function") spStartClosed(); };
   confirmBox(trCloudBox({
@@ -6837,8 +6926,9 @@ function trSymCcy(r, sym, names) {
   const q = trQuoteMap() || {}, z = trSymZone(sym, names.map((n) => q[n]), names.map((n) => trSrcMarket(r, n)));
   return z !== TR_ZONE_UNKNOWN && z !== TR_ZONE_LOTS ? z : null;
 }
-function trCatchPlan(r, liveOnly) {
+function trCatchPlan(r, liveOnly, why) {
   if (!trHasAccount(r) || trPosUnknown(r)) return null;
+  if (trBookReset(r) && !trResetClean(r)) { if (why) why.book = true; return null; }   // 框開著、按下時、等訊號時都用這一支重算:條件不成立就不送
   const stored = trStored() || {}, mix = trSigMix(r, stored, liveOnly), used = mix.used;
   if (mix.hold) return null;
   const st2 = poPartStates(stored, mix.states), target = trClientTargets(stored, st2, trContracts()), bk = trBook(r, target);
@@ -6846,11 +6936,15 @@ function trCatchPlan(r, liveOnly) {
   const gates = ((bk.last || {}).gates) || {}, contribs = trContribs(stored, st2, trContracts()), namesOf = (sym) => (contribs[sym] || []).map((c) => c.name);
   // 列在前三筆的是現在就會成交的:休市中的台股要等開盤(lib/order_paper._check_session),排最後,不把唯一現在會下的那筆藏進「另外 N 檔」
   const out = [], later = [], keys = [], items = [], held = [], own = r.self_ledger === true && trBookBaseline(r) === "built", twShut = !trTwSessionOpen(Date.now(), r.tw_trading_day);
+  /* 對帳器還沒寫出帳本(新加的帳戶、清過帳本之後):trOwnBook 拿帳戶上同方向的部位當成 Blave 的,機器卻可能從空的帳本買整份。
+     有這種標的就整份不知道(null,why.book = true),補齊停用。舊主機只有補齊一種啟動,停用就再也啟動不了:照舊 */
+  const noBook = r.self_ledger === true && r.can_wait_start === true && trBookBaseline(r) === "unknown"; let blind = false;
   let anyTw = false, notYet = false, over = false;   // over:帳戶同方向比 Blave 記的多,或看不出是不是(Wei 12-24:預選等新訊號)
   Object.keys(target).concat(Object.keys(bk.mine).filter((k) => !(k in target))).sort().forEach((sym) => {
     if (!trSymTraded(r, sym, namesOf(sym)) || trUsNoAuto(r, sym, namesOf(sym))) return;
     if (gatedK.has(sym) && trRowUnrouted(bk.last, sym).some((n) => !((r.config || {}).exchanges || {})[n])) return;   // 有一支沒連交易所(現在還是):機器整列不動
     if ((contribs[sym] || []).some((c) => c.notYet)) { notYet = true; return; }   // 訊號還沒算出來:會下什麼單不知道,不講
+    if (noBook && bk.mine[sym]) { blind = true; return; }
     const spec = trTxfSpec(trCapitalCanon(sym.replace(/@spot$/, ""))), raw = target[sym] || 0, ts = spec ? trLotsTarget(raw).lots : raw, { d, acts } = trBookMove(bk, sym, ts, gates[sym], !!spec);
     const same = r.self_ledger === true && !/@spot$/.test(sym) && (bk.actual[sym] || 0) * ts > 0;   // 帳戶同方向有部位;沒有就不會比紀錄多
     if (same && trBookBaseline(r) === "unknown") over = true;   // 帳本還沒建、也看不出會不會收編它
@@ -6872,6 +6966,7 @@ function trCatchPlan(r, liveOnly) {
     // q = 畫面上寫的那個數(口數、股數、金額取整後):比對只放過捨入,畫面上的數字不同就算變了
     items.push({ k: (d > 0 ? "+" : "-") + sym, q: spec ? Math.round(Math.abs(d)) : sh != null ? sh : Math.round(Math.abs(d)), exact: !!spec || sh != null });
   });
+  if (blind) { if (why) why.book = true; return null; }
   out.push(...later);
   if (!out.length) return notYet ? null : { text: null, n: 0, key: "", items: [], used };
   const rows = out.map((o) => Object.assign({}, o)), shut = anyTw && twShut;
@@ -7116,8 +7211,7 @@ function trPaint() {
   // 落點一律總覽(同網頁):金額在策略組合頁設,部位分頁只列帳戶持倉;手動選過就不再蓋台
   if (!TR.landed || !TR.tab) { trSetTab("over"); return; }
   TR_TABS.forEach((k) => { $("tr-" + k).hidden = k !== TR.tab; });
-  const sc = trScopeTabAcct();
-  if (sc) trLensRun(sc, trPaintTab, trPaintTab); else trPaintTab();
+  trPaintTab();
 }
 /* 「等主機」那兩行(spec v2 §5 定稿、waiting-states §3 沿用):第 1 行是已經完成的事,
    第 2 行是 16/2 圓環 spinner + 在等誰 / 多久 / 會自己好 / 不用做事。done = 第 1 行那句的 key */
@@ -7129,7 +7223,12 @@ function trWaitTwoLines(done) {
   box.appendChild(wait);
   return box;
 }
+// 照選的帳戶畫這個分頁:每個呼叫處(輪詢、點分頁、事件載到後補畫)都從這裡進,第一下就對
 function trPaintTab() {
+  const sc = trScopeTabAcct();
+  if (sc) trLensRun(sc, trPaintTabIn, trPaintTabIn); else trPaintTabIn();
+}
+function trPaintTabIn() {
   if (TR.tab === "over") { trPaintOver(); return; }   // 自己放回去:用戶存完、關框那一下要捲過去的在它裡面
   const box = $("tr-" + TR.tab), top = box ? box.scrollTop : 0;
   if ((TR.tab === "pos" || TR.tab === "assets") && trAllAccts(trReport())) trPaintByAcct(TR.tab);
@@ -7217,7 +7316,7 @@ function poPaintCfg() {
   const data = [TR.env, TR.listLoaded, names, TR.list, stored, states, trPoEquity(), trPoUnit(), TR.save, TR.saveErr, r.last_reconcile, r.account, r.self_ledger, r.order_errors, stamps, trExecState(TR.st), trPoFires(), envHeadState(TR.st, now), trSentHere(), trNotAppliedHere(), !!(TR.st && TR.st.alive),
     TR.picked ? [...TR.picked].sort() : null, trCfgUnread(r), trTxfPrice(),   // 報價回來了:口數列的名目、合計、倍數要換上
     r.quote_ccy, r.signals_frozen, trFxView(),   // 分區與「還沒有訊號」;匯率換了,倍數與可用額度要換上
-    trContracts(), TR.ct, r.can_switch_contract, (r.last_reconcile || {}).rollovers, r.scheduled, Object.keys(TR.flash || {}), trLoadingText(), trPoVenue(), r.config, trCfgCxDraft(), trPoAcct(r), TR.poGone ? [TR.poGone, $("del-scrim").hidden] : null, trOwnerEp(TR), trPoAcct(r) ? [trPoUnbinding(trPoAcct(r)), trPoUnread(TR, r)] : null, TR_TWN.v];   // trCfgCxDraft:儲存列主鈕〔連接帳戶〕↔〔儲存〕;TR_TWN.v:台股名字表拿到了   // 合約下拉、換倉中、呼吸點;綁哪家與已存金額(「去啟動」那一列)
+    trContracts(), TR.ct, r.can_switch_contract, trPoLast(), r.scheduled, Object.keys(TR.flash || {}), trLoadingText(), trPoVenue(), r.config, trCfgCxDraft(), trPoAcct(r), TR.poGone ? [TR.poGone, $("del-scrim").hidden] : null, trOwnerEp(TR), trPoAcct(r) ? [trPoUnbinding(trPoAcct(r)), trPoUnread(TR, r)] : null, TR_TWN.v];   // trCfgCxDraft:儲存列主鈕〔連接帳戶〕↔〔儲存〕;TR_TWN.v:台股名字表拿到了   // 合約下拉、換倉中、呼吸點;綁哪家與已存金額(「去啟動」那一列)
   if (!trShould("cfg", box, data)) return;
   const refocus = trPosFocusOf(box);
   box.textContent = "";
@@ -7390,7 +7489,7 @@ function trCtPayload(names) {
 }
 // 換倉中(機器回報 last_reconcile.rollovers):標的旁一個小標,原因放 title(卡住時用戶唯一看得到的線索)
 function trCtRollTag(n) {
-  const list = ((trReport() || {}).last_reconcile || {}).rollovers, r = Array.isArray(list) ? list.find((x) => x && x.strategy === n) : null;
+  const list = (trPoLast() || {}).rollovers, r = Array.isArray(list) ? list.find((x) => x && x.strategy === n) : null;
   if (!r) return null;
   const prod = (c) => { const sp = trTxfSpec(c); return sp ? t(sp.prod) : "—"; };
   const why = { closing: "ct.rollClosing", waiting_gate: "ct.rollGate", waiting_pending: "ct.rollPending", halted: "ct.rollHalted" }[r.state];
@@ -7625,7 +7724,7 @@ function trAmountTable(names, stored, states) {
   const cfgBad = trCfgUnread(trReport());
   const stale = cloud && (!(TR.st && TR.st.alive) || cfgBad), sentOn = cloud && trSentHere();
   const hidden = cloud ? trHidden(names, stored, trListNames()) : [];
-  const gates = ((trReport() || {}).last_reconcile || {}).gates || {};
+  const gates = (trPoLast() || {}).gates || {};
   const grpCells = {};   // 區標題列的小計格(打字時跟著合計重畫)
   const paintTotal = () => {
     // 雲端:合計跟確認框同一個口徑——表上沒列出、但照原樣帶著送的那幾支也算進去(稽核 L3)
@@ -7729,7 +7828,7 @@ function trAmountTable(names, stored, states) {
   const frozen = (trReport() || {}).signals_frozen;
   if (frozen && typeof frozen === "object") frag.appendChild(trEl("p", "pf-frozen", t("po.signalsPaused")));
   // 換倉紀錄讀不出來(rollovers 一列 strategy null、state record_unreadable):整個台指期家族暫停下單,有台指期列就在表上面講一句
-  const rolls = ((trReport() || {}).last_reconcile || {}).rollovers;
+  const rolls = (trPoLast() || {}).rollovers;
   if (Array.isArray(rolls) && rolls.some((x) => x && x.state === "record_unreadable") && names.some((n) => !!trRowTxf(n))) frag.appendChild(trEl("p", "pf-frozen err", t("ct.recordUnreadable")));
   const scroll = trEl("div", "pf-scroll"), tbl = trEl("table", "pf-tbl zoned");
   /* 依計價分區(units spec §9):一區一個 tbody,區標題寫單位;只有一區時不畫區標題,單位回欄頭 */
@@ -7916,6 +8015,7 @@ function trCloseTag(old, now, running, held) { return running && old > 0 && !(no
 /* 這支策略的標的帳上(Blave 自己那份)有沒有部位:有才標「平倉」。
    讀不到(沒連交易所、第一次讀帳前、投資組合)回 null = 不知道,不標 */
 function trStratHeld(n) {
+  if (trPoAcctHere()) return trPoRun(() => trStratHeld(n));
   const r = trReport() || {}, st = r.states || {}, s = st[n];
   const x = TR.list.find((y) => y.name === n);
   if (!trHasAccount(r) || trFirstReadPending(r) || !s || !s.symbol || s.weights || (x && x.portfolio === true)) return null;   // 投資組合一律當讀不到帳
@@ -7997,6 +8097,7 @@ function trPaperAvailEl() {
 function trPaperTw(n) { const x = TR.list.find((y) => y.name === n); return trPoVenue() === PAPER && !!x && x.twd === true && !trTxfSpec(x.symbol) && !trPaperTwOk(); }
 /* 「{舊合約}平倉」:這支換了合約、舊合約上別的策略加起來取整是 0(沒人撐了)、而且帳上那個合約真的還有部位才標;其他策略還撐著就只是減倉,不標 */
 function trCtCloseTag(n, sending, stored) {
+  if (trPoAcctHere()) return trPoRun(() => trCtCloseTag(n, sending, stored));
   const from = trCtStored(n), r = trReport() || {};
   if (!from || from === trCt(n) || !((Number(stored[n]) || 0) > 0) || !trHasAccount(r)) return null;
   const st = r.states || {}; let net = 0;
@@ -8353,8 +8454,8 @@ function trCfOpen(o) {
   swappedNs = Object.keys(sending).filter((n) => { const f = trCtStored(n); return !!f && f !== trCt(n); });
   extra.textContent = "";
   // 這支的標的這一輪全被對帳器先不動(等新成員的第一個訊號、或等新訊號):存了不會平倉,不標
-  hold0 = (() => { if (!mayFire) return null; const r0 = trReport() || {}, ct = Object.assign({}, trContracts(), ctAll || {});
-    const h = trCfHolds(r0, stored, sending, ct, trCfStates(r0, stored, sending, ct)); return { keys: Object.keys(h.wait).concat(h.gate), ct, r0 }; })();
+  hold0 = trPoRun(() => { if (!mayFire) return null; const r0 = trReport() || {}, ct = Object.assign({}, trContracts(), ctAll || {});
+    const h = trCfHolds(r0, stored, sending, ct, trCfStates(r0, stored, sending, ct)); return { keys: Object.keys(h.wait).concat(h.gate), ct, r0 }; });
   // 輸入格那一支金額還是 0(剛打開、還沒打字):不出「名字 0 加入」那一列——框標題與頁首已經講過是哪一支
   stratRows = removed.concat(joined.filter((n) => !(Number(sending[n]) > 0) && !(inp && n === inp.name)), swappedNs.filter((n) => removed.indexOf(n) < 0));
   if (stratRows.length) {
@@ -8415,7 +8516,7 @@ function trCfOpen(o) {
     return (v === old(inp.name) && !iv.ct) || !!cf.noShare; };
   /* 框開著時 trCfTick 可能在另一個視角是 TR 的時候叫進來:那時借 trWith 換過去算。
      tick = 新報告到了:表不補畫(預覽晚到也不換上,版面不在游標底下跳),只有會不會送單翻面時才整個重畫——標題要跟著講「下單」 */
-  const paintBody = (tick) => (TR === S ? (f) => f() : (f) => trWith(S, f))(() => ctView(() => trAsSaved(() => {
+  const paintBody = (tick) => (TR === S ? (f) => f() : (f) => trWith(S, f))(() => trPoRun(() => ctView(() => trAsSaved(() => {
     const r = trReport() || {}, sP = trPoSt(S), firing = trCfFiring(sP, trPendHere(sP && sP.report)), recon = trHasAccount(r);
     const ctBefore = trContracts(), ctAfter = Object.assign({}, ctBefore, ctAll || {});
     const tgt0 = trClientTargets(sending, poPartStates(sending, r.states || {}), ctAfter);
@@ -8527,7 +8628,7 @@ function trCfOpen(o) {
       const mk = $("del-mark"), paper = trCfPaperOnly(); mk.hidden = !fire; mk.className = "mode " + (paper ? "paper" : "real"); mk.textContent = fire ? t(paper ? "tr.mode.paper" : "tr.mode.real") : "";
     }
     cf.title = named; cf.firing = fire; cf.rows = m.rows.length + amtOnly.length; cf.notes = (nextOn ? 1 : 0) + (closeMaybe ? 1 : 0) + (hw.length ? 1 : 0) + (hg.length ? 1 : 0);
-  })));
+  }))));
   paintBody();
   const frag = document.createDocumentFragment();
   if (inp) frag.appendChild(trCfField(inp, iv, refEl, () => {
@@ -9065,8 +9166,8 @@ function poSigTable(r, stored, states, mode, seen) {
     // 照 kind 組句,不印機器原句(en 介面會整句中文;design review M8)
     const bsc = le.kind === "broker_session_closed";
     const again = le.unseen === true ? trExitsRunFor(r, String(le.account || le.exchange || "")) : null;   // 確定會再試才是紅字
-    // 用戶自己掛的平倉單佔住張數(occupied):還叫他撤單就是紅字,下單中、停著、全部平倉都一樣;只剩原因那句時灰字。重複失敗只更新 last_at,看它是不是最近一輪的
-    const occ = trWordCase(le) === "occupied" ? trOrderWords(r, le, true).act && trAcctVenue(String(le.exchange || "")) !== PAPER : null, at = occ ? { ...le, ts: le.last_at || le.ts } : le;
+    // 用戶自己掛的平倉單佔住張數(occupied)、交易所在結算(settling):還叫他撤單、再平一次就是紅字,下單中、停著、全部平倉都一樣;只剩原因那句時灰字。重複失敗只更新 last_at,看它是不是最近一輪的
+    const occ = ["occupied", "settling", "region"].includes(trWordCase(le)) ? trOrderWords(r, le, true).act && trAcctVenue(String(le.exchange || "")) !== PAPER : null, at = occ ? { ...le, ts: le.last_at || le.ts } : le;
     const quota = trQuotaRow(le), stopHeld = le.kind === "stop_records_unread", route = trRouteSay(le, trHaltedNow(r, le)), loud = occ !== false && !route && !closeAll && !bsc && !quota && !stopHeld && (!again || again === "on") && trErrLoud(at, hs, TR.startAt, r.last_reconcile);
     // 保證金進場列(SPEC §3.2;lib 2026-11-20-d 起帶 leg):短附註,修法在合計列底下講一次(trLevFoot)。減碼、平倉腿與沒有 leg 的舊列照全文
     const lev = !cd && !bsc && !closeAll && le.kind !== "order_unconfirmed" && !TR_TW_NOTICE[le.kind] && !TR_OWN_WORDS.includes(le.kind) && le.leg === "entry" && trLevMarginRow(trOrderErrParse(err, le), le);
@@ -9104,7 +9205,7 @@ function poSigTable(r, stored, states, mode, seen) {
      常駐程式死了／不知道就沒有人在讀:兩句都不出(轉一個不會結束的圈、等一個不會來的回報都比不放更糟) */
   if ((posPend || firstRead) && hs !== "dead" && hs !== "unknown") {
     const w = trEl("div", "pf-foot cx-wait"), sp = trEl("span", "spin16"); sp.setAttribute("aria-hidden", "true");
-    w.append(sp, trEl("span", "", t(posPend ? "sp.posPending" : "cap.s.readRun"))); frag.appendChild(w);
+    w.append(sp, trEl("span", "", posPend ? trPosWaitSay(trStartAny(r, trPosLagId)) : t("cap.s.readRun"))); frag.appendChild(w);
   }
   errFoot.forEach((f2) => frag.appendChild(f2));
   return frag;
@@ -9759,6 +9860,14 @@ function trAcctRefuseText(res, kind, acct) {
   const known = !!rf.other && trAcctList(r).some((a) => a.id === rf.other), name = known ? trAcctName(r, rf.other, (v) => trVenueLabel(v, true)) : null;
   if (rf.other && !known && ["capital", "president", "sinopac", "fubon", "paper"].concat(Object.keys(CX_VENUES)).indexOf(trAcctVenue(rf.other)) < 0) rf.other = null;
   if (rf.code === "MULTI_ACCOUNT_UNAVAILABLE" && kind !== "add") return t("macct.changed");
+  /* 雲端主機的程式真的太舊才叫人更新(同網頁 pfAcctUpdateFirst):它自己說的(UPDATE_WORKSPACE、SINGLE_ONLY 帶「until blave agent is updated」),
+     或 Linux 主機回報的版本早於能新增帳戶的第一版(= api accounts.MULTI_ACCOUNT_MIN_CONFIG)。版本或作業系統讀不到、Windows 主機(更新了也不能新增)、
+     版本夠新卻被擋的,照「現在不能新增帳戶」 */
+  if (kind === "add" && TR.env === "cloud") {
+    const v = r && typeof r.workspace_version === "string" ? r.workspace_version : "", m = TR.st && TR.st.cloud && TR.st.cloud.machine;
+    const old = !!m && m.os_type === "linux" && /^\d{4}-\d{2}-\d{2}/.test(v) && v < "2026-12-30-b";
+    if (rf.code === "UPDATE_WORKSPACE" || (rf.code === "SINGLE_ONLY" && /until blave agent is updated/.test(err)) || (rf.code === "MULTI_ACCOUNT_UNAVAILABLE" && old)) return t("macct.rej.oldC");
+  }
   if (rf.code === "SAME_ACCOUNT" && !name) return t("macct.rej.sameNoName");
   if (rf.code === "UNBIND_BUSY" && !name) return t("macct.rej.unbindBusyAny");
   if ((rf.code === "ONE_PER_MACHINE" || rf.code === "OS_UNSUPPORTED") && !rf.other) return trSendError(res, kind || "save", TR.env);   // 沒點名哪一家:退回通用句,不印空的 {venue}(設計稽核 M10,同網頁)
@@ -10647,21 +10756,27 @@ function trOvDays(S) { return trOvFew(S) ? 30 : S.ov.days; }
 function trOvLocal() { return TR.env !== "cloud"; }
 // 接了兩個以上帳戶、看全部帳戶:總權益寫一個數字(spec overview-total-one-number-2026-12-28)
 function trOvAll() { const r = trReport(); return trMulti(r) && !r.__acct && !trScopeAcct(r) && trAcctList(r).length > 1; }
-// …這台電腦的當日損益、曲線、績效、月報酬、出入金只記一個帳戶,不放在全部帳戶的總額旁邊;雲端是平台把全部帳戶加起來的
+// …這台電腦的曲線、績效、月報酬、出入金是一個帳戶一份,只放在那個帳戶的頁,全部帳戶只加總當日損益;雲端是平台把全部帳戶加起來的
 function trOvPart() { return trOvLocal() && trOvAll(); }
-/* 這台電腦記的是哪一個帳戶(接了兩個以上時):只聽 daemon 說的(curve.venue),不自己推——兩邊挑帳戶的判準不同。
-   沒回、不在帳戶清單上 = null:哪一頁都不畫那幾塊 */
+// 手上這份權益是哪一個帳戶的:只聽 daemon 說的(curve.venue),不自己推——兩邊挑帳戶的判準不同。沒回、不在帳戶清單上 = null
 function trOvRec() { const v = (TR.ov.curve || {}).venue; return trOvLocal() && typeof v === "string" && trAcctList(trReport()).some((a) => a.id === v) ? v : null; }
-/* 那幾塊放在哪一頁:只接一個帳戶、雲端的全部帳戶 = 照畫;看著一個帳戶 = 它就是這台電腦記的那一個才畫(雲端那份是整台的,不放) */
+// 那幾塊放在哪一頁:這台電腦 = 每個帳戶自己的頁(只接一個帳戶照畫),雲端 = 全部帳戶那一頁(那份是整台的)
 function trOvScope() { const r = trReport(); return trMulti(r) ? trScopeAcct(r) : null; }
-function trOvShows() { const a = trOvScope(); return a ? a.id === trOvRec() : !trOvPart(); }
-/* 這一頁永遠不會有當日損益 → 整格不放、總權益佔滿;「—」只留給平常有、這一輪沒讀到的(spec §10)。
-   還不知道這台電腦記的是哪一個帳戶時不算(先照畫「—」),不然有記錄的那一頁會先少一格再冒出來 */
-function trOvNoDay() { const a = trOvScope(), rec = trOvRec(); return a ? !trOvLocal() || (rec != null && a.id !== rec) : trOvPart(); }
+function trOvShows() { return trOvScope() ? trOvLocal() : !trOvPart(); }
+// 這一頁永遠不會有當日損益(雲端看著一個帳戶)→ 整格不放、總權益佔滿;「—」只留給平常有、這一輪沒有的(spec §10)
+function trOvNoDay() { return !!trOvScope() && !trOvLocal(); }
+/* 這台電腦,手上那份要的是哪一頁的(ov.of):帳戶 id、"*" 全部帳戶、"" 只接一個帳戶。換了頁就整份丟掉重讀,在途的那一趟也作廢——
+   上一個帳戶的線不能畫在這一頁。看著哪個帳戶認得出來就照它;認不出來、這一輪又讀不到回報,才照上次的 */
+function trOvPage(S) {
+  const r = S.st && S.st.report, a = trWith(S, trOvScope); if (S.env === "cloud" || (!a && (!r || r.error || !r.venues || r.venues_unread === true))) return;
+  const of = a ? a.id : trWith(S, trOvAll) ? "*" : "";
+  if (S.ov.of !== undefined && S.ov.of !== of) { if (trFlPopSt && trFlPopSt.S === S) trFlPopClose(true, true); trOvDrop(S, { flOpen: false }); }
+  S.ov.of = of;
+}
 // 向平台要權益與績效時用的計價幣:不只一種幣時是總權益那個顯示幣,其餘照帳戶幣
 function trOvAsk() { return (trOvAll() && trOvEquity().ccy) || trUnit(); }
 /* 當日損益、未實現、曲線的單位:一律照那一份資料自己的計價幣(d.currency)——換了幣、或從不只一種幣變成一種,還沒讀回來時,舊數字配的是舊單位 */
-function trOvUnit(d) { return (d && d.currency) || (trOvAll() && trOvEquity().ccy) || trUnit(); }
+function trOvUnit(d) { const a = trOvLocal() && trOvScope(); return (d && d.currency) || (a ? trVenueCcy(a.venue) : (trOvAll() && trOvEquity().ccy) || trUnit()); }
 // 選過的顯示幣:只存這台電腦、只給總覽看的數字用;下單金額、投入資金、換口數都不讀它
 const TR_OV_CCYS = ["USD", "TWD"], TR_OV_CCY_KEY = "ws_ov_ccy";
 function trOvCcyPicked() { try { const v = localStorage.getItem(TR_OV_CCY_KEY); return TR_OV_CCYS.indexOf(v) >= 0 ? v : null; } catch (_) { return null; } }
@@ -10718,16 +10833,18 @@ function trOvAccts(S) {
 }
 function trOvKey(S, days, ccy, more) { return JSON.stringify([trWith(S, () => (trOvScope() || {}).id || trVenueId()), days, ccy, more]); }
 async function trLoadCurve(again) {
-  const S = TR, ov = S.ov, days = trOvDays(S), picked = ov.days, cloud = S.env === "cloud", stale = () => S.ov !== ov || ov.days !== picked || trOvCcyPicked() !== pick0, pick0 = trOvCcyPicked();   // 等的期間換了幣:換幣那一趟讀回來的才算
+  const S = TR; trOvPage(S);
+  if (S.ov.of === undefined) S.ov.of = "";   // 還不知道在哪一頁就先問了:問的是沒指定帳戶的那一份
+  const ov = S.ov, days = trOvDays(S), picked = ov.days, cloud = S.env === "cloud", acct = !cloud && ov.of && ov.of !== "*" ? ov.of : null, stale = () => S.ov !== ov || ov.days !== picked || trOvCcyPicked() !== pick0, pick0 = trOvCcyPicked();   // 等的期間換了幣:換幣那一趟讀回來的才算
   if (cloud) S.ov.gate = "on";
   // 計價幣釘住帳戶回報的那一個(雲端 api 會折成用戶在網頁選的幣;不釘的話曲線跟上面的總權益單位對不起來)
   // curveErr = 這一輪讀不到(不是「還沒有紀錄」):畫面要說得出是哪一種。未實現有這一欄才留成 null(畫「—」),不然那格會消失再出現(同網頁 loadOvPart)
   // venue 也留著:一輪讀不到,那幾塊不會在兩頁之間跳
   // 留著上一份時當日損益、未實現仍畫「—」:那兩格講的是現在
   const ccy = trWith(S, trOvAsk), key = trOvKey(S, days, ccy);
-  const lost = () => ({ ...((S.ov.curveErr = !trOvKept(ov, "curve", key)) ? { curve: [] } : { ...ov.curve, today: ov.curve.today ? { pnl: null } : null, now: null }), ...((ov.curve || {}).unrealized !== undefined ? { unrealized: null } : {}), ...((ov.curve || {}).venue ? { venue: ov.curve.venue } : {}) });
-  try { const cv = await S.api.tradeEquity({ days, currency: ccy }); if (stale()) return;   // 等的期間切了區間或換了帳號:這份是舊的
-    const good = !!cv && cv.code === "OK";
+  const lost = () => ({ ...((S.ov.curveErr = !trOvKept(ov, "curve", key)) ? { curve: [] } : { ...ov.curve, today: ov.curve.today ? { pnl: null } : null, now: null, ...(ov.curve.accounts ? { accounts: null } : {}) }), ...((ov.curve || {}).unrealized !== undefined ? { unrealized: null } : {}), ...((ov.curve || {}).venue ? { venue: ov.curve.venue } : {}) });
+  try { const cv = await S.api.tradeEquity({ days, currency: ccy, ...(acct ? { account: acct } : {}) }); if (stale()) return;   // 等的期間切了區間、換了帳戶或換了帳號:這份是舊的
+    const good = !!cv && cv.code === "OK" && (!acct || cv.venue === acct);   // 宿主這一輪認不得這個帳戶(清單還沒讀到)當讀不到
     if (good) { S.ov.curve = cv; S.ov.curveErr = false; trOvGot(ov, "curve", key); } else S.ov.curve = lost();
     if (good) S.ov.total = Number.isInteger(cv.total) && cv.total >= 0 ? cv.total : null; }
   catch (_) { if (stale()) return; S.ov.curve = lost(); }
@@ -10738,9 +10855,9 @@ async function trLoadCurve(again) {
   if (!cloud) {
     let mv = null; try { mv = await S.api.mobileViewState(); } catch (_) { mv = null; }
     if (stale()) return;
-    /* 接了兩個以上帳戶:跟曲線問同一個帳戶、同一個幣(不拿整台推的那一家;不知道是哪一個就不問)。
-       只剩一個後來加開的帳戶也是:trVenueId 認不得它(加開的 order／account 是 false,期貨商寫的是交易所名)。只接一個帳戶照舊 */
-    const cv = S.ov.curve || {}, many = trWith(S, () => trAcctList(trReport()).length > 1 || trAcctSeq(trOvRec()) > 0), venue = trWith(S, many ? trOvRec : trVenueId);
+    /* 看著一個帳戶:跟曲線問同一個帳戶、同一個幣(不拿整台推的那一家;不知道是哪一個就不問)。全部帳戶那一頁不放績效,不問。
+       只剩一個後來加開的帳戶也跟曲線:trVenueId 認不得它(加開的 order／account 是 false,期貨商寫的是交易所名)。只接一個帳戶照舊 */
+    const cv = S.ov.curve || {}, many = !!ov.of || trWith(S, () => trAcctSeq(trOvRec()) > 0), venue = ov.of === "*" ? null : trWith(S, many ? trOvRec : trVenueId);
     if (many) q.currency = venue ? cv.currency || trVenueCcy(trAcctVenue(venue)) : null;
     S.ov.gate = trLocalPerfGate(mv, venue, q.currency);
     q = { ...q, venue, since: trOvSince(S) };
@@ -10809,6 +10926,7 @@ function trKeepTop(box, top) { if (top && box.scrollTop !== top) box.scrollTop =
 function trPaintOver() {
   const box = $("tr-over"), r = trReport() || {};
   const auth = trOvAuthSig(); if (TR.ov.auth !== auth) { TR.ov.auth = auth; TR.ov.at = 0; }
+  trOvPage(TR);
   if (TR.ov.away) { TR.ov.away = false; TR.ov.more = false; TR.ov.moreSent = false; TR.ov.flOpen = false; TR.ov.sel = null; }
   if (!TR.ov.curve || (TR.ov.at || 0) < Date.now() - 60000) { TR.ov.at = Date.now(); trLoadCurve(); }
   // 出入金的小框開著:不重畫(框貼著的記號／列會被換掉);關框時會補畫一次
@@ -10818,7 +10936,7 @@ function trPaintOver() {
   const tbl = trMulti(r) && !trScopeAcct(r) ? trAcctTblRows(r) : null;
   const shows = trOvShows();
   const fee = trHlFeeAsks(r);
-  const data = [TR.env, trOvEquity(), TR.scope, shows, trUnit(), typeof hasToken !== "undefined" && hasToken, TR.ov.ccyBusy, TR.ov.mode, TR.ov.days, TR.ov.curve && { ...TR.ov.curve, now: trOvNow(trCurvePoints()) }, TR.ov.curveErr, TR.ov.total, TR.ov.perf, TR.ov.perfErr, TR.ov.gate, TR.ov.more, TR.ov.flOpen, TR.ov.sel, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, (r.trade_accounts || []).map((a) => trHaltUnexplained(a && a.halt)), (r.trade_accounts || []).map((a) => !!(a && a.halt && a.halt.halted)), trExpiredSig(), trCloseFactSig(), r.events, r.order_errors, (Array.isArray(r.order_errors) ? r.order_errors : []).map(trCloseRowGone), trRouteSig(r.order_errors), z, r.states, (TR.list || []).map((x) => [x.name, x.displayName]), tbl, trAcctList(r).map((a) => [a.id, a.name]), fee];   // now 每分鐘換時間:沒畫到就不進指紋,免得整片白白重建;帳戶名:改名後出入金的字要跟著換
+  const data = [TR.env, trOvEquity(), TR.scope, shows, trUnit(), typeof hasToken !== "undefined" && hasToken, TR.ov.ccyBusy, TR.ov.mode, TR.ov.days, TR.ov.curve && { ...TR.ov.curve, now: trOvNow(trCurvePoints()) }, TR.ov.curveErr, TR.ov.total, TR.ov.perf, TR.ov.perfErr, TR.ov.gate, TR.ov.more, TR.ov.flOpen, TR.ov.sel, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, (r.trade_accounts || []).map((a) => trHaltUnexplained(a && a.halt)), (r.trade_accounts || []).map((a) => !!(a && a.halt && a.halt.halted)), trExpiredSig(), trCloseFactSig(), r.events, r.order_errors, !!r.config, (Array.isArray(r.order_errors) ? r.order_errors : []).map(trCloseRowGone), trRouteSig(r.order_errors), z, r.states, (TR.list || []).map((x) => [x.name, x.displayName]), tbl, trAcctList(r).map((a) => [a.id, a.name]), fee];   // now 每分鐘換時間:沒畫到就不進指紋,免得整片白白重建;帳戶名:改名後出入金的字要跟著換
   if (!trShould("over", box, data)) return;
   // 整塊重建:鍵盤停在有 data-fk 的鈕(記號、日期、編輯、新增、tooltip)上時,重建後放回同一顆;記號鈕下一格才放,交給 trOvPlaceMarks
   const ae = document.activeElement, keep = ae && box.contains(ae) && ae.dataset && ae.dataset.fk ? ae.dataset.fk : null;
@@ -10829,14 +10947,14 @@ function trPaintOver() {
   if (tbl) out.appendChild(trAcctTbl(tbl));   // 多帳戶、全部帳戶:最上面一張帳戶表
   out.appendChild(trOvStats());
   if (fee.length) out.appendChild(trHlFeeBox(fee));   // 還沒同意 Blave 費:請一次(設計 hl-fee-consent §3.1)
-  /* 績效、曲線、月報酬、出入金只放在數字所屬的那一頁(trOvShows;spec overview-total-one-number-2026-12-28 §10):這台電腦 = 有記錄的那個帳戶,
-     全部帳戶那一頁原位留一行帶過去;雲端 = 全部帳戶(那份是整台的,看著一個帳戶時不畫,同網頁 acctOnly) */
+  /* 績效、曲線、月報酬、出入金只放在數字所屬的那一頁(trOvShows):這台電腦 = 每個帳戶的頁,全部帳戶不放、從帳戶表的名字進去;
+     雲端 = 全部帳戶(那份是整台的,看著一個帳戶時不畫,同網頁 acctOnly) */
   if (shows) {
     out.appendChild(trOvPerf());   // 績效區:PnL 條與曲線之間(同網頁 mockup 序);這一邊沒有這一份就是空的
     out.appendChild(trOvCurve(z));
     out.appendChild(trOvMonthly());   // 月報酬、出入金表:曲線之下、事件之上(spec C-3、D-3.2)
     out.appendChild(trOvFlows());
-  } else out.appendChild(trOvRecGo());
+  }
   out.appendChild(trOvEvents(r, z));
   box.textContent = ""; box.appendChild(out); trKeepTop(box, top);
   trEvListFocus(box);
@@ -10848,7 +10966,7 @@ function trPaintOver() {
 }
 /* 總覽最上面的帳戶表(spec multi-account-manage §2.2;= 網頁 pfAcctTbl):一列一個帳戶、各自一顆鈕。
    先算成純資料(進 trShould 的指紋),再畫;內容沒變不動節點,重畫時 data-fk 把焦點還給同一顆 */
-const TR_ACCT_LOGO = ["binance", "bingx", "okx", "gateio", "bybit", "bitget", "stockcoin", "bitunix", "coinw", "sinopac", "president", "capital", "hyperliquid", "paper"];
+const TR_ACCT_LOGO = ["binance", "bingx", "okx", "gateio", "bybit", "bitget", "stockcoin", "bitunix", "coinw", "kucoin", "sinopac", "president", "capital", "fubon", "hyperliquid", "paper"];
 // 交易所圖(模擬用 Blave 的記號,同網頁);沒有圖的(自訂交易所)留一樣寬的空位
 function trAcctLogo(venue) {
   if (TR_ACCT_LOGO.indexOf(venue) < 0) return trEl("span", "acct-logo-gap");
@@ -10883,6 +11001,7 @@ function trHlWhy(r, a, word) {
 function trAcctWhy(a, word) {
   const unread = trAcctUnread(trReport(), a), hl = word === "auto" || word === "fail" || unread ? trHlWhy(trReport(), a, word) : ""; if (hl) return hl;
   if ((word === "fail" || unread) && a.bound !== false && !trTwFutVenue(a.venue)) return t("macct.why.key");
+  if (word === "unreach" && trAcctReadFail(trReport(), a)) return t("macct.why.unread");   // 「沒有在下單」也會是下單程式停了,只有讀不到滿 30 分的寫這句
   return word === "auto" ? trHaltWhyShort(a.halt || {}) : "";
 }
 // 暫停原因的短句(帳戶表第二行、整台啟動框「也會恢復」);講不出來回空字串
@@ -10911,7 +11030,7 @@ function trAcctTbl(rows) {
     if (d.err) { said[d.id] = d.err; trAcctSaidNew(TR, d.id, d.err); if (was[d.id] !== d.err) fresh.set(d.err, (fresh.get(d.err) || []).concat(d.name)); }
     const li = ul.appendChild(trEl("li", "ar")), name = li.appendChild(trEl("div", "c-name"));
     name.appendChild(trAcctLogo(d.venue));
-    const nmw = name.appendChild(trEl("span", "nmw")), nm = nmw.appendChild(trEl("button", "nm")); nm.type = "button"; nm.dataset.fk = "macct-nm:" + d.id; nm.title = d.name;
+    const nmw = name.appendChild(trEl("span", "nmw")), nm = nmw.appendChild(trEl("button", "nm")); nm.type = "button"; nm.dataset.fk = "macct-nm:" + d.id; nm.title = t("tr.ov.recGo", { name: d.name }); nm.setAttribute("aria-label", nm.title);
     nm.appendChild(trEl("span", "tx", d.name)); nm.addEventListener("click", () => { trSetScope(d.id); const tg = $("tr-acct-trig"); if (tg && $("del-scrim").hidden) tg.focus(); });
     if (d.ven) nmw.appendChild(trEl("span", "sub", d.ven));
     const st = li.appendChild(trEl("div", "c-st is-" + d.dot)); st.appendChild(trEl("span", "dot")).setAttribute("aria-hidden", "true");
@@ -11059,6 +11178,18 @@ async function trOvCcySet(c) {
 // 「未實現」那格(同網頁 ovUnrealVal):數字 → 畫;null = 有這個數字但這次加不齊(有帳戶讀不到)→ 畫「—」;沒帶這一欄(這台電腦、舊 api)或不是數字 → undefined,不畫這一格。
 // 數字是整台的,看著一個帳戶時不拿來講
 function trOvUnreal(one) { const v = (TR.ov.curve || {}).unrealized; return !one && (v === null || (typeof v === "number" && isFinite(v))) ? v : undefined; }
+/* 這台電腦、全部帳戶那一頁的當日損益:真錢帳戶(dayAccts,跟選單列同一份)各自的(curve.accounts,原幣)照總權益的匯率換成同一種幣再加。
+   少一個都不加——算不出來、缺匯率、總權益少算了它,都是「—」。模擬帳戶讀不到、缺匯率都不影響 */
+function trOvDayAll(e) {
+  const main = e.one || e.segs[0], by = (TR.ov.curve || {}).accounts, fx = trFxView().fx, sum = { pnl: 0, start_equity: 0 }, ids = dayAccts(trAcctList(trReport()).map((a) => a.id));
+  if (!Array.isArray(by) || e.excl.some((x) => ids.includes(x.id)) || e.segs[0].v == null || !main.ccy) return { pnl: null };
+  for (const id of ids) {
+    const d = by.find((x) => x && x.id === id) || {}, k = d.currency === main.ccy ? 1 : trOvRate(fx, main.ccy) / trOvRate(fx, d.currency);
+    if (!d.today || !d.currency || !Number.isFinite(k) || k <= 0 || !Number.isFinite(d.today.pnl) || !Number.isFinite(d.today.start_equity)) return { pnl: null };
+    sum.pnl += d.today.pnl * k; sum.start_equity += d.today.start_equity * k;
+  }
+  return sum;
+}
 function trOvStats() {
   const grid = trEl("div", "bt-stats ov-stats"), cv = TR.ov.curve || {};
   const e = trOvEquity(), all = trOvAll(), shows = trOvShows();
@@ -11073,11 +11204,13 @@ function trOvStats() {
   if (trOvNoDay()) return grid;
   // today = null:沒有夠新的基準(app 好幾天沒開;雲端今天不到兩筆快照、或跨過資金異動)→「—」,不拿好幾天前的點冒充「當日」;讀不到也是「—」,不是 0
   // 雲端那份是整台的:總權益少加了帳戶、或加不出來時,旁邊不寫整台的當日損益(兩個數字講的不是同一批帳戶)
-  const today = shows && !(all && (e.excl.length || main.v == null)) && cv.today && typeof cv.today === "object" ? cv.today : {};
+  const part = trOvPart(), today = part ? trOvDayAll(e) : shows && !(all && (e.excl.length || main.v == null)) && cv.today && typeof cv.today === "object" ? cv.today : {};
   const dp = typeof today.pnl === "number" && isFinite(today.pnl) ? today.pnl : null;
   const pct = dp != null && typeof today.start_equity === "number" && today.start_equity > 0 ? (dp / today.start_equity) * 100 : null;
-  const unreal = trOvUnreal(!shows), unit = trOvUnit(cv);
-  grid.appendChild(trStatCell(t("tr.ov.day"), dp, { signed: true, half: unreal !== undefined }, pct == null ? (dp == null && "pnl" in today ? "\u00a0" : null) : trPct(pct), undefined, unit));   // 這一輪讀不到:副字那一行的高度留著,底下不跳
+  const unreal = trOvUnreal(!shows), unit = part ? main.ccy || null : trOvUnit(cv);
+  const day = trStatCell(t("tr.ov.day"), dp, { signed: true, half: unreal !== undefined }, pct == null ? (dp == null && "pnl" in today ? "\u00a0" : null) : trPct(pct), undefined, unit), ids = part && dp != null ? trAcctList(trReport()).map((a) => a.id) : [];
+  if (part ? dayAccts(ids).length < ids.length : dp != null && today.excl_paper === true) { const sl = day.querySelector(".sl"); sl.classList.add("tags"); sl.appendChild(trEl("span", "acct-excl", t("tr.ov.exclPaper"))); }   // 模擬跟真錢都有:這個數只算真錢,上面的總權益含模擬,各自標明。雲端是整台一個數,有沒有算模擬聽 api 的
+  grid.appendChild(day);   // 這一輪讀不到:副字那一行的高度留著,底下不跳
   if (unreal !== undefined) grid.appendChild(trStatCell(t("tr.ov.unreal"), unreal, { signed: true, half: true }, null, t("tr.ov.unrealTip"), unit));
   return grid;
 }
@@ -11167,16 +11300,6 @@ function trOvPerfGo(gate) {
   if (typeof signInLabel === "function") signInLabel(b, t("tr.ov.perf.login")); else b.textContent = t("tr.ov.perf.login");
   b.addEventListener("click", () => { if (typeof planLoginBusy === "undefined" || !planLoginBusy) trackFeature("ov_perf_login"); if (typeof planSignIn === "function") planSignIn(b); });
   return b;
-}
-/* 這台電腦、全部帳戶那一頁:績效與曲線在有記錄的那個帳戶頁,原位留一行帶過去(spec overview-total-one-number-2026-12-28 §10)。
-   至少記過一筆、daemon 說得出是哪個帳戶才有;其他帳戶的頁不出。焦點帶到新那一頁的第一個標題 */
-function trOvRecGo() {
-  const frag = document.createDocumentFragment(), id = trOvPart() && TR.ov.total >= 1 ? trOvRec() : null; if (!id) return frag;
-  const name = trAcctList(trReport(), (v) => trVenueLabel(v, true)).find((a) => a.id === id).name, parts = t("tr.ov.recGo", { name: "\u0001" }).split("\u0001");
-  const b = trEl("button", "pf-act ov-hit ov-rec"); b.type = "button"; b.dataset.fk = "ov-rec"; b.title = name;
-  b.append(parts[0], trEl("span", "nm", name), parts[1] || "");
-  b.addEventListener("click", () => { trackFeature("ov_perf_acct"); trSetScope(id, () => { const h = $("tr-over").querySelector(".tr-tipb"); if (h) h.focus(); }); });
-  frag.appendChild(trSec(trTipLabel("label", t("tr.ov.perf.label"), t("tr.ov.recGoTip", { name })), b)); return frag;
 }
 function trOvPerf() {
   const frag = document.createDocumentFragment(), local = trOvLocal(), P = TR.ov.perf;
@@ -11271,6 +11394,8 @@ function trFlMoney(v, ccy, signed, noUnit) {
   const z = Number(s.replace(/,/g, "")) === 0;
   return (signed && !z ? (v > 0 ? "+" : "−") : "") + s + (ccy && !noUnit ? "\u00a0" + ccy : "");   // 金額與幣別之間不換行(設計稽核 B5)
 }
+// 總覽曲線的數字(小卡、讀屏、刻度),不帶幣別:TWD 整數,其他幣兩位
+const trOvNum = (v, ccy, signed) => (ccy !== TR_TXF_CCY ? trFmt2(v, signed) : signed ? trFlMoney(v, ccy, true, true) : trTwd(v));
 // 台北日(YYYY-MM-DD,api 已照日切算好)→ 畫面的字:框的事實句 MM/DD、表上 YYYY/MM/DD
 const trFlMD = (day) => (typeof day === "string" && day.length === 10 ? day.slice(5, 7) + "/" + day.slice(8, 10) : "—");
 const trFlYMD = (day) => (typeof day === "string" && day.length === 10 ? day.replace(/-/g, "/") : "—");
@@ -11357,7 +11482,7 @@ function trOvCurve(z) {
   const yr = new Date(trMs(series[0].t)).getFullYear() !== new Date(trMs(series[series.length - 1].t)).getFullYear();
   const frame = trEl("div", "ov-frame"), canvas = trEl("canvas", "ov-canvas"), tip = trEl("div", "cv-tip"), mk = trEl("div", "ov-marks");
   const tipD = trEl("span", "d"), tipV = trEl("span", "v"); tip.append(tipD, tipV); tip.hidden = true;
-  const unit = trOvUnit(isPnl ? TR.ov.perf : TR.ov.curve), money = (v) => trFmt2(v, isPnl) + (unit ? " " + unit : "");
+  const unit = trOvUnit(isPnl ? TR.ov.perf : TR.ov.curve), money = (v) => trOvNum(v, unit, isPnl) + (unit ? " " + unit : "");
   // 圖本身沒有可讀的數字:起訖值與筆數放進 label
   const first = series[0], last = series[series.length - 1];
   canvas.setAttribute("role", "img");
@@ -11374,7 +11499,7 @@ function trOvCurve(z) {
   frame.appendChild(tip); frag.appendChild(frame);
   if (cut > 0 && !isPnl) frag.appendChild(trEl("div", "pf-foot", t("tr.ov.basisNote")));
   if (TR.ov.curveLate && !isPnl) frag.appendChild(trEl("div", "pf-foot", t("tr.ov.curveUnreach")));
-  const opts = { marks, sel: TR.ov.sel, noDates: !!dd, yr };
+  const opts = { marks, sel: TR.ov.sel, noDates: !!dd, yr, unit };
   const draw = () => { trDrawCurve(canvas, series, isPnl, opts); if (ddc) trDrawDd(ddc, dd, TR.ov.geo, yr); };
   const full = () => { if (!canvas.isConnected) return; opts.sel = TR.ov.sel; draw(); trOvPlaceMarks(mk, marks, multi); };
   TR.ov.remark = full;
@@ -11469,7 +11594,7 @@ function trCurveRange(vs, isPnl) {
   if (hi - lo < 1e-9) { hi += 1; lo -= 1; }
   return [lo, hi];
 }
-/* o = { marks: [{ id, t, w, solid }], sel, noDates, yr }:資金異動記號(垂直 1px --chart-cutoff;虛線 3／3 = 系統猜的、實線 = 你標的;C-7.1、D-6)
+/* o = { marks: [{ id, t, w, solid }], sel, noDates, yr, unit }:資金異動記號(垂直 1px --chart-cutoff;虛線 3／3 = 系統猜的、實線 = 你標的;C-7.1、D-6)
    與記號鈕排列(trOvMarkLayout);最後一點是現在(p.now)時右下角寫「現在」、終點畫圓點,只有一點時畫那顆圓點、右下角不寫;有記號時繪圖區上緣讓出鈕列(列數 × 24 + 4,D-3)。有回撤圖時日期寫在回撤圖底下、主圖下緣收到 8(C-7) */
 function trDrawCurve(canvas, pts, isPnl, o) {
   o = o || {};
@@ -11478,9 +11603,10 @@ function trDrawCurve(canvas, pts, isPnl, o) {
   canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
   const ctx = canvas.getContext("2d"); ctx.scale(dpr, dpr);
   let [lo, hi] = trCurveRange(pts.map((p) => p.v), isPnl);
+  if (o.unit === TR_TXF_CCY && hi - lo < 3) { const m = (hi + lo) / 2; lo = m - 1.5; hi = m + 1.5; }   // 台幣刻度是整數:四個刻度至少各差 1,不寫成一樣的
   const span = hi - lo; lo -= span * 0.08; hi += span * 0.08;
   ctx.font = "12px " + trToken("--font-mono");   // 字全是數字與時間:canon canvas 字 12px、數字讀 --font-mono;先設字級再量字
-  const ticks = [0, 1, 2, 3].map((i) => lo + ((hi - lo) * i) / 3), labels = ticks.map((v) => trFmt2(v, isPnl) || "");
+  const ticks = [0, 1, 2, 3].map((i) => lo + ((hi - lo) * i) / 3), labels = ticks.map((v) => trOvNum(v, o.unit, isPnl) || "");
   // 右軸欄寬 = 最寬刻度字 + 8,下限 72、上限四成寬(同 report-wf.js 量字的做法)
   const labelW = labels.reduce((m, s) => Math.max(m, ctx.measureText(s).width), 0);
   const padL = 8, padR = Math.min(Math.max(72, Math.ceil(labelW) + 8), Math.floor(W * 0.4)), padB = o.noDates ? 8 : 22;
@@ -11913,6 +12039,7 @@ function trOrderErrText(sym, err, row, gone) {   // gone = 休市被拒的平倉
   if (p && p.kind === "market_closed" && row && row.halt_lifted === true) return t("tr.err.marketClosedRun", { sym });
   if (p && p.kind === "market_closed" && gone) return t("tr.err.marketClosedThen", { sym });
   if (trLevMarginRow(p, row)) return t("tr.err.marginLev", { sym, venue: trVenueLabel(row.exchange, true) });
+  if (p && p.kind === "region_blocked") return trRouteFill(t("tr.err.region"), { sym, venue: trRouteVenue(trAcctVenue(String((row || {}).exchange || ""))) || t("rh.other") });
   if (p && Object.prototype.hasOwnProperty.call(TR_REJECT_TEXT, p.kind)) return t(TR_REJECT_TEXT[p.kind], { sym });
   return t("tr.orderFailed", { sym, err: String(err == null ? "" : err).slice(0, 200) });
 }
@@ -11961,21 +12088,23 @@ const TR_WORD_STYLE = { __proto__: null, chase: "xw.chase", twap: "xw.twap", cus
 const TR_WORD_FRESH = 15 * 60000;   // 平不掉的每輪(最慢約 5 分鐘)再試,last_at 跟著更新;比這久沒動的那列是舊的(同 api STILL_BOOKED_MIN)
 function trWordCase(e) {
   if (!e || e.kind != null || e.unseen === true || e.close_all === true) return null;
-  if (e.still_booked === "occupied" && !trCloseResumed(e)) return "occupied";   // 用戶自己掛的平倉單佔住張數(CoinW);全部平倉時被擋的那列也算
+  if (["occupied", "settling", "region"].indexOf(e.still_booked) >= 0 && !trCloseResumed(e)) return e.still_booked;   // 用戶自己掛的平倉單佔住張數(CoinW)、交易所一直在結算、因地區限制不收單(KuCoin,用戶按的平倉才有);全部平倉那列也算
   if (trIsCloseAll(e.error)) return null;
   if (e.still_booked === "refused" || e.still_booked === "skipped") return e.still_booked;
+  if (e.leg === "entry" && e.entries_held === "region") return "held";   // 整家的新倉先不送(lib/portfolio)
   const style = typeof e.exec_style === "string" && e.exec_style in TR_WORD_STYLE;
   if (trWontClear(e) && (e.exec_filled === false || (e.exec_style == null && e.wont_clear !== "custom"))) return "wont";   // 下單方式出錯的要確定沒成交才算;沒帶 = 不知道(lib/execute._tell_failed)
   if (!style) return null;
   return e.exec_filled === true ? "filled" : e.exec_filled === false ? "none" : e.exec_style === "twap" ? "lost" : null;
 }
 // 平倉送不出去、不會自己好的原因(order_errors[] 的 wont_clear;lib/portfolio._wont_clear);不認得的值照舊。同 main.js p1WontClear
-const TR_WONT = ["key", "symbol", "reduce", "mode", "custom"], TR_WONT_STAY = ["mode", "custom"];   // 後兩種沒人動手,再試也一樣:不寫會再試
+const TR_WONT = ["key", "symbol", "reduce", "mode", "custom", "region"], TR_WONT_STAY = ["mode", "custom"];   // 後兩種沒人動手,再試也一樣:不寫會再試
 function trWontClear(e) { return e.leg === "reduce" && TR_WONT.indexOf(e.wont_clear) >= 0 ? e.wont_clear : null; }
 // → { why, todo }:原因、怎麼處理(沒有就是 "")。字照 designer exec-failed-and-app-stop-copy §7
 function trWontSay(r, e, off) {
   const c = trWontClear(e), v = trAcctVenue(String(e.exchange || "")), nm = v === PAPER ? "" : trRouteVenue(v), F = (k) => (nm ? trRouteFill(t(k), { venue: nm }) : "");   // 模擬帳戶沒有交易所可以去
   if (c === "symbol") return { why: t("xw.wcSymbol"), todo: "" };
+  if (c === "region") return { why: trRouteFill(t("xw.region"), { venue: nm || t("rh.other") }), todo: "" };
   if (c === "reduce") return { why: t("xw.wcReduce"), todo: F("xw.wcReduceDo") };
   if (c === "custom") return { why: t("xw.wcCustom"), todo: t(off ? "xw.wcCustomDoOff" : "xw.wcCustomDo") };
   if (c === "mode") return { why: trRouteFill(t("xw.wcMode"), { venue: nm || t("rh.other") }), todo: v === "okx" ? t("xw.wcOkxDo") : v === "bitget" ? t("xw.wcBitgetDo") : "" };
@@ -12007,9 +12136,18 @@ function trOrderWords(r, e, table) {
     const x = trWontSay(r, e, off); return { head: t(TR_WORD_STYLE[e.exec_style]), note: trWordJoin(t(off ? "xw.filledOff" : "xw.filled"), x.why, table || trBookedFresh(e) && !trBookedAfter(r, e) ? x.todo : "") };
   }
   if (k === "filled" || k === "none") return { head: t(TR_WORD_STYLE[e.exec_style]), note: t(k === "filled" ? (off ? "xw.filledOff" : "xw.filled") : off ? "xw.noneOff" : "xw.none"), why: true };
+  if (k === "settling") {   // 沒有下一輪:叫他過幾分鐘再平一次。部位不在了、之後平掉過、舊的那列只講原因
+    const live = trBookedOpen(r, e) && !trBookedAfter(r, e) && (table || trBookedFresh(e));
+    if (table && !trBookedFresh(e)) return { head: t("xw.booked"), note: t("xw.skipped"), act: live };   // 部位表那一行會一直掛著:結算早就過了,改寫一般那句(同網頁)
+    return { head: t("xw.booked"), note: trWordJoin(trRouteFill(t("xw.settling"), { venue: trRouteVenue(trAcctVenue(String(e.exchange || ""))) || t("rh.other") }), live && t("xw.settlingDo")), act: live };
+  }
+  if (k === "held" || k === "region") {   // 新倉先不送:停著就不說會再試。平倉那種部位表照舊標紅,怎麼處理寫在系統通知跟按下去的回覆
+    const why = trRouteFill(t("xw.region"), { venue: trRouteVenue(trAcctVenue(String(e.exchange || ""))) || t("rh.other") });
+    return k === "held" ? { head: t("xw.held"), note: trWordJoin(why, !halted && t("xw.heldWhy")) } : { head: t("xw.booked"), note: why, act: trBookedOpen(r, e) && !trBookedAfter(r, e) && (table || trBookedFresh(e)) };
+  }
   if (k === "occupied") {   // 撤掉就會平。停著、全部平倉那列(部位表只在沒在下單時掛)不會再送;部位不在了、之後平掉過、好一陣子沒再試的舊列只講原因
     const all = trIsCloseAll(e.error), live = trBookedOpen(r, e) && !trBookedAfter(r, e) && (table || (all ? off : trBookedFresh(e)));
-    return { head: t("xw.booked"), note: trWordJoin(t("xw.occupied"), live && t(off || all ? "xw.occupiedOff" : "xw.occupiedDo")), act: live };   // act = 還叫他撤單
+    return { head: t("xw.booked"), note: trWordJoin(t("xw.occupied"), live && trRouteFill(t(off || all ? "xw.occupiedOff" : "xw.occupiedDo"), { venue: trRouteVenue(trAcctVenue(String(e.exchange || ""))) || t("rh.other") })), act: live };   // act = 還叫他撤單
   }
   if (k === "wont") {   // 舊的那列只寫原因。合約不叫他自己去平(理由同下面),那句只在系統通知
     const x = trWontSay(r, e, off), live = trBookedOpen(r, e) && (table || trBookedFresh(e) && !trBookedAfter(r, e));
@@ -12034,7 +12172,7 @@ function trOrderWordsLine(w, e, lev) { return w.head + (LANG === "zh" ? "：" : 
    沒帶的欄位 = 讀不到,不能當成 false 或 [];列是機器原樣的,型別在這裡自己驗(同 api agent_events._route_fields) */
 const TR_ROUTE_RETRY_MAX = (6 * 3600 + 60) * 1000;   // 機器最久隔 6 小時再試一次;更遠的 next_retry_at 不算
 // 認得的交易所名;用戶自己接的、設定檔裡亂寫的回 null,不照印
-const TR_ROUTE_NAMES = { __proto__: null, hyperliquid: "Hyperliquid", coinw: "CoinW" };   // 開關關著時不在 CX_VENUES 裡
+const TR_ROUTE_NAMES = { __proto__: null, hyperliquid: "Hyperliquid", coinw: "CoinW", kucoin: "KuCoin" };   // 開關關著時不在 CX_VENUES 裡
 function trRouteVenue(v) {
   if (v === PAPER) return t("rh.paper");
   if (["capital", "president", "sinopac", "fubon"].indexOf(v) >= 0) return t(TR_BROKER_KEY[v]);
@@ -12064,7 +12202,7 @@ function trRouteSay(e, off) {
   const app = (nm) => (nm ? F("rh.app", { name: nm }) : t("rh.appOther")), left = h.how === "entry" && !h.why && !!h.old && !!h.left && h.left.length > 0;   // 舊的那家還有 Blave 的部位,這裡不會平
   const split = h.how === "entry" && h.why === "split_layout";   // CoinW 帳戶是分倉模式(lib/account_coinw.require_mode)
   const head = split ? t(off ? "rh.doneEntry" : "rh.split") : h.how === "all" ? t("rh.all") : h.how !== "entry" ? t("rh.some") : left ? F("rh.left", { old }) : !h.why && (!h.old || (h.left && !h.left.length)) ? t("rh.entry") : t("rh.bare");
-  const whose = (who, many) => (who ? F(many ? "rh.ofMany" : "rh.of", { who }) : ""), one = trRouteUniq(h.syms), sWhose = whose(trRouteSyms(h.syms), one.length > 3);
+  const whose = (who, many) => (who ? F(many ? "rh.ofMany" : "rh.of", { who }) : ""), one = trRouteUniq(h.syms), prod = (l) => (h.old === "fubon" || h.now === "fubon" ? l.map(trFbProd) : l), sWhose = whose(trRouteSyms(prod(h.syms)), one.length > 3);
   let why = "", todo = t("rh.doAsk"), close = "";
   if (h.why) {
     if (split) { why = t("rh.splitWhy"); todo = t(off ? "rh.doSplitOff" : "rh.doSplit"); }
@@ -12076,7 +12214,7 @@ function trRouteSay(e, off) {
   } else if (!h.old) why = F("rh.brokenEntry", { whose: sWhose });
   else {
     why = F(!nowNm ? (h.linked ? "rh.notBoth" : "rh.not") : h.linked === false ? "rh.gone" : h.linked ? "rh.both" : "rh.use", { whose: sWhose, old, now });
-    todo = h.linked !== false ? t("rh.doWalk") : left ? F("rh.doLeft", { old, left: trRouteSyms(h.left), app: app(oldNm) }) : t("rh.doSave");
+    todo = h.linked !== false ? t("rh.doWalk") : left ? F("rh.doLeft", { old, left: trRouteSyms(prod(h.left)), app: app(oldNm) }) : t("rh.doSave");
     // 〔暫停並關閉部位〕只平 Blave 那份才能叫他按,而且要兩家都平得到;帶帳戶的只平那個帳戶
     if (left && h.linked !== false) close = h.linked && h.own && !h.account ? t("rh.xButton") : F("rh.xOld", { app: app(oldNm) });
   }
@@ -12084,7 +12222,7 @@ function trRouteSay(e, off) {
     close = trRouteSpot(h, e) ? t("rh.xSpot") : h.how !== "elsewhere" || h.why || !nowNm ? t("rh.xAny")
       : F("rh.xNow", { app: h.now === PAPER ? app(oldNm) : !h.old || !h.left || !h.left.length ? app(nowNm) : oldNm ? F("rh.apps", { now, old }) : F("rh.appsOther", { now }) });
   }
-  return { head, why, line: split ? trWordJoin(why, todo) : why, rest: trWordJoin(todo, close), paper: h.paper, done: t(h.how === "entry" ? "rh.doneEntry" : "rh.doneAll"), sym: one.length === 1 ? one[0] : "" };
+  return { head, why, line: split ? trWordJoin(why, todo) : why, rest: trWordJoin(todo, close), paper: h.paper, done: t(h.how === "entry" ? "rh.doneEntry" : "rh.doneAll"), sym: one.length === 1 ? prod(one)[0] : "" };
 }
 /* 設定已經改好(同 api agent_overview 的 repaired、網頁 pfRouteFixed):列上的策略都不再指到舊的那家,或不再是壞的(不是文字)。機器不會回頭清列上的 next_retry_at。
    設定讀不到、帶帳戶的(是不是同一份沒查)、原因不在設定的,都不算。看整機那份設定:一個帳戶的視圖換過 exchanges(trAcctLens) */
@@ -12123,13 +12261,13 @@ const trRouteSig = (rows) => (Array.isArray(rows) ? rows : []).map((e) => (trRou
 // 部位表那一行:標題＋原因,修好就整行拿掉(trLiveOrderErrs)
 const trRouteLine = (w) => w.head + (w.line ? (LANG === "zh" ? "：" : ": ") + w.line : "");
 // 交給主行程的字(系統通知;main.js p1Words)
-const TR_WORD_KEYS = ["xw.chase", "xw.twap", "xw.custom", "xw.filled", "xw.filledOff", "xw.noneN", "xw.noneNOff", "xw.customMore", "xw.twapCut", "xw.twapCutWhat", "xw.twapCutDo", "xw.booked", "xw.skipped", "xw.refused", "xw.again", "xw.spot", "xw.occupied", "xw.occupiedDo", "xw.occupiedOff",
+const TR_WORD_KEYS = ["xw.chase", "xw.twap", "xw.custom", "xw.filled", "xw.filledOff", "xw.noneN", "xw.noneNOff", "xw.customMore", "xw.twapCut", "xw.twapCutWhat", "xw.twapCutDo", "xw.booked", "xw.skipped", "xw.refused", "xw.again", "xw.spot", "xw.occupied", "xw.occupiedDo", "xw.occupiedOff", "xw.settling", "xw.settlingDo", "xw.region", "xw.regionOut", "xw.regionOutAll", "xw.regionAgain", "xw.held", "xw.heldWhy",
   "xw.reduced", "xw.wcKey", "xw.wcKeyDo", "xw.wcHl", "xw.wcSymbol", "xw.wcSymbolOut", "xw.wcReduce", "xw.wcReduceDo", "xw.wcOkxDo", "xw.wcMode", "xw.wcBitgetDo", "xw.wcCustom", "xw.wcCustomDo", "xw.wcCustomDoOff",
   "rh.all", "rh.some", "rh.entry", "rh.left", "rh.bare", "rh.unread", "rh.broken", "rh.same", "rh.brokenEntry", "rh.gone", "rh.both", "rh.use", "rh.not", "rh.notBoth", "rh.doUnread", "rh.doAsk", "rh.doLeft", "rh.doSave", "rh.doWalk",
   "rh.xButton", "rh.xOld", "rh.xSpot", "rh.xNow", "rh.xAny", "rh.of", "rh.ofMany", "rh.name", "rh.and", "rh.symMore", "rh.stratMore", "rh.other", "rh.paper", "rh.app", "rh.appOther", "rh.apps", "rh.appsOther", "rh.split", "rh.splitWhy", "rh.doSplit", "rh.doSplitOff", "rh.doneEntry"];
 const trOrderWordLabels = () => TR_WORD_KEYS.reduce((o, k) => { o[k.replace(".", "_")] = t(k); return o; }, { xw_out: t("xw.out", { app: LANG === "zh" ? " {app}" : "{app}" }) });
 /* CoinW 停損那幾則是哪一句(標題、附註、級別共用;同網頁 pfStopCase、pfStopP1):先看 gave_up(連掛 3 次都查不到、已停手,不看 reason),再看 maybe_yours(分不出是誰掛的:不叫他直接撤或改),
-   最後才是 why。CoinW 其餘的 failed 與認不得的 reason 用通用句 not_done。null = 照原本的 reason 選 */
+   最後才是 why。停損跟著 Blave 帳本走的那幾家(follow),其餘的 failed 與認不得的 reason 用通用句 not_done。null = 照原本的 reason 選 */
 const TR_PROTECT_REASONS = ["partial", "restored", "missing", "resize_unseen", "took_yours", "stop_stuck", "stop_short", "left_to_user", "rejected", "rejected_gave_up", "locked_full", "locked"];
 function trProtectCase(d) {
   const has = (...ks) => ks.every((k) => typeof d[k] === "string" && !!d[k]);
@@ -12145,21 +12283,26 @@ function trProtectCase(d) {
   // 用戶自己在交易所把停損撤光、改到蓋不滿(Blave 不補掛),或改了價格、Blave 已經改回
   if (d.reason === "no_stop_by_user") return d.change === "cancelled" ? "user_off" : d.change === "resized" ? "user_resized" : "not_done";
   if (d.reason === "price_put_back") return "put_back";
-  // 停損先前被改大、之後 Blave 減碼:觸發時會多平(標題寫死 CoinW,別家的照共用標題;同網頁)
-  if (d.reason === "larger_by_user") return trAcctVenue(String(d.venue || "")) !== "coinw" ? null : has("price", "stop_qty", "qty") ? "larger" : "not_done";
+  if (d.reason === "closed_by_blave") return has("price", "qty") ? "closed_by_blave" : "not_done";   // 停損沒平掉、Blave 用市價補平了
+  // 停損先前被改大、之後 Blave 減碼:觸發時會多平(標題寫交易所名,讀不到是哪一家就用通用句)
+  const vn = trAcctVenue(String(d.venue || "")), follow = d.stops_follow_book === true || vn === "coinw";   // 機器帶的旗標(lib/venue_traits);沒帶的舊機器只有 CoinW
+  if ((d.reason === "larger_by_user" || d.reason === "larger_paused") && !(follow && vn)) return follow ? "not_done" : null;
+  if (d.reason === "no_take_profit") return vn ? "no_tp" : "not_done";   // 策略要停利,這家只掛停損
+  if (d.reason === "larger_by_user") return has("price", "stop_qty", "qty") ? "larger" : "not_done";
   // 下單暫停中 Blave 的部位變小,停損還是原本那麼大;讀不到停損單時寫掛的時候幾張
-  if (d.reason === "larger_paused") return trAcctVenue(String(d.venue || "")) !== "coinw" ? null : !has("price", "stop_qty", "qty") ? "not_done" : unsure ? "larger_paused_was" : "larger_paused";
+  if (d.reason === "larger_paused") return !has("price", "stop_qty", "qty") ? "not_done" : vn === "kucoin" ? (unsure ? "larger_one_was" : "larger_one") : unsure ? "larger_paused_was" : "larger_paused";   // KuCoin 的單子不能改數量:只叫他撤
+  if (d.reason === "larger_many" || (failed && d.why === "unread_many" && !unsure)) return !vn || !has("price", "stop_qty", "qty") || !(Number.isInteger(d.count) && d.count >= 2) ? "not_done" : failed || unsure ? "many_unread" : "larger_many";   // 停損拆成幾筆,加起來比 Blave 的部位大
   if (failed && unsure) return null;
   if (((failed && d.why === "price") || (d.reason === "stop_stuck" && d.change === "price")) && has("price")) return "old_price";
   if (failed && d.why === "unread" && has("price", "stop_qty", "qty")) return "over_unread";
   if (d.reason === "stops_alike") return has("price", "stop_qty") && Number.isInteger(d.count) && d.count >= 2 ? "alike" : "not_done";
-  return trAcctVenue(String(d.venue || "")) === "coinw" && TR_PROTECT_REASONS.indexOf(d.reason) < 0 ? "not_done" : null;
+  return follow && TR_PROTECT_REASONS.indexOf(d.reason) < 0 ? "not_done" : null;
 }
 // 部位沒有有效的停損停利,或停損平到用戶自己的;只差價格的停損還在、張數也對,P2(同 api level_for)
 function trProtectP1(d) {
   const c = trProtectCase(d), same = d.unsure === true && d.change !== "closed" && !!d.qty && d.stop_qty === d.qty;   // same = 分不出是誰掛的、數量又跟部位一樣:用戶不必做什麼(同 api notify._left_same)
   return c === "not_placed" || (c !== "old_price" && ((d.reason === "left_to_user" && (d.change === "closed" || (d.maybe_yours === true && !same)))
-    || ["missing", "rejected", "rejected_gave_up", "locked_full", "took_yours", "stop_stuck", "stop_short", "stops_alike", "no_stop_by_user"].includes(d.reason)));
+    || ["missing", "rejected", "rejected_gave_up", "locked_full", "took_yours", "stop_stuck", "stop_short", "stops_alike", "no_stop_by_user", "closed_by_blave"].includes(d.reason)));
 }
 function trEvLevel(type, d) {
   d = d || {};
@@ -12177,6 +12320,7 @@ function trEvLevel(type, d) {
   if (trEvRepeat(type, d)) return 2;
   if (type === "order_error" && (trRouteHeld(d) || { paper: d.exchange === "paper" }).paper) return 2;   // 模擬沒有真錢在風險上:同 api level_for。先不送的單看現在用的那一家,不看機器的 exchange
   if (type === "protect_not_resized" && trProtectP1(d)) return 1;   // 部位沒有有效的停損停利,或停損平到用戶自己的:同 api level_for
+  if (type === "close_order_cut") return d.gone === true ? 2 : 3;   // 整張撤掉才通知:同 api level_for
   if (type === "command_expired") { const x = trExpired(d); return x.close ? 1 : x.what.length ? 2 : 3; }
   if (type === "close_all_unsure") return 1;
   if (type === "halt_unsure") return d.exchange === "paper" ? 2 : 1;   // 只有模擬帳戶:同 api level_for
@@ -12256,7 +12400,12 @@ function trCloseSoon(e, nowMs) { return !!e && typeof e === "object" && trCloseW
 /* 策略自己的平倉結果不明(order_unconfirmed):先講成交了多少,再叫他等到有結果。下單停著時不講會再送。同網頁 pfCloseWaitsSay。
    連續沒有確認收單的(streak,第 2 張起):叫他先暫停再自己平;不跳通知的那幾張(silent)也帶 streak、同一句。已成交幾口的不是沒有確認,照原本那句。
    沒帶 close_waits、只帶 reduce_only 的是台灣四家收了單、下一筆平倉不等它的那種:不寫要等多久,也不說會再送。都不是回 null */
+// 富邦的單過了等的時間還是查不到(overdue,同一張單的第二列;designer fubon-market-open copy-lots §4):叫他自己去看、去平,不再寫最多等多久。同 main.js p1CloseWaits
+function trOverdueKey(e) {
+  return e.overdue === true && e.stuck !== true && e.close_all !== true && trAcctVenue(String(e.exchange || "")) === "fubon" ? (e.reduce_only === true ? "tr.err.overdueClose" : "tr.err.overdueEntry") : null;
+}
 function trCloseWaitsSay(r, e) {
+  if (trOverdueKey(e)) return t(trOverdueKey(e));
   const plain = e.stuck !== true && e.close_all !== true, some = trCloseSome(e) && plain, say = (k) => trSent2(t(some ? "tr.err.closePartFilled" : "tr.err.closeMayFilled"), t(k));
   if (e.close_waits !== true) return e.reduce_only === true && plain && e.entry_waits !== true && !trEntryStreak(e) && trTwFutVenue(trAcctVenue(String(e.exchange || ""))) ? say("tr.err.closeWaitNone") : null;
   if (plain && !some && e.reduce_only === true && Number.isInteger(e.streak) && e.streak >= 2) return (trHaltedNow(r, e) ? ["tr.err.closeStreakHalted"] : ["tr.err.closeStreak", "tr.err.closeStreakDo"]).map((k) => trUbSay(k, { n: e.streak, app: trPadLatin(trUbApp(String(e.account || e.exchange || ""))) })).join(LANG === "zh" ? "" : " ");
@@ -12351,7 +12500,7 @@ function trCloseSeenMs(e) {
 const TR_CLOSE_FACT = { no_fill: "tr.ov.evUnconfirmedReleasedCloseAllNone", no_fill_open: "tr.ov.evUnconfirmedReleasedCloseAllNone", ended: "tr.ov.evUnxEnded", queued_open: "tr.ov.evUnxWaitOpen", no_record: "tr.ov.evUnxNoRecord" };
 function trCloseFactSay(kind, d) {
   if (kind !== "manual_close_required") return null;
-  const c = trCloseCase(kind, d); if (!c && (d.reason === "snapshot_lag" || d.reason === "queued")) return null;
+  const c = trCloseCase(kind, d); if (!c && (d.reason === "snapshot_lag" || d.reason === "queued" || (d.exchange != null && d.exchange !== "capital"))) return null;   // 退路那句是群益的
   return t(c ? TR_CLOSE_FACT[c] : "tr.ov.evManualClose", { broker: c ? t(TR_BROKER_KEY[d.exchange]) : "", at: trTwHm(d.until) });
 }
 // 休市被拒、叫用戶開盤後自己平的那一列(manager/flatten._refuse_tw_futures)。halt_lifted 那句本來就沒停著,不算。同網頁 pfCloseShut
@@ -12711,6 +12860,8 @@ function trEventText(type, d, strat, unx, ms) {   // unx = trUnxMode,只有平�
   // Bitget 換帳戶類型後倉位全對上、自動恢復(P3,只進事件列;對不上的那一種走 halt)
   // stops_unknown:Blave 自己的下單紀錄讀不到,說不出我方止損還在不在(仍是 P3,註解講一句)
   if (type === "venue_mode_switched" && d.venue === "bitget") return out(t(d.mode === "classic" ? "tr.ov.evBitgetClassic" : "tr.ov.evBitgetUta"), d.stops_unknown === true ? t("tr.ov.evBitgetStopsUnknown") : null);
+  // 用戶自己掛的平倉單被 KuCoin 撤掉或改小(P3,只進事件列;整張撤掉 gone 是 P2,會通知)
+  if (type === "close_order_cut" && trAcctVenue(String(d.venue || "")) === "kucoin") return out(t("tr.ov.evCloseCut"), t("tr.ov.evCloseCutNote"));
   // 換完倉位都對上、但 Blave 掛過止損的腿在 Bitget 上不見了(P1;下單照常、不補掛)。讀不到計畫單時當成不見,標題照實講讀不到
   if (type === "venue_stops_missing" && d.venue === "bitget") {
     const legs = (Array.isArray(d.legs) ? d.legs : []).filter((x) => x && typeof x.symbol === "string" && (x.side === "long" || x.side === "short"));
@@ -12763,10 +12914,10 @@ function trEventText(type, d, strat, unx, ms) {   // unx = trUnxMode,只有平�
   if (type === "execution_fallback_market") return out(t("tr.ov.evExecFallback"), t("tr.ov.evExecFallbackNote"));
   // 卡住被監看殺掉時那腿還在送(cause hang,0.1.58):講可能已成交、不要手動補單,同結果不明那句
   if (type === "execution_interrupted" && d.cause === "hang") {
-    const sym = trHangKeys(d.keys);
+    const sym = trFbSyms(d, trHangKeys(d.keys));
     // 帶帳戶 = 只停了那一個帳戶:不講整台、指那個帳戶自己的鈕
-    if (typeof d.account === "string" && d.account) return out(t("tr.ov.evExecHang"), sym ? t("tr.ov.evExecHangAcctNote", { sym }) : t("tr.ov.evExecHangAcctNoteNosym"));
-    return out(t("tr.ov.evExecHang"), sym ? t("tr.ov.evHaltUnconfirmedNote", { sym }) : t("tr.ov.evHaltUnconfirmedNoteNosym"));
+    if (typeof d.account === "string" && d.account) return out(t("tr.ov.evExecHang"), sym ? trFbTidy(d, t("tr.ov.evExecHangAcctNote", { sym })) : t("tr.ov.evExecHangAcctNoteNosym"));
+    return out(t("tr.ov.evExecHang"), sym ? trFbTidy(d, t("tr.ov.evHaltUnconfirmedNote", { sym })) : t("tr.ov.evHaltUnconfirmedNoteNosym"));
   }
   if (type === "execution_interrupted" && trTwapSym(d)) { const w = trTwapCut(); return out(w.head, w.note, null, trTwapSym(d)); }
   if (type === "execution_interrupted") return out(t("tr.ov.evExecInterrupted"), t("tr.ov.evExecInterruptedNote"));
@@ -12787,7 +12938,7 @@ function trEventText(type, d, strat, unx, ms) {   // unx = trUnxMode,只有平�
     const toSet = (q) => { const c = d.contracts; return !q || !Number.isInteger(c) || c <= 0 ? q : c === 1 ? t("tm.qtyContract", { qty: q }) : t("tm.qtyContracts", { qty: q, c: c.toLocaleString("en-US") }); };   // 要用戶到 app 填的數量:CoinW 那格填的是張
     const sKind = d.stop_kind === "tp" ? "tm.stopTp" : d.stop_kind === "both" ? "tm.stopBoth" : "tm.stopSl";
     const at = (x) => str(x).slice(0, 40).replace("/", LANG === "zh" ? "／" : " / "), P = { price: at(d.price), n: str(d.stop_qty).slice(0, 32), qty: str(d.qty).slice(0, 32) }, to = toSet(P.qty);
-    const row = (title, note) => { const o = out(title, side && note, null, side ? str(d.symbol).replace(/@spot$/, "").slice(0, 40) || null : null, side && t(side)); o[7] = side ? v.venue || null : null; return o; }, inHead = v.venue === trVenueLabel("coinw", true);
+    const row = (title, note) => { const o = out(title, side && note, null, side ? str(d.symbol).replace(/@spot$/, "").slice(0, 40) || null : null, side && t(side)); o[7] = side ? v.venue || null : null; return o; }, vName = trVenueLabel(trAcctVenue(String(d.venue || "")), true);
     /* 不照 reason 選句的那幾種(trProtectCase)。句子要的值有一個沒有就換成通用那句;alike 的 {n} 是張數。連掛 3 次那則可能沒帶是停損還是停利 */
     const kase = trProtectCase(d);
     if (kase) {
@@ -12795,17 +12946,22 @@ function trEventText(type, d, strat, unx, ms) {   // unx = trUnxMode,只有平�
       const [hk, nk, ...need] = { not_placed: ["tr.ov.evProtectNotPlaced", "tr.ov.evProtectNotPlacedNote"], maybe_unread: ["tr.ov.evProtectUnread", "tr.ov.evProtectNotDoneNote"], maybe_gone: ["tr.ov.evProtectUnread", "tr.ov.evProtectMaybeGoneNote", "price"], maybe_closed: many ? ["tr.ov.evProtectMaybeClosed", "tr.ov.evProtectMaybeClosedManyNote", "price", "n", "count"] : ["tr.ov.evProtectMaybeClosed", "tr.ov.evProtectMaybeClosedNote", "price", "n"],
         maybe_size: ["tr.ov.evProtectMaybeSize", !many ? "tr.ov.evProtectMaybeSizeNote" : d.count >= 3 ? "tr.ov.evProtectMaybeSizeManyNote" : "tr.ov.evProtectMaybeSizeTwoNote", "price", "n", "to"], maybe_was: ["tr.ov.evProtectMaybeSize", "tr.ov.evProtectMaybeSizeWasNote", "price", "n", "to"], maybe_short: ["tr.ov.evProtectShort", "tr.ov.evProtectNotDoneNote"], old_price: ["tr.ov.evProtectOldPrice", "tr.ov.evProtectOldPriceNote", "price"], over_unread: ["tr.ov.evProtectUnread", "tr.ov.evProtectOverUnreadNote", "price", "n", "to"],
         alike: ["tr.ov.evProtectAlike", "tr.ov.evProtectAlikeNote", "price", "n"], not_done: ["tr.ov.evProtectNotDone", "tr.ov.evProtectNotDoneNote"],
-        user_off: ["tr.ov.evProtectMissing", "tr.ov.evProtectUserOffNote"], user_resized: ["tr.ov.evProtectShort", "tr.ov.evProtectUserResizedNote", "price", "n", "qty"], put_back: ["tr.ov.evProtectPutBack", "tr.ov.evProtectPutBackNote", "price", "user_price"], larger: ["tr.ov.evProtectEnlarged", "tr.ov.evProtectEnlargedNote", "price", "n", "to"],
-        larger_paused: ["tr.ov.evProtectLargerPaused", "tr.ov.evProtectLargerPausedNote", "price", "n", "to"], larger_paused_was: ["tr.ov.evProtectLargerPaused", "tr.ov.evProtectOverUnreadNote", "price", "n", "to"] }[kase];
+        user_off: ["tr.ov.evProtectMissing", "tr.ov.evProtectUserOffNote"], user_resized: ["tr.ov.evProtectShort", "tr.ov.evProtectUserResizedNote", "price", "n", "qty"], put_back: ["tr.ov.evProtectPutBack", "tr.ov.evProtectPutBackNote", "price", "user_price"], larger: ["tm.evProtectEnlargedTitle", "tr.ov.evProtectEnlargedNote", "price", "n", "to"],
+        no_tp: ["tm.evProtectNoTpTitle", "tm.evProtectNoTp"], closed_by_blave: ["tr.ov.evProtectClosed", "tr.ov.evProtectClosedNote", "price", "qty"],
+        larger_paused: ["tm.evProtectLargerPausedTitle", "tr.ov.evProtectLargerPausedNote", "price", "n", "to"], larger_paused_was: ["tm.evProtectLargerPausedTitle", "tr.ov.evProtectOverUnreadNote", "price", "n", "to"],
+        larger_one: ["tm.evProtectLargerPausedTitle", "tr.ov.evProtectOneNote", "price", "n"], larger_one_was: ["tr.ov.evProtectUnread", "tr.ov.evProtectOneWasNote", "price", "n"],
+        larger_many: ["tm.evProtectLargerPausedTitle", "tr.ov.evProtectManyNote", "price", "n", "to", "count"], many_unread: ["tr.ov.evProtectUnread", "tr.ov.evProtectManyWasNote", "price", "n", "to", "count"] }[kase];
       const stop = t(kase === "maybe_size" && d.why === "tp_short" ? "tm.stopTp" : kase === "not_placed" && d.stop_kind !== "sl" && d.stop_kind !== "tp" ? "tm.stopBoth" : sKind);
       // 值不齊:他自己改小的不是「還沒改好」,只留標題;改回價格的不寫價格
-      const full = need.every((k) => V[k]), short = kase === "user_resized" ? null : kase === "put_back" ? "tr.ov.evProtectPutBackBareNote" : "tr.ov.evProtectNotDoneNote";
-      const o = row(t(hk, { stop, n: many }).replace(/^[a-z]/, (c) => c.toUpperCase()), full || short ? t(full ? nk : short, need.length ? V : undefined) : null);
-      if (/^larger/.test(kase) && inHead) o[7] = null;   // 標題已經寫了 CoinW;加開的帳戶照寫帳戶名
+      const titled = /Title$/.test(hk), full = need.every((k) => V[k]), short = kase === "user_resized" ? null : kase === "put_back" ? "tr.ov.evProtectPutBackBareNote" : "tr.ov.evProtectNotDoneNote";
+      const o = row(t(hk, titled ? { stop, venue: vName } : { stop, n: many }).replace(/^[a-z]/, (c) => c.toUpperCase()), full || short ? t(full ? nk : short, need.length ? V : titled ? { venue: vName } : undefined) : null);
+      if (titled && v.venue === vName) o[7] = null;   // 標題(…Title 那幾句)已經寫了交易所;加開的帳戶照寫帳戶名
       return o;
     }
     if (d.reason === "stop_stuck" || d.reason === "stop_short") {
       const short = d.reason === "stop_short", paused = d.paused === true;
+      // 觸發了、自己的數量也沒平完(KuCoin 觸發時送的市價單會只成交一部分)
+      if (short && d.change === "unfilled") return row(t("xw.booked"), P.price && P.n && P.qty ? trWordJoin(t("tr.ov.evProtectUnfilledNote", { stop: t(sKind), price: P.price }), t("tm.evProtectUnfilledLeft", { qty: P.qty }), t("tm.evProtectUnfilledFix", { venue: vName })) : null);
       const key = short ? (d.change === "stuck" ? "tr.ov.evProtectShortSetNote" : d.change === "fired" ? "tr.ov.evProtectShortFiredNote" : null)
         : d.change === "closed" ? "tr.ov.evProtectStuckClosedNote" : d.change === "moved" ? (paused ? "tr.ov.evProtectStuckMovedPausedNote" : "tr.ov.evProtectStuckMovedNote")
         : d.change === "both" ? "tr.ov.evProtectStuckBothNote" : null;
@@ -12821,7 +12977,7 @@ function trEventText(type, d, strat, unx, ms) {   // unx = trUnxMode,只有平�
       return row(t(took ? "tr.ov.evProtectTook" : closed ? "tr.ov.evProtectLeftClosed" : "tr.ov.evProtectLeftSize", { stop }), note);
     }
     const own = { restored: ["tr.ov.evProtectRestored", null],
-      missing: d.unsure === true ? ["tr.ov.evProtectMissingUnsure", d.paused === true ? "tr.ov.evProtectMissingUnsurePausedNote" : "tr.ov.evProtectMissingUnsureNote"] : ["tr.ov.evProtectMissing", d.paused === true ? "tr.ov.evProtectMissingPausedNote" : "tr.ov.evProtectMissingNote"],
+      missing: d.unsure === true ? ["tr.ov.evProtectMissingUnsure", d.paused === true ? "tr.ov.evProtectMissingUnsurePausedNote" : "tr.ov.evProtectMissingUnsureNote"] : ["tr.ov.evProtectMissing", d.past === true ? "tr.ov.evProtectRejectedPastNote" : d.why === "region" ? "tr.ov.evProtectMissingRegionNote" : d.paused === true ? "tr.ov.evProtectMissingPausedNote" : "tr.ov.evProtectMissingNote"],
       resize_unseen: ["tr.ov.evProtectNotResized", "tr.ov.evProtectResizeUnseenNote"],
       rejected: ["tr.ov.evProtectRejected", d.replaced === true ? "tr.ov.evProtectRejectedReplacedNote" : d.past === true ? "tr.ov.evProtectRejectedPastNote" : "tr.ov.evProtectRejectedNote"],
       rejected_gave_up: ["tr.ov.evProtectGaveUp", "tr.ov.evProtectGaveUpNote"],
@@ -12829,7 +12985,7 @@ function trEventText(type, d, strat, unx, ms) {   // unx = trUnxMode,只有平�
     const hk = Object.prototype.hasOwnProperty.call(own, d.reason) ? own[d.reason] : null;
     if (!side || (!hk && d.reason !== "failed" && d.reason !== "partial")) return out(t(hk ? hk[0] : "tr.ov.evProtectNotResized"), null);
     const note = hk ? hk[1] : d.reason === "partial" ? "tr.ov.evProtectPartial" : d.change === "up" ? "tr.ov.evProtectFailedUp" : d.change === "down" ? "tr.ov.evProtectFailedDown" : "tr.ov.evProtectFailedRetry";
-    const o = out(t(hk ? hk[0] : "tr.ov.evProtectNotResized"), note ? t(note) : null, null, str(d.symbol).replace(/@spot$/, "").slice(0, 40) || null, t(side));
+    const o = out(t(hk ? hk[0] : "tr.ov.evProtectNotResized"), note ? (note === "tr.ov.evProtectMissingRegionNote" ? t(note, { venue: trRouteVenue(trAcctVenue(String(d.venue || ""))) || vName }) : t(note)) : null, null, str(d.symbol).replace(/@spot$/, "").slice(0, 40) || null, t(side));
     o[7] = v.venue || null; return o;
   }
   // kind 只有 overdue/abandoned;認不得的照樣是通用句(同網頁)
@@ -12863,6 +13019,7 @@ function trEventText(type, d, strat, unx, ms) {   // unx = trUnxMode,只有平�
       const broker = t(Object.prototype.hasOwnProperty.call(TR_BROKER_KEY, d.exchange) ? TR_BROKER_KEY[d.exchange] : "tr.ov.brokerOther");
       return out(t("tr.ov.evManualCloseQueued", { broker }), null, null, syms);
     }
+    if (d.exchange != null && d.exchange !== "capital") return null;   // 這句是群益的
     return out(t("tr.ov.evManualClose"), t("tr.ov.evManualCloseNote"), null, syms);
   }
   if (type === "close_quota_out") return out(t("tr.ov.evCloseQuotaOut"), t("tr.ov.evCloseQuotaOutNote", { broker: t(TR_BROKER_KEY[d.exchange] || "tr.ov.brokerOther") }), null, str(d.symbol).replace(/@spot$/, "") || null);
@@ -13098,7 +13255,7 @@ function trOvEvents(r, z) {
   // 標題「部位對不上」＋標的(mono)＋「— 先到{venue}核對」,tooltip 是機器那句原因(口數、送單前後),同雲端那一列
   // 看著全部帳戶時,各帳戶自己的暫停也看(右欄寫是哪一個)
   const unxRows = (h, id) => trHaltUnexplained(h).filter((u) => !unxSeen(id || u.account, u.park_id)).forEach((u) => { if (u.park_id) unxDone.push([id || u.account || "", u.park_id]); push(trMs(u.at), (body) => trEvBody(body, t("tr.ov.evHaltUnexplained"),
-    t("tr.ov.evHaltUnexplainedNote", { venue: trUnxVenue(u) }), 1, typeof u.reason === "string" && u.reason ? u.reason : null, null, trUnxSym(u) || null, null, null), id ? { account: id } : null); });
+    t("tr.ov.evHaltUnexplainedNote", { venue: trUnxVenue(u) }), 1, typeof u.reason === "string" && u.reason ? u.reason : null, null, trFbSyms(u, trUnxSym(u) || null), null, null), id ? { account: id } : null); });
   unxRows(halt); if (!r.__acct) (r.trade_accounts || []).forEach((a) => a && unxRows(a.halt, a.id));
   trUnconfirmedRows(r.order_errors).forEach(({ e, ms }) => {
     const unx = trUnxApart(r, e, trUnxMode(r, e)), notFilled = unx !== "here" && trCloseNotFilled(e), gone = trCloseRowGone(e);
@@ -13107,7 +13264,7 @@ function trOvEvents(r, z) {
     if (/^stop_records_/.test(e.kind) && TR.env === "cloud" && ui.some((ev) => trHeldSame(r, ev, e))) return;   // 平台事件流已經有同一則
     if (!notFilled && TR.env === "cloud" && trManualCloseKnown(e) && ui.some((ev) => trManualCloseSame(ev, e))) return;   // 平台事件流已經有同一句
     push((notFilled && trCloseSeenMs(e)) || ms, (body) => {
-      const sym = String(e.symbol || "").replace(/@spot$/, ""), raw = String(e.error || e.message || ""), twn = trTwName(sym), tw = trTwNameEl(sym);
+      const sym = trFbSyms(e, String(e.symbol || "").replace(/@spot$/, "")), raw = String(e.error || e.message || ""), twn = trTwName(sym), tw = trTwNameEl(sym);
       const strat = trStratEl(e.strategies);
       const tail = (note) => { body.append(" ", trEl("span", "mono", sym)); if (tw) body.appendChild(tw); if (strat) body.append(" ", strat); body.append(" ", trEl("span", "dim", "— " + trArrowNb(note))); };
       const route = trRouteSay(e, trHaltedNow(r, e));
@@ -13139,7 +13296,7 @@ function trOvEvents(r, z) {
       if (ask) { body.appendChild(trEl("span", "err", ask[0])); tail(ask[1]); return; }
       if (e.kind === "order_unconfirmed") {   // 停車的單(lib/portfolio):原文不進畫面,講後果
         if (e.close_all === true) { body.appendChild(trEl("span", "err", t("tr.ov.evUnconfirmedCloseAll"))); tail(t(unx || gone ? "tr.ov.evUnxUnconfirmed" : "tr.ov.evUnconfirmedCloseAllNote")); return; }
-        body.appendChild(trEl("span", "err", t(e.stuck === true ? "tr.ov.evUnconfirmedStuck" : "tr.ov.evUnconfirmed")));
+        body.appendChild(trEl("span", "err", t(e.stuck === true || trOverdueKey(e) ? "tr.ov.evUnconfirmedStuck" : "tr.ov.evUnconfirmed")));
         tail((e.stuck !== true && trCloseWaitsSay(r, e)) || trEntryStreak(e) || t(e.stuck === true ? "tr.ov.evUnconfirmedStuckNote" : e.entry_waits === true ? "tr.err.unconfirmedEntryWaits" : "tr.ov.evUnconfirmedNote"));
         return;
       }
@@ -13151,14 +13308,15 @@ function trOvEvents(r, z) {
       }
       if (/^stop_records_/.test(e.kind)) { const x = trEventText(e.kind, e), past = e.kind === "stop_records_unread" && trHeldPast(r, e, ms, ui); trEvBody(body, x[0], past ? null : x[1], past ? 3 : x[2], null, e.count); return; }
       const book = trBookRow(e);
-      if (book) { trEvBody(body, book.head, book.note, trBookLevel(e.kind, e), null, e.count, book.code); return; }
+      if (book && trCfgPast(r, e)) { trEvBody(body, t("tr.head.cfgRead"), t("tr.ov.evRecovered"), 3, null, e.count); return; }
+      if (book) { trEvBody(body, book.head, book.note, trBookLevel(e.kind, e), null, e.count, trFbSyms(e, book.code)); return; }
       if (TR_OWN_WORDS.includes(e.kind) && raw) { body.append(trEl("span", "", trOwnWords(e, raw)), " ", trEl("span", "mono", sym)); if (tw) body.appendChild(tw); return; }
       if (TR_TW_NOTICE[e.kind]) { body.appendChild(trEl("span", "err", t(TR_TW_NOTICE[e.kind]))); tail(raw.slice(0, 300)); return; }
       // 統一回覆休市、下個時段再送(kind broker_session_closed;api P3):一般字、照 kind 組句(不印機器原句,design review M8),不掛「下單失敗」
       if (e.kind === "broker_session_closed") { body.appendChild(trEl("span", "", t("tr.ov.evBrokerShut"))); trEvCount(body, e.count); body.append(" ", trEl("span", "mono", sym)); return; }
       const cd = trCloseDeferred(e, TR.env === "cloud");
       if (cd) {   // 一列可能是幾個 key(逗號串起):各自去掉 @spot
-        body.append(trEl("span", "", t(cd.title)), " ", trEl("span", "mono", String(e.symbol || "").split(",").map((s) => s.replace(/@spot$/, "")).join(", ")));
+        body.append(trEl("span", "", t(cd.title)), " ", trEl("span", "mono", trFbSyms(e, String(e.symbol || "").split(",").map((s) => s.replace(/@spot$/, "")).join(", "))));
         // 延後那列不帶附註:標題已講等開盤(copy #8 不重述標題,設計稽核 0153 #2);部位表那一行沒標題,照帶。取消那列的附註講原因,留著
         // 時鐘量不到／差超過一小時那列(clock unmeasured／far)附註講的是標題沒講的事(不是休市),照帶
         if (cd.note && (cd.cancel || e.clock === "unmeasured" || e.clock === "far")) body.append(" ", trEl("span", "dim", "— " + t(cd.note)));
@@ -13170,7 +13328,7 @@ function trOvEvents(r, z) {
         body.append(" ", trEl("span", "dim", "— " + t("tr.ov.evResumedMidwayNote"))); return;
       }
       const say = trCloseRowText(e, null, unx);
-      if (say) { trEvBody(body, say.head, say.note, say.plain ? 3 : trEvLevel(e.kind || "order_error", e), say.tip, e.count, say.code); return; }
+      if (say) { trEvBody(body, say.head, say.note, say.plain ? 3 : trEvLevel(e.kind || "order_error", e), say.tip, e.count, trFbSyms(e, say.code)); return; }
       if (e.unseen === true) {   // 平倉沒成交、帳戶也讀不到部位(lib/portfolio):單可能沒送出去,不叫下單失敗
         body.appendChild(trEl("span", trEvClass(trEvLevel("order_error", e)), t("tr.ov.evCloseUnfilled"))); trEvCount(body, e.count); tail(t("tr.ov.evCloseUnfilledNote")); return;
       }
@@ -13183,7 +13341,7 @@ function trOvEvents(r, z) {
       body.appendChild(trEl("span", shut ? "" : trEvClass(trEvLevel("order_error", e)), t("tr.ov.evErr")));
       trEvCount(body, e.count);   // lib/portfolio._record_order_error 同標的同原因併成一列、累加 count
       if (strat) body.append(" ", strat);
-      if (trOrderErrParse(raw, e)) body.append(" ", trEl("span", "dim", "— " + trArrowNb(trOrderErrText(twn ? sym + " " + twn : sym, raw, e, shut))));   // 認得的原因:整句在地化(句子自己帶標的;台股帶名字)
+      if (trOrderErrParse(raw, e)) body.append(" ", trEl("span", "dim", "— " + trArrowNb(trFbTidy(e, trOrderErrText(twn ? sym + " " + twn : sym, raw, e, shut)))));   // 認得的原因:整句在地化(句子自己帶標的;台股帶名字)
       else { body.append(" ", trEl("span", "mono", sym)); if (tw) body.appendChild(tw); body.append(" ", trEl("span", "dim", "— " + raw.slice(0, 160))); }
     }, null, e, e.kind || "order_error");
   });
@@ -13193,6 +13351,7 @@ function trOvEvents(r, z) {
     if (evOther(evd)) return;
     const txt = trEvFailRow(ev, evd, trEventText(ev.type, evd, trEvStrat(evd.strategy, ev.strategy_label)), r, failLatest);
     if (!txt) return;
+    txt[4] = trFbSyms(evd, txt[4]);
     push(trMs(ev.ts), (body) => {
       trEvBody(body, txt[0], txt[1], txt.recovered ? txt[2] : trEvApiLevel(ev) || txt[2], txt[3], ev.count, txt[4], txt[5], txt[6], txt[7]);
       if (txt.ask) trEvFailAskBtn(body, ev, evd, txt[6]);
@@ -13375,6 +13534,11 @@ function cxIpChip(ip) {
 /* Binance 以外的四家:句子不能寫死「Binance」。REJECTED = 那一家拒絕(runtime 讀帳戶失敗,原因已遮過金鑰);UNKNOWN = 回了但不是權益;
    NO_CHECK = 這台的 lib 還沒有那一家的帳戶讀取器(更新之前);LIB_BROKEN = 那支 lib 在、但載入失敗(這台電腦的程式壞了,
    不歸咎交易所,叫人回報) */
+/* KuCoin 擋下的帳戶與金鑰 → 那一句;不是就 null。第三方、過期、沒有合約權限、版本太舊,用戶做的是同一件事,共用一句。
+   lib/account_kucoin 的每個標記都要在這裡(tests/check_kucoin_surfaces.py) */
+const CX_KUCOIN_TEXT = { kucoin_uta_unsupported: "cx.err.kucoinUta", kucoin_key_site: "cx.err.kucoinSite", kucoin_key_third_party: "cx.err.kucoinKey", kucoin_key_expired: "cx.err.kucoinKey",
+  kucoin_key_no_futures: "cx.err.kucoinKey", kucoin_key_old: "cx.err.kucoinKey", kucoin_key_newer: "cx.chk.noCheckV", region_blocked: "cx.err.kucoinRegion" };
+function cxKucoinText(err) { const k = CX_KUCOIN_TEXT[trErrToken(err)]; return k ? t(k, { venue: trRouteVenue("kucoin") }) : null; }
 function cxChkTextVenue(r) {
   const c = r && r.code, name = trVenueLabel(CXF.venue, true), d = (r && r.detail) || {};
   if (c === "BAD_KEY_FORMAT") return t("cx.chk.keyFormatV", { venue: name });
@@ -13383,6 +13547,8 @@ function cxChkTextVenue(r) {
   if (c === "REJECTED" && trErrToken(d.reason) === "bitget_uta_unsupported") return t("cx.err.bitgetUta");
   if (c === "REJECTED" && trErrToken(d.reason) === "bitget_copy_trading_key") return t("cx.err.bitgetCopyKey");
   if (c === "REJECTED" && trErrToken(d.reason) === "coinw_split_layout") return t("cx.err.coinwSplit");
+  if (c === "REJECTED" && cxKucoinText(d.reason)) return cxKucoinText(d.reason);
+  if (c === "REJECTED" && CXF.venue === "kucoin" && /code=40000[3-6]\b/.test(String(d.reason || ""))) return t("cx.chk.ipOrKeyV", { venue: name });   // 金鑰、密碼、簽名、IP 被拒:同雲端那一句
   if (c === "REJECTED") return trErrToken(d.reason) === "okx_account_mode" ? t("cx.err.okxMode") : t("cx.chk.rejectedV", { venue: name, reason: String(d.reason || "—").slice(0, 200) });
   // 這兩家以外的 IP 畫在錯誤句下面、而且查得到才畫(cxIpAddFor):句子不指「上面的 IP」,也不寫死 Binance
   if (c === "TRADING_DISABLED") return t("cx.chk.tradingV", { venue: name });
@@ -13400,7 +13566,7 @@ function cxChkText(r) {
   if (CXF.env === "cloud") return cxChkTextCloud(r);
   return c === "TRADING_DISABLED" ? (CXF.ip ? t("cx.chk.trading") : t("cx.chk.tradingNoIp"))
     : c === "IP_OR_KEY" ? t("cx.chk.ipOrKey") : c === "BAD_KEY_FORMAT" ? t("cx.chk.keyFormat")
-    : c === "BAD_SECRET" ? t("cx.chk.secret") : c === "CLOCK" ? t(window.blave.platform === "win32" ? "cx.chk.clock.win" : "cx.chk.clock") : c === "RATE_LIMITED" ? t("cx.chk.rate") : c === "NETWORK" ? t("cx.chk.network")
+    : c === "BAD_SECRET" ? t("cx.chk.secret") : c === "CLOCK" ? t(window.blave.platform === "win32" ? "cx.chk.clock.win" : "cx.chk.clock", { venue: trVenueLabel(CXF.venue, true) }) : c === "RATE_LIMITED" ? t("cx.chk.rate") : c === "NETWORK" ? t("cx.chk.network")
     : c === "SEND_FAILED" ? cxSendFailText(r)
     : t("cx.chk.unknown");
 }
@@ -13423,6 +13589,8 @@ function cxChkTextCloud(r) {
     : c === "INCOMPLETE_PAIR" ? t("cx.chk.incomplete") : c === "IP_OR_KEY" ? t("cx.chk.ipOrKey") : c === "BAD_KEY_FORMAT" ? t("cx.chk.keyFormat")
     : c === "BAD_SECRET" ? t("cx.chk.secret") : c === "CLOCK" ? t("cx.chk.clockCloud") : c === "NETWORK" ? t("cx.chk.networkCloud", { venue: trVenueLabel(CXF.venue, true) })
     : c === "RATE_LIMITED" ? t("cx.chk.rateCloud") : c === "RATE_BANNED" ? t("cx.chk.bannedCloud") : c === "RATE_BACKOFF" ? t("cx.chk.backoffCloud")
+    : c === "REJECTED" && trErrToken(d.error) === "kucoin_key_newer" ? t("cx.venueUpdate", { venue: trRouteVenue("kucoin") })   // 舊的是主機上的程式,不是這台電腦的
+    : c === "REJECTED" && cxKucoinText(d.error) ? cxKucoinText(d.error)
     : c === "REJECTED" ? (trErrToken(d.error) === "okx_account_mode" ? t("cx.err.okxMode")
       : trErrToken(d.error) === "bitget_uta_unsupported" ? t("cx.err.bitgetUta")
       : trErrToken(d.error) === "bitget_copy_trading_key" ? t("cx.err.bitgetCopyKey")
@@ -13525,11 +13693,11 @@ function cxTwTiles(env, platform) {
 }
 // 「到 X 建金鑰」的網址:沒有 keyUrl 就不出鈕
 function cxKeyUrl(id) { return (Object.prototype.hasOwnProperty.call(CX_VENUES, id) && CX_VENUES[id].keyUrl) || null; }
-// 步驟 1 的權限句:合約權限另一格的那幾家講「合約交易」;CoinW 的金鑰建好只能讀,合約交易要再編輯才勾得到
-const cxPermKey = (id) => (id === "coinw" ? "cx.perm.coinw" : id === BINANCE || id === "gateio" ? "cx.perm.futures" : "cx.perm");
+// 步驟 1 的權限句:合約權限另一格的那幾家講「合約交易」;CoinW 的金鑰建好只能讀,合約交易要再編輯才勾得到;KuCoin 建金鑰先二選一,選錯會被擋
+const cxPermKey = (id) => (id === "coinw" ? "cx.perm.coinw" : id === "kucoin" ? "cx.perm.kucoin" : id === BINANCE || id === "gateio" ? "cx.perm.futures" : "cx.perm");
 /* 這台電腦、Binance 以外被拒時,錯誤句下面多接 IP 白名單那一句＋IP(spec §2-5);reason 已經講了真原因的不接。
    Binance 與雲端視角的 IP 常駐在步驟 1,不重複(雲端寫入前不查非 Binance 金鑰,被拒那一刻等不到,Wei 11-10) */
-const CX_IPADD_SKIP = ["okx_account_mode", "bitget_uta_unsupported", "bitget_copy_trading_key", "coinw_split_layout"];
+const CX_IPADD_SKIP = ["okx_account_mode", "bitget_uta_unsupported", "bitget_copy_trading_key", "coinw_split_layout", "kucoin_uta_unsupported", "kucoin_key_site", "kucoin_key_third_party", "kucoin_key_expired", "kucoin_key_no_futures", "kucoin_key_old", "kucoin_key_newer", "region_blocked"];
 function cxIpAddFor(r, venue, cloud) {
   const c = r && r.code;
   if (cloud || venue === BINANCE || !Object.prototype.hasOwnProperty.call(CX_VENUES, venue)) return false;
@@ -13800,6 +13968,8 @@ function cxModalPaint() {
     }
     // Bitget 只開了一種帳戶類型:送出前先講另一種會被拒(兩種都開就不講)
     if (venue === "bitget" && BITGET_VERIFIED_MODES.length === 1) b2.appendChild(trEl("p", "cx-hint", BITGET_VERIFIED_MODES[0] === "classic" ? t("cx.note.bitgetClassicOnly") : t("cx.note.bitgetUtaOnly")));
+    // 雲端主機在新加坡:交易所的條款與可能的後果先講(同網頁)
+    if (venue === "kucoin" && cloud) b2.appendChild(trEl("p", "cx-hint is-ink2", t("cx.note.kucoinCloud")));
     // 金鑰去向:整句是提示泡的觸發點(canon › Tooltip:hover 與鍵盤 focus 都出、Esc 收,app.js tipEsc 靠 aria-describedby 認)。雲端的五處差異之 3
     const kp = trEl("p", "cx-hint cx-keyat"), tw = trEl("span", "cx-tipw"), tg = trEl("span", "mp-tip", t(cloud ? "cx.fact.keyCloud" : "cx.fact.key")), tip = trEl("span", "tip", t(cloud ? "cx.leadCloud" : "cx.lead"));
     tg.tabIndex = 0; tg.id = "cx-keyat"; tip.id = "cx-store"; tip.setAttribute("role", "tooltip"); tg.setAttribute("aria-describedby", tip.id);
@@ -14380,8 +14550,8 @@ async function psOpen(opener, mode, fresh, opts) {
   $("ps-env").hidden = !cloud; $("ps-env").textContent = cloud ? t("env.cloud") : "";
   const list = $("ps-list"); list.textContent = "";
   if (!rows.length) {   // 歡迎頁③、Z 導引會直接開框:空的時候也要有出路(一般從策略組合頁走的是 po-new 霧)
-    const p = trEl("p", "ps-next", t("tr.pick.empty") + " "), b = trEl("button", "btn-quiet", t("lib.nav")); b.type = "button"; b.dataset.fk = "pick-empty";
-    b.addEventListener("click", () => { psClose(); if (typeof libOpen === "function") libOpen(); });
+    const p = trEl("p", "ps-next", t("tr.pick.empty") + " "), b = trEl("button", "btn-quiet", t("ins.nav")); b.type = "button"; b.dataset.fk = "pick-empty";
+    b.addEventListener("click", () => { psClose(); if (typeof insOpen === "function") insOpen(); });
     p.appendChild(b); list.appendChild(p);
   }
   else rows.forEach((r, i) => list.appendChild(psRow(r, cloud, i)));
@@ -14547,6 +14717,7 @@ function envShowMain() {
     envNavMark(rp || !open ? null : po ? "po" : "tr");
     if (typeof udShowMain === "function") udShowMain();   // 資料頁只在這台電腦:雲端視角一律收(renderer/userdata.js)
     if (typeof libShowMain === "function") libShowMain(gate);   // 策略庫(第五個視圖)開著就蓋掉上面那幾個;開通頁開著時跟側欄入口一起收
+    if (typeof insShowMain === "function") insShowMain(gate);   // 靈感捕捉(renderer/inspiration.js):要在策略庫之後,側欄那一項兩頁共用
     if (typeof rptShowMain === "function") rptShowMain(gate);   // 報告(第六個視圖;renderer/reports.js)同一條
     return;
   }
@@ -14559,6 +14730,7 @@ function envShowMain() {
   // 那兩個沒開時只收自己,不會把資料頁蓋掉的格子翻回來
   if (typeof udShowMain === "function") udShowMain();
   if (typeof libShowMain === "function") libShowMain(false);
+  if (typeof insShowMain === "function") insShowMain(false);
   if (typeof rptShowMain === "function") rptShowMain(false);
 }
 // 側欄「策略組合」「自動下單」兩顆的選中態互斥(aria-current);null = 兩顆都沒選
@@ -14579,12 +14751,12 @@ function sideReclick(leave, back) {
 }
 /* 中欄現在是不是這個視角的起點:歡迎頁(#main-empty),或雲端被擋住時的開通頁(#cv-empty) */
 function envAtHome() { return !$("main-empty").hidden || (ENV.cur === "cloud" && !$("cv-empty").hidden); }
-/* 首頁鈕的 aria-current;落在歡迎頁時側欄三個導覽項都不能還亮著(sidebar-reclick-0160 §4:0.1.59 看到〔策略庫〕還亮著) */
+/* 首頁鈕的 aria-current;落在歡迎頁時側欄的導覽項都不能還亮著(sidebar-reclick-0160 §4:0.1.59 看到〔策略庫〕還亮著) */
 function envHomeSync() {
   const b = $("tr-home"); if (!b) return;
   if (!envAtHome()) { b.removeAttribute("aria-current"); return; }
   b.setAttribute("aria-current", "page");
-  ["po-nav", "tr-nav", "lib-nav"].forEach((id) => { const n = $(id); if (n) n.removeAttribute("aria-current"); });
+  ["po-nav", "tr-nav", "ins-nav", "ud-nav"].forEach((id) => { const n = $(id); if (n) n.removeAttribute("aria-current"); });
 }
 /* 首頁鈕(spec home-button-0160 §3):回到目前這個視角的歡迎頁,不換視角。一下就到——收掉瀏覽器展開層、策略庫(清單與詳情)、報告、
    策略組合／自動下單,取消策略選取,再由 envShowMain 落到 #main-empty。守門同 sideReclick;已在起點(含雲端開通頁)什麼都不做、不記埋點;焦點留在鈕上 */
@@ -14882,7 +15054,7 @@ function envPaintEmpty(kind, pid) {
   const slow = view === "starting" && planSince && Date.now() - planSince > PLAN_SLOW_MS;
   const err = view === "starting" || view === "loading" || view === "unreach" || view === "ready" ? null : planErr;
   const tmWait = typeof teamCloudWait === "function" ? teamCloudWait() : null;   // 在隊、還不能用團隊主機:起點頂上一句「等 X 開放團隊主機。」
-  const sig = LANG + "|" + JSON.stringify([view, pid || null, pv, spec, v.p, v.h, v.y, v.x, v.cy, v.pd, v.yd, planMo(), v.d, v.u, v.gu, v.t, v.v, slow, err && err.key, planLoginBusy, cur, tmWait]);
+  const sig = LANG + "|" + JSON.stringify([view, pid || null, pv, spec, v.p, v.h, v.y, v.x, v.cy, v.pd, v.yd, planMo(), v.d, v.u, v.gu, v.t, v.v, slow, err && err.key, planLoginBusy, view === "relogin" && oauthPending, cur, tmWait]);
   if (ENV.sig.empty === sig) return;
   ENV.sig.empty = sig;
   const box = $("cv-body"), focusK = box.contains(document.activeElement) ? document.activeElement.dataset.k : null;
@@ -14894,8 +15066,8 @@ function envPaintEmpty(kind, pid) {
   let main = null, side = null;
   // 主鈕的 data-k 照樣是 "main":登入前按的那顆也是 main,所以人回來時焦點正好落在它身上(下面那段依 data-k 還原焦點),按 Enter 就走
   if (view === "ready") { main = btn("btn-fill", t("ho.back.btn"), () => hoBack(pid), "main"); side = btn("btn-quiet", t("ho.ready.stay"), () => { hoStay(); after(); }, "stay"); }
-  else if (view === "out") { main = planLoginBusy ? btn("btn-out", t("oauth.cancel"), planLogin, "main") : btn("btn-fill", t("cn.blave.btn"), () => Promise.resolve(planLogin()).then(after), "main"); side = trEl("span", "wait", planLoginBusy ? t("pv.w.waiting") : t("pv.w.out.cli")); }
-  else if (view === "relogin") main = btn("btn-fill", t("plan.relogin"), () => Promise.resolve(planRelogin()).then(after), "main");
+  else if (view === "out") { main = planLoginBusy ? btn("btn-out", t("oauth.cancel"), planLogin, "main") : btn("btn-fill", t("cn.blave.btn"), () => Promise.resolve(oauthPending ? oauthAgain() : planLogin()).then(after), "main"); side = trEl("span", "wait", planLoginBusy ? t("pv.w.waiting") : t("pv.w.out.cli")); }
+  else if (view === "relogin") main = oauthPending ? btn("btn-out", t("oauth.cancel"), () => window.blave.cancelOAuth(), "main") : btn("btn-fill", t("plan.relogin"), () => Promise.resolve(planRelogin()).then(after), "main");
   else if (view === "card") main = btn("btn-fill", t(planMo() && pv === "offer" ? "env.open.bind" : "plan.addCard"), () => bindGo("bind_cloud"), "main");
   // 方案制要雲端主機:到網站開(電腦版的開通只開方案、不建主機);切換前照舊在 app 內啟動
   else if (view === "start" && planMo()) main = btn("btn-fill", t((typeof p3Live === "function" && p3Live()) ? "p3.h.title" : "plan.cloudWeb"), cloudWebGo, "main");

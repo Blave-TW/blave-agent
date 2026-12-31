@@ -123,7 +123,7 @@ t("主機重開後對帳器停著(reconciler.stopped.reason = machine_restart)�
   t("v4 選單列:新版已暫存好(updateWaiting = ready | blocked)才多一組,字是 tm.updateReady、0.1.10 起可按(下單中「…」、回合中停用)、自成一組(前後有分隔線);那一行進 trayKey、也是 tooltip",
     /m\.update \? \[\{ label: m\.update\.restarting \? tmLabels\.restarting : tmLabels\.updateReady \+ \(m\.update\.ask && !m\.update\.busy \? "…" : ""\), enabled: !m\.update\.busy, click: /.test(menuBody)
     && /const updateWaiting = \(\) => \{ try \{ const p = updater\(\)\.state\(\)\.phase; return p === "blocked" \|\| p === "ready"; \}/.test(mainSrc)
-    && /update: updateWaiting\(\) \|\| restarting \? \{ ask: /.test(mainSrc) && /m\.update \? tmLabels\.updateReady : ""/.test(mainSrc) && /tray\.setToolTip\(m\.alert && m\.local \? m\.local : m\.update \? \(m\.update\.restarting \? tmLabels\.restarting : tmLabels\.updateReady\) : m\.local \|\| app\.name\)/.test(mainSrc));
+    && /update: updateWaiting\(\) \|\| restarting \? \{ ask: /.test(mainSrc) && /m\.update \? tmLabels\.updateReady : ""/.test(mainSrc) && /tray\.setToolTip\(m\.alert && m\.local \? m\.full \|\| m\.local : m\.update \? \(m\.update\.restarting \? tmLabels\.restarting : tmLabels\.updateReady\) : m\.full \|\| m\.local \|\| app\.name\)/.test(mainSrc));
   t("v4 選單列:那一行的字「重新啟動以完成更新 / Restart to finish updating」(renderer 交 tm.updateReady;主行程的英文預設同一句)",
     zh("tm.updateReady") === "重新啟動以完成更新" && en("tm.updateReady") === "Restart to finish updating" && /updateReady: t\("tm\.updateReady"\)/.test(trSrc2) && /updateReady: "Restart to finish updating",/.test(mainSrc));
   t("v4 選單列:雲端的更新不進選單列——traytext 沒有 cloudUpdateLine、main.js 沒有 trayCloudUpdate / openAbout / open-about、preload / app.js 沒有 onOpenAbout、trade.js 不交那兩個字、字串表也沒有",
@@ -162,8 +162,8 @@ t("字本身帶控制字元(renderer 交來的也過一次 clean)", statusLine("
 { // Wei 0.0.6 接線:這台電腦那一行帶 venue;選單列不再另列一行交易所名;結束確認框的 {venue} 走同一張表;renderer 的頂列記號 / 視窗標題也寫交易所名、tr.tb 拿掉
   const mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"), trSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
   t("main.js:trayLocalLine 走 TT.localLine(帶 venue;0.1.9 起沒在下單也講)、沒有那一行 venueName(live.venue)、venueName 走 TT.venueLabel;trade.js:記號與視窗標題走 envVenueText、tr.tb 不在;.po 也拿掉 tr.tb",
-    /function trayLocalLine\(live, st\) \{\n\s*const l = TT\.localLine\(st, lastVenue\), base = l && TT\.statusLine\(l\.money \? tmLabels\.stLocal : tmLabels\.stLocalOnly, l, tmLabels\);\n\s*if \(!base\) return live \? tmLabels\.running : null;/.test(mainSrc)
-    && !/label: venueName\(live\.venue\)/.test(mainSrc) && /id === "paper" \? tmLabels\.paperVenue : TT\.venueLabel\(id\)/.test(mainSrc)
+    /function trayLocalLine\(live, st\) \{\n\s*const l = trayDayLine\(st\), base = l && TT\.statusLine\(l\.money \? tmLabels\.stLocal : tmLabels\.stLocalOnly, l, tmLabels\);\n\s*if \(!base\) return live \? tmLabels\.running : null;/.test(mainSrc)
+    && /const trayLine = \(st\) => TT\.trayAcct\(st, TT\.localLine\(st, lastTray \|\| lastVenue\)\);/.test(mainSrc) && !/label: venueName\(live\.venue\)/.test(mainSrc) && /id === "paper" \? tmLabels\.paperVenue : TT\.venueLabel\(id\)/.test(mainSrc)
     && /tm\.textContent = envVenueText\(mny, id\);/.test(trSrc) && /const money = envVenueText\(cur\.money, cur\.venue\);/.test(trSrc) && !/"tr\.tb"/.test(trSrc)
     && ["zh", "en"].every((l) => !/msgid "tr\.tb"\n/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", l + ".po"), "utf8"))));
   // 結束確認框的 {venue}:表上的照表;表外 id 首字大寫;長得不像 id(venueLabel 回空)也退回首字大寫的原字——那句不能變成「部位留在。」
@@ -260,8 +260,108 @@ t("preload:renderer 待接的三個入口都在", /minVersionState:/.test(pre) &
   t("§5 送出沒確認／確認沒成交不算;別家交易所的單不算(同交易歷史 trOrdersShown);ts 是秒數也認",
     D({ report: rep([o(NOW - 60e3, { fill_state: "unconfirmed" }), o(NOW - 60e3, { fill_state: "unfilled" }), o(NOW - 60e3, { exchange: "okx" }), { ts: NOW / 1000 - 30, exchange: "paper" }]) }, LB, NOW) === " · 成交 1 筆");
   { const RAW = { credentials: true, pair: true, order: false, account: false }, multi = (ta) => ({ venues: { paper: V, okx__a2: RAW }, trade_accounts: ta, orders: [o(NOW - 60e3, { account: "paper" }), o(NOW - 60e3, { exchange: "okx", account: "okx__a2" }), o(NOW - 60e3, { exchange: "okx", account: "okx__a9" })] });
-    t("§5 多帳戶:加開帳戶的成交也算(真的回報 order／account 是 false),清單上沒有的不算;清單只有原本那個帳戶照舊",
-      D({ report: multi([{ id: "paper" }, { id: "okx__a2" }]) }, LB, NOW) === " · 成交 2 筆" && D({ report: multi([{ id: "paper" }]) }, LB, NOW) === " · 成交 1 筆"); }
+    t("§5 多帳戶:加開帳戶的成交也算(真的回報 order／account 是 false),清單上沒有的不算;有真錢帳戶時不算模擬的(Wei 12-30),只有模擬的人照舊看得到",
+      D({ report: multi([{ id: "paper" }, { id: "okx__a2" }]) }, LB, NOW) === " · 成交 1 筆" && D({ report: { ...multi([{ id: "paper" }]), venues: { paper: V } } }, LB, NOW) === " · 成交 1 筆");
+    const own = (orders, venues, ta) => D({ report: { venues, orders, ...(ta ? { trade_accounts: ta } : {}) } }, LB, NOW), P = o(NOW - 60e3, { exchange: "paper" }), B = o(NOW - 60e3, { exchange: "binance" }), N = o(NOW - 60e3, { exchange: null });
+    t("§5 成交筆數:真錢+模擬只算真錢;今天只有模擬成交就整欄不出;沒寫是誰的,兩種都有時不算、只有一種照舊", own([P, P, B], { paper: V, binance: V }) === " · 成交 1 筆" && own([P, P], { paper: V, binance: V }) === "" && own([P, P], { paper: V, okx__a2: RAW }, [{ id: "paper" }, { id: "okx__a2" }]) === ""
+      && own([N], { paper: V, binance: V }) === "" && own([N], { paper: V }) === " · 成交 1 筆" && own([N, B], { binance: V }) === " · 成交 2 筆" && own([P, P], { paper: V }) === " · 成交 2 筆"); }
+  // 這台電腦接了兩個以上帳戶(spec equity-per-account-2026-12-29 §3.4):分幣並列、不換算
+  { const M = { ...LB, stDayExcl: "（不含「{name}」）", stDayExclN: "（不含 {n} 個帳戶）" }, d = (id, currency, pnl) => ({ id, currency, today: pnl == null ? null : { pnl } }), say = (accts, ta, full, L2) => D({ accts, today: { pnl: 999 }, ccy: "USDT", report: { ...rep([]), trade_accounts: ta || accts.map((a) => ({ id: a.id, name: a.id === "president" ? "統一" : a.id })) } }, L2 || M, NOW, full);
+    t("§5 多帳戶:同幣相加、不同幣並列;有算不出來的講不含誰", say([d("binance", "USDT", 100), d("okx__a2", "USDT", 20), d("capital", "TWD", 3500), d("president", "TWD", null)]) === " · 當日損益 +120.00 USDT · +3,500 TWD（不含「統一」）");
+    t("§5 多帳戶:算不出來的有兩個以上講幾個;清單上有、沒給數字的也算", say([d("binance", "USDT", -5), d("okx__a2", "USDT", null)], [{ id: "binance" }, { id: "okx__a2" }, { id: "president" }]) === " · 當日損益 −5.00 USDT（不含 2 個帳戶）");
+    t("§5 多帳戶:沒取名的寫交易所名", say([d("binance", "USDT", 1), d("okx__a2", "USDT", null)], [{ id: "binance" }, { id: "okx__a2" }]) === " · 當日損益 +1.00 USDT（不含「OKX」）");
+    t("§5 多帳戶:取整後是 0 的幣不寫;每一種都是 0 留第一個算得出來的那種", say([d("binance", "USDT", 0.001), d("capital", "TWD", 3500)]) === " · 當日損益 +3,500 TWD" && say([d("okx__a2", "USDT", null), d("capital", "TWD", 0), d("binance", "USDT", 0)]) === " · 當日損益 0 TWD（不含「okx__a2」）");
+    t("§5 多帳戶:每一個都算不出來、還沒讀到、「不含…」的字還沒交 → 整欄不出,不拿單一帳戶的數字頂", say([d("binance", "USDT", null), d("capital", "TWD", null)]) === "" && say([], [{ id: "binance" }, { id: "capital" }]) === "" && say([d("binance", "USDT", 1), d("capital", "TWD", null)], null, false, LB) === "");
+    // Wei 12-30:當日損益只算真錢帳戶;只有模擬帳戶才寫模擬的
+    { const P = (n) => d("paper", "USDT", n);
+      t("§5 真錢+模擬:只算真錢;模擬算不出來也不寫「不含」", say([P(300), d("binance", "USDT", -20)]) === " · 當日損益 −20.00 USDT" && say([P(null), d("binance", "USDT", -20)]) === " · 當日損益 −20.00 USDT" && say([P(300), d("okx__a2", "USDT", 0)]) === " · 當日損益 0.00 USDT", [say([P(300), d("binance", "USDT", -20)]), say([P(null), d("binance", "USDT", -20)])]);
+      t("§5 真錢+模擬、多種幣:真錢的分幣並列,模擬那一份哪種幣都不加", say([d("binance", "USDT", -20), d("capital", "TWD", 3500), P(300)]) === " · 當日損益 −20.00 USDT · +3,500 TWD" && say([d("capital", "TWD", 3500), P(300)]) === " · 當日損益 +3,500 TWD");
+      t("§5 真錢帳戶讀不到:不寫模擬的——只有它就整欄不出,還有別的真錢帳戶就寫「不含」它", say([P(300), d("binance", "USDT", null)]) === "" && say([P(300)], [{ id: "paper" }, { id: "binance" }]) === "" && say([P(300)], [{ id: "paper" }, { id: "binance", bound: false }]) === "" && say([P(300), d("binance", "USDT", null)], null, true) === ""
+        && say([P(300), d("binance", "USDT", -20), d("president", "TWD", null)]) === " · 當日損益 −20.00 USDT（不含「統一」）");
+      const one = (venue, venues, ta) => D({ today: { pnl: 300 }, ccy: "USDT", venue, report: { ...rep([], venues), ...(ta ? { trade_accounts: ta } : {}) } }, M, NOW), ALL = " · 當日損益 +300.00 USDT";
+      t("§5 只有模擬、只有真錢:照舊", one("paper", { paper: V }) === ALL && one("paper", { paper: V }, [{ id: "paper" }]) === ALL && one("binance", { binance: V }) === ALL && one("okx__a2", {}, [{ id: "okx__a2" }]) === ALL && say([d("binance", "USDT", 5), d("okx__a2", "USDT", 6)]) === " · 當日損益 +11.00 USDT");
+      t("§5 沒有帳戶清單、兩種都連著:那個數是模擬的就不寫,是真錢的照寫", one("paper", { paper: V, president: V }) === "" && one("binance", { binance: V, paper: V }) === ALL
+        && one("paper", { paper: V, okx__a2: { credentials: true, pair: true, order: false, account: false } }) === "" && one("paper", { paper: V, president: { credentials: true, pair: true, order: false, account: false } }) === ALL);
+      const err = (venue) => D({ today: { pnl: 300 }, ccy: "USDT", venue, report: { error: "x" } }, M, NOW);
+      t("§5 這一輪讀不到回報、手上留著的數是模擬的:不知道有沒有真錢帳戶,不寫;.env 讀不到(清單每一列都寫沒綁)也不改寫模擬的", err("paper") === "" && err("binance") === ALL && D({ accts: [P(300), d("binance", "USDT", null)], report: { venues: {}, venues_unread: true, trade_accounts: [{ id: "paper", bound: false }, { id: "binance", bound: false }] } }, M, NOW) === "");
+      t("§5 雲端那份是整台加總(不帶 venue):真錢與模擬都連著就不寫,只有一種照舊", one(undefined, { binance: V, paper: V }) === "" && one(undefined, { paper: V }, [{ id: "paper" }, { id: "okx__a2" }]) === "" && one(undefined, { paper: V }) === ALL && one(undefined, { binance: V, okx: V }) === ALL); }
+    { const long = [d("binance", "USDT", -1234567.89), d("capital", "TWD", 12345678), d("hyperliquid", "USDC", 1234567.89), d("okx__a2", "USDT", null)], ta = long.map((a) => ({ id: a.id, name: "名字很長很長很長很長很長很長很長的帳戶" })), all = " · 當日損益 −1,234,567.89 USDT · +12,345,678 TWD · +1,234,567.89 USDC（不含「名字很長很長很長很長很長很長很長的帳戶」）";
+      t("§5 多帳戶:放不下就整欄不出(不切一半),成交照寫;提示用的全文照寫", say(long, ta) === "" && say(long, ta, true) === all && D({ accts: long, report: { ...rep([o(NOW - 60e3, { account: "binance" })]), trade_accounts: ta } }, M, NOW) === " · 成交 1 筆", [say(long, ta), say(long, ta, true)]); } }
+  // 原本接模擬、後來加開真錢帳戶:前綴、狀態、當日損益講的是同一組帳戶(整行組起來比)
+  { const RAW = { credentials: true, pair: true, order: false, account: false }, L3 = { ...LB, stDayExcl: "（不含「{name}」）", stDayExclN: "（不含 {n} 個帳戶）", moneyPaper: "模擬", moneyReal: "真錢", stOn: "執行中", stPaused: "已暫停", stNotStarted: "尚未啟動下單", stReadFailing: "沒有在下單 · 讀不到帳戶", stLoginStopped: "登入已停止", stUnknown: "讀不到狀態", stMayTrade: "可能仍在下單", runningZ: "還沒有策略設定金額", venuePresident: "統一" };
+    const long = { long: true, minutes: 40, venue: "x" }, off = { halt: { halted: true, source: "account_added" } }, NAMES = { binance__a2: "Binance", okx__a3: "OKX", president: "統一" };
+    // reals:真錢帳戶 { id: { …trade_accounts 那一列, down: 對帳器沒在跑, pnl } }
+    const say = (reals, top, o) => { const ids = Object.keys(reals), x = o || {}, up = (d) => ({ running: !d, wanted: true });
+      const st = { running: true, alive: true, report: { venues: { paper: V, ...Object.fromEntries(ids.map((id) => [id, RAW])) }, halt: { halted: false }, reconciler: { alive: true, heartbeat_at: 1 }, config: { amounts: { a: 1 } }, orders: [],
+        trade_accounts: [{ id: "paper", bound: true }].concat(ids.map((id) => { const { down, pnl, ...row } = reals[id]; return { id, name: NAMES[id], bound: true, ...row }; })),
+        daemon: { reconciler: up(false), reconcilers: { paper: up(x.paperDown), ...Object.fromEntries(ids.map((id) => [id, up(reals[id].down)])) } }, ...(top || {}) } };
+      const accts = [{ id: "paper", currency: "USDT", today: { pnl: 300 } }].concat(ids.filter((id) => typeof reals[id].pnl === "number").map((id) => ({ id, currency: "USDT", today: { pnl: reals[id].pnl } })));
+      const day = { report: st.report, accts }, l = TT.dayLine(TT.trayAcct(st, TT.localLine(st, "paper")), day, L3, NOW); return TT.statusLine("這台電腦：{money} · {state}", l, L3) + D(day, L3, NOW); };
+    const A = "binance__a2", B = "okx__a3", got = [say({ [A]: { pnl: 50 } }), say({ [A]: { pnl: 50 }, [B]: {} }), say({ [A]: { pnl: 50, ...off } }), say({ [A]: { ...off, pnl: 1 }, [B]: { pnl: 2 } }), say({ [A]: { pnl: 50, down: true } }), say({ [A]: { pnl: 50, outage: long } }), say({ [A]: { pnl: 50 } }, { reconciler: { alive: true, heartbeat_at: 1, outage: long } }),
+      say({ [A]: { pnl: 50 } }, { halt: { halted: true } }), say({ president: { pnl: 5 } })];
+    t("選單列:原本是模擬、加開真錢帳戶 → 寫真錢那個帳戶、它自己的狀態,接它的損益(兩個真錢帳戶的加總寫「真錢」);停著的不借模擬的「執行中」,模擬讀不到也不算到它頭上", JSON.stringify(got) === JSON.stringify([
+      "這台電腦：Binance · 執行中 · 當日損益 +50.00 USDT", "這台電腦：真錢 · 執行中 · 當日損益 +50.00 USDT（不含「OKX」）", "這台電腦：Binance · 已暫停 · 當日損益 +50.00 USDT", "這台電腦：真錢 · 執行中 · 當日損益 +3.00 USDT", "這台電腦：Binance · 尚未啟動下單 · 當日損益 +50.00 USDT",
+      "這台電腦：Binance · 沒有在下單 · 讀不到帳戶 · 當日損益 +50.00 USDT", "這台電腦：Binance · 執行中 · 當日損益 +50.00 USDT", "這台電腦：Binance · 已暫停 · 當日損益 +50.00 USDT", "這台電腦：統一 · 執行中 · 當日損益 +5.00 USDT"]), got);
+    // 接的數字是兩個以上真錢帳戶的:不寫任何一家的名字。main.js 那幾行切原文整行跑
+    { const M0 = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
+      const fn = (n) => { const i = M0.indexOf("function " + n + "("); return M0.slice(i, M0.indexOf("\n}", i) + 2); }, one = (n) => /^.*$/m.exec(M0.slice(M0.indexOf("const " + n + " = ")))[0];
+      const L4 = { ...L3, stLocal: "這台電腦：{money} · {state}", stLocalOnly: "這台電腦：{state}", stCloud: "雲端：{money} · {state}", noAccount: "還沒連接交易所", venueFubon: "富邦期貨" };
+      const K = "kucoin__a2", O = "okx__a3", F = "fubon", H = { halt: { halted: true, source: "web" } }, LONG = "名字很長很長很長很長很長很長很長的帳戶";
+      const mk = (rows, orders, top) => ({ running: true, alive: true, cloud: { code: "OK", machine: { state: "running" } }, report: { venues: Object.fromEntries(Object.keys(rows).map((id) => [id, /__a/.test(id) ? RAW : V])), halt: { halted: false },
+        reconciler: { alive: true, heartbeat_at: 1 }, config: { amounts: { a: 1 } }, orders: (orders || []).map((id) => ({ account: id, exchange: id.replace(/__a\d$/, ""), ts: Date.now() / 1000, action: "BUY" })),
+        trade_accounts: Object.keys(rows).map((id) => ({ id, name: id, bound: true, ...rows[id] })), daemon: { reconciler: { running: true }, reconcilers: Object.fromEntries(Object.keys(rows).map((id) => [id, { running: true, wanted: true }])) }, ...(top || {}) } });
+      const pnls = (m) => ({ accts: Object.keys(m).map((id) => ({ id, currency: id === F ? "TWD" : "USDT", today: { pnl: m[id] } })) });
+      const run = (st, day) => new Function("TT", "tmLabels", "cloudSt", "trayDayLocal", "trayDayCloud", "lastTray", "lastVenue", [one("trayLine"), one("trayDayLine"), fn("trayLocalLine"), fn("trayLocalFull"), fn("trayCloudLine")].join("\n")
+        + "\nreturn (st) => ({ line: trayLocalLine(null, st), full: trayLocalFull(st), venue: (trayLine(st) || {}).venue, cloud: trayCloudLine() });")(TT, L4, () => st, () => ({ report: st.report, ...day }), () => ({ report: st.report, ...day }), null, null)(st);
+      const rows = { paper: {}, [K]: {}, [O]: {}, [F]: {} }, P3 = pnls({ [K]: 386.4, [O]: -36.4, [F]: 23200 }), SUM = " · 當日損益 +350.00 USDT · +23,200 TWD";
+      const a = run(mk({ [K]: {}, [O]: {} }, [O]), pnls({ [K]: 386.4, [O]: -36.4 })), a3 = run(mk(rows, [F]), P3);
+      t("選單列:好幾個真錢帳戶的損益與成交 → 「真錢」,不寫其中一家;提示全文同一個字;記住的那一家(trayLine)照舊", a.line === "這台電腦：真錢 · 執行中 · 當日損益 +350.00 USDT · 成交 1 筆" && a.full === a.line && a.venue === "kucoin"
+        && a3.line === "這台電腦：真錢 · 執行中" + SUM + " · 成交 1 筆" && a3.full === a3.line && a3.venue === "fubon", [a, a3]);
+      const lg = run(mk({ ...rows, [O]: { name: LONG } }), pnls({ [K]: 123456789012345, [F]: 123456789012345 }));
+      t("…太長、那一行沒寫損益:行與提示一樣是「真錢」", lg.line === "這台電腦：真錢 · 執行中" && lg.full.indexOf("這台電腦：真錢 · 執行中 · 當日損益 ") === 0, lg);
+      const n1 = run(mk(rows, [K]), {});
+      t("…只接成交筆數也算(那 1 筆可能是另一家的)", n1.line === "這台電腦：真錢 · 執行中 · 成交 1 筆" && n1.full === n1.line, n1);
+      const s1 = run(mk({ paper: {}, [K]: {} }, [K]), pnls({ paper: 9, [K]: 5 })), s2 = run(mk(rows), {});
+      t("…只有一個真錢帳戶(旁邊有模擬)、後面沒有接數字 → 照舊寫名字", s1.line === "這台電腦：KuCoin · 執行中 · 當日損益 +5.00 USDT · 成交 1 筆" && s1.full === s1.line && s2.line === "這台電腦：富邦期貨 · 執行中" && s2.full === s2.line, [s1, s2]);
+      const w1 = run(mk(rows, [], { fubon_connect: { login_stop: { at: 1 } } }), P3), w2 = run(mk({ [K]: H, [O]: { outage: long } }), pnls({ [K]: 1, [O]: 2 })), w3 = run(mk({ [K]: H, [O]: H }), pnls({ [K]: 1, [O]: 2 }));
+      t("…登入停了、讀不到帳戶講的是那一家:名字留著;每一個都暫停的照加總寫「真錢」,狀態的字不變", w1.line === "這台電腦：富邦期貨 · 登入已停止" + SUM && w2.line === "這台電腦：OKX · 沒有在下單 · 讀不到帳戶 · 當日損益 +3.00 USDT" && w3.line === "這台電腦：真錢 · 已暫停 · 當日損益 +3.00 USDT", [w1, w2, w3]);
+      const D7 = { today: { pnl: 7 }, ccy: "USDT" }, two = mk({ binance: {}, [K]: {} }, [K]), old = mk({ okx: {}, binance: {} }); delete old.report.trade_accounts; delete old.report.daemon;
+      const c = [run(two, D7), run(mk({ binance: {} }, ["binance"]), D7), run(old, D7), run(mk({ binance: {}, [K]: {} }), {})].map((x) => x.cloud);
+      t("…雲端那一行同一條:整台的損益 → 「真錢」;只有一個真錢帳戶、沒有接數字 → 照舊寫名字", JSON.stringify(c) === JSON.stringify(["雲端：真錢 · 執行中 · 當日損益 +7.00 USDT · 成交 1 筆", "雲端：Binance · 執行中 · 當日損益 +7.00 USDT · 成交 1 筆", "雲端：真錢 · 執行中 · 當日損益 +7.00 USDT", "雲端：Binance · 執行中"]), c);
+      const l1 = { money: "real", venue: "binance", state: "on" }, own = { ...D7, venue: "binance", report: old.report };
+      t("…沒有帳戶清單、那個數只屬於一家 → 名字留著;沒有那一行、還沒有數字的原樣", TT.dayLine(l1, own, L4, NOW) === l1 && TT.dayLine(null, own, L4, NOW) === null && TT.dayLine(l1, null, L4, NOW) === l1); }
+    // 不管哪一種組合:寫著「模擬」的那一行,後面不會是真錢的數字
+    const mix = []; for (const a of [{ pnl: 50 }, { pnl: 50, ...off }, { pnl: 50, down: true }, { pnl: 50, outage: long }, {}, { bound: false, pnl: 50 }]) for (const b of [null, { pnl: -7 }, { bound: false, pnl: 3 }]) for (const top of [{}, { halt: { halted: true } }, { reconciler: { alive: true, heartbeat_at: 1, outage: long } }, { reconciler: { alive: false, stopped: { reason: "machine_restart", gated: false } } }]) for (const pd of [false, true]) {
+      const s = say(b ? { [A]: a, [B]: b } : { [A]: a }, top, { paperDown: pd }); if (/：模擬 /.test(s) && /當日損益/.test(s)) mix.push(s); }
+    t("…寫「模擬」的那一行不接真錢的損益(" + 6 * 3 * 4 * 2 + " 種組合)", mix.length === 0, mix);
+    const only = { running: true, alive: true, report: { venues: { paper: V }, halt: { halted: false }, reconciler: { alive: true, heartbeat_at: 1 }, trade_accounts: [{ id: "paper", bound: true }] } }, real = { running: true, alive: true, report: { venues: { binance: V, okx__a3: RAW }, trade_accounts: [{ id: "binance", bound: true }, { id: B, bound: true }] } };
+    const l0 = { money: "real", venue: "binance", state: "on" }, p0 = { money: "paper", venue: "paper", state: "on" };
+    t("…只有模擬、原本就是真錢、讀不到回報的,原樣", TT.trayAcct(only, p0) === p0 && TT.trayAcct(real, l0) === l0 && TT.trayAcct({ report: { error: "x" } }, p0) === p0 && TT.trayAcct(null, null) === null && TT.trayAcct(only, { state: "none" }).state === "none");
+    t("…提醒點、手機、埋點照舊看 localLine", /alert: TT\.localAlert\(st, TT\.localLine\(st, lastVenue\)\) \};/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8")) && (fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8").match(/TT\.trayAcct\(/g) || []).length === 2); }
+  // 真錢帳戶在不在下單、選單列寫誰、圖示的點:原本接的那個不管是模擬還是真錢,都看清單上每一個(形狀同 runtime trade_accounts／local_daemon infos)
+  { const RAW = { credentials: true, pair: true, order: false, account: false }, LONG = { since: 1, long: true }, S = (s) => ({ halted: true, source: s }), NOPE = { halted: false };
+    // m:{ 帳戶: { halt, outage, run, wanted, bound } },沒有 __a 的那個是原本接的
+    const st = (m, top) => { const ids = Object.keys(m), first = ids.find((i) => !/__a/.test(i)) || ids[0], info = (i) => ({ running: m[i].run !== false, wanted: m[i].wanted === undefined ? m[i].run !== false : m[i].wanted });
+      return { running: true, alive: true, report: { venues: Object.fromEntries(ids.filter((i) => m[i].bound !== false).map((i) => [i, /__a/.test(i) ? RAW : V])), halt: NOPE, reconciler: { alive: m[first].run !== false, heartbeat_at: 1, outage: m[first].outage || null }, config: { amounts: { a: 1 } },
+        trade_accounts: ids.map((i) => ({ id: i, bound: m[i].bound !== false, halt: m[i].halt || NOPE, outage: m[i].outage || null })), daemon: { reconciler: { running: ids.some((i) => m[i].run !== false) }, reconcilers: Object.fromEntries(ids.map((i) => [i, info(i)])) }, ...top } }; };
+    const R = (m, top) => TT.realTrading(st(m, top).report), B = "binance", K = "okx__a2", P = "paper";
+    t("真錢帳戶在下單:在跑、或當掉了要自己再起來;整台或它自己暫停就不算,沒暫停卻沒在跑 = 看不出來", R({ [P]: {}, [K]: {} }) === true && R({ [P]: {}, [K]: { run: false, wanted: true } }) === true && R({ [P]: {}, [K]: { halt: S("web") } }) === false && R({ [P]: {}, [K]: { run: false } }) === null
+      && R({ [P]: {}, [K]: {} }, { halt: S("web") }) === false && R({ [P]: {} }) === false && R({ [B]: { halt: S("web") }, [K]: {} }) === true && R({ [B]: {} }) === true && R({ [P]: {}, [K]: { bound: false } }) === false && TT.realTrading({ error: "x" }) === null && TT.realTrading(null) === null);
+    t("…單帳戶、舊 daemon(沒有各帳戶對帳器)照連好的交易所", TT.realTrading({ venues: { binance: V } }) === true && TT.realTrading({ venues: { paper: V } }) === false && TT.realTrading({ venues: { paper: V, binance: { credentials: true } } }) === false && TT.realTrading({ venues: { paper: V, okx__a2: RAW } }) === true && TT.realTrading({ venues: { binance: V }, halt: S("web") }) === false);
+    const L1 = (m, top) => { const s = st(m, top), l = TT.trayAcct(s, TT.localLine(s)); return l.venue + ":" + l.state; };
+    t("選單列:原本接的真錢帳戶停著或讀不到、加開的在跑 → 寫加開的;原本那個照常就留它;每一個都停著照最輕的那個", L1({ [B]: { halt: S("web") }, [K]: {} }) === "okx:on" && L1({ [B]: { outage: LONG }, [K]: {} }) === "okx:on" && L1({ [B]: { run: false }, [K]: {} }) === "okx:on" && L1({ [B]: {}, [K]: { halt: S("web") } }) === "binance:on" && L1({ [B]: {}, [K]: {} }) === "binance:on"
+      && L1({ [B]: { halt: S("web") }, [K]: { outage: LONG } }) === "okx:readFailing" && L1({ [B]: { halt: S("web") }, [K]: { halt: S("web") } }) === "binance:paused" && L1({ [B]: {}, [K]: {} }, { halt: S("web") }) === "binance:paused" && L1({ [B]: { run: false }, [K]: { run: false } }) === "binance:paused",
+      [L1({ [B]: { halt: S("web") }, [K]: {} }), L1({ [B]: { outage: LONG }, [K]: {} }), L1({ [B]: { run: false }, [K]: {} }), L1({ [B]: { halt: S("web") }, [K]: { outage: LONG } }), L1({ [B]: { run: false }, [K]: { run: false } })]);
+    // 這一輪讀不到 .env:清單每一列都寫沒綁(realAccts 同一條),照各自的狀態寫,不退回原本那個帳戶的「執行中」;讀得到時沒綁的照舊不算
+    { const un = (top) => { const s = st({ [B]: { halt: S("web") }, [K]: {} }, top); s.report.trade_accounts.forEach((a) => { a.bound = false; }); const l = TT.trayAcct(s, { money: "real", venue: B, state: "on" }); return l.venue + ":" + l.state; };
+      t("選單列:這一輪讀不到 .env(每一列都寫沒綁)→ 照樣看每一個帳戶,停著的那個不寫「執行中」", un({ venues_unread: true }) === "okx:on" && un({}) === "binance:on", [un({ venues_unread: true }), un({})]); }
+    const A = (m, top, o) => { const s = Object.assign(st(m, top), o); return TT.localAlert(s, TT.localLine(s)); };
+    t("圖示的點:任何一個真錢帳戶自動暫停、或讀不到滿 30 分就掛,別的帳戶在跑也掛", A({ [P]: {}, [K]: { halt: S("reconciler") } }) && A({ [P]: {}, [K]: { outage: LONG } }) && A({ [B]: { halt: S("reconciler") }, [K]: {} }) && A({ [B]: {}, [K]: { outage: LONG } }) && A({ [B]: { outage: LONG }, [K]: {} }));
+    t("…自己按的、剛加開掛著的、模擬帳戶的、停著的帳戶讀不到、整台已經自己按暫停、背景程式不在、解除連接的:不掛", !A({ [P]: {}, [K]: { halt: S("web") } }) && !A({ [P]: {}, [K]: { halt: S("account_added") } }) && !A({ [P]: { halt: S("reconciler") }, [K]: {} }) && !A({ [P]: { outage: LONG }, [K]: {} }) && !A({ [B]: {}, [K]: { run: false, outage: LONG } })
+      && !A({ [B]: {}, [K]: { halt: S("web"), outage: LONG } }) && !A({ [B]: {}, [K]: { outage: LONG } }, { halt: S("web") }) && !A({ [B]: {}, [K]: { outage: LONG } }, {}, { alive: false }) && !A({ [B]: {}, [K]: { bound: false, halt: S("reconciler") } }) && !A({ [B]: {}, [K]: {} }));
+    // 雲端那一行:回報沒有 daemon 那一塊,看每個帳戶自己的心跳
+    { const C = (o) => { const s = { alive: true, cloud: { code: "OK", machine: { state: "running" } }, report: { venues: { paper: V, okx__a2: RAW }, reconciler: { alive: true }, trade_accounts: [{ id: "paper", bound: true, alive: true }, { id: "okx__a2", bound: true, alive: true, ...o }] } }, l = TT.trayAcct(s, TT.cloudLine(s)); return l.money + ":" + l.venue + ":" + l.state; };
+      t("雲端那一行:原本是模擬、加開真錢帳戶 → 寫真錢那個、它自己的狀態", C({}) === "real:okx:on" && C({ alive: false }) === "real:okx:notStarted" && C({ halt: S("web") }) === "real:okx:paused", [C({}), C({ alive: false }), C({ halt: S("web") })]); } }
   t("§5 字還沒交(缺 stDayPnl／stFills／stFill)→ 那一欄不出;沒有幣別 → 損益那欄不出", D({ today: { pnl: 1 }, ccy: "USDT", report: rep([]) }, {}, NOW) === ""
     && D({ today: { pnl: 1 }, report: rep([]) }, LB, NOW) === "");
   t("§5 雲端回報是不可信輸入:幣別只收 2–8 個英文字母,orders 不是陣列就當沒有", D({ today: { pnl: 1 }, ccy: "<b>", report: { venues: { paper: V }, orders: "x" } }, LB, NOW) === "");
@@ -289,8 +389,8 @@ t("preload:renderer 待接的三個入口都在", /minVersionState:/.test(pre) &
       statusLine(TPL, { money: "real", venue: "binance", state: "readFailing" }, { ...L, stReadFailing: zh0("tm.stReadFailing") }) === "雲端：Binance · 沒有在下單 · 讀不到帳戶"
       && statusLine(TPL, { money: "real", venue: "binance", state: "readFailing" }, L) === null); }
   { const close = mainSrc.slice(mainSrc.indexOf('win.on("close", (e) => {'), mainSrc.indexOf('win.on("close", (e) => {') + 4000);
-    t("收進背景那則「自動下單照常執行」:讀不到滿 30 分不發(TT.readFailing);攔截照舊只看 trading(稽核 M4)",
-      /readFail = !!\(st0 && st0\.report && !st0\.report\.error && TT\.readFailing\(st0\.report\)\);\n    if \(trading && !hiddenSaid && !readFail && tmLabels\.hidden/.test(close)
+    t("收進背景那則「自動下單照常執行」:讀不到滿 30 分不發(照選單列那一行);攔截照舊只看 trading(稽核 M4)",
+      /readFail = !!\(st0 && st0\.report && !st0\.report\.error && \(TT\.recAny\(st0\.report\) === null \? TT\.readFailing\(st0\.report\) : \(trayLine\(st0\) \|\| \{\}\)\.state === "readFailing"\)\);[^\n]*\n    if \(trading && !hiddenSaid && !readFail && tmLabels\.hidden/.test(close)
       && /if \(quitting \|\| quitConfirmed \|\| restarting === "installing" \|\| \(!trading && !turn && !phone\)\)/.test(close));
   }
   t("手機看這台電腦:api 還不認得 readFailing(認不得整條丟掉、退回報告欄位會判成在下單),送出去之前換成 unknown",

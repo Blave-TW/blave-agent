@@ -256,15 +256,15 @@ ok("稽核 C1:雲端視角不叫人重開 Blave,講主機那一句;讀不到帳�
     && /posNone = \(k\) => posPend \|\| acctNone \|\| \(twNone && rowWait\(k\)\);/.test(trade)   // 還沒讀到帳的(waiting)也走同一條;行為在 check_shell_own_positions.js
     && /else if \(firstRead \|\| posNone\(sym\)\) row\.append\(dash\(false\), dash\(false\)\);/.test(trade)
     && /const outside = recon && !firstRead \? Object\.keys\(bk\.unmanaged\)\.filter\(\(k\) => bk\.unmanaged\[k\] && !\(posPend \|\| \(twNone && rowWait\(k\)\)\) && [^;]*!outNa\.includes\(k\)\)\.concat\(outNa\) : \[\];/.test(trade) && /if \(trade && !firstRead && !posNone\(sym\) && covered\(sym\)\)/.test(trade)
-    && /if \(\(posPend \|\| firstRead\) && hs !== "dead" && hs !== "unknown"\) \{/.test(trade) && /w\.append\(sp, trEl\("span", "", t\(posPend \? "sp\.posPending" : "cap\.s\.readRun"\)\)\)/.test(trade)
+    && /if \(\(posPend \|\| firstRead\) && hs !== "dead" && hs !== "unknown"\) \{/.test(trade) && /w\.append\(sp, trEl\("span", "", posPend \? trPosWaitSay\(trStartAny\(r, trPosLagId\)\) : t\("cap\.s\.readRun"\)\)\)/.test(trade)
     && /function trLivePositions\(r\) \{[\s\S]{0,120}if \(!e \|\| !e\.ok \|\| !e\.positions\) return;/.test(trade)
     && /function trCfBookBad\(r\) \{\n  if \(!trVenueIds\(r\)\.some\(\(id\) => \{ const e = trLiveEntry\(r, id\); return !!e && e\.ok === false; \}\)\) return false;/.test(trade));
   ok("總權益、資產頁、設定 › 帳戶那一列看 trEqOk／trPosPending,不看 e.ok",
     /function trEquity\(\) \{ const e = trLiveEntry\(trReport\(\), trVenueId\(\)\); return trEqOk\(e\) \? trLiveTotal\(e\) : null; \}/.test(trade)
     && /const v = trEqOk\(e\) \? \(twd \?/.test(trade) && /\(\(!!e && !e\.ok && !trPosPending\(e\)\) \|\| !!\(bn && bn\.verdict\)/.test(trade)
     && /else if \(trEqOk\(e\) && !failed\) st\.appendChild/.test(trade) && /else if \(e && !e\.ok && !capWip && !trPosPending\(e\)\) \{/.test(trade));
-  const S = fs.readFileSync(path.join(R, "strings.js"), "utf8"), pp = [...S.matchAll(/"sp\.posPending": "([^"]*)"/g)].map((m) => m[1]);
-  ok("「等永豐回報中…」中英都有、刪節號單個 …", pp.length === 2 && pp.includes("等永豐回報中…") && pp.includes("Waiting for SinoPac to report…"), pp); }
+  const S = fs.readFileSync(path.join(R, "strings.js"), "utf8"), pp = [...S.matchAll(/"tr\.posPending": "([^"]*)"/g)].map((m) => m[1]);
+  ok("「等{venue}回報中…」中英都有、刪節號單個 …", pp.length === 2 && pp.includes("等{venue}回報中…") && pp.includes("Waiting for {venue} to report…"), pp); }
 // 檔尾的 spResume 實跑是非同步的:懸空(promise 永遠不回)時 node 會靜靜 exit 0,沒跑到結尾一律算紅
 let spDone = false;
 process.on("beforeExit", () => { if (spDone) return; console.log("FAIL  非同步測試沒有跑到結尾"); process.exit(1); });
@@ -293,8 +293,8 @@ process.on("beforeExit", () => { if (spDone) return; console.log("FAIL  非同�
   ok("完成頁的權益格走 spEqView;等第一份快照時是圓環(spEqWait),畫面上不放「讀取中…」字;讀取中框 aria-busy、簽章帶這一態(過了等待時間會重畫成「—」)",
     /const eq = spEqView\(r, sc, Date\.now\(\)\);/.test(doneB) && /eq\.wait \? spEqWait\(\) : trEl\("div", "v mono", eq\.v !== undefined \? trTwd\(eq\.v\)/.test(doneB)
     && !/readRun|讀取中/.test(doneB) && /formBusy \|\| eqWait \|\|/.test(src) && /const formBusy = view === \"f\" \|\| !!SP\.kc \? SP\.busy : spShown\(\);/.test(src) && /spReport\(\)\.account, eqWait\]\);/.test(src));
-  ok("等待態:.v 裡一顆 aria-hidden 的 .spin16 + .sr-only 念 sp.posPending(設計定稿 11-25;骨架撐 120 秒會讀成壞掉)",
-    /function spEqWait\(\) \{ const v = trEl\("div", "v"\), b = trEl\("span", "spin16 pres-eq-spin"\); b\.setAttribute\("aria-hidden", "true"\); v\.append\(b, trEl\("span", "sr-only", t\("sp\.posPending"\)\)\); return v; \}/.test(src)
+  ok("等待態:.v 裡一顆 aria-hidden 的 .spin16 + .sr-only 念 tr.posPending(設計定稿 11-25;骨架撐 120 秒會讀成壞掉)",
+    /function spEqWait\(\) \{ const v = trEl\("div", "v"\), b = trEl\("span", "spin16 pres-eq-spin"\); b\.setAttribute\("aria-hidden", "true"\); v\.append\(b, trEl\("span", "sr-only", trPosWaitSay\("sinopac"\)\)\); return v; \}/.test(src)
     && !/spEqSk|sp-eq-sk/.test(src));
   const pcss = fs.readFileSync(path.join(R, "president.css"), "utf8");
   ok("圓環 20/2、--ink-3、不覆寫 animation(reduced-motion 照轉,繼承 trade.css .spin16);舊骨架條規則已拿掉",

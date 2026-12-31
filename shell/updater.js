@@ -2,7 +2,7 @@
 //
 // app 版號 = 框架版號:runtime / lib / references 是隨包的 extraResources,一次更新換一整包。
 // 規則:
-//   - 啟動後與之後每 4 小時查一次;有新版就在背景下載。自己重啟只有 main.js scheduledInstall 一支(沒在下單、沒人在用才走):每天 06:00(spec desktop-update-pill §5),
+//   - 啟動後與之後每 4 小時查一次,失敗與電腦醒來時早點再試(下面 createUpdater 的 retry 那段);有新版就在背景下載。自己重啟只有 main.js scheduledInstall 一支(沒在下單、沒人在用才走):每天 06:00(spec desktop-update-pill §5),
 //     以及手機對話開著、視窗收進背景時不等 06:00;其餘都等人按。
 //   - 自動下單在跑的時候不安裝:「重新啟動並更新」那顆鈕在執行中是擋下來的(isTrading),
 //     用戶先暫停、或正常結束 app(結束 = 停止下單)時才裝。結束時自動安裝是安全的——那一刻已經沒有東西在下單。
@@ -15,12 +15,18 @@ const sig = require("./updatesig");
 const CHECK_EVERY_MS = 4 * 3600 * 1000;
 const FIRST_CHECK_MS = 30 * 1000;   // 啟動後先讓 app 把該做的做完
 const REFRESH_STALE_MS = 30 * 60 * 1000;   // refresh 這麼久沒有任何進度就當它卡死(Mac 交給 Squirrel 的本機 proxy 起不來時 promise 永遠不結束)
+const CHECK_STALE_MS = 2 * 60 * 1000;   // 查版本(只抓一份 yml)這麼久沒回應:當成這次查詢失敗
+const CHECK_RETRY_MS = 60 * 1000;                          // 查版本第一次失敗
+const DL_RETRY_MS = [5, 15, 60].map((m) => m * 60 * 1000);   // 下載斷線,這幾次用完就等每 4 小時那一輪
+const DL_PER_DAY = 4;                                      // 一次整包約 275 MB;只限自動觸發的,用戶自己按與最低版本閘不受限、也不計入
+const CANCEL_WAIT_MS = 60 * 1000;                          // 第二次取消之後再等這麼久,還沒結束就不等了
+const WAKE_MS = 60 * 1000, WAKE_FRESH_MS = 30 * 60 * 1000;   // 剛醒來網路還沒接上;剛查過就不用再查
 const FAIL_STAGE ={ checking: "check", downloading: "download", staging: "staging", ready: "install", blocked: "install" };
 // 這幾個位置 Squirrel 永遠暫存不了(volume = 唯讀的檔案系統,多半是磁碟映像;translocated = macOS 隔離執行的唯讀副本)。
 // other_ro 只在錯誤本身就是 readonly 時才算:access() 失敗與 permission 類訊息都可能是 TCC 或暫存目錄一時沒權限,不等於這個位置裝不了
 const RO_LOCS = ["volume", "translocated"];
 
-/* opts:{ autoUpdater, nativeUpdater, feedUrl, currentVersion, isTrading(), onState(state), setTimer?, log?, busy()?, now()? }
+/* opts:{ autoUpdater, nativeUpdater, feedUrl, currentVersion, isTrading(), onState(state), setTimer?, setOnce?, clearOnce?, log?, busy()?, now()? }
    busy() = 有人正要裝(停單並更新收工中、閒著自動裝準備中、確認框開著):這時已下載的那版不准被換掉
    state:{ phase, version?, percent?, error? }
      phase = off(沒有更新來源)| idle | checking | downloading | staging(下載完,系統正在驗章與暫存)|
@@ -36,22 +42,98 @@ const RO_LOCS = ["volume", "translocated"];
 function createUpdater(opts) {
   const au = opts.autoUpdater, log = opts.log || (() => {});
   const timer = opts.setTimer || ((fn, ms) => { const t = setInterval(fn, ms); if (t.unref) t.unref(); return t; });
+  const setOnce = opts.setOnce || setTimeout, clearOnce = opts.clearOnce || clearTimeout;
   let feedUrl = opts.feedUrl || null;
   let state = { phase: feedUrl ? "idle" : "off", version: null, percent: null, error: null }, started = false, pushed = null, refreshing = false, refreshAt = 0;
   // lastErr:上一個處理過的 error 物件(去重用)。stuck = 這一輪確定在唯讀位置暫存失敗:不再查、不再下載,畫面請用戶搬(MOVE_NEEDED)
   let lastErr = null, stuck = false;
   const location = () => { try { return opts.location ? opts.location() : "na"; } catch (_) { return "na"; } };
   const now = opts.now || Date.now, busy = () => !!(opts.busy && opts.busy());
+  // lastBad:上一次的結果是失敗。再查的那幾秒畫面不能退回「已是最新版」(renderer upPlan 看 checking 時的 failed)
+  let lastBad = false;
   const push = () => { const ps = publicState(); pushed = pushKey(ps); try { opts.onState(ps); } catch (_) { /* 畫面壞掉不該影響更新 */ } };
-  const set = (patch) => { state = { ...state, ...patch }; push(); };
+  const set = (patch) => { if (patch.phase !== "checking") lastBad = patch.phase === "error"; state = { ...state, ...patch }; push(); };
   // 失敗在哪一步(埋點 update_failed):階段取自出錯那一刻的 phase,不是錯誤訊息
   let failErr = null;   // 最後一次失敗是哪一種(updateErrKind 的值)
-  const fail = (stage, info) => { failErr = (info && info.err) || "none"; try { if (opts.onFail) opts.onFail(stage, info || { loc: location(), err: "none" }); } catch (_) { /* 追蹤不該影響更新 */ } };
+  const fail = (stage, info, quiet) => { failErr = (info && info.err) || "none"; if (quiet) return; try { if (opts.onFail) opts.onFail(stage, info || { loc: location(), err: "none" }); } catch (_) { /* 追蹤不該影響更新 */ } };
   // 已下載的狀態每次讀都重新看一次「現在有沒有在下單」:下載完成當下在跑、之後暫停了,鈕要跟著解鎖
   // MOVE_NEEDED 的 phase 是 error、不會變 blocked:下單中另外帶 trading,更新圓鈕的「…」看它
   const publicState = () => ({ ...state, current: opts.currentVersion, phase: state.phase === "ready" || state.phase === "blocked" ? (opts.isTrading() ? "blocked" : "ready") : state.phase,
-    ...(stuck ? { trading: !!opts.isTrading() } : {}) });
+    ...(stuck ? { trading: !!opts.isTrading() } : {}), ...(lastBad && state.phase === "checking" ? { failed: true } : {}) });
   const pushKey = (ps) => ps.phase + (ps.trading ? ":trading" : "");
+
+  /* 失敗後早點再試、電腦醒來補查、下載卡住(spec desktop-update-retry §1)。三者共用一個計時器:check()／refresh() 真的開始就清掉,
+     所以不管幾種觸發疊在一起,最多只有一個在等。
+     **ready / blocked 時不准走到這裡**:那時 check() 會去 refresh(),Windows 一找到更新的版本就先清掉已下載好的安裝檔。
+     等的期間狀態會變,所以時間到了再看一次 phase,不靠排的那一刻。 */
+  // dl:這次下載 { token, done(electron-updater 的下載 promise) }。free:這次檢查不受每日次數限制。wakeOk:上次失敗是查版本或網路類,醒來值得補查
+  // hung:取消兩次都沒結束的那次下載——electron-updater 會一直接回它,所以它結束之前(或重開 app)只查、不下載。badDl:上次下載失敗過,之後照 DL_RETRY_MS 的節奏(bootupdate.js 那一輪看它)
+  let hung = null, badDl = false, pend = null, badChecks = 0, dlTry = 0, okAt = null, dl = null, free = false, wakeOk = false, dls = { day: null, n: 0 };
+  const disarm = () => { if (pend) clearOnce(pend); pend = null; };
+  const arm = (ms, fn) => { disarm(); const h = setOnce(() => { if (pend === h) pend = null; fn(); }, ms); if (h && h.unref) h.unref(); pend = h; };
+  const canRetry = () => !!feedUrl && !stuck && (state.phase === "idle" || state.phase === "error");
+  const retryIn = (ms) => arm(ms, () => { if (canRetry()) check(); });
+  const nextTry = () => { if (dlTry < DL_RETRY_MS.length) retryIn(DL_RETRY_MS[dlTry++]); else dlTry = 0; };
+  const today = () => new Date(now()).toDateString();
+  // mustUpdate:被最低版本閘擋著的期間,自動的查與重試也不受每日次數限制(不然網路差的人會卡到隔天)。每次現看,不記在某一次檢查上
+  const must = () => { try { return !!(opts.mustUpdate && opts.mustUpdate()); } catch (_) { return false; } };
+  const dlSpent = () => !free && !must() && dls.day === today() && dls.n >= DL_PER_DAY;
+  const dlCount = () => { if (!free && !must()) dls = { day: today(), n: dls.day === today() ? dls.n + 1 : 1 }; };
+  /* 問 feed 有沒有新版,加逾時:連線可能掛著不報錯(同 stalled() 的理由),不加的話狀態一直停在檢查中,之後每一次檢查、用戶自己按都被擋。
+     逾時就斷線、當成失敗。electron-updater 在那次真的結束之前,再查都接回同一個 promise;asking = 它還沒結束。
+     放棄之後它才回來的話,結果一律不看(各事件裡看 phase),下一次檢查接手的才算 */
+  let asking = false;
+  let applying = false;   // install() 真的開始了:接下來的錯誤是安裝的,不能當成那次查詢晚到的結果
+  const ask = () => new Promise((res, rej) => {
+    const h = setOnce(() => {
+      log("update check got no answer, dropping it"); rej(new Error("update check timed out"));
+      try { Promise.resolve(au.netSession.closeAllConnections()).catch(() => {}); } catch (_) { /* 沒斷成:下一次檢查再逾時一次 */ }
+    }, CHECK_STALE_MS);
+    if (h && h.unref) h.unref();
+    asking = true; applying = false;   // 新的一次查詢:上次按了安裝卻沒重開的話,不能算到這次頭上
+    const end = (go) => (x) => { asking = false; clearOnce(h); go(x); };
+    Promise.resolve().then(() => au.checkForUpdates()).then(end(res), end(rej));
+  });
+  // 版本閘觸發的當下剛好有一次檢查在跑(那次可能受次數限制):閘只在狀態變的時候叫一次,所以記著,等它結束補一次。它自己開始下載、或已經排了重試就不用
+  let owed = false;
+  const payOwed = () => { if (!owed) return; owed = false; if (!pend && canRetry()) check({ free: true }); };
+  // 查版本失敗:第一次多半是網路還沒通,1 分鐘後再試、不記;連續第二次起才記。斷線重試途中查不到,接著排下一次
+  function checkFailed(e) {
+    const first = ++badChecks === 1;
+    wakeOk = true;
+    fail("check", { loc: location(), err: updateErrKind(e) }, first);
+    if (first) retryIn(CHECK_RETRY_MS); else if (dlTry) nextTry();
+  }
+  /* 下載中這麼久沒有進度:連線可能掛著不報錯(electron-updater 的逾時掛在 socket 事件,Electron 的 net 沒有那個事件)。
+     只改狀態不夠:它的 downloadPromise 還掛著,下一次「下載」拿到的是同一個永遠不結束的 promise。所以先取消、等它真的結束,才當成失敗進重試。
+     取消只讓整包下載那條當場結束,差量那條要等連線斷掉,所以兩個都做。等它結束還有一個理由:它收尾時會清空暫存資料夾,
+     拖到下一版下載好之後才收尾就會清掉那一版。取消不會發 error 事件,狀態與紀錄在這裡寫。
+     沒結束就再等一輪、再取消一次;還是沒結束就記一筆失敗、畫面照下載失敗講,不開第二個下載。之後它真的結束了才接著排重試 */
+  function stalled() {
+    if (state.phase !== "downloading") return;
+    log("update download stalled, cancelling it");
+    const mine = dl = dl || {};
+    const lost = () => { dl = null; disarm(); badDl = true; fail("download", { loc: location(), err: "none" }); set({ phase: "error", error: "UPDATE_FAILED" }); };
+    const ended = () => {
+      if (hung && hung === mine) { hung = null; if (state.phase === "error") { wakeOk = true; nextTry(); } return; }
+      if (dl !== mine || state.phase !== "downloading") return;   // 等的期間下載好了,或 error 事件已經處理過
+      lost(); wakeOk = true; nextTry();
+    };
+    mine.cancels = (mine.cancels || 0) + 1;
+    if (mine.cancels < 2) watchDownload();
+    else arm(CANCEL_WAIT_MS, () => { if (dl !== mine || state.phase !== "downloading") return; log("update download did not end after two cancels; not starting another one"); hung = mine; wakeOk = false; lost(); });
+    try { if (mine.token) mine.token.cancel(); } catch (_) { /* 下面斷線那步照做 */ }
+    try { Promise.resolve(au.netSession.closeAllConnections()).catch(() => {}); } catch (_) { /* 下一輪再試 */ }
+    Promise.resolve(mine.done).then(ended, ended);
+  }
+  const watchDownload = () => arm(REFRESH_STALE_MS, stalled);
+  // 電腦醒來(main.js 接 powerMonitor)。取代正在等的那一次重試,不另外多給一次。驗章、權限、磁碟這類失敗醒來也不查
+  function resume() {
+    if (!started || !canRetry()) return false;
+    if (state.phase === "error" ? !wakeOk : okAt === null || now() - okAt <= WAKE_FRESH_MS) return false;
+    retryIn(WAKE_MS);
+    return true;
+  }
 
   function start() {
     if (started || !feedUrl) return false;
@@ -68,17 +150,28 @@ function createUpdater(opts) {
     au.allowPrerelease = false;
     au.setFeedURL({ provider: "generic", url: feedUrl });
     au.on("checking-for-update", () => { if (!refreshing) set({ phase: "checking", error: null }); });
-    au.on("update-available", (i) => { if (!refreshing) set({ phase: "downloading", version: i && i.version, percent: 0 }); });
-    au.on("update-not-available", () => { if (!refreshing) set({ phase: "idle", version: null, checkedAt: Date.now() }); });   // 「已是最新版 · {t} 檢查過」用的時間
-    au.on("download-progress", (p) => { if (refreshing) refreshAt = now(); else set({ phase: "downloading", percent: p && Number.isFinite(p.percent) ? Math.floor(p.percent) : null }); });
+    au.on("update-available", (i) => {
+      if (refreshing) return;
+      if (state.phase !== "checking" && asking) { au.autoDownload = false; return; }   // 逾時放棄的那次晚到,或查的途中放棄的下載自己好了(ready):狀態不動。electron-updater 發完這個事件才看 autoDownload
+      asking = false;   // 有答案了:緊接著來的錯誤是下載的,不能當成這次查詢的吞掉
+      badChecks = 0;
+      // 看查之前定的那個值,不重算:查的途中跨日或 hung 結束了,electron-updater 這一次照樣不下載
+      if (!au.autoDownload) { log("update " + (i && i.version) + " found but not downloading it now"); set({ phase: "error", error: "UPDATE_FAILED" }); return; }
+      dlCount(); set({ phase: "downloading", version: i && i.version, percent: 0 }); watchDownload();
+    });
+    au.on("update-not-available", () => { if (!refreshing && state.phase !== "checking" && asking) return;   // 同上
+      if (!refreshing) set({ phase: "idle", version: null, checkedAt: Date.now() });   // 「已是最新版 · {t} 檢查過」用的時間
+      if (!refreshing) { badChecks = 0; dlTry = 0; badDl = false; okAt = now(); }
+    });
+    au.on("download-progress", (p) => { if (refreshing) refreshAt = now(); else if (state.phase === "downloading") { set({ percent: p && Number.isFinite(p.percent) ? Math.floor(p.percent) : null }); watchDownload(); } });
     au.on("update-downloaded", (i) => {
-      refreshing = false;
+      refreshing = false; disarm(); dlTry = 0; dl = null; badDl = false; wakeOk = false;
       if (opts.signed) {
         // 快取裡已經有同一個 sha512 的檔時,electron-updater 不重新下載、也就不走 verifySignature:在這裡再驗一次 yml。
         // 必須同步設 autoInstallOnAppQuit——發完這個事件它緊接著掛「結束時安裝」,看的就是這一刻的值
         const m = sig.verifyManifest(i, { keys: opts.signed.keys, feed: feedUrl, currentVersion: opts.currentVersion });
         au.autoInstallOnAppQuit = !m.error;
-        if (m.error) { log("downloaded update rejected: " + m.error); fail("download", { loc: location(), err: "signature" }); set({ phase: "error", error: "UPDATE_FAILED" }); return; }
+        if (m.error) { log("downloaded update rejected: " + m.error); badDl = true; fail("download", { loc: location(), err: "signature" }); set({ phase: "error", error: "UPDATE_FAILED" }); return; }
       }
       set({ phase: opts.nativeUpdater ? "staging" : "ready", version: i && i.version, percent: 100 });
     });
@@ -91,10 +184,17 @@ function createUpdater(opts) {
       if (e && e === lastErr) { log("update error repeated (same object), ignored"); return; }
       lastErr = e || null;
       log("update error: " + (e && e.message));
+      if (asking && !applying && state.phase !== "checking") { asking = false; return; }   // 同上:失敗也不記、不動狀態。只吞這一個,之後的錯誤照常
+      applying = false;
       if (stuck) return;   // 已經請用戶搬:之後再來的錯不蓋掉那一態(蓋成 UPDATE_FAILED 的話「檢查更新」會出現、按了卻不查)
+      // 下載已經當成失敗、正在等下一次:晚到的錯誤不再記一次、也不能把那一次重試清掉
+      if (state.phase === "error" && (pend || hung)) return;
       const installing = state.phase === "staging" || state.phase === "ready" || state.phase === "blocked";
-      const loc = location(), err = updateErrKind(e);
-      fail(FAIL_STAGE[state.phase] || "other", { loc, err });
+      const loc = location(), err = updateErrKind(e), during = state.phase;
+      disarm();
+      if (during === "checking") { set({ phase: "error", error: "UPDATE_FAILED" }); checkFailed(e); return; }
+      wakeOk = during === "downloading" && isNetworkErr(e);
+      fail(FAIL_STAGE[during] || "other", { loc, err });
       // 只在量得到唯讀時才停:暫存失敗不等於在唯讀位置(同一輪重試成功過),不在「應用程式」也不等於不可寫
       if (state.phase === "staging" && (RO_LOCS.indexOf(loc) >= 0 || (loc === "other_ro" && err === "readonly"))) {
         stuck = true;
@@ -103,9 +203,11 @@ function createUpdater(opts) {
         return;
       }
       set({ phase: "error", error: installing ? "INSTALL_FAILED" : "UPDATE_FAILED" });
+      // 驗章、權限、磁碟滿、校驗不符再抓一次多半還是一樣,等每 4 小時那一輪
+      if (during === "downloading") { dl = null; badDl = true; if (wakeOk) nextTry(); else dlTry = 0; }
     });
     timer(() => check(), CHECK_EVERY_MS);
-    setTimeout(() => check(), FIRST_CHECK_MS).unref?.();
+    setOnce(() => check(), FIRST_CHECK_MS)?.unref?.();
     return true;
   }
   /* electron-updater 在 doDownloadUpdate 下載完(含差量組裝)、改名進快取之前叫 this.verifySignature(暫存檔):回字串 = 刪檔、
@@ -135,39 +237,52 @@ function createUpdater(opts) {
        舊版已裝不了,phase 先切 downloading 再下載,之後失敗走一般的 error。
      - Mac:Squirrel 暫存的舊版在它自己的 ShipIt 快取,要到新 zip 下載完、交給 Squirrel 重新暫存時才被清掉,
        所以下載期間維持 ready(仍可裝),electron-updater 的 update-downloaded 之後才進 staging;下載失敗就留在舊的 ready。
-     busy() 時不查;查的途中變 busy 就不下載(Windows 一下載舊安裝檔就沒了,停完單會裝不到) */
-  function refresh() {
+     busy() 時不查;查的途中變 busy 就不下載(Windows 一下載舊安裝檔就沒了,停完單會裝不到)。今天的下載次數用完也一樣留著舊的。
+     Mac 換新版途中失敗不進重試:舊的那版還能裝 */
+  function refresh(o) {
     if (busy()) return false;
     if (refreshing && now() - refreshAt < REFRESH_STALE_MS) return false;
+    free = !!(o && o.free);
     lastErr = null;   // 同 check()
     if (refreshing) log("update refresh stalled, starting over");
+    disarm();
     refreshing = true; refreshAt = now();
     const restore = () => { au.autoDownload = true; };
     au.autoDownload = false;
-    Promise.resolve().then(() => au.checkForUpdates()).then((r) => {
+    ask().then((r) => {
       restore();
       const v = r && r.isUpdateAvailable && r.updateInfo && r.updateInfo.version;
       if (!sig.newer(v, state.version)) { refreshing = false; return; }
       if (busy()) { refreshing = false; log("update " + v + " found but an install is under way; keeping " + state.version); return; }
+      if (dlSpent()) { refreshing = false; log("update " + v + " found but today's downloads are used up; keeping " + state.version); return; }
       log("update " + v + " found while " + state.version + " is downloaded; fetching it");
-      if (!opts.nativeUpdater) { refreshing = false; set({ phase: "downloading", version: v, percent: 0, error: null }); }
-      return au.downloadUpdate();
+      dlCount();
+      if (!opts.nativeUpdater) { refreshing = false; set({ phase: "downloading", version: v, percent: 0, error: null }); watchDownload(); }
+      const done = au.downloadUpdate(r.cancellationToken);
+      if (!opts.nativeUpdater) dl = { token: r.cancellationToken, done };
+      return done;
     }).catch((e) => {
       restore();
       if (refreshing) { refreshing = false; log("update refresh failed, keeping " + state.version + ": " + (e && e.message)); }
     });
     return true;
   }
-  function check() {
-    if (state.phase === "ready" || state.phase === "blocked") return feedUrl ? refresh() : false;
+  // o.free:用戶自己按、最低版本閘(main.js)——不受每日下載次數限制、也不計入
+  function check(o) {
+    if (state.phase === "ready" || state.phase === "blocked") return feedUrl ? refresh(o) : false;
     // stuck:這次啟動的位置永遠裝不上,重下載重試只是每 4 小時再失敗一次;搬過去重開(新的一輪)才再查
-    if (stuck || !feedUrl || ["checking", "downloading", "staging"].indexOf(state.phase) >= 0) return false;
+    if (stuck || !feedUrl || ["checking", "downloading", "staging"].indexOf(state.phase) >= 0) { if (state.phase === "checking" && o && o.free && must()) owed = true; return false; }
+    disarm();
+    free = !!(o && o.free);
+    au.autoDownload = !hung && !dlSpent();   // 今天的次數用完(或上一次下載還掛著):照樣查,有新版也不下載;查完還原
     lastErr = null;   // 去重只管同一次失敗:electron-updater 會把失敗的 promise 快取起來,下一次檢查可能丟出同一個物件,不清就永遠停在 downloading
     // 按下去那一刻就講「檢查中」:electron-updater 的 checking-for-update 事件要等它連上 feed 才發,那之前畫面還停在舊的「已是最新版」
     set({ phase: "checking", error: null });
     // electron-updater 查 feed 失敗是先 emit error 再 reject:error 那支記過了(phase 已是 error)就不再記一次
     // 下載失敗(含驗章不過)已經由 error 事件處理過;downloadPromise 的 reject 接住,不留成 unhandled rejection
-    Promise.resolve().then(() => au.checkForUpdates()).then((r) => { if (r && r.downloadPromise) r.downloadPromise.catch(() => {}); }).catch((e) => { log("check failed: " + (e && e.message)); if (state.phase !== "error") fail("check", { loc: location(), err: updateErrKind(e) }); set({ phase: "error", error: "CHECK_FAILED" }); });
+    ask().then((r) => { au.autoDownload = true; if (r && r.downloadPromise) { r.downloadPromise.catch(() => {}); if (state.phase === "downloading") dl = { token: r.cancellationToken, done: r.downloadPromise }; } })
+      .catch((e) => { au.autoDownload = true; log("check failed: " + (e && e.message)); if (state.phase === "ready" || state.phase === "blocked") return; const counted = state.phase === "error"; set({ phase: "error", error: "CHECK_FAILED" }); if (!counted) checkFailed(e); })
+      .then(payOwed);
     return true;
   }
   /* ready ↔ blocked、MOVE_NEEDED 的 trading 只跟著下單狀態變,沒有事件會 set():選單列 5 秒那一輪叫這支,跟上次推給畫面的不同才推(暫停後「…」拿掉、
@@ -183,11 +298,11 @@ function createUpdater(opts) {
   function install(o) {
     if (state.phase !== "ready" && state.phase !== "blocked") return { ok: false, error: "NOT_READY" };
     if (opts.isTrading()) return { ok: false, error: "TRADING" };
-    refreshing = false;   // 裝的時候出錯要照常講 INSTALL_FAILED,不當成背景查新版的失敗吞掉
+    applying = true; refreshing = false;   // 裝的時候出錯要照常講 INSTALL_FAILED,不當成背景查新版的失敗吞掉
     setImmediate(() => au.quitAndInstall(!!(o && o.silent), true));
     return { ok: true };
   }
-  return { start, check, install, poll, state: publicState, failErr: () => failErr };
+  return { start, check, resume, install, poll, state: publicState, failErr: () => failErr, dlFailed: () => badDl };
 }
 
 /* 按「重新啟動以完成更新」(聊天那一格 / 關於列 / 選單列)之後怎麼走(spec-desktop-update-prompt-0.1.10 §0)。
@@ -266,6 +381,12 @@ function updateErrKind(e) {
   return "other";
 }
 
+/* 網路類:斷線、逾時、睡著、伺服器 5xx(下載失敗後值得早點再試)。不改 updateErrKind:它的值跟 api 白名單綁在一起。
+   只認得出來的才算,其餘(磁碟滿、校驗不符、沒見過的)照平常的節奏。Electron net 的 message 是 net::ERR_*(FILE_* 是本機檔案,磁碟滿也在裡面);
+   5xx 有兩種寫法、另外兩句整句比對,都出自 builder-util-runtime 的 httpExecutor */
+const NET_ERR = /net::ERR_(?!FILE_)[A-Z0-9_]+|\b(ECONNRESET|ECONNABORTED|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|ENETDOWN|ENETUNREACH|EHOSTUNREACH)\b|\bHTTP_ERROR_5\d\d\b|", status 5\d\d: |^Request timed out$|aborted by the server$/;
+const isNetworkErr = (e) => !!e && updateErrKind(e) === "other" && NET_ERR.test((e.code ? e.code + " " : "") + String(e.message || e));
+
 /* 開發版的假更新(spec desktop-update-pill §10):開發版沒有更新來源,膠囊與更新 modal 看不到。BLAVE_DEV_FAKE_UPDATE=1 或給一個 x.y.z,
    只在沒打包時生效;打包版一律 null(包裡帶著這個變數也不會變成「有新版」)。 */
 function devFakeVersion(env, isPackaged) {
@@ -283,6 +404,7 @@ function createDevFake(opts) {
   return {
     start() { setTimeout(push, 1000).unref?.(); return true; },
     check() { push(); return true; },
+    resume() { return false; },
     poll() { const ps = publicState(); if (ps.phase === pushed) return false; push(); return true; },
     install() {
       if (opts.isTrading()) return { ok: false, error: "TRADING" };
@@ -294,4 +416,4 @@ function createDevFake(opts) {
   };
 }
 
-module.exports = { createUpdater, planRestart, devFakeVersion, createDevFake, movePlan, moveNeedsAuth, moveAuthReason, appLocation, updateErrKind, CHECK_EVERY_MS };
+module.exports = { createUpdater, planRestart, devFakeVersion, createDevFake, movePlan, moveNeedsAuth, moveAuthReason, appLocation, updateErrKind, isNetworkErr, CHECK_EVERY_MS };

@@ -27,10 +27,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CHART = `<!doctype html><html><head><title>BTCUSDT.P 84,514.7</title><style>body{margin:0}#rail{position:fixed;right:0;top:0;width:44px}@media (max-width:600px){#rail{display:none}}</style></head>
 <body><div id="chart" style="height:600px">chart</div><div id="rail"><button id="pine" aria-label="Pine">Pine</button></div></body></html>`;
 app.whenReady().then(async () => {
-  const win = new BrowserWindow({ width: 1200, height: 800, show: false });
+  const win = new BrowserWindow({ width: 1200, height: 800, show: false, focusable: false, opacity: 0, skipTaskbar: true });
   // 要顯示(不搶焦點):隱藏視窗裡換 view 大小不保證送到頁面(下面 ③b 的註解),10-04 runner 上 ① 起頁面整段停在 1280、
   // 等滿 4 秒都沒變(run 37165107053 第一次;同一個 commit 第二次綠)。正式版的中欄本來就在看得見的視窗裡
-  win.showInactive();
+  win.setIgnoreMouseEvents(true); win.showInactive();
   await win.loadURL("data:text/html,<p>host</p>");
   const srv = require("http").createServer((req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(CHART); });
   srv.on("connect", (_req, sock) => sock.destroy());

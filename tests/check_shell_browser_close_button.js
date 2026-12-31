@@ -80,7 +80,7 @@ if (escSrc) {
     BR: { tabs: new Map([["a", { url: "https://x.test/", ph: "done", readEver: true }]]), exp: { mode: "one", id: "a" } }, brCollapse: () => {}, trackFeature: () => {} };
   const fn = new Function(...Object.keys(env), src.match(/const brIsRead = .*;/)[0] + "\n" + fnCut("brPaintSum") + "; return brPaintSum;")(...Object.values(env));
   const s = new Node(); fn({ sum: s, ids: ["a"], sourceCount: 1 });
-  ok("摘要列:這一輪的頁開在中欄時只有「讀了 N 頁」＋chevron,沒有文字鈕", flat(s) === "[br.summaryPre]1[br.summaryPost]", flat(s));
+  ok("摘要列:這一輪的頁開在中欄時只有「讀了 N 頁」＋chevron,沒有文字鈕", flat(s) === "[br.summaryPre]1[br.summaryPostOne]", flat(s));
   ok("進行中的卡頭:在中欄時不放文字鈕,不在才放「看網頁」", /if \(!mine && b\.ids\.length\) \{[^\n]*t\("br\.openPanel"\)/.test(fnCut("brPaintHead")));
   ok("br.closePanel 與 .sum-back 都清掉", !/closePanel/.test(src + strings) && !/sum-back/.test(src + css)
     && ["en", "zh"].every((l) => !/br\.closePanel/.test(fs.readFileSync(path.join(RD, "..", "i18n", l + ".po"), "utf8"))));

@@ -55,7 +55,7 @@ function rig(o) {
   };
   Object.defineProperty(ctx, "quitConfirmed", { get: () => quitConfirmed, set: (v) => { quitConfirmed = v; log.push("quitConfirmed=" + v); } });
   ctx.venueReady = (v) => !!(v && v.credentials && v.pair && v.order && v.account);
-  ctx.tradePaperOnly = new Function("ctx", "with (ctx) { " + cut(src, "function tradePaperOnly(") + "\n return tradePaperOnly; }")(ctx);
+  ctx.stopPaperOnly = new Function("ctx", "with (ctx) { " + cut(src, "function stopPaperOnly(") + "\n return stopPaperOnly; }")(ctx);
   ctx.quitVenue = new Function("ctx", "with (ctx) { " + src.match(/\nconst venueName = [^\n]+/)[0] + "\n" + cut(src, "function quitVenue(") + "\n return quitVenue; }")(ctx);
   const fn = new Function("ctx", "with (ctx) { " + RESTART + "\n return restartToUpdate; }")(ctx);
   return { run: (opts) => fn(opts), log, boxes, tracked, stops, ctx, confirmed: () => quitConfirmed, setPhase: (p) => { phase = p; } };
@@ -112,6 +112,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     t("…取消後旗標都還原:quitConfirmed 沒設、restarting 沒設(下次結束 / 再按照樣會問)", r.confirmed() === false && r.ctx.restarting === null);
     t("…按取消不送埋點(沒有用到)", r.tracked.length === 0);
     t("§4.2 的內容由主行程算:交易所名(venueName)、雲端在下單與否、草稿;畫面不重算", JSON.stringify(r.boxes[0].data) === '{"venue":"Binance","cloud":false,"unsaved":false,"paper":false}', r.boxes[0]); }
+  // 原本接模擬、後來加開真錢帳戶(形狀同 runtime trade_accounts／local_daemon infos):記號跟框裡列的交易所同一回事
+  { const RAW = { ...READY, order: false, account: false }, run = { running: true, wanted: true };
+    const box = async (row, rec, extra) => { const r = rig({ trading: true, go: false, report: { self_ledger: true, close_state: { paper: "nothing", okx__a2: "nothing" }, venues: { paper: READY, okx__a2: RAW }, halt: { halted: false }, trade_accounts: [{ id: "paper", bound: true }, { id: "okx__a2", bound: true, ...row }], daemon: { reconciler: run, reconcilers: { paper: run, okx__a2: rec || run } }, ...extra } });
+      r.ctx.tradeMaybeLive = () => ({ venue: "paper" }); r.ctx.tmLabels = L; await r.run(); return r.boxes[0].data; };
+    const web = { halt: { halted: true, source: "web", at: "2026-12-30T00:00:01" } }, a = await box({}), b = await box(web), d = await box({}, { running: false, wanted: true });
+    t("§4.2 模擬加真錢:真錢帳戶在下單(含當掉正要自己再起來)→ 標真錢;它停著、那裡也沒有部位 → 標模擬、只列模擬", a.paper === false && a.venue === "模擬交易、OKX" && d.paper === false && b.paper === true && b.venue === "模擬交易", [a, b, d]);
+    const held = await box({ ...web, last_reconcile: { ts: new Date().toISOString(), ledger: { BTCUSDT: { size: 1 } }, orders: [] } }, null, { close_state: { paper: "nothing" } });
+    t("§4.2 …真錢帳戶停著但還有部位(框裡會列它)→ 標真錢", held.paper === false && held.venue === "模擬交易、OKX", held);
+    const err = rig({ trading: true, go: false, report: { error: "x", daemon: { reconciler: run, reconcilers: { paper: run, okx__a2: run } } } }); err.ctx.tradeMaybeLive = () => ({ venue: "paper" }); err.ctx.tmLabels = L; await err.run();
+    t("§4.2 這一輪讀不到回報:照各帳戶的對帳器列、不標模擬", err.boxes[0].data.paper === false && err.boxes[0].data.venue === "模擬交易、OKX", err.boxes[0]); }
   { const r = rig({ trading: true, go: false, venues: { paper: READY } }); r.ctx.tradeMaybeLive = () => ({ venue: "paper" }); r.ctx.venueName = () => "模擬交易"; await r.run();
     t("§4.2 只有模擬帳戶:paper: true(畫面出模擬記號)", r.boxes[0].data.paper === true, r.boxes[0]); }
   { const r = rig({ trading: true, go: false, venues: { paper: READY, president: READY, binance: { credentials: true } } }); r.ctx.tradeMaybeLive = () => ({ venue: "paper" }); await r.run();
@@ -578,7 +588,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         Notification: { isSupported: () => false }, notifWatch: (n) => n, phoneHiddenSaid: () => true, phoneHiddenSaidSet() {}, setRestarting: (v) => { ctx.restarting = v; log.push("restarting:" + v); },
         engineAbort: async () => { if (o.onAbort) o.onAbort(ctx, windows); }, planRestart, updAsk: async () => true, tm: () => ({ track: (ev, p) => tracked.push(ev + ":" + (p.name || p.stage)) }),
         updAutoGet: () => o.on !== false, updSchedRec: () => ({ target: prefs.updSchedTarget || null, failed: prefs.updSchedFailed || null, manual: prefs.updManualTarget || null }), updSchedReports: () => ({ running: false, next_due_at: null }), updSchedJobs: () => ({}), engineSetup: () => ({ busy: () => false }), _engineRun: null,
-        pageAsk: async (x) => (/upIdleUi/.test(x) ? o.uiIdle !== false : !!o.dirty), uiPrefsPatch: (p) => { Object.assign(prefs, p); log.push("prefs:" + Object.keys(p).join("+")); }, _schedRunning: false, _schedStuck: false, venueName: () => "", cloudSt: () => null, TT: { recAny: TT.recAny, addedBound: TT.addedBound, paused: TT.paused, recsOff: TT.recsOff }, tradePaperOnly: () => false, showMain: () => log.push("showMain"), draftMainWin: () => (o.noMain ? null : windows[0] || null),
+        pageAsk: async (x) => (/upIdleUi/.test(x) ? o.uiIdle !== false : !!o.dirty), uiPrefsPatch: (p) => { Object.assign(prefs, p); log.push("prefs:" + Object.keys(p).join("+")); }, _schedRunning: false, _schedStuck: false, venueName: () => "", cloudSt: () => null, TT: { recAny: TT.recAny, addedBound: TT.addedBound, paused: TT.paused, recsOff: TT.recsOff }, stopPaperOnly: () => false, showMain: () => log.push("showMain"), draftMainWin: () => (o.noMain ? null : windows[0] || null),
         startStep: (_w, fn) => fn(), tradeStopQuit: () => null,   // 0.2.3 trade_stopped(tests/check_shell_telemetry.js 另外測)
         INSTALL_WATCH_MS: 5, console: { error() {}, log() {} }, setTimeout, process: { platform: o.platform || "darwin" }, BrowserWindow: { getAllWindows: () => windows.filter((w) => !w.closed) }, noteManualTarget: () => log.push("noteManual"), installWatch: () => log.push("installWatch"),
         require: (m) => (m === "electron" ? { powerMonitor: { getSystemIdleTime: () => (o.idle === undefined ? 9999 : o.idle) } } : require(path.join(SHELL, m))), Date: class extends Date { static now() { return o.now || AT(6, 5); } },

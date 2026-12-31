@@ -114,17 +114,18 @@ app.whenReady().then(async () => {
     as.forEach(click);
     click([...m.querySelectorAll("li")].find((x) => x.textContent.includes("點我")));
     return { hrefs: as.map((a) => a.getAttribute("href")), opened: window.__opened, pwned: window.__pwned || 0, url: location.href }; })()`);
-  await wait(300);   // 沒被 preventDefault 的 target=_blank 會非同步開一個新視窗
+  await wait(300);   // 沒被 preventDefault 的 target=_blank 會非同步開一個新視窗;連結要先問過是不是找靈感的來源(insLink)才外開
+  l.opened = await js(`window.__opened || []`);
   ok("⑥ markdown 連結與裸網址各成 <a href>(新聞網站,不是 blave.org)", JSON.stringify(l.hrefs) === JSON.stringify(["https://www.cna.com.tw/news/afe/202609233001.aspx", "https://money.udn.com/money/story/5607/9025347"]));
   ok("⑥ 點了走 window.blave.openExternal(交給系統瀏覽器),兩條都到、順序一樣", JSON.stringify(l.opened) === JSON.stringify(l.hrefs));
   ok("⑥ 點了不在 app 視窗內導覽、沒開新視窗", BrowserWindow.getAllWindows().length === 1 && l.url === w.webContents.getURL());
   ok("⑥ javascript: 那條沒有 <a>、點它的字什麼都不開", l.hrefs.length === 2 && l.opened.length === 2 && l.pwned === 0);
-  const m2 = await js(`(() => { const as = [...$("${id}").querySelectorAll("a")]; window.__opened = [];
+  await js(`(() => { const as = [...$("${id}").querySelectorAll("a")]; window.__opened = [];
     const ev = (n, type, init) => n.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, ...init }));
     ev(as[0], "auxclick", { button: 1 }); ev(as[1], "click", { metaKey: true }); ev(as[1], "click", { ctrlKey: true }); ev(as[0], "auxclick", { button: 2 });
-    return window.__opened; })()`);
-  await wait(300);
-  ok("⑥ 中鍵(auxclick button 1)與 Cmd/Ctrl+click 也走 openExternal;右鍵不開", JSON.stringify(m2) === JSON.stringify([l.hrefs[0], l.hrefs[1], l.hrefs[1]]));
+    })()`);
+  await wait(300); const m3 = await js(`window.__opened`);
+  ok("⑥ 中鍵(auxclick button 1)與 Cmd/Ctrl+click 也走 openExternal;右鍵不開", JSON.stringify(m3) === JSON.stringify([l.hrefs[0], l.hrefs[1], l.hrefs[1]]));
   ok("⑥ 中鍵沒開新視窗", BrowserWindow.getAllWindows().length === 1);
 
   const src = fs.readFileSync(path.join(SHELL, "renderer", "app.js"), "utf8");

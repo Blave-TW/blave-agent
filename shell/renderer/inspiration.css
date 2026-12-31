@@ -1,0 +1,68 @@
+/* 靈感捕捉(renderer/inspiration.js;值抄 designer inspiration-page-2026-12-29 mockup)。只引 tokens.css,不寫 hex、不寫裸 ms */
+.ins { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ins[hidden] { display: none; }
+.ins-head { flex: none; display: flex; align-items: center; gap: var(--space-12); padding: var(--space-16) var(--space-24) var(--space-12); }
+.ins-head .main-head-name { line-height: 32px; }
+.ins-head .btn-fill { flex: none; margin-left: auto; }
+.hub { flex: 1; min-height: 0; overflow-y: auto; width: 100%; max-width: 872px; padding: var(--space-8) var(--space-24) var(--space-32); container-type: inline-size; }
+
+/* 渠道格:一格一塊磚,兩欄等寬,窄了一欄;加渠道 = 多一格 */
+.hub-g { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-8); }
+.hub-r { position: relative; display: flex; align-items: center; border-radius: var(--radius-md); background: var(--surface-card); box-shadow: var(--shadow-sm); transition: background-color var(--motion-fast) var(--ease-standard); }
+.hub-i { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-8); min-height: 56px; padding: var(--space-8) var(--space-12); border-radius: var(--radius-md); text-align: left; color: var(--ink); }
+.hub-i:not(:last-child) { padding-right: var(--space-8); }
+.hub-i:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.hub-i .tt { min-width: 0; font-size: 14px; font-weight: 500; line-height: 1.4; }
+.hub-i .tt small { display: block; font-size: 12px; font-weight: 400; color: var(--ink-3); }
+.hub-i .tt small.no { color: var(--ink); }
+.hub-r > .btn-out { position: relative; flex: none; height: 28px; margin: 0 var(--space-12) 0 var(--space-4); padding: 0 var(--space-8); font-size: 12px; white-space: nowrap; }
+.hub-r > .btn-out::before { content: ""; position: absolute; inset: -9px 0; }
+.hub-r > .mon { flex: none; display: flex; margin-right: var(--space-12); color: var(--ink-3); }
+.hub-i .mark { flex: none; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius-sm); background: var(--bg-body); color: var(--ink-2); }
+.hub-r .ic { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.hub-i .logo { display: block; width: 20px; height: 20px; fill: var(--ink); }
+/* 滑過:整塊變灰;停在裡面那顆鈕上時只有鈕變,看得出是兩個目標。灰底吃掉鈕的框,鈕補回卡面底 */
+@media (hover: hover) {
+  .hub-r:not(:has(> .btn-out:hover)):hover { background: var(--surface-muted); }
+  .hub-r:not(:has(> .btn-out:hover)):hover > .btn-out { background: var(--surface-card); }
+  .hub-r:not(:has(> .btn-out:hover)):hover .tt small:not(.no) { color: var(--ink-2); }
+}
+@container (max-width: 511px) { .hub-g { grid-template-columns: minmax(0, 1fr); } }
+@container (max-width: 687px) { :lang(en) .hub-g { grid-template-columns: minmax(0, 1fr); } }   /* 英文的鈕字長一倍 */
+
+/* 歷史:一列一個點子;沒有狀態、沒有框線。刪除鈕停在列上或鍵盤焦點到了才看得到 */
+.hist { margin-top: var(--space-24); }
+.hist[hidden] { display: none; }
+.hist h6 { margin: 0 0 var(--space-4); font-size: 14px; font-weight: 600; line-height: 1.5; color: var(--ink); }
+.hist-err { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
+.hist .ud-tbl { table-layout: auto; width: calc(100% + 24px); }
+.hist td { border: 0; }
+.hist td:first-child { width: 100%; padding-top: var(--space-6); padding-bottom: var(--space-6); font-weight: 400; line-height: 1.5; overflow-wrap: anywhere; }
+.hist td:first-child.u { color: var(--ink-3); }
+.hist td.src, .hist td.src small { font-size: 12px; color: var(--ink-3); }
+.hist td.src small { display: block; line-height: 1.3; }
+.hist td.end { padding-right: 0; }
+.hist td.del { width: 24px; min-width: 24px; padding: 0; }
+.hx { position: relative; width: 24px; height: 28px; border-radius: var(--radius-sm); font-size: 11px; color: var(--ink-3); opacity: 0; }
+.hx::before { content: ""; position: absolute; inset: -8px 0; }
+.hist tr:hover .hx, .hx:focus-visible { opacity: 1; }
+@media (hover: none) { .hx { opacity: 1; } }   /* 觸控沒有滑過:一直看得到 */
+.hx:hover { background: var(--surface-card); color: var(--ink); }
+.hx:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.hist .src-a { position: relative; display: flex; max-width: 200px; padding: 0; white-space: pre; font-size: 12px; color: var(--ink-3); text-decoration: underline; text-decoration-color: var(--border-frame); text-underline-offset: 2px; }
+.hist .src-a::before { content: ""; position: absolute; inset: -12px 0; }
+.hist .src-a:hover { color: var(--ink); }
+.hist .src-a:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.hist .sa { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hist .sn { flex: none; max-width: 96px; overflow: hidden; text-overflow: ellipsis; }
+.hist tr.fresh { animation: brIn var(--motion-enter) var(--ease-standard) backwards; }
+@media (prefers-reduced-motion: reduce) { .hist tr.fresh { animation: none; } }
+
+/* 找靈感框的渠道勾選 */
+.chs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-24); }
+.ch-r { display: flex; align-items: center; gap: var(--space-12); min-width: 0; min-height: 44px; font-size: 14px; color: var(--ink); cursor: pointer; }
+#idea-modal .modal-body { gap: var(--space-16); }
+
+/* 從結果鈕走進策略庫、又離開之後的失敗句:在那排鈕的下面。灰記號 = 沒發生(同 .lib-cta .err) */
+.msg.ai .ins-fail { display: flex; gap: var(--space-8); margin: var(--space-12) 0 0; font-size: 12px; line-height: 1.6; color: var(--ink-2); }
+.ins-fail .fault-mark { margin-top: 8px; background: var(--ink-3); }

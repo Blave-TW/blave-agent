@@ -13,7 +13,7 @@ const cutIn = (s, name) => { const i = s.indexOf("function " + name + "("); if (
 const cutFn = (name) => cutIn(src, name);
 const cutConst = (name) => { const i = src.indexOf("const " + name + " ="); if (i < 0) throw new Error("no " + name); let d = 0; for (let k = src.indexOf("{", i); k < src.length; k++) { if (src[k] === "{") d++; else if (src[k] === "}" && --d === 0) return src.slice(i, src.indexOf(";", k) + 1); } };
 
-const ctx = { t: (k) => k, trFmt: String, trCcy: () => "USDT", BITGET_VERIFIED_MODES: [], BITUNIX_VERIFIED_MODES: [], COINW_VERIFIED_MODES: [], SINOPAC_LOCAL_ON: true, PAPER: "paper", String, Object, RegExp };
+const ctx = { t: (k) => k, trFmt: String, trCcy: () => "USDT", BITGET_VERIFIED_MODES: [], BITUNIX_VERIFIED_MODES: [], COINW_VERIFIED_MODES: [], KUCOIN_VERIFIED_MODES: [], SINOPAC_LOCAL_ON: true, PAPER: "paper", String, Object, RegExp };
 vm.createContext(ctx);
 // 加密所的合約列換成帶交易所名的句 1(leverage-hint SPEC §3.1):trLevMarginRow 用真的 trVenueKind／CX_VENUES 判
 vm.runInContext([cutConst("TR_HL_HALT"), cutConst("TR_REJECT_TEXT"), cutConst("CX_VENUES")].concat(["trHlTag", "trErrToken", "trPaperTwCashRow", "trPaperSellRow", "trOrderErrParse", "trTwBroker", "trVenueKind", "trVenueLabel",
@@ -59,7 +59,7 @@ ok("對照:沒帶列的舊呼叫(兩個參數)行為不變", ctx.trOrderErrText(
 
 // 接線:畫面上兩條路(部位列底下、總覽事件列)都把整列交給判斷;本機通知換專屬內文
 ok("接線:部位列與事件列都把那一列傳進 trOrderErrParse／trOrderErrText",
-  /trOrderErrParse\(err, le\) \? trOrderErrText\("", err, le, /.test(src) && /if \(trOrderErrParse\(raw, e\)\) body\.append\(" ", trEl\("span", "dim", "— " \+ trArrowNb\(trOrderErrText\([^)]*, raw, e, shut\)\)\)\);/.test(src));
+  /trOrderErrParse\(err, le\) \? trOrderErrText\("", err, le, /.test(src) && /if \(trOrderErrParse\(raw, e\)\) body\.append\(" ", trEl\("span", "dim", "— " \+ trArrowNb\(trFbTidy\(e, trOrderErrText\([^)]*, raw, e, shut\)\)\)\)\);/.test(src));
 // 本機 P1:模擬拒單在 p1FromState 就略過(P2),通知那一段不會拿到 paper 的列——專屬內文的變體不留
 ok("接線:本機 P1 略過模擬拒單(exchange=paper 的 order_error),且不留 paper 專屬通知變體",
   /if \(type === "order_error" && \(e\.exchange === "paper" \|\| e\.halt_lifted === true\)\) continue;/.test(mainSrc)

@@ -69,9 +69,9 @@ if (!process.versions.electron) {
   // ── ② 原文鎖 ──
   const chips = html.slice(html.indexOf('class="wc-chips"'), html.indexOf('id="wl-fold"'));
   const wcBox = html.slice(html.indexOf('id="main-empty"'), html.indexOf("</section>", html.indexOf('id="main-empty"')));
-  ok("② index.html:#main-empty 裡只有 .wc-fin#wf(首頁,預設 hidden;class 不叫 .wf,樣本外驗證分頁的根也是 .wf);#wf 由上到下 記號 → 停機那一行 → 籤(#wf-po、#wf-idea、#wf-lib、#wf-ns)→ #wl-fold → #wl;0.2.4 入門步驟 #wc 拿掉;#chat-lib、起手籤 #chat-eg、0.1.27 的三張卡 #wc-reco、起手句 #st-rows 退役",
+  ok("② index.html:#main-empty 裡只有 .wc-fin#wf(首頁,預設 hidden;class 不叫 .wf,樣本外驗證分頁的根也是 .wf);#wf 由上到下 記號 → 停機那一行 → 籤(#wf-po、#wf-idea、#wf-ns)→ #wl-fold → #wl;0.2.4 入門步驟 #wc 拿掉;#chat-lib、起手籤 #chat-eg、0.1.27 的三張卡 #wc-reco、起手句 #st-rows 退役",
     !/id="wc"|class="wc-inner"/.test(html) && /<div class="wc-fin" id="wf" hidden>/.test(wcBox) && /<svg class="wc-fin-mark"/.test(wcBox) && /<div class="wc-fin-acts">/.test(wcBox) && !html.includes('id="chat-lib"') && !html.includes('id="chat-eg"') && !html.includes('id="wc-reco"') && !html.includes('id="st-rows"') && !/ws\.chatExample/.test(html + appSrc)
-    && ['id="wf"', 'class="wc-fin-mark"', 'id="wf-alert"', 'id="wf-po"', 'id="wf-idea"', 'id="wf-lib"', 'id="wf-ns"', 'id="wl-fold"', 'id="wl"'].every((x, i, a) => wcBox.includes(x) && (i === 0 || wcBox.indexOf(x) > wcBox.indexOf(a[i - 1]))));
+    && ['id="wf"', 'class="wc-fin-mark"', 'id="wf-alert"', 'id="wf-po"', 'id="wf-idea"', 'id="wf-ns"', 'id="wl-fold"', 'id="wl"'].every((x, i, a) => wcBox.includes(x) && (i === 0 || wcBox.indexOf(x) > wcBox.indexOf(a[i - 1]))));
   { // 樣本外驗證分頁的根是 <div class="bt wf">(report-wf.js):別的 css 寫 .wf / .wf-* 選擇器就會一起套上去(0.1.27 起歡迎頁 F 的 .wf 把整個分頁置中)。
     // 列舉 shell 底下每一支 css 的每一個選擇器;只有 report-wf.css 能用,app.css 那兩條共用清單(回合鎖灰鈕 .wf-go、原因行 .wf-cap)本來就是在指分頁裡的元素
     const ALLOW = { "app.css": [".wf-go"] }, bad = [];

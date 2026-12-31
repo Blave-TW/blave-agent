@@ -6,9 +6,11 @@
 .lib[hidden] { display: none; }
 .lib-head { flex: none; padding: var(--space-16) var(--space-24) var(--space-12); }
 .lib-head-list[hidden] { display: none; }
+/* 清單頁首:〔靈感捕捉〕返回鈕與標題同一列(inspiration.js) */
+.lib-top { display: flex; align-items: center; gap: var(--space-12); }
 .lib-desc { margin: var(--space-4) 0 0; font-size: 12px; line-height: 1.5; color: var(--ink-2); min-height: 18px; }
 .lib-tools { display: flex; align-items: center; gap: var(--space-12); flex-wrap: wrap; margin-top: var(--space-12); }
-/* segment(配方在 app.css;匯出檔案切換、歡迎頁資料清單、找點子框共用) */
+/* segment(配方在 app.css;匯出檔案切換、歡迎頁資料清單、找靈感框共用) */
 .lib-seg button { height: 30px; padding: 0 var(--space-12); font-size: 12px; }
 /* 市場選單(同網頁 .lib-mkt-*):觸發器 = Outlined control(框與高同 .lib-seg)＋箭頭 .ct-cv;面板借換合約選單的 .ct-menu / .ct-mi,改掛觸發器下 */
 .lib-mkt { position: relative; }
@@ -70,11 +72,10 @@
 .lib-grp .lib-gate { margin: 0 0 var(--space-12); }
 .lib-grp-empty { margin: 0; padding: var(--space-12) var(--space-8); font-size: 12px; line-height: 1.5; color: var(--ink-3); border-top: 1px solid var(--border-hairline); border-bottom: 1px solid var(--border-hairline); }
 .lib-grp-empty .btn-quiet { font-size: inherit; }
-/* 頁首說明句尾的找點子文字鈕(§2.7):跟句子同色、hover 變 ink;鈕和句號同一個 nowrap,句號不單獨掉行 */
+/* 頁首說明句尾的〔找靈感〕(§2.7):跟句子同色、hover 變 ink */
 .lib-desc .btn-quiet { font-size: inherit; color: var(--ink-2); }
 .lib-desc .btn-quiet:hover { color: var(--ink); }
-.lib-desc .nw { white-space: nowrap; }
-/* 找點子框(§5.2;殼是 app.css 的表單 modal):市場分段不撐滿整列;「方向」後面的「(選填)」淡一階、不加粗 */
+/* 找靈感框(殼是 app.css 的表單 modal):市場分段不撐滿整列;「方向」後面的「(選填)」淡一階、不加粗 */
 .idea-seg { align-self: flex-start; }
 .fld-l .opt { font-weight: 400; color: var(--ink-3); }
 .lib-state .btn-out { display: inline-flex; align-items: center; margin-top: var(--space-12); }

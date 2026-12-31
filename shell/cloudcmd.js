@@ -312,8 +312,11 @@ const BITGET_VERIFIED_MODES = ["classic", "uta"];
 const BITUNIX_VERIFIED_MODES = ["one_way", "hedge"];
 /* CoinW 同一套:= lib/venue_traits.py coinw 列的 verified_modes(真帳驗過的保證金模式),四份同值由 tests/check_coinw_surfaces.py 釘住 */
 const COINW_VERIFIED_MODES = ["cross", "isolated"];
+/* KuCoin 同一套:= lib/venue_traits.py kucoin 列的 verified_modes(真帳驗過的保證金模式),四份同值由 tests/check_kucoin_surfaces.py 釘住。
+   全倉、逐倉一起開關:只開一種的話,另一種被擋沒有句子 */
+const KUCOIN_VERIFIED_MODES = ["cross", "isolated"];
 const CONNECT_VENUES = { binance: { env: "BINANCE" }, okx: { env: "OKX", pass: true }, bingx: { env: "BINGX" }, gateio: { env: "GATEIO" }, bybit: { env: "BYBIT" }, stockcoin: { env: "STOCKCOIN" },
-  bitget: { env: "BITGET", pass: true, modes: BITGET_VERIFIED_MODES }, bitunix: { env: "BITUNIX", modes: BITUNIX_VERIFIED_MODES }, coinw: { env: "COINW", modes: COINW_VERIFIED_MODES } };
+  bitget: { env: "BITGET", pass: true, modes: BITGET_VERIFIED_MODES }, bitunix: { env: "BITUNIX", modes: BITUNIX_VERIFIED_MODES }, coinw: { env: "COINW", modes: COINW_VERIFIED_MODES }, kucoin: { env: "KUCOIN", pass: true, modes: KUCOIN_VERIFIED_MODES } };
 /* Hyperliquid(spec hyperliquid-trading §3.8:用錢包連接,沒有貼金鑰這條路):= lib/venue_traits.py hyperliquid 列的 verified_modes。
    跟 lib、trade.js 那份同一次改;空 = 連接框不列。不進 CONNECT_VENUES,進了就多出貼金鑰那條路。
    測試網:開發版從終端機帶 BLAVE_HL_TESTNET=1 啟動才開(main.js HL_TESTNET),打包版不認 */
@@ -379,7 +382,7 @@ function interpretConnect(r, secrets) {
 
 /* 這台電腦綁 OKX / BingX / Gate.io / Bybit 的 daemon 回覆 → { ok, code, detail }(純函式)。runtime 的 _local_real_key_gate
    在寫入前用那一家的 lib/account_* 讀一次帳戶:成功的 ack(binance: null)= 讀得到帳戶(不等於交易權限已確認);
-   拒絕是 "ValueError: <CODE>: …"——INCOMPLETE_PAIR / UNKNOWN 照代號;REJECTED 取括號裡那家的原因(先過 interpretConnect 的遮罩);
+   拒絕是 "ValueError: <CODE>: …"——INCOMPLETE_PAIR / UNKNOWN / CLOCK 照代號;REJECTED 取括號裡那家的原因(先過 interpretConnect 的遮罩);
    「no permission check exists」(這台的 lib 缺那一支)→ NO_CHECK;
    "LIB_BROKEN: lib/account_x.py could not load (…)"(lib 在、import 失敗;尾巴的「— not saved」可有可無)→ LIB_BROKEN,
    detail.reason = 冒號後整句(遮過、截 200)——是這台電腦的程式壞了,不是交易所拒絕;daemon 自己的代號(DAEMON_DOWN…)→ SEND_FAILED */
@@ -393,10 +396,10 @@ function interpretVenueBind(r, secrets) {
   const err = r && typeof r.error === "string" ? r.error : "DAEMON_DOWN";
   if (/^[A-Z_]+$/.test(err)) return { ok: false, code: "SEND_FAILED", detail: { error: err } };
   const out = interpretConnect({ ok: false, kind: "rejected", error: err }, secrets);
-  if (out.code === "INCOMPLETE_PAIR" || out.code === "UNKNOWN") return { ok: false, code: out.code, detail: {} };
+  if (["INCOMPLETE_PAIR", "UNKNOWN", "CLOCK"].indexOf(out.code) >= 0) return { ok: false, code: out.code, detail: {} };
   const shown = (out.detail && out.detail.error) || "";
-  // 外殼與 runtime 已開放 Bitget／Bitunix／CoinW、這台 workspace 的 lib 還是關著的舊版:跟「缺讀取器」同一個解法(先更新)
-  if (/no permission check exists|Bitget 還沒通過真帳驗證|(?:Bitunix|CoinW) is not supported yet/.test(shown)) return { ok: false, code: "NO_CHECK", detail: {} };
+  // 外殼與 runtime 已開放 Bitget／Bitunix／CoinW／KuCoin、這台 workspace 的 lib 還是關著的舊版:跟「缺讀取器」同一個解法(先更新)
+  if (/no permission check exists|Bitget 還沒通過真帳驗證|(?:Bitunix|CoinW) is not supported yet|KuCoin is not supported here yet/.test(shown)) return { ok: false, code: "NO_CHECK", detail: {} };
   const lb = /^\s*ValueError:\s*LIB_BROKEN:\s*(.*?)(?:\s*—\s*not saved)?\s*$/.exec(shown);
   if (lb) return { ok: false, code: "LIB_BROKEN", detail: { reason: lb[1].slice(0, 200) } };
   const bm = BITGET_MODE_RE.exec(shown), bmode = bm ? bm[1] : null;
@@ -406,4 +409,4 @@ function interpretVenueBind(r, secrets) {
   return { ok: false, code: "SEND_FAILED", detail: { error: shown } };
 }
 
-module.exports = { HYPERLIQUID_VERIFIED_MODES, ACCOUNT_GATE_CODES, teamRefusal, TEAM_VERSIONED, KEY_CHANGE_CODE_RE, KEY_GATE_CMDS, interpretVenueBind, createCloudCmd, interpret, interpretAck, KIND, CLOUD_ONLY_COMMANDS, cloudArgsOk, connectSecrets, CONNECT_VENUES, BITGET_VERIFIED_MODES, BITUNIX_VERIFIED_MODES, COINW_VERIFIED_MODES, venueOpen, venueEnvNames, interpretConnect, CONNECT_CODES, ENDPOINT, ACK_ENDPOINT, REQUEST_ID_RE, ACK_FIRST_MS, ACK_FACTOR, ACK_MAX_MS, ACK_WINDOW_MS };
+module.exports = { HYPERLIQUID_VERIFIED_MODES, ACCOUNT_GATE_CODES, teamRefusal, TEAM_VERSIONED, KEY_CHANGE_CODE_RE, KEY_GATE_CMDS, interpretVenueBind, createCloudCmd, interpret, interpretAck, KIND, CLOUD_ONLY_COMMANDS, cloudArgsOk, connectSecrets, CONNECT_VENUES, BITGET_VERIFIED_MODES, BITUNIX_VERIFIED_MODES, COINW_VERIFIED_MODES, KUCOIN_VERIFIED_MODES, venueOpen, venueEnvNames, interpretConnect, CONNECT_CODES, ENDPOINT, ACK_ENDPOINT, REQUEST_ID_RE, ACK_FIRST_MS, ACK_FACTOR, ACK_MAX_MS, ACK_WINDOW_MS };

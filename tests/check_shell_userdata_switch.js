@@ -1,5 +1,5 @@
 // 資料頁(接資料批 1)總開關:shell/main.js USER_DATA_ON。0.1.69 關;0.1.70 開(出貨狀態)。
-// 關:選單沒有「資料」、ud-* 回 DISABLED、報告與自動下單頁不出舊資料句、ud_* 埋點不送、隱私清單不列第 16 條。
+// 關:選單沒有「資料」、ud-* 回 DISABLED、報告與自動下單頁不出舊資料句、ud_* 埋點不送、隱私清單不列第 17 條。
 // 開:同一批函式照舊。兩種都用從原文切出來的函式真的跑一次,不只比對字。機器端只看外殼帶的 BLAVE_USER_DATA(tests/check_userdata.py)。不開 Electron。
 // 跑法:node tests/check_shell_userdata_switch.js
 const fs = require("fs"), path = require("path");
@@ -81,19 +81,19 @@ const mkUi = (on) => {
 (async () => {
   { const u = mkUi(false);
     await u.ctx.udPaintRp("txf_ma"); await u.ctx.udCount(); const opened = await u.ctx.udOpen(null);
-    ok("關:策略頁的舊資料句藏著、不去讀;選單不數過期;資料頁打不開", u.els["rp-ud"].hidden === true && u.calls.length === 0 && opened === undefined); }
+    ok("關:策略頁的舊資料句藏著、不去讀;不數過期;資料頁打不開", u.els["rp-ud"].hidden === true && u.calls.length === 0 && opened === undefined); }
   { const u = mkUi(true);
     await u.ctx.udPaintRp("txf_ma"); await u.ctx.udCount();
-    ok("開:策略頁照舊去讀這支用到的資料、選單照舊數過期", u.calls.includes("stale") && u.calls.includes("list")); }
+    ok("開:策略頁照舊去讀這支用到的資料、照舊數過期", u.calls.includes("stale") && u.calls.includes("list")); }
   ok("關:自動下單頁那一句同一道擋", /async function udPaintTrade\(force\) \{\n  const n = \$\("tr-ud"\); if \(!n\) return;\n  if \(!udOn\(\) \|\| /.test(src));
-  ok("選單「資料」列只在開著時出", /if \(typeof udMenuRow === "function" && udOn\(\)\) \{/.test(app));
-  { const keys = ["priv.c.feat.15", "priv.c.feat.16", "priv.c.feat.17"], tvKeys = ["priv.c.feat.26", "priv.c.feat.27", "priv.c.feat.28", "priv.c.feat.29"];
-    // 0.2.0 同一個 filter 多一道團隊開關(第 19 條;tests/check_shell_team.js、check_shell_settings.js 驗),這裡只看資料頁那一道
-    const line = app.match(/keys\.filter\((\(k\) => \(k !== "priv\.c\.feat\.16" \|\| \(typeof udOn === "function" && udOn\(\)\)\) && \(k !== "priv\.c\.feat\.19" \|\| \(typeof teamOn === "function" && teamOn\(\)\)\) && \(!\["priv\.c\.feat\.27", "priv\.c\.feat\.28", "priv\.c\.feat\.29"\]\.includes\(k\) \|\| \(typeof TV !== "undefined" && TV\.draw === true\)\))\)\.forEach/);
+  ok("側欄「資料收集」只在開著時出(起手 hidden)", /b\.hidden = !udOn\(\);/.test(cut(src, "udNavPaint")));
+  { const keys = ["priv.c.feat.16", "priv.c.feat.17", "priv.c.feat.18"], tvKeys = ["priv.c.feat.27", "priv.c.feat.28", "priv.c.feat.29", "priv.c.feat.30"];
+    // 0.2.0 同一個 filter 多一道團隊開關(第 20 條;tests/check_shell_team.js、check_shell_settings.js 驗),這裡只看資料頁那一道
+    const line = app.match(/keys\.filter\((\(k\) => \(k !== "priv\.c\.feat\.17" \|\| \(typeof udOn === "function" && udOn\(\)\)\) && \(k !== "priv\.c\.feat\.20" \|\| \(typeof teamOn === "function" && teamOn\(\)\)\) && \(!\["priv\.c\.feat\.28", "priv\.c\.feat\.29", "priv\.c\.feat\.30"\]\.includes\(k\) \|\| \(typeof TV !== "undefined" && TV\.draw === true\)\))\)\.forEach/);
     const f = (on) => keys.filter(new Function("udOn", "teamOn", "return " + line[1] + ";")(() => on, () => false));
-    ok("隱私清單:關著不列第 16 條(資料頁),開著照列", line && f(false).join() === "priv.c.feat.15,priv.c.feat.17" && f(true).length === 3);
+    ok("隱私清單:關著不列第 17 條(資料頁),開著照列", line && f(false).join() === "priv.c.feat.16,priv.c.feat.18" && f(true).length === 3);
     const g = (TV) => tvKeys.filter(new Function("udOn", "teamOn", "TV", "return " + line[1] + ";")(() => true, () => true, TV));
-    ok("隱私清單:TradingView 入口沒開就不列第 27、28、29 條,開著照列", line && g({ draw: false }).join() === "priv.c.feat.26" && g({ draw: true }).length === 4); }
+    ok("隱私清單:TradingView 入口沒開就不列第 28、29、30 條,開著照列", line && g({ draw: false }).join() === "priv.c.feat.27" && g({ draw: true }).length === 4); }
   console.log(red ? `\n${red} 紅` : "\nALL PASS");
   process.exit(red ? 1 : 0);
 })();

@@ -11,7 +11,7 @@
    - 付不出資料費(spec-desktop-0.1.6 §3):why 只有一個來源(主行程 libraryList 回的 why);清單分「現在就能用」與第二組,
      閘門卡掛在第二組頭上,詳情主鈕照這支要不要 Blave 資料分流(libGrouping / libCta)。本機「用這支」由主行程代下載。
    - 沒登入(spec library-login-required):清單與詳情照舊公開、清單不預告;下載一律要登入,詳情主鈕是〔登入 Blave〕,回來停在同一支。
-   - 上網找點子(spec-0.1.13 §5):三個入口都問 libIdeaOn,框本身在 newstrategy.js(ideaOpen)。
+   - 〔找靈感〕能不能用問 libIdeaOn / libFindOn,框本身在 newstrategy.js(ideaGo);策略庫從靈感捕捉進來(inspiration.js)。
    - 付費策略在 app 內買(§4.4):購買框兩段對齊網頁 libBuy / libPurchase;憑證只在主行程(帳號 token + app 專用密鑰)。
    用到 app.js 的 $ / t / LANG / hasToken / running / RP / RPC / csTitle / csStartNew / submitMessage / confirmBox / delClose / setOpen / setCat /
    planOpen / planSignIn / stratSelect / rpCloudSelect / paneSt / paneToggle、trade.js 的 ENV / TR_BAGS / trLeave / envShowMain / envCanSwitch / envCloudKind /
@@ -29,7 +29,7 @@ function libMarket(s) {
   if (LIB_MARKETS.includes(s.market)) return s.market;
   return Object.prototype.hasOwnProperty.call(LIB_CATEGORY_MARKET, s.category) ? LIB_CATEGORY_MARKET[s.category] : null;
 }
-// 找點子框只認 crypto / tw / txf / any:美股沒有對應的那句話,交給「不限」
+// 策略庫的市場 → 找靈感框的市場
 function libIdeaMkt(mkt) { return mkt === "crypto" ? "crypto" : mkt === "twstock" ? "tw" : mkt === "txf" ? "txf" : mkt === "usstock" ? "us" : "any"; }
 function libDays(from, to) {
   const t0 = Date.parse(typeof from === "string" ? from : ""), t1 = Date.parse(typeof to === "string" ? to : "");
@@ -86,7 +86,7 @@ function libSplit(list) {
   (Array.isArray(list) ? list : []).forEach((s) => (libNeeds(s) === "none" ? now : later).push(s));
   return { now, later };
 }
-/* 找點子四個入口共用的條件(§1.4;c = { env, browserOn, engine, signedIn, canRun }):這台電腦、內建瀏覽器開著、引擎跑得動。
+/* 〔找靈感〕能用的條件(§1.4;c = { env, browserOn, engine, signedIn, canRun }):這台電腦、內建瀏覽器開著、引擎跑得動。
    Blave AI 要登入而且帳號能跑(查不到 canRun 不算擋);還沒連引擎不出 */
 function libIdeaOn(c) {
   const engineOk = c.engine === "claude" || c.engine === "codex" || c.engine === "apikey" || (c.engine === "blave" && c.signedIn === true && c.canRun !== false);
@@ -490,13 +490,13 @@ function libP(tpl, p, alpha) {
   return window.blaveVersions.fillP(tpl, p, alpha);
 }
 
-const LIB = { bags: { local: libNewBag(), cloud: libNewBag() }, data: null, off: [], offOld: false,   // off:付過錢、已下架、還能下載的(libOffLoad;形狀同清單列,delisted: true);offOld:換帳號之後還沒重讀到
+const LIB = { bags: { local: libNewBag(), cloud: libNewBag() }, data: null, off: [], offOld: false, offRead: null,   // off:付過錢、已下架、還能下載的(libOffLoad;形狀同清單列,delisted: true);offOld:換帳號之後還沒重讀到
   loading: false, skel: false, failed: false, stale: false, seq: 0,
   pending: new Map(), noNew: null, buying: null, quoting: null, going: null, installed: {}, chart: null, paintedEnv: null, reports: new Map(),   // reports: id → { p: Promise<report|null>, at, rep }(詳情的 400 點曲線 + 回測期間);at / rep 成功回來才填,見 libReportLoad
   dlFail: null,   // 本機代下載沒成:{ id, kind: blocked | gone | signin | fail | unsent | signinFailed,relogin }(§4.2);再按一次、離開詳情、libInvalidate 清掉
   gone: false, ctaFocus: null,   // gone:開著的詳情那支從清單消失,清單頂端講一句;ctaFocus:這支剛登入回來,清單畫好後焦點給主鈕
   cloudInstalled: {}, cloudWait: null, cloudNames: null,   // 雲端視角的「已安裝」(只在這次 app 開著的期間;見 libCloudChanged)
-  brOn: false, ideaShown: null,   // brOn:內建瀏覽器開關的快取;ideaShown:清單上次畫的找點子入口是開是關
+  brOn: false, ideaShown: null,   // brOn:內建瀏覽器開關的快取;ideaShown:清單上次畫的〔找靈感〕是開是關
   // 綁卡即購買:bbWait = { id, q, until } 付款頁開著、輪詢中;bbRes = id → 結果(libBbRes 的形狀,或 { kind: "note", key });
   // bbRestart = 上一張付款頁還開著的那幾支(下次帶 restart);bbTop = 結果那支已不在清單(下架),句子放清單頂
   bbWait: null, bbRes: new Map(), bbRestart: new Set(), bbTop: null, bbResumed: false, bbTimer: null, bbBusy: false,
@@ -594,8 +594,9 @@ function libCtx() {
     noCard: typeof acctNoCard === "function" && typeof acct !== "undefined" && acct ? acctNoCard(acct) : null, bal: LIB.bal,
     planMo: libPlanMo(), planTwd: typeof planVars === "function" ? planVars().pr : null, planBlock: LIB.planBlock };
 }
-function libCtaOf(s) {
-  const c = libCtx();
+// env:指定看哪一邊(對話裡的鈕一律看這台電腦);不帶 = 眼前的視角
+function libCtaOf(s, env) {
+  const c = libCtx(); if (env) c.env = env;
   const bb = LIB.bbRes.get(s.id);
   if (bb && bb.kind === "ok" && !(bb.plan && bb.free)) s.purchased = true;   // 這次 app 開著期間綁卡即購買成功過:清單晚一步或讀不到也照已購買畫(免費策略的方案單沒買東西)
   return libCta(s, Object.assign(c, {
@@ -604,13 +605,15 @@ function libCtaOf(s) {
     installedName: libInstalledOf(s, c.env),
   }));
 }
-/* 找點子入口(§1.4):三個入口都問這一支;LIB.brOn 是內建瀏覽器開關的快取(libIdeaSync 更新) */
+/* 〔找靈感〕能不能用(§1.4);LIB.brOn 是內建瀏覽器開關的快取(libIdeaSync 更新) */
 function libIdeaNow() {
   const a = typeof acct !== "undefined" ? acct : null;
   return libIdeaOn({ env: libEnv(), browserOn: LIB.brOn === true, engine: typeof cur !== "undefined" ? cur : null,
     signedIn: typeof hasToken !== "undefined" && !!hasToken, canRun: a ? a.can_run : null });
 }
-// 開機、開策略庫、切視角、換引擎、帳號狀態變了、回前景、設定裡切內建瀏覽器:重問開關、重畫四個入口(值沒變就不動清單,焦點與捲動留著)
+// 〔找靈感〕出不出現:雲端視角照樣出(按了先切回這台電腦)。不出的時候首頁籤與新增策略框那顆改叫「靈感捕捉」、開那一頁(newstrategy.js ideaGo)
+function libFindOn() { return libEnv() === "cloud" || libIdeaNow(); }
+// 開機、開策略庫、切視角、換引擎、帳號狀態變了、回前景、設定裡切內建瀏覽器:重問開關、重畫各入口(值沒變就不動清單,焦點與捲動留著)
 async function libIdeaSync() {
   let p = null;
   try { p = await window.blave.browserPrefs(); } catch (_) { p = null; }
@@ -619,8 +622,9 @@ async function libIdeaSync() {
 }
 // 開機那一次可能在 app.js 載入前就回來($ 還沒有):只碰 getElementById
 function libIdeaPaint() {
-  const on = libIdeaNow();
-  const chip = document.getElementById("wf-idea"); if (chip) chip.hidden = !on;   // 首頁那一顆
+  const on = libFindOn(), k = on ? "ins.find" : "ins.nav";
+  ["wf-idea", "ns-lib"].forEach((id) => { const b = document.getElementById(id); if (b && b.dataset.i18n !== k) { b.dataset.i18n = k; b.textContent = t(k); } });
+  if (typeof insSync === "function") insSync();
   if (LIB.ideaShown === on) return;
   LIB.ideaShown = on;
   if (!document.getElementById("lib").hidden && !libBag().detail) libPaintListKeep();
@@ -633,6 +637,7 @@ async function libOpen(o) {
   if (!(o && o.silent)) B.detail = null;
   if (typeof trLeave === "function") trLeave(libEnv());
   if (typeof rptLeave === "function") rptLeave();   // 報告與策略庫互斥(renderer/reports.js)
+  if (typeof insLeave === "function") insLeave();   // 從靈感捕捉進來的:那一頁收掉(renderer/inspiration.js)
   if (libEnv() === "local") { if (typeof stratSelect === "function") await stratSelect(null); }
   else if (typeof rpCloudSelect === "function") await rpCloudSelect(null);
   B.open = true;
@@ -649,20 +654,21 @@ async function libOpen(o) {
 }
 // 選了策略 / 開自動下單:那一邊的策略庫收起來(中欄一次只有一個視圖)。trOpen 直接翻 DOM、不經 envShowMain,所以這裡自己收 #lib
 function libLeave(env) {
+  if (typeof insLeave === "function") insLeave(env);   // 靈感捕捉跟策略庫同一組互斥:收策略庫的入口一律也收它(renderer/inspiration.js)
   const B = libBag(env);
   if (!B.open) return;
   B.open = false; LIB.noNew = null; LIB.dlFail = null; LIB.gone = false; LIB.ctaFocus = null; LIB.loginGo = null; LIB.bbTop = null;
-  if (B === libBag()) { libSortClose(false); libMktClose(false); $("lib").hidden = true; $("lib-nav").removeAttribute("aria-current"); libChartDrop(); }
+  if (B === libBag()) { libSortClose(false); libMktClose(false); $("lib").hidden = true; $("ins-nav").removeAttribute("aria-current"); libChartDrop(); }
 }
 /* envShowMain(trade.js)的最後一步:策略庫開著就蓋掉其餘視圖。gate = 雲端沒主機可看(開通頁),那時側欄入口也藏著 */
 function libShowMain(gate) {
   const on = !gate && libBag().open, was = !$("lib").hidden;
   if (on) { $("rp").hidden = true; $("tr").hidden = true; $("po").hidden = true; $("main-empty").hidden = true; $("tr-nav").removeAttribute("aria-current"); $("po-nav").removeAttribute("aria-current"); }
   $("lib").hidden = !on;
-  if (on) $("lib-nav").setAttribute("aria-current", "page"); else $("lib-nav").removeAttribute("aria-current");
   if (on && (!was || LIB.paintedEnv !== libEnv())) { libPaint(); if (was) libLoad(false); }   // 剛打開 / 切視角(兩邊都開著也要換成這一邊那袋)
   else if (!on && was) libChartDrop();
-  libIdeaPaint();   // 切視角也走這裡:雲端不出找點子(歡迎頁那顆籤在 #main-empty,策略庫關著也要跟著換)
+  libIdeaPaint();   // 切視角也走這裡(歡迎頁那顆籤在 #main-empty,策略庫關著也要跟著換)
+  if (typeof insFailSync === "function") insFailSync();   // 進出詳情:對話裡那句失敗句收掉或補上
 }
 
 /* ── 資料 ─────────────────────────────────────────────── */
@@ -686,30 +692,34 @@ async function libLoad(force) {
   else LIB.failed = true;   // 手上有舊清單就照畫舊的;沒有才畫「讀不到」
   if (!$("lib").hidden && (prev === null || prev !== JSON.stringify(LIB.data) || LIB.paintedEnv !== libEnv())) libPaint();   // 沒變就不重畫(捲動、焦點、曲線都留著)
   if (typeof wcPaint === "function") wcPaint();   // 首開卡與首頁(renderer/welcome.js → firstrun.js frSync)
-  if (r) libOffLoad(seq);
+  if (typeof insSync === "function") insSync();   // 靈感捕捉的策略庫那格:有沒有方案
+  LIB.offRead = r ? libOffLoad(seq) : null;
   libCtaFocusNow();
   libOwnedTry();
 }
 /* 「已下架」組(spec delisted-purchases-2026-12-24):清單到了才問,不擋清單。跟 LIB.data 分開放:推薦、支數、排序、登入後自動開都不算它。
-   讀不到:沒換帳號就留著手上那份(只是斷線,不能把人從詳情趕回清單),換過就清掉 */
+   讀不到:沒換帳號就留著手上那份(只是斷線,不能把人從詳情趕回清單),換過就清掉。回傳:true = 這次真的讀到(insLibRead 等它) */
 async function libOffLoad(seq) {
   let v = null;
   try { v = await window.blave.libraryDelisted(LANG); } catch (_) { v = null; }
-  if (LIB.seq !== seq) return;
-  if (!Array.isArray(v)) { if (!LIB.offOld) return; v = []; }
+  if (LIB.seq !== seq) return false;
+  const read = Array.isArray(v);
+  if (!read) { if (!LIB.offOld) return false; v = []; }
+  else if (LIB.gone === "unread") { LIB.gone = false; libPaintGone(); }
   LIB.offOld = false;
-  if (JSON.stringify(v) === JSON.stringify(LIB.off)) return;
+  if (JSON.stringify(v) === JSON.stringify(LIB.off)) return read;
   const was = LIB.off, out = !(LIB.data && LIB.data.signedIn);
   LIB.off = v;
   if (out) for (const B of Object.values(LIB.bags)) if (was.some((s) => s.id === B.detail)) B.detail = null;   // 登出了:回清單,不講「不在策略庫了」
-  if ($("lib").hidden) return;
+  if ($("lib").hidden) return read;
   const d = libBag().detail;
   if ($("lib-det").hidden && !d) libPaintListKeep(); else if (!d || !libFind(d) || libFind(d).delisted) libPaint();
+  return read;
 }
 // 登入 / 登出 / 換帳號 / 買了(app.js 在 hasToken 翻轉的地方叫;購買成功自己叫):手上那份作廢,開著就立刻重問
 function libInvalidate() { libOwnedTok(); LIB.stale = true; LIB.dlFail = null; LIB.bbWait = null; LIB.bbRes.clear(); LIB.bbRestart.clear(); LIB.bbTop = null; LIB.bal = null; LIB.bbOk = null; LIB.planBlock = null; LIB.cloudInstalled = {}; LIB.cloudWait = null; LIB.cloudNames = null; LIB.offOld = true; libRefresh(); }   // 雲端「已安裝」是這個帳號的記憶:換人就丟
 // 視圖開著時重問一次(設定關掉、視窗回前景:綁卡 / 儲值後閘門要解)
-function libRefresh() { LIB.planBlock = null; if (!$("lib").hidden) libLoad(false); }   // 回前景:開不了方案的原因也重問(同 libOpen)
+function libRefresh() { LIB.planBlock = null; if (!$("lib").hidden || (typeof insShown === "function" && insShown())) libLoad(false); }   // 回前景:開不了方案的原因也重問(同 libOpen)
 // 送出「用這支」那一輪結束(app.js onTurnEnd,stratRefresh(true) 之後):本機多了一支就記下對照表;沒有就出灰字。雲端只重問一次狀態
 function libTurnEnd() {
   // 還在代下載(stage dl)的不算:結束的是用戶另外送的那一輪。sid 對不上的是別條(對話分頁並行):那支那一輪還在跑
@@ -752,6 +762,7 @@ function libInstalledSet(id, name) {
 }
 // 回合開始 / 結束(running 變了)、購買中、對照表變了:詳情的 CTA 就地重畫;清單的 tag 在 libStratChanged
 function libSync() {
+  if (typeof insFailSync === "function") insFailSync();   // 結果到的時候用戶已經離開策略庫:那句畫在對話裡(要在下面那行之前)
   if ($("lib").hidden) return;
   const B = libBag(), s = B.detail ? libFind(B.detail) : null;
   if (s) libPaintCta(s);
@@ -773,6 +784,7 @@ function libPaint() {
   if (det) { $("lib-rows").textContent = ""; $("lib-grps").textContent = ""; $("lib-state").hidden = true; libPaintDetail(det); }
   else { libChartDrop(); $("lib-det").hidden = true; $("lib-det").textContent = ""; libPaintDesc(); libPaintList(); $("lib-body").scrollTop = B.scroll || 0; }
   if (lost && libFocusFree()) $("lib-h").focus();
+  if (typeof insFailSync === "function") insFailSync();
 }
 // 市場選單:選中的那項、觸發器上的值、每一項的支數;沒有策略的市場不列,有策略的不到兩個(或清單還沒到)整個選單不出。清單每重畫一次就跟著重算
 function libPaintMkt() {
@@ -840,24 +852,21 @@ function libSortPick(by) {
   try { if (window.blave && typeof window.blave.trackEvent === "function") window.blave.trackEvent("lib_sort", { by }); } catch (_) { }
   libPaint();
 }
-/* 頁首說明句(§2.7):排序那句;找點子開著時後面接「沒有合適的,〔請 agent 上網找點子〕。」——文字鈕和句號包在同一個 nowrap 裡,句號不單獨掉行 */
+/* 頁首說明句(§2.7):排序那句,後面接〔找靈感〕 */
 function libPaintDesc() {
-  const d = $("lib-desc"), on = libIdeaNow();
+  const d = $("lib-desc"), on = libFindOn();
   LIB.ideaShown = on;
   d.textContent = "";
   if (!on) { d.textContent = t("lib.desc"); return; }
-  d.append(libJoin(t("lib.desc"), t("idea.descLead")) + (LANG === "zh" ? "" : " "));
-  const nw = libEl("span", "nw");
-  nw.append(libIdeaBtn("btn-quiet hit44", "idea.link", "lib_head"), LANG === "zh" ? "\u3002" : ".");
-  d.appendChild(nw);
+  d.append(t("lib.desc") + " ", libIdeaBtn("lib_head"));
 }
-// 找點子的入口鈕(頁首 / 第一組空):市場預設照主要市場或手動切過的值,不是目前顯示的市場(那個市場沒有策略時,點子照樣找那個市場的)
-function libIdeaBtn(cls, key, from) {
-  const b = libEl("button", cls, t(key)); b.type = "button";
-  b.addEventListener("click", () => { if (typeof ideaOpen === "function") ideaOpen(b, from, libIdeaMkt(libBag().mkt)); });
+// 〔找靈感〕(頁首 / 第一組空):市場預設照主要市場或手動切過的值,不是目前顯示的市場(那個市場沒有策略時,點子照樣找那個市場的)
+function libIdeaBtn(from) {
+  const b = libEl("button", "btn-quiet hit44", t("ins.find")); b.type = "button";
+  b.addEventListener("click", () => ideaGo(b, from, libIdeaMkt(libBag().mkt)));
   return b;
 }
-// 重畫清單但焦點留在原本那一列(找點子開關切換時;libBack 同一套 data-id 找法);焦點原本在被拿掉的文字鈕上就交給頁首標題,不掉到 body
+// 重畫清單但焦點留在原本那一列(〔找靈感〕開關切換時;libBack 同一套 data-id 找法);焦點原本在被拿掉的文字鈕上就交給頁首標題,不掉到 body
 function libPaintListKeep() {
   const a = document.activeElement, row = a && a.closest ? a.closest(".lib-row") : null, id = row ? row.dataset.id : null;
   const inList = !!a && ($("lib-head-list").contains(a) || $("lib-grps").contains(a) || $("lib-state").contains(a));
@@ -975,10 +984,10 @@ function libPaintList() {
     rows.append(libEl("h6", "lib-grp-h" + (v.length ? " lib-sink-h" : ""), t("lib.grp.delisted")), ...off.map(libOffRow));
   };
   if (!v.length && off.length) { putOff(true); return; }
-  // 整份清單是空的(§2.5):一行字;找點子開著時頁首說明句已有那個連結,這裡不再給一次(稽核 W4),關著才接〔新增策略〕
+  // 整份清單是空的(§2.5):一行字;頁首已有〔找靈感〕時這裡不再給一次(稽核 W4),沒有才接〔新增策略〕
   if (!v.length) {
     state.hidden = false; state.append(t("lib.empty"));
-    if (!libIdeaNow()) { const b = libEl("button", "btn-out", t("ns.chip")); b.type = "button"; b.addEventListener("click", () => { if (typeof nsOpen === "function") nsOpen(b); }); state.append(document.createElement("br"), b); }
+    if (!libFindOn()) { const b = libEl("button", "btn-out", t("ns.chip")); b.type = "button"; b.addEventListener("click", () => { if (typeof nsOpen === "function") nsOpen(b); }); state.append(document.createElement("br"), b); }
     return;
   }
   // 沒權限時分兩組(§2.2 / §2.3):閘門卡掛在它管的第二組頭上;第二組空就平鋪(這個分段全部能直接用)
@@ -996,9 +1005,9 @@ function libPaintList() {
   const listOf = (arr) => { const d = libEl("div", "lib-rows"); fill(d, arr); return d; };
   const g1 = grp("lib-grp-now", t("lib.grp.now"), sp.now.length);
   if (sp.now.length) g1.appendChild(listOf(sp.now));
-  else {   // 第一組空(台股 × 沒卡):一行字,找點子開著就接文字鈕
+  else {   // 第一組空(台股 × 沒卡):一行字,後面接〔找靈感〕
     const p = libEl("p", "lib-grp-empty", t("lib.grp.empty"));
-    if (libIdeaNow()) p.append(LANG === "zh" ? "" : " ", libIdeaBtn("btn-quiet", "idea.link", "lib_empty"));
+    if (libFindOn()) p.append(" ", libIdeaBtn("lib_empty"));
     g1.appendChild(p);
   }
   // 方案制的 no_card = 有試用資格又沒卡:組名講缺什麼、不放句子,試用鈕旁邊一顆「看方案」(spec paywall-redesign-2026-10-21 §2.2)
@@ -1195,7 +1204,7 @@ function libPaintGone() {
   p.hidden = !LIB.gone && !top.length;
   if (p.hidden) return;
   const m = libEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true");
-  p.append(m, libEl("span", "", top.length ? top.map(libBbText).join(LANG === "zh" ? "" : " ") : t("lib.dl.gone")));
+  p.append(m, libEl("span", "", top.length ? top.map(libBbText).join(LANG === "zh" ? "" : " ") : t(LIB.gone === "unread" ? "lib.error" : "lib.dl.gone")));
 }
 /* 詳情 noData 鈕下那句(§3):第一句看資料需求(要用 / 未標),第二句看原因——no_card 不接(鈕字已經講了) */
 function libNoDataText(s, why) {
@@ -2126,7 +2135,6 @@ function libChartDraw(host, r) {
 /* ── 接線(這支比 app.js 先載:只用 getElementById,不碰 app.js 的全域;handler 裡的才在點擊時取)── */
 (function libWire() {
   const g = (id) => document.getElementById(id);
-  g("lib-nav").addEventListener("click", () => { if (!libBag().open) { brYield(); libOpen(); } else sideReclick(null, libBag().detail ? libBack : null); });   // 詳情先回列表;已在列表什麼都不做(R5-11,trade.js sideReclick)
   g("lib-back").addEventListener("click", libBack);
   g("lib-mkt-trig").addEventListener("click", () => { if (g("lib-mkt-menu").hidden) libMktOpen(); else libMktClose(false); });
   g("lib-mkt-menu").addEventListener("click", (e) => { const b = e.target.closest(".ct-mi[data-mkt]"); if (b) libMktPick(b.dataset.mkt); });

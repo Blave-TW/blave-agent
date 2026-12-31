@@ -34,13 +34,13 @@ function paint(tabs, { sourceCount = null, exp = null } = {}) {
 const T = (o) => Object.assign({ url: "https://x.test/a", ph: "done" }, o);
 
 ok("全是操作沒有讀 → 「用了 1 頁」(不再「讀了 0 頁」)",
-  paint({ a: T({ readEver: false }) }, { sourceCount: 0 }).includes("[br.summaryUsedPre]1[br.summaryPost]"));
+  paint({ a: T({ readEver: false }) }, { sourceCount: 0 }).includes("[br.summaryUsedPre]1[br.summaryPostOne]"));
 ok("讀過任何一頁 → 照舊「讀了 N 頁」(操作過沒讀的那頁不進 N)",
-  paint({ a: T({ readEver: true }), b: T({ readEver: false }) }, { sourceCount: 1 }).includes("[br.summaryPre]1[br.summaryPost]"));
+  paint({ a: T({ readEver: true }), b: T({ readEver: false }) }, { sourceCount: 1 }).includes("[br.summaryPre]1[br.summaryPostOne]"));
 ok("用了的口徑:搜尋頁/被擋/打不開/中繼頁不算(全擋 → 照舊讀了 0)",
   paint({ a: T({ blocked: { kind: "domain" } }), b: T({ fail: "network" }), c: T({ search: true }), d: T({ relay: true }) }, { sourceCount: 0 }).includes("[br.summaryPre]0[br.summaryPost]"));
 ok("混合:1 頁被擋 + 1 頁操作過 → 用了 1(只數真的開起來的)",
-  paint({ a: T({ blocked: { kind: "domain" } }), b: T({}) }, { sourceCount: 0 }).includes("[br.summaryUsedPre]1[br.summaryPost]"));
+  paint({ a: T({ blocked: { kind: "domain" } }), b: T({}) }, { sourceCount: 0 }).includes("[br.summaryUsedPre]1[br.summaryPostOne]"));
 
 // ---- 文案(設計師定案)與 i18n
 ok("br.summaryUsedPre 兩語都有(用了 / Used)", /"br\.summaryUsedPre": "用了 "/.test(strings) && /"br\.summaryUsedPre": "Used "/.test(strings));

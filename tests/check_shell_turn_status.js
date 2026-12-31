@@ -33,7 +33,7 @@ const M = new Function("t", "STRINGS", "env", `
   const BR = { tabs: new Map([["p1", { alias: "t2", url: "https://www.theblock.co/post/1" }]]) };
   const brHost = (u) => { try { return new URL(u).hostname; } catch (_) { return ""; } };
   const brReg = (h) => h.replace(/^www\\./, "");
-  const brNeedsUser = () => env.need;
+  const brNeedsUser = () => env.need, brNeedWhat = () => env.what;
   function busySet(label, obj, kind) { env.shown.push([label, obj || "", kind]); }
   ${block.replace(/^const ACT = /m, "var ACT = ")}
   ${dur}
@@ -69,11 +69,14 @@ ok("舊 runtime 的 tool_prep 沒有 kind:寫檔 → 正在寫程式;其他工�
   && W({ prep: { tool: "Bash" }, lastWant: { kind: "web_read", obj: "x.com" } }, 0).obj === "x.com");
 ok("接線:tool_prep chunk 整個交給狀態機;tool 開跑時清掉 prep", /c\.type === "tool_prep"\) \{\n\s*actToolPrep\(c\);/.test(src) && /ACT\.prep = null;\n\s*if \(k\.kind === "silent"\) return;/.test(src));
 ok("瀏覽器有頁在等用戶:等你操作(蓋過一切)", W({ running: new Map([["a", { kind: "web_read", obj: "x", seq: 1 }]]) }, 0, true).kind === "need_user");
+{ const say = (need) => { env.need = !!need; env.what = need === true ? "" : need || ""; M.actApply(true); return last().slice(0, 2).join("|"); }, got = ["submit", "action", true, ""].map(say);
+  ok("要按送出／要按一下:寫是哪一種,不帶受詞;其他的照舊", got.join() === "Waiting for you to submit|,Waiting for your click|,Waiting for you|,Thinking|", got); env.need = false; }
 M.actReset(); M.actApply(true); tick(1500);
 M.actToolStart({ id: "e", kind: "web_read", kind_tab: "t2" });
 ok("kind_tab:用分頁 alias 查到網域當受詞", last()[1] === "theblock.co");
 tick(1500); M.actToolStart({ id: "f", kind: "web_read_many", kind_obj: "3" });
 ok("讀多頁:數字在 label 裡,不再重複當受詞", last()[0] === "Reading {n} pages".replace("{n}", "3") && last()[1] === "");
+ok("只讀一頁:英文用單數,做完的步驟也是", M.stepLabel({ kind: "web_read_many", kind_obj: "1" }).verb === "Reading 1 page" && M.stepLabel({ kind: "web_read_many", kind_obj: "1" }, true).verb === "Read 1 page" && M.stepLabel({ kind: "web_read_many", kind_obj: "1" }, true).obj === "");
 // 退路
 const K = (c) => { const r = M.actKindOf(c); return r.kind + "|" + (r.obj || ""); };
 ok("舊 runtime 退路:只看工具名,Bash 一律「正在處理」",
@@ -116,10 +119,10 @@ src = open(agent_turn.__file__, encoding="utf-8").read()
 print(json.dumps(sorted(set(re.findall(r'return "([a-z_]+)"', src[src.index("def _bash_kind("):src.index("def _tool_kind(") + 6000])) | {k for k, _ in agent_turn._KIND_SCAN})))`;
 const kinds = JSON.parse(cp.execFileSync("python3", ["-c", py], { encoding: "utf8" }));
 const zh = cut(strings, "\n  zh: {", "\n};");
-const need = kinds.filter((k) => k !== "silent").concat(["thinking", "reply", "code_prep", "need_user"]);
+const need = kinds.filter((k) => k !== "silent").concat(["thinking", "reply", "code_prep", "need_user", "need_user_submit", "need_user_action"]);
 const missing = need.filter((k) => !STRINGS.en["act." + k] || !zh.includes(`"act.${k}":`));
 ok("每個 runtime 會送的 kind(加 thinking／reply／code_prep／need_user)兩語都有 act.* 字", kinds.length > 20 && !missing.length, missing);
-{ const stepKinds = [...new Set(kinds.concat(Object.keys(STRINGS.en).filter((k) => k.indexOf("act.") === 0).map((k) => k.slice(4))))].filter((k) => !["silent", "thinking", "reply", "code_prep", "need_user"].includes(k));
+{ const stepKinds = [...new Set(kinds.concat(Object.keys(STRINGS.en).filter((k) => k.indexOf("act.") === 0).map((k) => k.slice(4))))].filter((k) => !["silent", "thinking", "reply", "code_prep", "need_user", "need_user_submit", "need_user_action"].includes(k));
   const gone = stepKinds.filter((k) => !STRINGS.en["step." + k] || !zh.includes(`"step.${k}":`));
   const zhOf = (k) => (zh.match(new RegExp('"' + k.replace(".", "\\.") + '": "([^"]*)"')) || [])[1] || "";
   ok("每個會列成步驟的 kind 兩語都有 step.* 字;中文的完成式不帶「正在」", stepKinds.length >= 25 && !gone.length && stepKinds.every((k) => zhOf("step." + k) && zhOf("step." + k).indexOf("正在") < 0), gone); }

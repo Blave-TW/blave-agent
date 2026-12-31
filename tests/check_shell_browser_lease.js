@@ -31,9 +31,9 @@ function rpc(mount, name) {
 
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "blave-lease-"));
-  const waits = [], busies = [];
+  const waits = [], busies = [], states = [];
   const Br = require(path.join(B, "index.js")).createBrowser({ electron: fakeE, stateDir: path.join(tmp, "snaps"), reportsDir: path.join(tmp, "reports"), getWin: () => win, uiLang: () => "en", track: () => {}, version: "t",
-    reducedMotion: () => true, userPresent: () => true, leaseWaitMs: 300, onWait: (sid) => waits.push(sid), onBusy: (sid) => busies.push(sid) });
+    reducedMotion: () => true, userPresent: () => true, leaseWaitMs: 300, onWait: (sid) => waits.push(sid), onWaiting: (sid, on) => states.push(sid.slice(8, 9) + (on ? "+" : "-")), onBusy: (sid) => busies.push(sid) });
   const A = "desktop-aaaa1111", Bs = "desktop-bbbb2222", C = "desktop-cccc3333";
   const ma = await Br.beginTurn(win, A, { userSent: true }), mb = await Br.beginTurn(win, Bs, { userSent: true });
   ok("beginTurn 只發 token(各一顆、各一個 key),還沒有人拿租約", ma.token !== mb.token && ma.key !== mb.key && Br._cur() === null);
@@ -52,7 +52,13 @@ function rpc(mount, name) {
   ok("等的那一輪先結束 → 回 browser_off(這一輪已結束)、租約還在 B", rc2.out && rc2.out.error === "browser_off" && Br._cur().sessionId === Bs, rc2);
   const md = await Br.beginTurn(win, "desktop-dddd4444", {}); Br.endTurn(md.key);
   ok("沒拿租約的那一輪收尾:不動 B 的租約、B 的 token 照常", Br._cur().sessionId === Bs && (await rpc(mb, "browser_tabs")).status === 200);
-  Br.endTurn(mb.key);
+  // 等待的開始與結束(那個分頁的狀態列照它換字、換回):輪到、等滿、那一輪先結束都要講結束;同一輪等第二次照樣講
+  ok("onWaiting:輪到(B)、等滿(C)、再等一次又等滿(C)、等的那一輪先結束(C),每一次都有頭有尾", states.join() === "b+,b-,c+,c-,c+,c-,c+,c-", states);
+  states.length = 0; const me = await Br.beginTurn(win, "desktop-eeee5555", {}), p2 = [rpc(me, "browser_tabs"), rpc(me, "browser_tabs")]; await sleep(60);
+  ok("同一輪兩支工具一起等:只講一次開始,還在等時不講結束", states.join() === "e+", states);
+  Br.endTurn(mb.key); await Promise.all(p2);
+  ok("拿著的那一輪被停掉:兩支一起放行,講一次結束", states.join() === "e+,e-", states);
+  Br.endTurn(me.key);
   ok("最後一條收尾:租約空出來", Br._cur() === null);
 
   const idx = fs.readFileSync(path.join(B, "index.js"), "utf8"), mcp = fs.readFileSync(path.join(B, "mcp.js"), "utf8");
@@ -60,9 +66,9 @@ function rpc(mount, name) {
   const wait = Number((/const LEASE_WAIT_MS = o\.leaseWaitMs \|\| (\d+);/.exec(idx) || [])[1]), search = require(path.join(B, "verify.js")).SEARCH_CALL_MAX_MS + 60000;
   ok("等待上限 + 最長的工具上限(搜尋)< 引擎那端的 600 秒", wait > 0 && wait + search < require(path.join(B, "..", "mcpcode.js")).BROWSER_TOOL_TIMEOUT_MS, { wait, search });
   const main = fs.readFileSync(path.join(B, "..", "main.js"), "utf8");
-  ok("main.js:收尾只作廢這一輪的(endTurn(brMount.key));onWait 送那個分頁 browser_wait、記 br_wait;onBusy 記 br_busy",
+  ok("main.js:收尾只作廢這一輪的(endTurn(brMount.key));onWaiting 送那個分頁 browser_wait(開始、結束)、onWait 記 br_wait(一輪一次);onBusy 記 br_busy",
     (main.match(/_browser\.endTurn\(brMount\.key\)/g) || []).length === 2 && !/_browser\.endTurn\(\)/.test(main)
-    && /onWait: \(sid\) => \{ sendTurn\(sid, "turn-event", \{ type: "browser_wait" \}\); tm\(\)\.track\("feature_used", \{ name: "br_wait" \}\); \}/.test(main) && /onBusy: \(\) => tm\(\)\.track\("feature_used", \{ name: "br_busy" \}\)/.test(main));
+    && /onWait: \(\) => tm\(\)\.track\("feature_used", \{ name: "br_wait" \}\),/.test(main) && /onWaiting: \(sid, on\) => sendTurn\(sid, "turn-event", \{ type: "browser_wait", on \}\),/.test(main) && /onBusy: \(\) => tm\(\)\.track\("feature_used", \{ name: "br_busy" \}\)/.test(main));
   ok("runtime:browser_rule 講 browser_busy 怎麼對待", /`browser_busy` means another conversation still has it/.test(fs.readFileSync(path.join(B, "..", "..", "runtime", "agent_turn.py"), "utf8")));
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(red ? `\n${red} FAILED` : "\nALL PASS");

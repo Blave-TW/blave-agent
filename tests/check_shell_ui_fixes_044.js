@@ -120,11 +120,11 @@ window.blave = new Proxy({}, { get: (_, k) => typeof k !== "string" ? undefined
       ok("窄欄 " + kind + ":霧貼齊容器,縱橫都不捲", g.pad === "16px" && Math.abs(g.dt) <= 1 && Math.abs(g.dl) <= 1 && Math.abs(g.dr) <= 1 && g.sy <= 1 && g.sx <= 1, J(g));
     }
 
-    // §1 選擇框空狀態:一句接〔策略庫〕,按下關框、到策略庫
-    const ps = await js(`(async () => { for (const x of ["po"]) $(x).hidden = false; TR.open = true; TR.view = "po"; TR.listLoaded = true; TR.list = []; trPickOff = () => false; trLoadStrategies = async () => {}; window.__lib = 0; libOpen = () => { window.__lib++; };
+    // §1 選擇框空狀態:一句接〔靈感捕捉〕,按下關框、到那一頁
+    const ps = await js(`(async () => { for (const x of ["po"]) $(x).hidden = false; TR.open = true; TR.view = "po"; TR.listLoaded = true; TR.list = []; trPickOff = () => false; trLoadStrategies = async () => {}; window.__ins = 0; insOpen = () => { window.__ins++; };
       $("ps-scrim").hidden = true; await psOpen(null); const b = document.querySelector('#ps-list .ps-next [data-fk="pick-empty"]'), o = { open: !$("ps-scrim").hidden, text: (document.querySelector("#ps-list .ps-next") || {}).textContent, label: b && b.textContent, cls: b && b.className, plain: $("ps-list").querySelectorAll(".pf-state").length };
-      if (b) b.click(); o.closed = $("ps-scrim").hidden; o.lib = window.__lib; return o; })()`);
-    ok("§1 選擇框空清單:tr.pick.empty 接安靜鈕〔策略庫〕,按下框關、libOpen", ps.open && ps.cls === "btn-quiet" && ps.plain === 0 && ps.text === (await js(`t("tr.pick.empty") + " " + t("lib.nav")`)) && ps.closed && ps.lib === 1, J(ps));
+      if (b) b.click(); o.closed = $("ps-scrim").hidden; o.ins = window.__ins; return o; })()`);
+    ok("§1 選擇框空清單:tr.pick.empty 接安靜鈕〔靈感捕捉〕,按下框關、insOpen", ps.open && ps.cls === "btn-quiet" && ps.plain === 0 && ps.text === (await js(`t("tr.pick.empty") + " " + t("ins.nav")`)) && ps.closed && ps.ins === 1, J(ps));
 
     // §13 報告霧、§14 新增報告框
     const rptOpen = `$("view-ws").hidden = false; for (const x of ["tr", "po", "lib", "main-empty", "rp"]) $(x).hidden = true; $("rpt").hidden = false; rptBag("local").open = true; rptBag("local").reading = null; $("rpt-head-list").hidden = false; $("rpt-read").hidden = true;`;

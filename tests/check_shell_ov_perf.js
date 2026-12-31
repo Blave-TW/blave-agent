@@ -178,7 +178,7 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
 // ── ② 之二:紀錄還不到兩筆(spec empty-no-sentences-2026-12-23 §1–§2)。空的位置不放說明句:有數字就先畫,沒有就整塊不出 ──
 { const P0 = { ts: now - 3600, equity: 1000, basis: "wallets" }, NOW = { ts: now, equity: 990, basis: "wallets" };
   const LC = (o) => ({ ...LOCAL, currency: "TWD", ...o }), few = (env, curve, o = {}) => paint(bag(env, { gate: env === "cloud" ? "on" : "login", curve: LC(curve), total: curve.total, ...o }));
-  const drawn = []; ctx.trDrawCurve = (c, pts, pnl, o) => drawn.push({ pts, pnl, marks: o.marks.length });
+  const drawn = []; ctx.trDrawCurve = (c, pts, pnl, o) => drawn.push({ pts, pnl, marks: o.marks.length, unit: o.unit });
   const place = ctx.trOvPlaceMarks; ctx.trOvPlaceMarks = () => {};
   // 圖在下一格才畫(requestAnimationFrame):有 canvas 時替它叫那一下(TR.ov.remark)
   const last = (a) => { drawn.length = 0; const g = a(), c = g.filter((n) => n.tag === "canvas"); if (c.length) { c.forEach((x) => { x.isConnected = true; }); ctx.TR.ov.remark(); } return { g, d: drawn[0] || null }; };
@@ -190,6 +190,8 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
     one.d && J(one.d.pts.map((p) => [p.t, p.v, !!p.now])) === J([[P0.ts, 1000, false], [now, 990, true]]) && flatCv(one.g).length === 1 && titleTip(one.g) === "tr.ov.recTip" && ctl(one.g) === "0,0,0,0,0,0,0" && !cls(one.g, "pf-state").some((n) => /tr\.ov\.(empty|perf|curve)/.test(n.textContent))
     && flatCv(one.g)[0].attrs["aria-label"].startsWith("tr.ov.curveAriaNow") && titleTip(oneC.g) === "tr.ov.recTipCloud" && oneC.d && oneC.d.pts.length === 2 && ctl(oneC.g) === "0,0,0,0,0,0,0", J([one.d, titleTip(one.g), ctl(one.g), ctl(oneC.g)]));
   ok("一筆、出入金有列:照畫(沒有列時才整塊不出)", cls(few("cloud", { curve: [{ ...P0, basis: "equity" }], now: null, total: 1 }, { perf: PERF }), "ov-fl").length === 1);
+  { const aria = (x) => flatCv(x.g)[0].attrs["aria-label"], uno = (currency) => last(() => few("local", { curve: [P0], now: NOW, total: 1, currency })), tw = uno("TWD"), us = uno("USDT");
+    ok("曲線的讀屏數字與刻度的單位照那份資料的幣:台幣整數、USDT 兩位", aria(tw).includes('"a":"1,000 TWD","b":"990 TWD"') && aria(us).includes('"a":"1,000.00 USDT","b":"990.00 USDT"') && tw.d.unit === "TWD" && us.d.unit === "USDT", J([aria(tw), aria(us), tw.d.unit])); }
   const dot = last(() => few("local", { curve: [P0], now: null, total: 1 })), other = last(() => few("local", { curve: [P0], now: { ...NOW, basis: "equity" }, total: 1 }));
   ok("只有一筆、讀不到現在(或口徑不同):只畫那一點,不補一點、不拉平;不出句子", [dot, other].every((x) => x.d && x.d.pts.length === 1 && x.d.pts[0].v === 1000) && flatCv(dot.g)[0].attrs["aria-label"].startsWith("tr.ov.curveAriaOne") && !cls(dot.g, "pf-state").some((n) => /tr\.ov\.(empty|curve)/.test(n.textContent)), J([dot.d, other.d]));
   ok("一個數字都沒有、或唯一那一筆早於 1M:連標題都沒有(未登入、上傳關著、雲端都一樣)", ["login", "off", "on", "hidden"].every((gate) => gone(few("local", { curve: [], now: NOW, total: 0 }, { gate }))) && gone(few("cloud", { curve: [], now: null, total: 0 }, { perf: { ...PERF, flows: [] } }))
@@ -214,15 +216,21 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
     ok("重畫判準:畫得到現在時,現在變了就重畫;沒畫到時不因為現在換了時間就整片重建", twice({ curve: [P0] }, 1) === false && twice({}, 5) === true); ctx.trShould = keep; }
   ctx.trDrawCurve = () => {}; ctx.trOvPlaceMarks = place; }
 // ── ② 之三:真的 trDrawCurve(記下每一筆下筆):終點是現在 → 右下角「現在」用 sans、一顆實心圓點;只有一點 → 圓點在最左、右下角不寫、不連線;兩筆紀錄 → 沒有圓點 ──
-{ const draw = (pts, pnl) => { const log = [], st = {}; const g = new Proxy(st, { get: (o, k) => (k === "measureText" ? (x) => ({ width: String(x).length * 7 }) : k in o ? o[k] : (...a) => log.push([k, ...a, st.font, st.fillStyle])), set: (o, k, v) => { o[k] = v; return true; } });
-    const c = { window: { devicePixelRatio: 1 }, TR: { ov: {} }, trToken: (n) => n, trFmt2: (v) => v.toFixed(2), t: (k) => k, trOvStamp: (x) => "S" + x, trOvMarkLayout: () => [], trPnlSegments: P.trPnlSegments };
-    vm.createContext(c); vm.runInContext(src.match(/^const TR_CURVE_MIN_FRAC = [^\n]*/m)[0].replace(/^const/, "var") + "\n" + cutF("trCurveRange") + "\n" + cutF("trDrawCurve") + "\nthis.f = trDrawCurve;", c);
-    c.f({ clientWidth: 400, clientHeight: 240, getContext: () => g }, pts, pnl, {}); return { log, n: (k) => log.filter((x) => x[0] === k), low: log.filter((x) => x[0] === "fillText" && x[3] === 234) }; };
+{ const draw = (pts, pnl, unit) => { const log = [], st = {}; const g = new Proxy(st, { get: (o, k) => (k === "measureText" ? (x) => ({ width: String(x).length * 7 }) : k in o ? o[k] : (...a) => log.push([k, ...a, st.font, st.fillStyle])), set: (o, k, v) => { o[k] = v; return true; } });
+    const c = { window: { devicePixelRatio: 1 }, TR: { ov: {} }, trToken: (n) => n, t: (k) => k, trOvStamp: (x) => "S" + x, trOvMarkLayout: () => [], trPnlSegments: P.trPnlSegments };
+    vm.createContext(c); vm.runInContext(src.match(/^const TR_CURVE_MIN_FRAC = [^\n]*/m)[0].replace(/^const/, "var") + "\n" + ["TR_TXF_CCY", "TR_FL_ZERO_DP", "trFlDp", "trOvNum"].map((n) => src.match(new RegExp("^const " + n + " = [^\\n]*", "m"))[0]).join("\n") + "\n" + ["trTwd", "trFmt2", "trFlMoney", "trCurveRange", "trDrawCurve"].map(cutF).join("\n") + "\nthis.f = trDrawCurve;", c);
+    c.f({ clientWidth: 400, clientHeight: 240, getContext: () => g }, pts, pnl, { unit }); return { log, ticks: log.filter((x) => x[0] === "fillText" && x[3] !== 234).map((x) => x[1]), n: (k) => log.filter((x) => x[0] === k), low: log.filter((x) => x[0] === "fillText" && x[3] === 234) }; };
   const A = { t: 100, v: 1000, b: "w" }, a = draw([A, { t: 3700, v: 990, b: "w", now: true }]), b = draw([A]), c = draw([A, { t: 3700, v: 990, b: "w" }]), d = draw([{ t: 100, v: -5 }], true);
   ok("畫圖:接到現在的那條,右下角寫「現在」(--font-sans)、左下角寫那一筆的時間(--font-mono)、終點一顆半徑 3 的實心圓點(--color-data-1)",
     J(a.low.map((x) => [x[1], x[4]])) === J([["S100", "12px --font-mono"], ["tr.ov.now", "12px --font-sans"]]) && a.n("arc").length === 1 && a.n("arc")[0][3] === 3 && a.n("fill")[0][2] === "--color-data-1" && a.n("arc")[0][1] > 300, J([a.low, a.n("arc")]));
   ok("畫圖:只有一點,圓點在最左邊、不連線、右下角不寫;兩筆真的紀錄沒有圓點、右下角寫時間;累積損益一點照正負色",
-    b.n("arc").length === 1 && b.n("arc")[0][1] === 8 && J(b.low.map((x) => x[1])) === '["S100"]' && c.n("arc").length === 0 && J(c.low.map((x) => x[1])) === '["S100","S3700"]' && d.n("fill")[0][2] === "--color-redText", J([b.log.length, b.n("arc"), c.low, d.n("fill")])); }
+    b.n("arc").length === 1 && b.n("arc")[0][1] === 8 && J(b.low.map((x) => x[1])) === '["S100"]' && c.n("arc").length === 0 && J(c.low.map((x) => x[1])) === '["S100","S3700"]' && d.n("fill")[0][2] === "--color-redText", J([b.log.length, b.n("arc"), c.low, d.n("fill")])); 
+  const twd = [draw([{ t: 100, v: 151000.4 }, { t: 3700, v: 153000.6 }], false, "TWD").ticks, draw([{ t: 100, v: 0 }, { t: 3700, v: 1300.5 }], true, "TWD").ticks];
+  ok("台幣曲線的刻度是整數:權益不帶正負號、損益帶;金額差很多時範圍不變", J(twd) === J([["150,840", "151,614", "152,387", "153,161"], ["−104", "+399", "+902", "+1,405"]]), J(twd));
+  const flat = [[0, 0], [0, 0.4], [0, -0.9], [-2.5, 0]].map(([x, y]) => draw([{ t: 100, v: x }, { t: 3700, v: y }], true, "TWD").ticks);
+  ok("台幣損益全是 0、或只差幾毛:四個整數刻度不重複", flat.every((x) => x.length === 4 && new Set(x).size === 4 && x.every((n) => /^[+−]?\d+$/.test(n))) && J(flat[0]) === J(["−2", "−1", "+1", "+2"]), J(flat));
+  const usdt = [draw([{ t: 100, v: 1000 }, { t: 3700, v: 1100 }], false, "USDT").ticks, draw([{ t: 100, v: 0 }, { t: 3700, v: 0 }], true, "USDT").ticks, draw([{ t: 100, v: 0 }, { t: 3700, v: 1 }], true, undefined).ticks];
+  ok("USDT、不知道幣別的刻度照舊兩位小數、範圍不放大", J(usdt) === J([["992.00", "1,030.67", "1,069.33", "1,108.00"], ["-1.16", "-0.39", "+0.39", "+1.16"], ["-0.08", "+0.31", "+0.69", "+1.08"]]), J(usdt)); }
 
 // ── ③ trLoadCurve 這台電腦那一邊 ──
 (async () => {
@@ -277,7 +285,7 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
   const used = new Set([...src.matchAll(/"(tr\.(?:ov|fl)\.[A-Za-z0-9_.]+)"/g)].map((m) => m[1]));
   const miss = [...used].filter((k) => !(k in zh) || !(k in en));
   ok("trade.js 用到的 tr.ov.*／tr.fl.* 兩語都在" + (miss.length ? ":" + miss.join() : ""), !miss.length);
-  ok("隱私清單新增一列 priv.c.feat.22(總覽改版的九個埋點;編號接在 21 後)", !!zh["priv.c.feat.22"] && !!en["priv.c.feat.22"] && /\["feat", (2[2-9]|[3-9]\d)\]/.test(fs.readFileSync(path.join(R, "app.js"), "utf8")));
+  ok("隱私清單新增一列 priv.c.feat.23(總覽改版的九個埋點;編號接在 22 後)", !!zh["priv.c.feat.23"] && !!en["priv.c.feat.23"] && /\["feat", (2[3-9]|[3-9]\d)\]/.test(fs.readFileSync(path.join(R, "app.js"), "utf8")));
   { const c3 = { LANG: "en", trFlVenue: (v) => (v === "capital" ? "Capital Futures" : v), trFlMD: (d) => d.slice(5, 7) + "/" + d.slice(8, 10) }; vm.runInNewContext(cutF("trFlSay") + "\nthis.f = trFlSay;", c3);
     const r = { day: "2026-10-19", venue: "capital" }, b = (d) => "Funds jumped +1 on " + d;
     const en = c3.f(r, true, b); c3.LANG = "zh"; const zh = c3.f(r, true, (d) => d + " 資金跳了 +1"), one = c3.f(r, false, (d) => d + " 資金跳了 +1");

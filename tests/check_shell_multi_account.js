@@ -412,6 +412,14 @@ ok("§0 H3 頁首字:trStateParts 在帳戶視圖看 __starting,starting → cap
     && /t\(TR\.env === "cloud" \? "macct\.dupNameC" : "macct\.dupName"\)/.test(cutF(src, "trAcctRename"))
     && (() => { const raw = fs.readFileSync(path.join(R, "strings.js"), "utf8"), S0 = (0, eval)("(" + raw.slice(raw.indexOf("{", raw.indexOf("const STRINGS")), raw.lastIndexOf("}") + 1) + ")"); const ks = Object.values(TR_ACCT_REFUSE_KEY_C).concat(["macct.dupNameC", "macct.spMulti", "macct.haltReasonAll", "macct.diedNoT", "macct.died", "macct.allocPending"]);
       return ks.every((k) => S0.zh && S0.en && S0.zh[k] && S0.en[k]) && /雲端主機/.test(S0.zh["macct.rej.limitC"]) && !/這台電腦/.test(S0.zh["macct.ubX0"]); })());
+  { const say = (env, code, kind, ver, os) => new Function("TR", "t", "trReport", "trAcctRefuse", "trAcctList", "trTidyZh", "trAcctVenue", "CX_VENUES", "TR_ACCT_MAX", "TR_ACCT_REFUSE_KEY", "TR_ACCT_REFUSE_KEY_C", cutF(src, "trAcctRefuseText") + "; return trAcctRefuseText;")(
+      { env, st: { cloud: { machine: { os_type: os === undefined ? "linux" : os } } } }, (k) => k, () => (ver ? { workspace_version: ver } : {}), trAcctRefuse, () => [], (x) => x, (id) => id, { okx: {} }, 5, TR_ACCT_REFUSE_KEY, TR_ACCT_REFUSE_KEY_C)({ ok: false, error: code }, kind),
+      U = "MULTI_ACCOUNT_UNAVAILABLE", W = "ValueError: UPDATE_WORKSPACE: this workspace lib keeps no exchange accounts", N = "SINGLE_ONLY: okx cannot be added here until blave agent is updated";
+    ok("雲端新增帳戶被擋:主機的程式真的太舊才叫人先更新;版本夠新、讀不到、Windows 主機、別的 SINGLE_ONLY 照「現在不能新增」;不是新增、這台電腦不變",
+      say("cloud", U, "add", "2026-12-30") === "macct.rej.oldC" && say("cloud", U, "add", "2026-12-09-c") === "macct.rej.oldC" && say("cloud", W, "add") === "macct.rej.oldC" && say("cloud", N, "add") === "macct.rej.oldC"
+      && ["2026-12-30-b", "2026-12-31", null, "dev"].every((v) => say("cloud", U, "add", v) === "macct.rej.unavailableC") && ["windows", null].every((os) => say("cloud", U, "add", "2026-12-09", os) === "macct.rej.unavailableC")
+      && say("cloud", "SINGLE_ONLY: this machine keeps one exchange account in this version", "add", "2026-12-09") === "macct.rej.unavailableC"
+      && say("cloud", U, "save", "2026-12-09") === "macct.changed" && say("cloud", W, "save") === "macct.rej.updateCloud" && say("local", U, "add", "2026-12-09") === "macct.rej.unavailable"); }
   const CF = new Function("trMulti", "trAcctList", "TR_ACCT_MAX", cutF(src, "trAcctCloudFull") + "; return trAcctCloudFull;")(trMulti, trAcctList, 5), five = { trade_accounts: ["binance", "okx__a2", "okx__a3", "bybit__a4", "gateio__a5"].map((id) => ({ id })) };
   ok("M13 雲端到上限也講(trAcctCloudFull + macct.rej.limitC)", CF(five, { multi_account: { can_add: true, max: 5 } }) === true && CF(five, { multi_account: { can_add: false, max: 5 } }) === false
     && CF({ trade_accounts: [{ id: "binance" }, { id: "okx__a2" }] }, { multi_account: { can_add: true, max: 5 } }) === false && /else if \(!canAdd && !local && trAcctCloudFull\(r, TR\.st && TR\.st\.cloud\)\) frag\.appendChild\(trEl\("p", "pfs-note macct-note", t\("macct\.rej\.limitC"/.test(cutF(src, "trAcctRows")));
@@ -1032,11 +1040,11 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
   const v = F.trLensRun(t5, () => { const r = T.st.report; return { ven: Object.keys(r.account.venues), orders: r.orders.map((o) => o.symbol), amt: r.config.amounts, acct: r.__acct }; });
   ok("…分頁在視圖上看到的只有那個帳戶:資產一家、交易歷史只剩它的單、部位的金額是它那一欄;跑完報告換回整機",
     J(v.ven) === J(["okx"]) && J(v.orders) === J(["ETH"]) && J(v.amt) === J({ s1: 2 }) && v.acct === "okx__a2" && T.st.report === r1, v);
-  const head = cutF(src, "trPaintHead"), text = cutF(src, "trPaintHeadText"), paint = cutF(src, "trPaint"), setS = cutF(src, "trSetScope");
-  ok("…接線:trPaintHead 文字那半(trPaintHeadText)才進視圖,主鈕(trPaintScopeBtn)、P1 已讀(trSeenTick)、觸發器、雲端紅字照整機;trPaint 只把分頁包進視圖;換範圍清三個分頁的指紋",
+  const head = cutF(src, "trPaintHead"), text = cutF(src, "trPaintHeadText"), paint = cutF(src, "trPaint"), tab = cutF(src, "trPaintTab"), setS = cutF(src, "trSetScope");
+  ok("…接線:trPaintHead 文字那半(trPaintHeadText)才進視圖,主鈕(trPaintScopeBtn)、P1 已讀(trSeenTick)、觸發器、雲端紅字照整機;只把分頁包進視圖(trPaintTab 自己包,每個呼叫處都一樣);換範圍清三個分頁的指紋",
     /trLensRun\(sc, trPaintHeadText, trPaintHeadText\), trHeadRaw\(\)/.test(head) && /trPaintScopeBtn\(b\)/.test(head) && /trSeenTick\(\)/.test(head) && /trPaintAcctTrig\(\)/.test(head)
     && !/trPaintScopeBtn|trSeenTick|trPaintAcctTrig|envUnreachAlert/.test(text) && !/trAcctHeadTail/.test(src)
-    && /if \(sc\) trLensRun\(sc, trPaintTab, trPaintTab\); else trPaintTab\(\);/.test(paint) && /S\.sig\.pos = S\.sig\.assets = S\.sig\.hist = null/.test(setS));
+    && /const sc = trScopeTabAcct\(\);\s*if \(sc\) trLensRun\(sc, trPaintTabIn, trPaintTabIn\); else trPaintTabIn\(\);/.test(tab) && /\n  trPaintTab\(\);\n\}$/.test(paint) && (src.match(/trPaintTabIn\(\)/g) || []).length === 2 && /S\.sig\.pos = S\.sig\.assets = S\.sig\.hist = null/.test(setS));
 }
 
 // ── 存金額＋啟動的送出(spec multi-account-manage §4.2;真的跑 trSaveAcctStart):等新訊號不送 resume;還沒算過訊號先存 0,中途關框就不設金額 ──

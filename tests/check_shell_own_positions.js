@@ -30,9 +30,9 @@ class N {
 var document = { createElement: (t) => new N(t), createDocumentFragment: () => { const n = new N("#frag"); n.frag = true; return n; }, createTextNode: (s) => { const n = new N("#text"); n._t = String(s); return n; } };
 var t = (k) => k, LANG = "en", TR = { st: { alive: true, report: null } };
 eval(cut("/* ── 純邏輯(", "/* ── 純邏輯到此").replace(/^const /gm, "var ") + "\n" + cut("/* ── 視角純邏輯(", "/* ── 視角純邏輯到此").replace(/^const /gm, "var ") + "\n"
-  + cut("/* 下單方式沒做完(", "// 交給主行程的字").replace(/^const /gm, "var ") + "\n" + ["trOrderErrText", "trHaltedNow"].map(fnSrc).join("\n") + "\n"
+  + cut("/* 下單方式沒做完(", "// 交給主行程的字").replace(/^const /gm, "var ") + "\n" + ["trOrderErrText", "trHaltedNow", "trPosWaitSay", "trPosLagId", "trStartAny", "trWholeEach"].map(fnSrc).join("\n") + "\n"
   + ["trEl", "trSec", "trHead", "trTipLabel", "trMoneyInto", "trFmt", "trFmt2", "trFmtPrice", "trLotsFmt", "trLotsTgtFmt", "trUnit", "trCcy", "trReport", "trContracts", "trVenueId", "trQuoteMap", "trZoneLabel", "trZoneUnit",
-    "trLivePositions", "trCfBookBad", "trTwBroker", "trBook", "trTwClosedKeys", "trGatedKeys", "trRowUnrouted", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trTwNamesWant", "trTwName", "trTwNameEl", "trPosDetail", "trManualPart", "trStored", "trEquity", "trTxfPrice", "trNoSignalYet", "trVenueLabel", "trFundedHere", "trStopCaseAsk", "trCloseShut", "trCloseFactSay", "trCloseSelf", "trCloseWaitsSay", "trCloseSome", "trEntryStreak", "trCloseNotFilled", "trCloseRowGone", "trWholeReport", "trWholeSt", "trEvStrat"].map(fnSrc).join("\n"));
+    "trLivePositions", "trCfBookBad", "trTwBroker", "trBook", "trTwClosedKeys", "trGatedKeys", "trRowUnrouted", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trTwNamesWant", "trTwName", "trTwNameEl", "trPosDetail", "trManualPart", "trStored", "trEquity", "trTxfPrice", "trNoSignalYet", "trVenueLabel", "trFundedHere", "trStopCaseAsk", "trCloseShut", "trCloseFactSay", "trCloseSelf", "trOverdueKey", "trCloseWaitsSay", "trCloseSome", "trEntryStreak", "trCloseNotFilled", "trCloseRowGone", "trWholeReport", "trWholeSt", "trEvStrat"].map(fnSrc).join("\n"));
 var trTipSeq = 0;
 var trVenueKind = (id) => (id === "binance" ? "crypto" : id === "capital" ? "tw" : null);
 TR.list = []; TR.just = null; TR.env = "local";
@@ -107,7 +107,7 @@ var trUnxMode = () => null, trUnxOwn = () => false, trUnxApart = () => null, trC
     const ts = got[0].tags("span").filter((x) => /\bts\b/.test(x.className)), ask = got[0].tags("button").length;
     return [/\berr\b/.test(got[0].className) ? "紅" : "灰", ts.length === 1 && ts[0].textContent ? "帶時間" : "沒時間", got[0].textContent.slice(ts.length ? ts[0].textContent.length : 0).replace("tr.err.ask", "").trim(), ask ? "可問" : "不問"].join("|"); };
   const NOWRED = "紅|沒時間|po.orderFailedRow(機器那句)|可問", LAST = "灰|帶時間|po.orderFailedLast(機器那句)|可問", AGAIN = "po.closeUnfilledRow(tr.ov.evCloseUnfilledNote)|可問";
-  const HELD = { BTCUSDT: { side: "long", size: 50 } }, AGO = new Date(Date.parse(NOW + "Z") - 600000).toISOString().replace("Z", ""), OCC = { still_booked: "occupied", last_at: NOW }, OCC_DO = "紅|沒時間|xw.booked: xw.occupied xw.occupiedDo|不問";
+  const HELD = { BTCUSDT: { side: "long", size: 50 } }, AGO = new Date(Date.parse(NOW + "Z") - 600000).toISOString().replace("Z", ""), LONG = new Date(Date.parse(NOW + "Z") - 960000).toISOString().replace("Z", ""), OCC = { still_booked: "occupied", last_at: NOW }, OCC_DO = "紅|沒時間|xw.booked: xw.occupied xw.occupiedDo|不問";
   const RH = { route_held: "elsewhere", route_old: "okx", route_symbols: ["BTCUSDT", "ETHUSDT"] };
   const got = { 在跑: line("running", {}), 重開沒確認停住: line("unconfirmed", {}), 停著: line("halted", {}), 沒在跑: line("dead", {}), 不知道: line("unknown", {}), 之後又對帳過: line("running", {}, 60),
     休市: line("running", { kind: "broker_session_closed" }), 要自己處理: line("halted", { kind: "close_book_unclear", symbol: "*", error: "標題。說明" }), 沒成交在跑: line("running", { unseen: true }), 沒成交停著: line("halted", { unseen: true }),
@@ -115,6 +115,8 @@ var trUnxMode = () => null, trUnxOwn = () => false, trUnxApart = () => null, trC
     先不送: line("running", RH), 先不送停著: line("halted", RH), 先不送模擬: line("running", { ...RH, route_now: "paper", route_old_held: [] }), 先不送沒有那一列: line("running", { ...RH, route_symbols: ["XRPUSDT"] }), 先不送好了: line("running", { ...RH, ts: new Date(Date.parse(NOW + "Z") - 960000).toISOString().replace("Z", "") }),
     佔住張數: line("running", OCC, 0, HELD), 佔住張數第二輪起: line("running", { ...OCC, ts: AGO }, 0, HELD), 佔住張數這輪還沒試: line("running", { ...OCC, ts: AGO }, 30, HELD), 佔住張數停著: line("halted", { ...OCC, ts: AGO }, 30, HELD),
     佔住張數部位不在了: line("running", OCC, 0), 佔住張數停著部位不在了: line("halted", OCC, 0), 全部平倉被佔住: line("halted", { ...OCC, error: "close-all: x" }, 0, HELD), 全部平倉被佔住部位不在了: line("halted", { ...OCC, error: "close-all: x" }, 0),
+    交易所在結算: line("halted", { still_booked: "settling", error: "close-all: x" }, 0, HELD), 交易所在結算部位不在了: line("halted", { still_booked: "settling", error: "close-all: x" }, 0),
+    交易所在結算過了很久: line("halted", { still_booked: "settling", error: "close-all: x", ts: LONG }, 0, HELD), 交易所在結算過了很久又試過: line("halted", { still_booked: "settling", error: "close-all: x", ts: LONG, last_at: NOW }, 0, HELD), 交易所在結算過了很久部位不在了: line("halted", { still_booked: "settling", error: "close-all: x", ts: LONG }, 0),
     平倉太小第二輪起: line("running", { still_booked: "refused", ts: AGO, last_at: NOW }, 0, HELD) };
   const want = { 在跑: NOWRED, 重開沒確認停住: NOWRED, 停著: LAST, 沒在跑: LAST, 不知道: LAST, 之後又對帳過: LAST,
     休市: "灰|帶時間|tr.ov.evBrokerShut|不問", 要自己處理: "紅|帶時間|標題。說明|不問", 沒成交在跑: "紅|沒時間|" + AGAIN, 沒成交停著: "灰|帶時間|" + AGAIN,
@@ -122,6 +124,8 @@ var trUnxMode = () => null, trUnxOwn = () => false, trUnxApart = () => null, trC
     先不送: "紅|帶時間|rh.some: rh.use|不問", 先不送停著: "灰|帶時間|rh.some: rh.use|不問", 先不送模擬: "灰|帶時間|rh.some: rh.use|不問", 先不送沒有那一列: "紅|帶時間|rh.some: rh.use|不問", 先不送好了: "畫了 0 行",
     佔住張數: OCC_DO, 佔住張數第二輪起: OCC_DO, 佔住張數這輪還沒試: OCC_DO.replace("沒時間", "帶時間"), 佔住張數停著: OCC_DO.replace("沒時間", "帶時間"),
     佔住張數部位不在了: "灰|帶時間|xw.booked: xw.occupied|不問", 佔住張數停著部位不在了: "灰|帶時間|xw.booked: xw.occupied|不問", 全部平倉被佔住: "紅|帶時間|xw.booked: xw.occupied xw.occupiedOff|不問", 全部平倉被佔住部位不在了: "灰|帶時間|xw.booked: xw.occupied|不問",
+    交易所在結算: "紅|帶時間|xw.booked: xw.settling xw.settlingDo|不問", 交易所在結算部位不在了: "灰|帶時間|xw.booked: xw.settling|不問",
+    交易所在結算過了很久: "紅|帶時間|xw.booked: xw.skipped|不問", 交易所在結算過了很久又試過: "紅|帶時間|xw.booked: xw.settling xw.settlingDo|不問", 交易所在結算過了很久部位不在了: "灰|帶時間|xw.booked: xw.skipped|不問",
     平倉太小第二輪起: "灰|帶時間|xw.booked: xw.refused xw.again|可問" };   // 這一種照舊看 ts。停著那句用哪一個字在 check_shell_order_words.js,這裡的假回報沒有 halt
   // 他照通知平掉 Blave 那份、帳戶剩他自己的(同方向、反方向、比帳本大),帳本還沒跟上:那一行不叫他去平
   const mine = [["long", 10], ["short", 10], ["long", 100]].flatMap(([side, size]) => ["running", "halted"].map((hs) => line(hs, { still_booked: "refused" }, 0, { BTCUSDT: { side, size } })));
@@ -193,9 +197,9 @@ ok("字串表有兩個 key(策略外小標、表底說明)", /"tr\.unmanagedTag"
   const first = Object.assign(report(false, null, {}, AMT), { last_reconcile: null }); delete first.account;
   const lag = report(false, null, {}, AMT); lag.account.venues.binance = { ok: false, equity: 10, currency: "USDT", positions: null, error: { type: "SnapshotLag", stage: "get_positions", msg: "x" } };
   ok("第一次讀帳還沒回來:表底一行圓環＋cap.s.readRun(不帶券商名)", J(waitFoot(first, "running")) === J([{ cls: "pf-foot cx-wait", text: "cap.s.readRun", spin: 1 }]));
-  ok("永豐送單後等快照:同一行圓環＋sp.posPending", J(waitFoot(lag, "running")) === J([{ cls: "pf-foot cx-wait", text: "sp.posPending", spin: 1 }]));
+  ok("永豐送單後等快照:同一行圓環＋tr.posPending", J(waitFoot(lag, "running")) === J([{ cls: "pf-foot cx-wait", text: "tr.posPending", spin: 1 }]));
   ok("常駐程式死了／不知道:第一次讀帳與永豐那句都不出(沒人在讀)", ["dead", "unknown"].every((hs) => J(waitFoot(first, hs)) === "[]" && J(waitFoot(lag, hs)) === "[]"));
-  ok("讀到帳了:沒有等待那一行", !waitFoot(report(false, null, {}, AMT), "running").some((f) => /cap\.s\.readRun|sp\.posPending/.test(f.text))); }
+  ok("讀到帳了:沒有等待那一行", !waitFoot(report(false, null, {}, AMT), "running").some((f) => /cap\.s\.readRun|tr\.posPending/.test(f.text))); }
 // 台灣期貨商等開盤／等登入(帳戶讀數帶 waiting):部位是「讀不到」,不是 0——帳上與差額寫「—」、不列策略外、表底不加字;讀到了照舊有數字
 { globalThis.SINOPAC_LOCAL_ON = true; globalThis.spWip = globalThis.spLoginStopped = () => false; globalThis.spRetryAt = () => null;
   const st = { txf_a: { symbol: "TXF", position: 1, market: "tw" } };

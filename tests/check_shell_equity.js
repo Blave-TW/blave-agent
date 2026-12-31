@@ -122,6 +122,18 @@ const send = async (cmd, args, before) => { const inDir = path.join(ST, "local_c
     report({ okx: acct(15030, { flows: [F(now, 5000)] }) }, { account: { read_at: now + 1, venues: { okx: acct(15030, { flows: [F(now, 5000)] }) } } });
     const e = host.equity({ days: "all" }); ok("3 equity() 用讀到的 flows:+30,起點照舊", RECENT === 0 || (e.today && e.today.pnl === 30 && e.today.start_equity === 10000), e.today); }
 
+// ── 4. 指定帳戶、每個帳戶的當日損益(spec equity-per-account §3.3) ──
+{ const t0 = now - RECENT, at = (venue, equity, o) => ({ ts: t0, venue, equity, basis: "equity", currency: "USDT", ...(o || {}) });
+  seed([at("binance", 100), at("okx__a2", 500, { currency: "TWD" })]); report({ binance: acct(103), okx__a2: acct(490, { currency: "TWD" }), okx__a3: { ok: false } });
+  const e = host.equity({ days: "all" }), a = host.equity({ days: "all", account: "binance" }), b = host.equity({ days: "all", account: "okx__a2" }), c = host.equity({ days: "all", account: "okx__a3" });
+  ok("4 指定帳戶:各自的曲線、幣別、當日損益", a.venue === "binance" && J(eqs(a)) === "[100]" && a.today.pnl === 3 && b.venue === "okx__a2" && J(eqs(b)) === "[500]" && b.currency === "TWD" && b.today.pnl === -10, [a, b]);
+  ok("4 清單上、還沒有紀錄的:是它自己的空的,不是別人的", c.venue === "okx__a3" && !c.curve.length && c.today === null && c.total === 0, c);
+  for (const [name, id] of [["不在清單上", "bybit"], ["空字串", ""], ["原型上的名字", "constructor"]]) { const x = host.equity({ days: "all", account: id }); ok("4 指定的帳戶" + name + ":空的,不退回原本那一個", x.venue === null && !x.curve.length && x.today === null && x.now === null && x.total === 0 && x.baseline_ts === null, x); }
+  ok("4 沒指定:照舊是原本那一個,多一份每個帳戶的當日損益,算不出來是 null", J({ ...e, accounts: 0 }) === J({ ...a, accounts: 0 }) && J(e.accounts.map((x) => [x.id, x.currency, x.today && x.today.pnl, x.total])) === J([["binance", "USDT", 3, 1], ["okx__a2", "TWD", -10, 1], ["okx__a3", null, null, 0]]) && !("accounts" in a), e.accounts);
+  report({ binance: acct(103) }); const s1 = host.equity({ days: "all" }), s2 = host.equity({ days: "all", account: "binance" }), s3 = host.equity({ days: "all", account: "okx__a2" });
+  ok("4 只接一個帳戶:沒有 accounts;指定它是它,指定解除了的是空的", !("accounts" in s1) && J(s1) === J(s2) && s3.venue === null && !s3.curve.length, [s1, s3]);
+  fs.unlinkSync(REP); const n = host.equity({ days: "all", account: "binance" }); ok("4 還沒有狀態檔:認不得,空的", n.venue === null && !n.curve.length, n); }
+
 fs.rmSync(BASE, { recursive: true, force: true });
 console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);
 })();

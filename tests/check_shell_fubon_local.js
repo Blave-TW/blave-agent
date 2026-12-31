@@ -27,10 +27,10 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
     const pre = [...fs.readFileSync(path.join(SHELL, "preload.js"), "utf8").matchAll(/invoke\("(fubon-[a-z-]+)"/g)].map((m) => m[1]);
     ok("0 preload 的六支對得上", JSON.stringify(pre.sort()) === JSON.stringify(all.slice().sort()), pre);
     ok("0 補交輪詢也看旗標", /if \(FUBON_LOCAL_ON\) \{ const tm = setInterval\(\(\) => startStep\("fubon", fbSync\), 5000\)/.test(mainSrc)); }
-  { const msg = (l) => { const m = /msgid "priv\.c\.feat\.26"\nmsgstr "([^"]+)"/.exec(fs.readFileSync(path.join(SHELL, "i18n", l + ".po"), "utf8")); return m && m[1]; }, on = !!mf && mf[1] === "true";
-    ok("0 隱私清單第 26 條:四家通用不點名;旗標翻開時要換成有「沒過的原因類別」那句(字在 .po 的註解)", msg("zh") === (on ? "連接期貨商時，記哪一家、走到哪一步、沒過的原因類別，不含帳號、密碼與憑證" : "連接期貨商時，記哪一家、走到哪一步，不含帳號、密碼與憑證")
+  { const msg = (l) => { const m = /msgid "priv\.c\.feat\.27"\nmsgstr "([^"]+)"/.exec(fs.readFileSync(path.join(SHELL, "i18n", l + ".po"), "utf8")); return m && m[1]; }, on = !!mf && mf[1] === "true";
+    ok("0 隱私清單第 27 條:四家通用不點名;旗標翻開時要換成有「沒過的原因類別」那句(字在 .po 的註解)", msg("zh") === (on ? "連接期貨商時，記哪一家、走到哪一步、沒過的原因類別，不含帳號、密碼與憑證" : "連接期貨商時，記哪一家、走到哪一步，不含帳號、密碼與憑證")
       && msg("en") === (on ? "Connecting a futures broker: which one, which step, and why it failed, never account, password or certificate" : "Connecting a futures broker: which one and which step you reached, never account, password or certificate")
-      && /\["feat", (2[6-9]|[3-9]\d)\]/.test(fs.readFileSync(path.join(SHELL, "renderer", "app.js"), "utf8")), [on, msg("zh"), msg("en")]); }
+      && /\["feat", (2[7-9]|[3-9]\d)\]/.test(fs.readFileSync(path.join(SHELL, "renderer", "app.js"), "utf8")), [on, msg("zh"), msg("en")]); }
   ok("0 打包清單有 fubon_local.js", /"fubon_local\.js"/.test(fs.readFileSync(path.join(SHELL, "electron-builder.config.js"), "utf8")));
   ok("0 富邦的網域整個不給 agent 的瀏覽器", ["fbs.com.tw", "fubon.com"].every((h) => require("../shell/browser/policy").BROKERS.includes(h)));
 
@@ -65,7 +65,16 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
   const K = "not-a-real-api-key", ID = "A123456789";
   ok("3 沒選檔不送", (await sp.bind({ apiKey: K, personId: ID, caPassword: "" })).code === "NO_PFX" && sent.length === 0);
   pickRet = path.join(tmp, "x.txt");
-  ok("3 選到的不是 .pfx → PFX_INVALID", (await sp.pick()).code === "PFX_INVALID");
+  ok("3 選到的不是憑證檔 → PFX_INVALID", (await sp.pick()).code === "PFX_INVALID");
+  // Mac 匯出的是 .p12;副檔名大小寫都收,選了之後送出去的就是那個檔
+  for (const name of ["A123456789.p12", "B.P12", "C.PFX"]) {
+    const f = path.join(tmp, "Downloads", name), box = S.createFubon({ userData: path.join(tmp, "ud-" + name), seal: fakeSeal, host: () => host, pickFile: async () => f }); fs.writeFileSync(f, "x");
+    const picked = await box.pick(), bound = await box.bind({ apiKey: K, personId: ID, caPassword: "" }), last = sent.pop();
+    ok("3 " + name + " 選得到,送出後存起來", picked.code === "OK" && bound.code === "OK" && box.info().saved === true && open(last.args.sealed, SECRET).src === f, [picked, bound]);
+  }
+  for (const name of ["A.p12.txt", "Ap12", "A.p7b"]) { pickRet = path.join(tmp, "Downloads", name); fs.writeFileSync(pickRet, "x"); ok("3 " + name + " 不收", (await sp.pick()).code === "PFX_INVALID"); }
+  const mainJs = fs.readFileSync(path.join(__dirname, "../shell/main.js"), "utf8"), at = mainJs.indexOf('require("./fubon_local").createFubon(');
+  ok("3 開檔框兩種副檔名都能選", at > 0 && /extensions: \["pfx", "p12"\]/.test(mainJs.slice(at, mainJs.indexOf("return _fubon;", at))));
   pickRet = null;
   ok("3 取消 → CANCELED", (await sp.pick()).code === "CANCELED");
   pickRet = pfx;
@@ -94,7 +103,7 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
   ok("2 關框丟掉這次選的檔,存著的那組不動", sp.info().picked === false && sp.info().saved === true);
   await sp.bind({ apiKey: "not-a-real-key-3", personId: null, caPassword: null });
   ok("3 沒選檔、存過 → bind 不帶 src(機器沿用存著的那張,不必重選)", sent.length === 1 && !("src" in open(sent[0].args.sealed, SECRET)));
-  reply = { ok: false, error: "Refused: NO_CERT: no certificate stored on this computer — choose the .pfx file" };
+  reply = { ok: false, error: "Refused: NO_CERT: no certificate stored on this computer — choose the certificate file" };
   ok("3 機器上沒有那張 → NO_CERT", (await sp.bind({ apiKey: K, personId: null, caPassword: null })).code === "NO_CERT");
   reply = { ok: false, error: "Refused: PFX_EXPIRED: not_after 2026-01-31T15:59:59Z" };
   ok("3 過期:回條的日期帶回畫面", JSON.stringify(await sp.bind({ apiKey: K, personId: null, caPassword: null })) === JSON.stringify({ code: "PFX_EXPIRED", notAfter: "2026-01-31T15:59:59Z" }));

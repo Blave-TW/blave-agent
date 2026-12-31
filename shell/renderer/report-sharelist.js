@@ -173,7 +173,7 @@ function shlFlash(btn) {
   btn._shlT = setTimeout(() => { if (btn.isConnected) btn.textContent = t("shr.copy"); }, SHL_FLASH_MS);
 }
 // 登入失效:原地登入,不跳去帳號與方案那一類;登入回來重抓清單(之前是切回這一類時 shlOpen 才抓)
-async function shlSignIn(b) { await planSignIn(b, true); if (hasToken) shlLoad(); }   // 在設定 › 公開連結裡面:關設定照舊取消這次登入
+async function shlSignIn(b) { await planSignIn(b); if (hasToken) shlLoad(); }
 // 標題 = 打開那份報告:關設定、切到那一袋的視角、開閱讀頁。按了才發現不在 → 念一句(清單下次打開會更新)
 async function shlGo(row) {
   const env = shlSource(row) === "cloud" ? "cloud" : "local";

@@ -61,7 +61,7 @@ function createFubon({ userData, seal, host, pickFile, now = () => Date.now() })
   async function pick() {
     const p = await pickFile();
     if (!p) return { code: "CANCELED" };
-    if (typeof p !== "string" || !path.isAbsolute(p) || !/\.pfx$/i.test(p) || p.length > 1024 || p.indexOf("\0") >= 0) return { code: "PFX_INVALID" };
+    if (typeof p !== "string" || !path.isAbsolute(p) || !/\.(pfx|p12)$/i.test(p) || p.length > 1024 || p.indexOf("\0") >= 0) return { code: "PFX_INVALID" };
     let st = null; try { st = fs.statSync(p); } catch (_) { return { code: "READ_FAILED" }; }
     if (!st.isFile()) return { code: "PFX_INVALID" };
     picked = p; return { code: "OK" };

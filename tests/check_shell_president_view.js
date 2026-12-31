@@ -180,10 +180,10 @@ ok("C-1 BAD_PW / NO_CA_PW(cert)→ 欄位下;BAD_PW(creds)→ slot;LIB_OUTDATED 
   const trade = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8"), pcss = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "president.css"), "utf8");
   const doneB = src.slice(src.indexOf("function presDoneBody("), src.indexOf("\n}\n", src.indexOf("function presDoneBody(")));
   ok("PRES_EQ_WAIT_MS = trade.js TR_PRES_BOOT_MS", ctx.PRES_EQ_WAIT_MS !== null && new RegExp("const TR_PRES_BOOT_MS = " + ctx.PRES_EQ_WAIT_MS + ";").test(trade));
-  ok("完成頁權益格走 presEqView;等待時是 aria-hidden 的 .spin16 + .sr-only 念 cap.s.readRun(不帶券商名,不用 sp.posPending);aria-busy 與簽章帶這一態;與永豐共用 .pres-eq-spin",
+  ok("完成頁權益格走 presEqView;等待時是 aria-hidden 的 .spin16 + .sr-only 念 cap.s.readRun(不帶券商名,不用 tr.posPending);aria-busy 與簽章帶這一態;與永豐共用 .pres-eq-spin",
     /const eq = presEqView\(r, pc, Date\.now\(\)\);/.test(doneB) && /eq\.wait \? presEqWait\(\) : trEl\("div", "v mono", eq\.v !== undefined/.test(doneB)
     && /function presEqWait\(\) \{ const v = trEl\("div", "v"\), b = trEl\("span", "spin16 pres-eq-spin"\); b\.setAttribute\("aria-hidden", "true"\); v\.append\(b, trEl\("span", "sr-only", t\("cap\.s\.readRun"\)\)\); return v; \}/.test(src)
-    && !/sp\.posPending/.test(src) && /presShown\(\) \|\| eqWait \|\|/.test(src) && /presReport\(\)\.account, eqWait\]\);/.test(src)
+    && !/posPending|trPosWaitSay/.test(src) && /presShown\(\) \|\| eqWait \|\|/.test(src) && /presReport\(\)\.account, eqWait\]\);/.test(src)
     && /\.pres-big \.pres-eq-spin \{ width: 20px; height: 20px; color: var\(--ink-3\); vertical-align: middle; \}/.test(pcss)); }
 // 稽核 integ-0118 B-1:設定 › 帳戶 的「開通中＋繼續」看 worker.ok_at(開通過又停掉的不算開通中),同 trade.js trPresWip
 ok("presWip:worker ok 過(ok_at)就不是開通中", /function presWip\(r\) \{[^\n]*c\.worker\.status === "ok" \|\| c\.worker\.ok_at/.test(src));

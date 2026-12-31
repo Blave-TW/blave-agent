@@ -17,7 +17,7 @@ eval(vars(cut(src, "/* ── 純邏輯(", "/* ── 純邏輯到此")) + "\n" 
 var trEvStrat = (c) => ({ text: NAMES[c] || c }), trWholeSt = (S) => S.st;
 const P1 = (lang, names) => new Function("tmLabels", "uiLang", "TT", "p1StratLabel", `const p1Str = (v) => (v == null ? "" : String(v)), remVenue = (id) => tmLabels["b_" + id];
   ${cut(main, "const P1_CLOSE_STAR_RE = ", "\n")}\n${cut(main, "function p1RouteHeld(", "\n// 帶帳戶的列,標題前面")}\nreturn { held: p1RouteHeld, say: (e) => { const h = p1RouteHeld(e); return h && p1RouteSay(h); }, sayOff: (e) => p1RouteSay(p1RouteHeld(e), true) };`)(
-  Object.fromEntries(Object.keys(STR[lang]).filter((k) => k.startsWith("rh.")).map((k) => [k.replace(".", "_"), STR[lang][k]]).concat([["capital", "Capital"], ["president", "President"], ["sinopac", "Sinopac"], ["fubon", "Fubon"]].map(([v, k]) => ["b_" + v, STR[lang]["tr.ov.broker" + k]]))), lang, TT, (c) => (names || NAMES)[c] || c);
+  Object.fromEntries(Object.keys(STR[lang]).filter((k) => k.startsWith("rh.")).map((k) => [k.replace(".", "_"), STR[lang][k]]).concat(["TXF", "MXF", "TMF"].map((k) => ["fb_" + k, STR[lang]["fb.prod." + k.toLowerCase()]])).concat([["capital", "Capital"], ["president", "President"], ["sinopac", "Sinopac"], ["fubon", "Fubon"]].map(([v, k]) => ["b_" + v, STR[lang]["tr.ov.broker" + k]]))), lang, TT, (c) => (names || NAMES)[c] || c);
 const ZP = P1("zh"), EP = P1("en"), say = (e, lang) => { LANG = lang || "zh"; const w = trRouteSay(e), r = w && [w.head, trWordJoin(w.why, w.rest)]; LANG = "zh"; return r; }, note = (P, e) => { const w = P.say(e); return w && [w.head, w.note]; };
 
 // 一、選句。want 照對照表的列序寫,跟程式那兩份分開
@@ -63,6 +63,9 @@ g.forEach((o, i) => SYM.forEach((s, j) => grid.push({ ...o, ...s, ...STR5[(i + j
   const off = grid.filter((d) => J([say(d), say(d, "en"), trRouteHeld(d).paper]) !== J([note(ZP, d), note(EP, d), ZP.held(d).paper]));
   ok("系統通知跟畫面同一段,繁中與英文", !off.length, off.slice(0, 2).map((d) => [d, say(d), note(ZP, d), say(d, "en"), note(EP, d)]));
   const holes = grid.map((d) => say(d, "en").join("|")).filter((x) => /[{}]|undefined|null|rh\.|  |\.\.| [,.]/.test(x)); ok("英文接起來沒有漏字、多空格", !holes.length, holes.slice(0, 3)); }
+// 富邦的標的寫商品名(designer fubon-market-open copy-lots §1),畫面與通知同一段;別家照舊寫代號
+{ const d = { symbol: "TMF", exchange: "fubon", error: "x", route_held: "entry", route_old: "okx", route_old_linked: false, route_old_held: ["BTCUSDT"], route_symbols: ["TMF", "TXF", "BTCUSDT"] }, z = say(d), e = say(d, "en");
+  ok("富邦的標的寫商品名,畫面與通知一樣;別家寫代號", /微台、大台/.test(z[1]) && /Micro TAIEX/.test(e[1]) && !/T[XM]F/.test(z[1] + e[1]) && J(z) === J(note(ZP, d)) && J(e) === J(note(EP, d)) && /TMF/.test(say({ ...d, exchange: "sinopac" })[1]), [z, note(ZP, d), e, note(EP, d)]); }
 // CoinW 分倉(lib/account_coinw.require_mode):只有新倉不送的那種才是;部位表那一行連怎麼改一起寫;下單停著就不寫會自動恢復
 { const d = { symbol: "BTCUSDT", exchange: "coinw", error: "x", route_held: "entry", route_held_why: "split_layout", route_symbols: ["BTCUSDT"] }, both = (lang, off) => { LANG = lang; const w = trRouteSay(d, off), r = [w.head, trWordJoin(w.why, w.rest), trRouteLine(w)]; LANG = "zh"; return r; };
   const off = (P) => { const w = P.sayOff(d); return [w.head, w.note]; };
@@ -71,8 +74,8 @@ g.forEach((o, i) => SYM.forEach((s, j) => grid.push({ ...o, ...s, ...STR5[(i + j
     && J(both("en", true).slice(0, 2)) === J(["New entries weren’t sent", "Your CoinW account is in Split position mode, which Blave doesn’t support. Set it to Merge on CoinW."])
     && J(off(ZP)) === J(both("zh", true).slice(0, 2)) && J(off(EP)) === J(both("en", true).slice(0, 2)), [both("zh"), both("zh", true), both("en", true), off(ZP)]); }
 // 交易所名:字表上每一家,畫面與通知寫的一樣;用戶自己接的、亂寫的都不照印
-{ const ids = ["binance", "okx", "bingx", "gateio", "bybit", "bitget", "stockcoin", "bitunix", "hyperliquid", "coinw"], keep = CX_VENUES;
-  CX_VENUES = new Function(cut(src, "const BITGET_VERIFIED_MODES", ";") + ";" + cut(src, "const BITUNIX_VERIFIED_MODES", ";") + ";" + cut(src, "const COINW_VERIFIED_MODES", ";") + ";" + cut(src, "const CX_VENUES = {", "\nconst CX_LOCAL_REAL") + "; return CX_VENUES;")();
+{ const ids = ["binance", "okx", "bingx", "gateio", "bybit", "bitget", "stockcoin", "bitunix", "hyperliquid", "coinw", "kucoin"], keep = CX_VENUES;
+  CX_VENUES = new Function(cut(src, "const BITGET_VERIFIED_MODES", ";") + ";" + cut(src, "const BITUNIX_VERIFIED_MODES", ";") + ";" + cut(src, "const COINW_VERIFIED_MODES", ";") + ";" + cut(src, "const KUCOIN_VERIFIED_MODES", ";") + ";" + cut(src, "const CX_VENUES = {", "\nconst CX_LOCAL_REAL") + "; return CX_VENUES;")();
   const at = (v) => { const d = { route_held: "elsewhere", route_old: "x", route_now: v, symbol: "BTCUSDT", error: "x" }; return [say(d)[1], note(ZP, d)[1]]; }, rows = Object.keys(CX_VENUES).concat(ids, "capital", "president", "sinopac", "fubon", "paper").map((v) => [v, ...at(v)]);
   const bad = rows.filter(([, a, b]) => a !== b || a.includes("不是現在用的那一家")), odd = ["mycex", "toString", "crypto_other", "", "touchance"].map(at).filter(([a, b]) => a !== b || !a.includes("不是現在用的那一家"));
   ok("每一家的名字畫面與通知一樣(" + rows.length + " 家);認不得的寫不是現在用的那一家", rows.length > 15 && !bad.length && !odd.length, [bad, odd]); CX_VENUES = keep; }

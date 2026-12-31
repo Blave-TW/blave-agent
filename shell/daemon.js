@@ -78,6 +78,9 @@ if (require("./cloudcmd").BITUNIX_VERIFIED_MODES.length) TRUSTED_SETS.push(BITUN
 // CoinW 同上(cloudcmd.COINW_VERIFIED_MODES)
 const COINW_SET = { COINW_API_KEY: ANY_KEY, COINW_SECRET_KEY: ANY_KEY };
 if (require("./cloudcmd").COINW_VERIFIED_MODES.length) TRUSTED_SETS.push(COINW_SET);
+// KuCoin 同上(cloudcmd.KUCOIN_VERIFIED_MODES)
+const KUCOIN_SET = { KUCOIN_API_KEY: ANY_KEY, KUCOIN_SECRET_KEY: ANY_KEY, KUCOIN_PASSPHRASE: PASSPHRASE };
+if (require("./cloudcmd").KUCOIN_VERIFIED_MODES.length) TRUSTED_SETS.push(KUCOIN_SET);
 const TRUSTED_CRED_KEYS = Object.assign({}, ...TRUSTED_SETS);
 // 統一的五行由 president_local 的 cert 步寫(runtime local_bind_gate);解除綁定是安全方向,renderer 可以拿掉
 // = runtime president_connect._bound_env 寫的六行(稽核 S4:少一行解綁後會留 PRESIDENT_TEST_URL)
@@ -90,7 +93,7 @@ const SINOPAC_ENV = ["SINOPAC_API_KEY", "SINOPAC_SECRET_KEY", "SINOPAC_CA_PASSWD
 const FUBON_ENV = ["FUBON_API_KEY", "FUBON_CA_PASSWORD", "FUBON_PERSON_ID", "FUBON_CA_PATH"];
 // Hyperliquid 的兩行(主地址＋vault 標記)由 daemon 的 hyperliquid_local 寫;不進 TRUSTED_SETS(沒有貼金鑰這條路),解除綁定拿得掉
 const HYPERLIQUID_ENV = ["HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"];
-const REMOVABLE = new Set([...HYPERLIQUID_ENV, ...Object.keys(CRED_KEYS), ...Object.keys(TRUSTED_CRED_KEYS), ...Object.keys(BITGET_SET), ...Object.keys(BITUNIX_SET), ...Object.keys(COINW_SET), ...PRESIDENT_ENV, ...CAPITAL_ENV, ...SINOPAC_ENV, ...FUBON_ENV]);
+const REMOVABLE = new Set([...HYPERLIQUID_ENV, ...Object.keys(CRED_KEYS), ...Object.keys(TRUSTED_CRED_KEYS), ...Object.keys(BITGET_SET), ...Object.keys(BITUNIX_SET), ...Object.keys(COINW_SET), ...Object.keys(KUCOIN_SET), ...PRESIDENT_ENV, ...CAPITAL_ENV, ...SINOPAC_ENV, ...FUBON_ENV]);
 // 帳戶 id、名稱、種類(= api accounts.valid_id／clean_name／KINDS;spec desktop-multi-account §4.3)
 const ACCT_ID_RE = /^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/, ACCT_KINDS = ["normal", "lead"], ACCT_MAX_PER = 32;   // = api TRADE_ACCOUNTS_MAX
 const acctVenue = (id) => String(id).replace(/__a[0-9]{1,3}$/, "");
@@ -614,10 +617,22 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
      total = 起算點之後的總筆數(裁區間之前);now = 現在的權益,畫面在區間只有一筆時拿來當線的終點,不寫進紀錄檔。
      venue = 這份屬於哪個帳戶(接了多個帳戶時畫面照它放在那個帳戶的頁);那個帳戶這一輪讀不到也是同一個 id、歷史照它篩,
      連記哪一個都不知道(還沒有狀態檔)才是 null,那時照 eqPick 挑的那一家篩——有帳戶清單、它已經不在上面(解除了)就給空的,不掛在別的帳戶下面。currency:讀不到就用最後一筆的,都沒有是 null。
-     now 要跟紀錄同一種算法,對不上或讀不到就是 null:硬接會畫出假的漲跌(spec empty-no-sentences §3) */
+     now 要跟紀錄同一種算法,對不上或讀不到就是 null:硬接會畫出假的漲跌(spec empty-no-sentences §3)。
+     account = 只要這一個帳戶的;認不得它(解除了、這一輪讀不到清單)就給空的,不退回原本那一個——別的帳戶的線不能畫在它的頁。
+     accounts(清單上有兩個以上帳戶、沒指定 account 時才有)= 每個帳戶的當日損益,today 是 null 代表算不出來 */
   const EQ_NOW_MAX_S = 360;   // 帳戶每分鐘讀一次(runtime local_daemon.ACCOUNT_EVERY_S);超過就是連幾輪都沒讀到,不能叫「現在」
-  function equity({ days } = {}) {
-    const st = status(), rows = eqLoad() || [], id = liveId(st.report), acc = liveAccount(st.report), bound = id ? boundTs(id) : null;
+  function equity({ days, account } = {}) {
+    const st = status(), rows = eqLoad() || [], ta = acctList(st.report), main = liveId(st.report);
+    if (account == null) {
+      const by = new Map((ta || []).filter((x) => x && typeof x.id === "string").map((x) => [x.id, []])), e = eqOne(st, rows, main, days);
+      if (by.size < 2) return e;
+      rows.forEach((r) => { if (r.reset) by.forEach((l) => l.push(r)); else if (by.has(r.venue)) by.get(r.venue).push(r); });   // 先分好再各自算:整份檔只走一遍
+      return { ...e, accounts: [...by].map(([id, own]) => { const x = eqOne(st, own, id, 1); return { id, currency: x.currency, today: x.today, total: x.total }; }) };
+    }
+    return (ta ? ta.some((x) => x && x.id === account) : account === main) ? eqOne(st, rows, account, days) : { curve: [], venue: null, currency: null, baseline_ts: null, today: null, total: 0, now: null };
+  }
+  function eqOne(st, rows, id, days) {
+    const acc = id ? liveAccount(st.report, id) : null, bound = id ? boundTs(id) : null;
     let pts = eqSegment(rows, id || eqPick(rows, st.report), st.report).pts;
     let fresh = true;   // 有這次綁定的點;沒有時曲線照舊畫沒帶 bound 的舊點,但起算點給 null(畫面送「現在」,不拿換綁前的歷史算績效)
     if (bound) { const i = pts.findIndex((r) => r.bound === bound); fresh = i >= 0; pts = i >= 0 ? pts.slice(i).filter((r) => r.bound === bound) : pts.filter((r) => !r.bound); }

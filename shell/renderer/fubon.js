@@ -267,12 +267,12 @@ function fbPfxField(place) {
   if (!picked) w.appendChild(capBtn("btn-out", t("sp.pfxPick"), fbPick, "fb-pfx", FB.busy));
   else {
     const card = trEl("div", "pres-found"), mk = trEl("span", "cap-mk"), tx = trEl("div", "capl-tx");
-    mk.appendChild(trEl("span", "cur")); mk.setAttribute("aria-hidden", "true"); tx.appendChild(trEl("div", "t", t("sp.pfxPicked")));
+    mk.appendChild(trEl("span", "cur")); mk.setAttribute("aria-hidden", "true"); tx.appendChild(trEl("div", "t", t("fb.pfxPicked")));
     card.append(mk, tx, capBtn("btn-quiet", t("sp.pfxOther"), fbPick, "fb-pfx", FB.busy)); w.appendChild(card);
   }
   if (place === "pfx") {
     const cert = spSec(fbSC(), "cert");
-    const e = trEl("p", "cap-err", FB.msg.code === "PFX_EXPIRED" ? t("fb.err.pfxExp", { date: capDate(FB.msg.notAfter || (cert.error === "PFX_EXPIRED" ? cert.not_after : null)) || "—" }) : t("sp.err.pfxFile"));
+    const e = trEl("p", "cap-err", FB.msg.code === "PFX_EXPIRED" ? t("fb.err.pfxExp", { date: capDate(FB.msg.notAfter || (cert.error === "PFX_EXPIRED" ? cert.not_after : null)) || "—" }) : t("fb.err.pfxFile"));
     e.setAttribute("role", "status"); w.appendChild(e);
   } else if (!picked) w.appendChild(spP("cx-hint", t("fb.pfxHint")));
   return w;
@@ -280,6 +280,7 @@ function fbPfxField(place) {
 function fbFormBody() {
   const f = document.createDocumentFragment(), place = fbMsgPlace(FB.msg, FB.capw);
   f.appendChild(cxVenueField(cxBag(), true));
+  if (!FB.fix) { const st = trEl("div", "cx-note"); st.appendChild(spP("", t("fb.stops"))); f.appendChild(st); }   // 第一次連才講;換金鑰、換憑證的人已經看過
   const s1 = cxStep("1"); s1.lastChild.append(fbKeyPageBtn(), ...["fb.sign", "fb.perm", "fb.net"].map((k) => spP("cx-hint is-ink2", t(k)))); f.appendChild(s1);
   const s2 = cxStep("2"), b2 = s2.lastChild;
   if (FB.fix !== "cert") b2.appendChild(fbInput("fb-key", t("cx.secretKey"), "apiKey", { err: place === "key" ? t("cx.chk.keyFormatV", { venue: t("fb.venue") }) : null }));
@@ -352,7 +353,7 @@ function fbRows(view, sc) {
   else ol.appendChild(view === "w-fail" ? fbFailRow(sc) : capRow("todo", t("fb.s.worker")));
   return ol;
 }
-function fbEqWait() { const v = trEl("div", "v"), b = trEl("span", "spin16 pres-eq-spin"); b.setAttribute("aria-hidden", "true"); v.append(b, trEl("span", "sr-only", t("fb.posPending"))); return v; }
+function fbEqWait() { const v = trEl("div", "v"), b = trEl("span", "spin16 pres-eq-spin"); b.setAttribute("aria-hidden", "true"); v.append(b, trEl("span", "sr-only", trPosWaitSay("fubon"))); return v; }
 function fbDoneBody(sc) {
   const a = fbEntry(fbReport()) || {}, cert = spSec(sc, "cert"), f = document.createDocumentFragment();
   const lede = trEl("p", "cap-lead pres-ok"); lede.append(trEl("i", "dot"), trEl("span", "", t("fb.done.lead"))); f.appendChild(lede);

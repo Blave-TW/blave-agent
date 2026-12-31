@@ -224,7 +224,7 @@ function wcAlert(cloud) {
 function onbPaint() {
   const wf = $("wf"); if (!wf || !WC.shown) return;
   const env = onbEnv(), d = onbData(env), add = d.known && d.bt && !d.funded && !d.amt;
-  const draw = typeof tdCan === "function" && tdCan();   // 跟左下選單〔TradingView〕同一個條件(tv-draw.js)
+  const draw = typeof tdCan === "function" && tdCan();
   wcPaint();
   const key = JSON.stringify([LANG, env, add, draw]);
   if (key === WC.key) return;
@@ -238,10 +238,9 @@ function onbPaint() {
 }
 // 〔加到策略組合〕:到策略組合頁並打開選擇策略框,讓用戶自己勾(不替他挑一支)
 $("wf-po").addEventListener("click", () => { trackFeature("wf_po_add"); poPick(); });
-// 籤:不帶市場(找點子帶主要市場)
-$("wf-idea").addEventListener("click", () => ideaOpen($("wf-idea"), "welcome", libIdeaMkt(mktLibOf(MKT.v))));
+// 籤:不帶市場(找靈感帶主要市場)
+$("wf-idea").addEventListener("click", () => ideaGo($("wf-idea"), "welcome"));
 $("wf-draw").addEventListener("click", () => { trackFeature("wf_tv_open"); tdOpen(); });   // 直接打開用戶自己的圖表;沒打開不送 tv_open
-$("wf-lib").addEventListener("click", () => libOpen());
 $("wf-ns").addEventListener("click", () => nsOpen($("wf-ns")));
 // 開機那次 stratRefresh / enterWorkspace 可能在這支載入前就跑完(script 之間會先跑掉 microtask,typeof 那時還是 undefined):補叫一次
 if (RP.loaded) wcSync();

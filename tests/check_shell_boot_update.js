@@ -34,7 +34,7 @@ function boot(o, disk = {}, start = T0) {
     engineAbort: async () => { log.push("engineAbort"); if (o.onAbort) o.onAbort(ctx); }, engineSetup: () => ({ busy: () => false }), _engineRun: null, installWatch: () => log.push("watch"),
     _tradeHost: { status: () => ({ report: null }), pending: () => !!o.pending }, moveClosing: () => o.closing || null, tradeMaybeLive: () => (o.trading ? { venue: "x" } : null), twLots: () => ({ updHeld: !!o.twHeld }), anyTurnOrQueued: () => !!o.turn,
     updSchedReports: () => ({ running: !!o.report, next_due_at: null }), updSchedJobs: () => ({}), updSchedRec: () => ({ target: disk.updSchedTarget || null, failed: disk.updSchedFailed || null }),
-    updater: () => ({ state: () => ({ phase: "ready", version: "0.2.11", ...(o.up || {}) }), check: () => { log.push("check"); if (o.onCheck) o.onCheck(); }, failErr: () => o.failErr || null, install: (a) => { log.push("install" + (a ? ":" + J(a) : "")); return o.installRes || { ok: true }; } }),
+    updater: () => ({ state: () => ({ phase: "ready", version: "0.2.11", ...(o.up || {}) }), check: () => { log.push("check"); if (o.onCheck) o.onCheck(); }, failErr: () => o.failErr || null, dlFailed: () => !!o.dlFailed, install: (a) => { log.push("install" + (a ? ":" + J(a) : "")); return o.installRes || { ok: true }; } }),
     uiPrefsRead: prefs.read, uiPrefsPatch: prefs.patch, telemetryLive: () => o.packaged !== false, tm: () => tmx, draftMainWin: () => (o.noWin ? null : win),
     pageAsk: async (x) => { if (/upBootShow/.test(x)) { log.push("show"); ctx.shownAt = c.now; if (o.onShow) o.onShow(); return o.canShow === undefined ? true : o.canShow; } if (/upBootHide/.test(x)) { log.push("hide"); return true; } return /trUnsavedAny/.test(x) ? !!o.dirty : o.idleUi !== false; },
     require: (m) => (m === "electron" ? { powerMonitor: { getSystemIdleTime: () => 0 } } : m === "crypto" ? require("crypto") : m === "./bootupdate" ? { ...B, createNotice: () => B.createNotice({ setTimer: c.setTimeout, clearTimer: c.clear }) } : require(path.join(SHELL, m))) };
@@ -122,6 +122,8 @@ const r1 = (r) => r.posts.map((x) => x.r).join(), stored = (d) => (d.updBoot || 
     t("藏著、收引擎那段被點開:那一輪放掉,之後照有人在看的走(先出提示)", first === false && r.has("show") && r.has("install"), r.log); }
   { const o = { hidden: true, up: { phase: "error" }, onCheck: null }, r = boot(o); await r.c.go(181000); const n = r.log.filter((x) => x === "check").length; await r.c.go(10 * 60000);
     t("藏著、網路還沒好:每 60 秒再查一次;到時間記 slow_net", n >= 3 && n <= 4 && r1(r) === "slow_net", [n, r.posts]); }
+  { const r = boot({ hidden: true, up: { phase: "error" }, dlFailed: true }); await r.c.go(11 * 60000);
+    t("藏著、上次是下載失敗:不每 60 秒重抓一整包(照 updater.js 的 5／15／60 分鐘),到時間照樣記 slow_net", r.log.filter((x) => x === "check").length === 1 && r1(r) === "slow_net", [r.log, r.posts]); }
   { const r = boot({ hidden: true, up: { phase: "error" }, failErr: "signature" }); await r.c.go(11 * 60000);
     t("驗章不過:不重查,記 sig", r.log.filter((x) => x === "check").length === 1 && r1(r) === "sig", [r.log, r.posts]); }
 

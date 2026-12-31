@@ -9,7 +9,7 @@ const line = (name) => { const m = new RegExp("^const " + name + " = [^\\n]*;", 
 let red = 0; const t = (n, ok, d) => { console.log((ok ? "PASS  " : "FAIL  ") + n + (ok || d === undefined ? "" : "  " + JSON.stringify(d))); if (!ok) red++; };
 
 // 0.1.71 狀態行尾的當日損益與成交(trayDayLocal／trayDayCloud;字與格式在 check_shell_traytext.js 驗)、選單打開的埋點 trayOpened
-const BODY = [line("pauseLabel"), cut("function trayCloudLine("), line("trayQuitLabel"), line("trayGroups"), cut("function trayLocalLine("), line("TRAY_DAY_LOCAL_MS"), "let trayDayL = { at: 0, v: null }, trayDayC = { at: 0, v: null, epoch: null, busy: false, ccy: null };",
+const BODY = [line("pauseLabel"), cut("function trayCloudLine("), line("trayQuitLabel"), line("trayStatus"), line("trayGroups"), line("trayLine"), line("trayDayLine"), cut("function trayLocalLine("), cut("function trayLocalFull("), line("TRAY_DAY_LOCAL_MS"), "let trayDayL = { at: 0, v: null }, trayDayC = { at: 0, v: null, epoch: null, busy: false, ccy: null };",
   cut("function trayDayLocal("), cut("function trayDayCloud("), cut("function trayOpened("), cut("function trayMenu("), cut("function trayDockMenu("),
   cut("function trayImage("), cut("function traySync(")].join("\n");
 const V = { credentials: true, pair: true, order: true, account: true };
@@ -27,7 +27,7 @@ function world(real) {   // real:tradeLive / tradeMaybeLive 也用 main.js 原�
   const w = { trays: [], dockMenu: null, live: null, maybe: null, st: null, reads: 0, trayThrows: 0, restarts: [] };
   class Tray { constructor(img) { if (w.trayThrows > 0) { w.trayThrows--; throw new Error("tray boom"); } this.destroyed = false; this.menu = null; this.tip = ""; this.clicks = 0; this.img = img && img.f; this.imgSets = 0; w.trays.push(this); } destroy() { this.destroyed = true; } setImage(img) { this.img = img && img.f; this.imgSets++; } setToolTip(s) { this.tip = s; } setContextMenu(m) { this.menu = m; } on(ev) { if (ev === "click") this.clicks++; } }
   const ctx = {
-    tray: null, trayKey: "", trayLabelsIn: true, trayAlertOn: false, lastVenue: null, tmLabels: { ...L }, MENU_EN, TT, WIN: false, __dirname: "/x", path, fs, console,
+    tray: null, trayKey: "", trayLabelsIn: true, trayAlertOn: false, lastVenue: null, lastTray: null, tmLabels: { ...L }, MENU_EN, TT, require: (p) => require("../shell/" + p), WIN: false, __dirname: "/x", path, fs, console,
     Tray, Menu: { buildFromTemplate: (x) => Object.assign(x, { on: (ev, f) => { w.menuOn = (w.menuOn || []).concat(ev); } }) }, tm: () => ({ track: () => {} }), cloudHost: () => ({ overview: () => Promise.resolve(null), overviewCurrency: () => null }), nativeImage: { createFromPath: (p) => ({ isEmpty: () => false, f: path.basename(p) }) },
     app: { name: "Blave", dock: { setMenu: (m) => { w.dockMenu = m; } }, quit: () => {} },
     tradeLive: () => w.live, tradeMaybeLive: () => w.live || w.maybe || null, anyTurn() { return !!(this.activeTurn || this.turnStarting); }, anyTurnOrQueued() { return !!(this.activeTurn || this.turnStarting); }, turnQueue: [], liveTurnCount() { return this.activeTurn || this.turnStarting ? 1 : 0; }, activeTurn: null, turnStarting: false, restarting: null,
@@ -35,7 +35,7 @@ function world(real) {   // real:tradeLive / tradeMaybeLive 也用 main.js 原�
     tradeStopTick: () => {},   // 0.2.3 trade_stopped(tests/check_shell_telemetry.js 另外測)
     updateWaiting: () => false, cloudSt: () => null, pauseFromMenu: () => {}, showMain: () => {}, restartToUpdate: () => { w.restarts.push("restart"); return Promise.resolve({ ok: true }); },
   };
-  Object.defineProperty(ctx, "_tradeHost", { get: () => (w.st ? { status: () => { w.reads++; return typeof w.st === "function" ? w.st(w.reads) : w.st; } } : null) });
+  Object.defineProperty(ctx, "_tradeHost", { get: () => (w.st ? { status: () => { w.reads++; return typeof w.st === "function" ? w.st(w.reads) : w.st; }, equity: () => w.eq || null } : null) });
   const body = real ? [line("venueReady"), cut("function tradeLive("), cut("function tradeMaybeLive("), BODY].join("\n") : BODY;
   const api = new Function("ctx", "with (ctx) { " + body + "\n return { traySync }; }")(ctx);
   w.ctx = ctx; Object.assign(w, api);
@@ -191,7 +191,7 @@ const OPEN = zh("tm.open"), QUIT = zh("menu.quit"), QUIT_ASK = zh("tm.quit"), PA
     let handler = null, prevented = false, hidden = false;
     const shown = [];
     const ctx = { app: { on: (_ev, f) => f(null, { on: (ev, h) => { if (ev === "close") handler = h; }, hide: () => { hidden = true; } }) },
-      phoneOn: () => false, bgHidden: false, draftOk: true, _tradeHost: report ? { status: () => ({ report }) } : null, TT: require("../shell/traytext.js"), tradeMaybeLive: () => trading, anyTurn() { return !!(this.activeTurn || this.turnStarting); }, anyTurnOrQueued() { return !!(this.activeTurn || this.turnStarting); }, turnQueue: [], liveTurnCount() { return this.activeTurn || this.turnStarting ? 1 : 0; }, activeTurn: turn ? {} : null, turnStarting: false, quitting: false, quitConfirmed: !!restarting, restarting: restarting || null, hiddenSaid: !report, tmLabels: { hidden: "Blave 還開著，自動下單照常執行。", running: "Auto trading is running" },
+      phoneOn: () => false, bgHidden: false, draftOk: true, _tradeHost: report ? { status: () => ({ report, alive: true, running: true }) } : null, TT: require("../shell/traytext.js"), trayLine: (s) => TT.trayAcct(s, TT.localLine(s)), tradeMaybeLive: () => trading, anyTurn() { return !!(this.activeTurn || this.turnStarting); }, anyTurnOrQueued() { return !!(this.activeTurn || this.turnStarting); }, turnQueue: [], liveTurnCount() { return this.activeTurn || this.turnStarting ? 1 : 0; }, activeTurn: turn ? {} : null, turnStarting: false, quitting: false, quitConfirmed: !!restarting, restarting: restarting || null, hiddenSaid: !report, tmLabels: { hidden: "Blave 還開著，自動下單照常執行。", running: "Auto trading is running" },
       notifWatch: (n) => n, Notification: Object.assign(function (o) { this.o = o; this.show = () => shown.push(o.body); }, { isSupported: () => true }) };
     new Function("ctx", "with (ctx) { " + CLOSE + "); }")(ctx);
     handler({ preventDefault: () => { prevented = true; } });
@@ -200,7 +200,9 @@ const OPEN = zh("tm.open"), QUIT = zh("menu.quit"), QUIT_ASK = zh("tm.quit"), PA
   // 稽核 r2 S3(M4 的行為):讀不到滿 30 分(outage.long)時收進背景,攔照舊、不發「照常執行」;讀得到照發
   { const OK = { venues: {}, reconciler: { alive: true } }, RF = { venues: {}, reconciler: { alive: true, outage: { since: 1, long: true } } };
     t("M4 讀不到滿 30 分:關視窗照樣只收起來,但不發「自動下單照常執行」", j(run({ venue: "binance" }, false, null, RF)) === '{"prevented":true,"hidden":true,"shown":[]}');
-    t("M4 反面:讀得到、在下單:照發那一則", j(run({ venue: "binance" }, false, null, OK)) === '{"prevented":true,"hidden":true,"shown":["Blave 還開著，自動下單照常執行。"]}'); }
+    t("M4 反面:讀得到、在下單:照發那一則", j(run({ venue: "binance" }, false, null, OK)) === '{"prevented":true,"hidden":true,"shown":["Blave 還開著，自動下單照常執行。"]}');
+    const V4 = { credentials: true, pair: true, order: true, account: true }, two = (long) => ({ venues: { paper: V4 }, reconciler: { alive: true }, trade_accounts: [{ id: "paper", bound: true }, { id: "okx__a2", bound: true, outage: { since: 1, long } }], daemon: { reconcilers: { paper: { running: true }, okx__a2: { running: true } } } });
+    t("M4 好幾個帳戶:模擬照常、真錢帳戶讀不到滿 30 分 → 不發;讀得到照發", run({ venue: "paper" }, false, null, two(true)).shown.length === 0 && run({ venue: "paper" }, false, null, two(false)).shown.length === 1); }
   t("沒在下單、沒有回合:關視窗不攔(視窗關掉 → window-all-closed → 結束),就算圖示常駐", j(run(null, false)) === '{"prevented":false,"hidden":false}');
   t("下單中 / 回合中:只把視窗收起來", j(run({ venue: "binance" }, false)) === '{"prevented":true,"hidden":true}' && j(run(null, true)) === '{"prevented":true,"hidden":true}');
   t("更新重開收工中(restarting = stopping,quitConfirmed 已是 true):紅燈只收視窗;交給 quitAndInstall 之後(installing)放行", j(run(null, false, "stopping")) === '{"prevented":true,"hidden":true}' && j(run(null, false, "installing")) === '{"prevented":false,"hidden":false}');
@@ -284,4 +286,22 @@ const OPEN = zh("tm.open"), QUIT = zh("menu.quit"), QUIT_ASK = zh("tm.quit"), PA
   w.ctx.updateWaiting = () => false;
   const ww = world(); ww.ctx.WIN = true; ww.st = running(null, { halt: { halted: true, source: "portfolio", at: 1 } }); ww.traySync();
   t("B2 Windows:加點那張是 tray-alert.ico,一般是 tray.ico", ww.ctx.tray.img === "tray-alert.ico" && (ww.st = running(), ww.traySync(), ww.ctx.tray.img === "tray.ico")); }
+// 這台電腦接了兩個以上帳戶(spec equity-per-account §3.4):狀態行帶分幣的當日損益;太長就不寫,全文在提示
+{ const go = (name, pnl) => { const w = world(), ids = ["binance", "capital", "okx__a2"]; Object.assign(w.ctx.tmLabels, { stDayPnl: "當日損益 {v}", stDayExcl: "（不含「{name}」）", stDayExclN: "（不含 {n} 個帳戶）" }); w.live = { venue: "binance" };
+    w.st = running({ binance: V, capital: V }, { trade_accounts: ids.map((id) => ({ id, name: id === "okx__a2" ? name : id })) });
+    w.eq = { today: { pnl: 999 }, currency: "USDT", accounts: ids.map((id, i) => ({ id, currency: ["USDT", "TWD", "USDC"][i], today: i < 2 ? { pnl: pnl * (i ? 30 : 1) } : null })) }; w.traySync(); return w; };
+  const HEAD = loc(zh("tr.mode.real") + " · " + zh("tm.stOn")), a = go("副帳", 12), b = go("名字很長很長很長很長很長很長很長的帳戶", -1234567890123), full = HEAD + " · 當日損益 −1,234,567,890,123.00 USDT · −37,037,036,703,690 TWD（不含「名字很長很長很長很長很長很長很長的帳戶」）";
+  t("多帳戶:選單列與 Dock 那一行、滑過的字都帶分幣的當日損益;寫得完就沒有另外的提示", [a.menu()[0], a.dock()[0], a.ctx.tray.tip].every((x) => x === HEAD + " · 當日損益 +12.00 USDT · +360 TWD（不含「副帳」）") && !("toolTip" in a.ctx.tray.menu[0]), [a.menu(), a.ctx.tray.tip]);
+  t("多帳戶:太長整欄不寫,全文在那一行與圖示的提示", b.menu()[0] === HEAD && b.dock()[0] === HEAD && b.ctx.tray.menu[0].toolTip === full && b.dockMenu[0].toolTip === full && b.ctx.tray.tip === full, [b.menu(), b.ctx.tray.menu[0], b.ctx.tray.tip]); }
+// 當日損益只算真錢帳戶(Wei 12-30):Mac 選單列、Dock 與 Windows 系統匣的選單、滑過的字都是同一行
+{ const go = (win, ids, day) => { const w = world(); w.ctx.WIN = win; Object.assign(w.ctx.tmLabels, { stDayPnl: "當日損益 {v}", stDayExcl: "（不含「{name}」）", stDayExclN: "（不含 {n} 個帳戶）" }); w.live = { venue: ids[0] };
+    w.st = running(Object.fromEntries(ids.map((id) => [id, V])), { trade_accounts: ids.map((id) => ({ id, name: id, bound: true })) });
+    w.eq = { today: { pnl: 300 }, currency: "USDT", venue: ids[0], ...(ids.length > 1 ? { accounts: ids.map((id, i) => ({ id, currency: "USDT", today: day[i] == null ? null : { pnl: day[i] } })) } : {}) };
+    w.traySync(); return [w.menu()[0], w.dock()[0], w.ctx.tray.tip]; };
+  for (const win of [false, true]) { const on = " · " + zh("tm.stOn"), same = (l, want) => l.every((x) => x === loc(want)), both = go(win, ["binance", "paper"], [-20, 300]), out = go(win, ["binance", "paper"], [null, 300]), sim = go(win, ["paper"], [300]);
+    t((win ? "Windows 系統匣" : "Mac 選單列") + ":真錢+模擬只寫真錢的;真錢讀不到就不寫;只有模擬照舊", same(both, "Binance" + on + " · 當日損益 −20.00 USDT") && same(out, "Binance" + on) && same(sim, zh("tr.mode.paper") + on + " · 當日損益 +300.00 USDT"), [both, out, sim]);
+    // 模擬換成真錢帳戶:手上那份(60 秒讀一次)還沒到更新點
+    const w = world(); w.ctx.WIN = win; Object.assign(w.ctx.tmLabels, { stDayPnl: "當日損益 {v}" }); w.live = { venue: "paper" }; w.eq = { today: { pnl: 300 }, currency: "USDT", venue: "paper" }; w.st = running({ paper: V }); w.traySync(); const was = w.menu()[0];
+    w.st = running({ binance: V }); w.live = { venue: "binance" }; w.traySync();
+    t((win ? "Windows 系統匣" : "Mac 選單列") + ":換成真錢帳戶,手上那份還是模擬的:不寫", was === loc(zh("tr.mode.paper") + on + " · 當日損益 +300.00 USDT") && same([w.menu()[0], w.dock()[0], w.ctx.tray.tip], "Binance" + on), [was, w.menu()[0]]); } }
 console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0);

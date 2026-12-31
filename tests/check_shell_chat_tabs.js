@@ -22,14 +22,14 @@ for (const m of app.matchAll(/^let ([^\n]*)/gm)) {
 const tabKeys = [...ct.matchAll(/^  \["([\w.]+)", \(\) =>/gm)].map((m) => m[1]);
 const GLOBAL_OK = {
   localReady: "本機引擎偵測", lastDetect: "本機 AI 偵測結果", detectAt: "同上", detectP: "同上(在飛的那一輪)", HINT: "連結畫面提示", loginSpawned: "登入行程", cur: "連的是哪個 AI(全 app 一個)",
-  SYS_QUIET: "換語言重畫聊天系統行時的旗標(同步段落)", hasToken: "Blave 登入", csReady: "對話清單第一次載入", acctOutBusy: "登出中", oauthPending: "登入中", SHL_SCROLL: "設定頁捲動", PRIV: "隱私設定", MV: "手機查看",
+  SYS_QUIET: "換語言重畫聊天系統行時的旗標(同步段落)", hasToken: "Blave 登入", csReady: "對話清單第一次載入", acctOutBusy: "登出中", oauthPending: "登入中", oauthFrom: "按登入那一刻連的 AI(一次一個登入,全 app 一份)", SHL_SCROLL: "設定頁捲動", PRIV: "隱私設定", MV: "手機查看",
   MV_BUSY: "同上", PRIV_BUSY: "同上", RN: "回覆通知設定", rsCtx: "回覆音 AudioContext", rsLast: "回覆音 2 秒內只響一次(全 app)", composing: "輸入法組字(共用輸入框)",
   attachedFiles: "共用輸入框的附件;切分頁時由 tabShow 換成那個分頁的 composer.files", rpWaitShownAt: "中欄報告", rpcSeq: "中欄雲端報告", rpcOwed: "中欄雲端報告欠的重抓(任何回合結束才補)",
   csItems: "歷史清單", delCtx: "確認框", paneSideAuto: "雲端沒主機時系統代收側欄(整個視窗一個,不分分頁)", csSearched: "歷史搜尋埋點", turnSeq: "全 app 回合流水號(每個分頁另記 turnSeqMine)", turnStopSeq: "停止鈕流水號(澄清表單分辨送不出去是不是自己停的)",
   thinkFoldSeq: "aria-controls 流水號", stepCharW: "量字寬的快取", loginPending: "本機 AI 登入中", acct: "帳號狀態", acctAt: "同上", acctRetry: "同上", acctMiss: "同上", balLast: "餘額",
   balSeq: "同上", acctGone: "去瀏覽器綁卡", acctPending: "帳號重查", acctSettled: "同上", taKeyed: "輸入框打過字(帳號卡)", planSlowSaid: "方案開通",
   planErr: "同上", planSince: "同上", planTimer: "同上", planWas: "同上", planDoneSaid: "同上", planDonePending: "方案開好了那句:等眼前分頁閒著才講",
-  sideCvGone: "左下角「免費試用」去外面綁卡、回前景要重查一次(全 app 一格)", sideBooted: "同上(開機讀到 token 之前不畫)", pub: "公開資訊", pubAt: "同上", PH: "手機對話設定(主行程 relay.js 的狀態)", PH_BUSY: "同上", PH_WAIT: "同上(這次請求;取消就換掉)", PH_ERR: "同上", PH_PHONES: "同上(帳號下的手機,唯讀)", PH_QUIET: "同上(同步數字變時不念)", PH_ASKED: "同上(配對確認框跳過的那一次)", PH_ASK_BOX: "同上(開著的配對確認框)", PH_NOTICE_KEY: "同上(輸入框上方「剛配對」那一列畫著哪一批;全 app 一列,不跟分頁換)", PH_NOTICE_CLOSED: "同上(剛按掉的那一批)", planLoginBusy: "方案登入", planLastView: "同上", planLoginOut: "同上",
+  sideCvGone: "左下角「免費試用」去外面綁卡、回前景要重查一次(全 app 一格)", sideBooted: "同上(開機讀到 token 之前不畫)", pub: "公開資訊", pubAt: "同上", PH: "手機對話設定(主行程 relay.js 的狀態)", PH_BUSY: "同上", PH_WAIT: "同上(這次請求;取消就換掉)", PH_ERR: "同上", PH_PHONES: "同上(帳號下的手機,唯讀)", PH_QUIET: "同上(同步數字變時不念)", PH_ASKED: "同上(配對確認框跳過的那一次)", PH_ASK_BOX: "同上(開著的配對確認框)", PH_NOTICE_KEY: "同上(輸入框上方「剛配對」那一列畫著哪一批;全 app 一列,不跟分頁換)", PH_NOTICE_CLOSED: "同上(剛按掉的那一批)", planLoginBusy: "方案登入", planLastView: "同上",
   SET_OPENING: "設定框還在開(setOpen 沒回來;雲端主機有新版的點等它才判看過)",
 };
 const unclassified = lets.filter((n) => !tabKeys.includes(n) && !(n in GLOBAL_OK));
@@ -138,6 +138,7 @@ const ANY = [   // 任何回合(機器層級的鎖;busyOn() = csAnyTurn())
   ["apikey.js", /const cut = cur === "apikey" && busyOn\(\);/, "移除自帶金鑰會中斷回合"],
   ["app.js", /if \(busyOn\(\)\) \{ busyCut\(null, \(\) => connectNow\(kind, info\)\); return; \}/, "換 AI"], ["app.js", /const stop = \(busyOn\(\) \? \[t\("acct\.out\.busy"\)\]/, "登出"],
   ["app.js", /if \(busyOn\(\)\) \{ busyCut\(b, \(\) => blaveGoNow\(b\)\); return; \}/, "換成 Blave AI"],
+  ["app.js", /return cur !== oauthFrom \|\| !!MDL\.connecting \|\| .*\|\| busyOn\(\);/, "blaveMoved:登入回來時任何回合在跑都不換 AI"],
   ["app.js", /mdlAct\(o, rd\); if \(typeof busyOn === "function" && busyOn\(\)\) mdlPaint\(\);/, "模型接入 radio:回合中切換先跳確認框,radio 當場畫回 cur"],
   ["app.js", /function upLocalTurn\(\) \{ try \{ return typeof csAnyTurn === "function" \? csAnyTurn\(\) : running === true;/, "更新會重開 app"],
   ["app.js", /busyLock\(d, csAnyTurn\(\)\)\); \}\); \}/, "刪策略"], ["app.js", /busyLock\(del, csAnyTurn\(\)\); del\.onBusy = \(\) => busyHit\("del"\);/, "刪策略"],
@@ -178,7 +179,7 @@ ok("切換對話、開新對話、從別處送一句話不再上鎖:busy.js 沒�
 // ── 3. withTab 的換進換出 ──
 { const core = ct.slice(ct.indexOf("const CS = {"), ct.indexOf("/* ── 機器層級"));
   const sandbox = `let running = false, sessionId = null, csTitle = "", liveBubble = null, chatStick = true, chatTop = 0, busy = null, ACT = null, swLine = null, swHeld = null,
-    turnStopping = false, turnStopped = false, engineWait = false, engineAbort = null, engineSeq = 0, lastUserTyped = false, lastUserNote = null, lastUserText = "", lastUserAttachments = [],
+    turnStopping = false, turnStopped = false, engineWait = false, engineAbort = null, engineSeq = 0, lastUserTyped = false, lastUserNote = null, lastUserFind = null, lastUserText = "", lastUserAttachments = [],
     faultShown = false, acctCard = null, creditCards = [], dataCard = null, draft = "", turnFail = null, turnFailSrc = null, turnModel = null, turnGotReply = false, turnErrored = false,
     turnFaulted = false, turnLimit = false, turnChanged = false, turnCap = false, turnBubble = null, turnHadTool = false, turnCards = [], pendingErr = [], turnAiBubbles = [], turnFaultEl = null, turnSeqMine = 0,
     turnDone = false, turnRaw = "", turnAsk = false, turnOwn = null, turnEnv = "local", turnRec = null, turnFromKf = null, tabKf = null,
@@ -208,6 +209,36 @@ ok("切換對話、開新對話、從別處送一句話不再上鎖:busy.js 沒�
   ok("…那條已關掉收掉:不跑", fired === null);
   X.withTab(B, () => X.set({ FORM: Object.assign(X.get().FORM, { live: "B-form" }) }));
   ok("FORM 跟著分頁:背景那條畫的表單存回它自己那份,眼前那條的 FORM 是它自己的空狀態;每個分頁的初值各一份", !!B.st.FORM && B.st.FORM.live === "B-form" && !!A.st.FORM && X.get().FORM === A.st.FORM && X.get().FORM.live === null && A.st.FORM !== B.st.FORM);
+}
+// ── 3b. 等別的對話用完瀏覽器(tabs.brWait):真的 tabsOnEvent → withTab → actApply,兩條分頁、假時鐘 ──
+{ const core = ct.slice(ct.indexOf("const CS = {"), ct.indexOf("/* ── 機器層級")), upTo = (s, a, b) => s.slice(s.indexOf(a), s.indexOf(b, s.indexOf(a)));
+  const env = { now: 0, timers: [] }, keys = [...core.matchAll(/^  \["([A-Za-z]\w*)", \(\) =>/gm)].map((m) => m[1]).filter((k) => !["ACT"].includes(k));
+  const X = new Function("env", `let ${keys.join(", ")}; const UPD = {}, XP = {}, RES = {}, RPT = {}, BR = { blocks: [], cur: null, tabs: new Map() };
+    const Date = { now: () => env.now }, setTimeout = (f, ms) => { env.timers.push({ at: env.now + ms, f }); return env.timers.length; }, clearTimeout = () => {};
+    const document = { createElement: () => ({ hidden: false, className: "" }) }, $ = () => ({ appendChild() {} }), STRINGS = { en: { "act.web_read": 1, "act.thinking": 1, "act.need_user_submit": 1, "act.data": 1 } }, t = (k) => k;
+    const recNew = () => ({}), turnUiSync = () => {}, tabsQueued = () => {}, busyPin = () => {}, scrollChat = () => {}, brNeedsUser = () => env.need === sessionId, brNeedWhat = () => "submit", brHost = (x) => x, brReg = (x) => x;
+    const turnEventIn = (c) => { if (c.type === "tool") actToolStart(c); else if (c.type === "tool_done") actToolDone(c); else if (c.type === "tool_prep") actToolPrep(c); };
+    ${core}
+    ${upTo(app, "const ACT_HOLD_MS", "/* ── 階段清單(canon")}
+    ${upTo(app, "function busySet(", "function busyStart(")}
+    ${upTo(ct, "function tabsOf(", "/* 做完不標未讀")}
+    const start = (T) => withTab(T, () => { running = true; busy = { el: {}, verb: { textContent: "" }, obj: { textContent: "", classList: { toggle() {} } } }; actReset(); actApply(true); });
+    const line = (T) => { const b = T === CS.loaded ? busy : T.st.busy; return b ? b.verb.textContent + (b.obj.textContent ? " " + b.obj.textContent : "") : null; };
+    return { CS, tabMake, tabLoad, tabShow: (T) => { tabSave(CS.cur); CS.cur = T; tabLoad(T); }, start, line, on: tabsOnEvent, end: (T) => withTab(T, () => { busy = null; running = false; }), sec: () => { for (const T of CS.tabs.values()) withTab(T, () => actApply()); } };`)(env);
+  const pass = (ms) => { for (let left = ms; left > 0; left -= 100) { env.now += 100; const due = env.timers.filter((x) => x.at <= env.now); env.timers = env.timers.filter((x) => x.at > env.now); due.forEach((x) => x.f()); if (env.now % 1000 === 0) X.sec(); } };
+  const A = X.tabMake("desktop-aaaa1111"), B = X.tabMake("desktop-bbbb2222"); X.tabLoad(A); X.CS.cur = A; X.start(A); X.start(B);
+  const tool = (T, id, kind, obj) => X.on({ sid: T.sid, type: "tool", id, kind, kind_obj: obj }), done = (T, id) => X.on({ sid: T.sid, type: "tool_done", id }), wait = (T, on) => X.on({ sid: T.sid, type: "browser_wait", on }), WAIT = "tabs.brWait", READ = "act.web_read forum.example", g = {};
+  env.need = A.sid; pass(2000);
+  wait(B, true); g.first = X.line(B); tool(B, "b1", "web_read", "forum.example"); pass(3000); g.tool = X.line(B); X.on({ sid: B.sid, type: "tool_prep", tool: "Bash" }); tool(B, "b2", "data", "BTC"); pass(3000); done(B, "b2"); pass(2000); g.more = X.line(B); g.other = X.line(A);
+  ok("等別的對話用完瀏覽器:同一輪再來的工具通知、每秒的重畫都蓋不掉它;別條分頁照自己的", g.first === WAIT && g.tool === WAIT && g.more === WAIT && g.other === "act.need_user_submit", g);
+  X.tabShow(B); pass(2000); g.b = X.line(B); X.tabShow(A); pass(2000); g.a = X.line(A); X.tabShow(B); pass(1000); g.back = X.line(B);
+  ok("…切到別的對話再切回來:還是這句,別條的字沒有沾到", g.b === WAIT && g.a === "act.need_user_submit" && g.back === WAIT, g);
+  wait(B, false); g.got = X.line(B); pass(3000); g.still = X.line(B);
+  ok("…輪到了:當下換回正在讀,之後不再出現", g.got === READ && g.still === READ, g);
+  done(B, "b1"); pass(2000); wait(B, true); tool(B, "b3", "web_read", "forum.example"); pass(2000); g.w2 = X.line(B); done(B, "b3"); X.on({ sid: B.sid, type: "tool_prep", tool: "Bash" }); wait(B, false); pass(3000); g.late = X.line(B);
+  ok("…等到逾時(或拿著的那條被停掉):句子收掉,舊版 tool_prep(維持前一個字)也不會把它帶回來", g.w2 === WAIT && g.late !== WAIT && !!g.late, g);
+  X.start(B); wait(B, true); pass(2000); g.w3 = X.line(B); X.end(B); pass(2000); X.start(B); g.fresh = X.line(B); wait(B, false); tool(B, "b4", "web_read", "forum.example"); pass(2000); g.next = X.line(B);
+  ok("…等的那一輪自己被停掉:下一輪從頭開始,不留這句", g.w3 === WAIT && g.fresh === "act.thinking" && g.next === READ, g);
 }
 ok("事件照 sid 找分頁:turn-event／turn-end／瀏覽器事件都經 withTab;沒開著的只記清單狀態", /function tabsOnEvent\(c\) \{[\s\S]*?withTab\(T, \(\) => turnEventIn\(c\)\);/.test(ct) && /window\.blave\.onTurnEvent\(tabsOnEvent\);/.test(ct)
   && /const pre = withTab\(T, \(\) => turnEndPre\(r\)\);[\s\S]*?await window\.blave\.detectAgents\(\)[\s\S]*?withTab\(T, \(\) => turnEndPost\(r, pre, d\)\)/.test(ct)

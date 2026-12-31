@@ -123,10 +123,7 @@ msgid "OAUTH_CANCELLED"
 msgstr "Cancelled. Press the button again to use Blave AI."
 
 msgid "OAUTH_TIMEOUT"
-msgstr "Authorization timed out (5 minutes)."
-
-msgid "OAUTH_STATE_MISMATCH"
-msgstr "The reply didn't match this request and was rejected."
+msgstr "Authorization timed out (30 minutes)."
 
 msgid "OAUTH_NO_CODE"
 msgstr "The browser came back without an authorization code."
@@ -235,6 +232,9 @@ msgstr "Reading"
 msgid "act.web_read_many"
 msgstr "Reading {n} pages"
 
+msgid "act.web_read_many_one"
+msgstr "Reading {n} page"
+
 msgid "act.web_act"
 msgstr "Using"
 
@@ -304,6 +304,12 @@ msgstr "Writing code"
 msgid "act.need_user"
 msgstr "Waiting for you"
 
+msgid "act.need_user_submit"
+msgstr "Waiting for you to submit"
+
+msgid "act.need_user_action"
+msgstr "Waiting for your click"
+
 # 展開的步驟清單:做完的步驟用完成式(對應 act.*;出錯的那一步不換)。缺 key 時畫面退回 act.*
 msgid "step.unknown"
 msgstr "Worked"
@@ -319,6 +325,9 @@ msgstr "Read"
 
 msgid "step.web_read_many"
 msgstr "Read {n} pages"
+
+msgid "step.web_read_many_one"
+msgstr "Read {n} page"
 
 msgid "step.web_act"
 msgstr "Used"
@@ -1209,6 +1218,15 @@ msgstr "This turn hit the step limit and stopped partway. The steps above took e
 msgid "kf.net"
 msgstr "Couldn't reach the model service, so this turn didn't run. Check your connection, then send again."
 
+msgid "kf.timeEnd"
+msgstr "This turn ran past 35 minutes, so it stopped here. If anything is unfinished, ask to continue."
+
+msgid "kf.time"
+msgstr "This turn ran past 35 minutes and stopped partway. The steps above ran, but the last one may be only half done."
+
+msgid "kf.timeBare"
+msgstr "This turn ran past 35 minutes and stopped before it could reply. Your request may be only partly done."
+
 msgid "kf.check"
 msgstr "Check what ran"
 
@@ -1266,6 +1284,10 @@ msgstr "Switched to {name}. Ready to go."
 # 連結本機 AI 的 modal 標題下那一行:講誰收錢,不講要不要錢
 msgid "lai.lede"
 msgstr "Runs on your own account. No AI charges from Blave."
+
+# 同一個框,等 Blave 登入時那一行:兩列是別家的 AI,寫明是 Blave 的登入頁
+msgid "lai.wait"
+msgstr "Blave sign-in is open in your browser"
 
 # 那個 modal 裡沒裝的那一列(文字鈕):外開官方安裝頁
 msgid "lai.install"
@@ -1681,6 +1703,22 @@ msgstr "This OKX account mode can't trade futures. In OKX, go to Settings → Ac
 msgid "cx.err.coinwSplit"
 msgstr "This CoinW account is in Split position mode, so the key wasn’t saved. Set it to Merge on CoinW, then connect again."
 
+# KuCoin 連接被擋(lib/account_kucoin 的標記 → trade.js CX_KUCOIN_TEXT)
+msgid "cx.err.kucoinUta"
+msgstr "KuCoin UTA accounts aren’t supported yet, so this key wasn’t saved. Use a Classic account or another exchange."
+
+msgid "cx.err.kucoinKey"
+msgstr "Blave can’t use this key, so it wasn’t saved. Create a new one as in step 1, then connect again."
+
+msgid "cx.err.kucoinSite"
+msgstr "KuCoin global-site keys only, so this one wasn’t saved."
+
+msgid "cx.err.kucoinRegion"
+msgstr "KuCoin refused this connection because of a region restriction, so nothing was saved."
+
+msgid "cx.note.kucoinCloud"
+msgstr "Your cloud machine is in Singapore, which KuCoin’s terms don’t allow. KuCoin may refuse orders or restrict your account. If so, close your positions yourself in the KuCoin app."
+
 # Bitget 拒收沒驗過的帳戶類型(lib/account_bitget 的句子 → trade.js cxBitgetModeErr)
 msgid "cx.err.bitgetUta"
 msgstr "Bitget UTA accounts aren't supported yet, so this key wasn't saved. Use a Classic account or another exchange."
@@ -1997,6 +2035,9 @@ msgstr "{sym} not sent: the amount may be below the exchange minimum"
 msgid "tr.err.symbol"
 msgstr "{sym} not placed: the exchange can’t find this contract, or it’s paused. If delisted, ask the agent to switch contracts."
 
+msgid "tr.err.region"
+msgstr "{sym} not placed: {venue} isn’t taking orders because of a region restriction."
+
 # Bitget 40092:這個帳戶依地區或資格不開放這個標的(lib [bitget_account_eligibility] → trade.js trErrToken)
 msgid "tr.err.bitgetEligibility"
 msgstr "Bitget doesn't let this account trade {sym}, so no order was placed. Ask the agent to switch symbols, or check eligibility with Bitget."
@@ -2008,6 +2049,10 @@ msgstr "{sym} not placed: Bitget UTA accounts aren't supported yet. Connect a Cl
 # 同上,下單被拒
 msgid "tr.err.bitgetCopyKey"
 msgstr "{sym} not placed: this is a copy-trading or elite-trader account. Create a trading key from a regular account in API Management: Read and Trade, no Withdraw."
+
+# kucoin-copy-2026-12-29 2.2
+msgid "tr.err.kucoinUta"
+msgstr "{sym} not placed: KuCoin UTA accounts aren’t supported yet. Connect a Classic account or another exchange."
 
 # Stock (and OKX gold) perps need an agreement signed or a statement accepted first ([order_reject:stock_agreement])
 msgid "tr.err.agreeBinance"
@@ -2891,6 +2936,9 @@ msgstr "No rate"
 msgid "tr.ov.inclPaper"
 msgstr "incl. paper"
 
+msgid "tr.ov.exclPaper"
+msgstr "excl. paper"
+
 msgid "tr.ov.ccyAria"
 msgstr "Display currency {c}"
 
@@ -2931,12 +2979,9 @@ msgstr "All"
 msgid "tr.ov.emptyBaseline"
 msgstr "No records in this range."
 
-# 這台電腦只記一個帳戶的權益(trade.js trOvRecGo):全部帳戶那一頁「組合績效」旁的鈕與標題提示;{name} = 帳戶名
+# 總覽帳戶表的帳戶名(trade.js trAcctTbl):滑過與讀屏的字;{name} = 帳戶名
 msgid "tr.ov.recGo"
 msgstr "View “{name}”"
-
-msgid "tr.ov.recGoTip"
-msgstr "This computer records only “{name}”."
 
 # 標題提示:紀錄還不到兩筆時,多久記一次收在這裡(本機要電腦版開著,雲端是主機自己記)
 msgid "tr.ov.recTip"
@@ -4435,28 +4480,31 @@ msgid "priv.c.feat.3"
 msgstr "Using a library strategy: whether it needs Blave data"
 
 msgid "priv.c.feat.4"
-msgstr "Sending an idea request: which entry point it came from"
+msgstr "Find Ideas: which entry point, channels ticked, how many ideas were saved, which type of button"
 
 msgid "priv.c.feat.5"
-msgstr "Changing the library sort: which sort you picked"
+msgstr "Find Ideas: never the ideas, web addresses or the topic you entered"
 
 msgid "priv.c.feat.6"
-msgstr "Buying from the library: which step it reached and the result type"
+msgstr "Changing the library sort: which sort you picked"
 
 msgid "priv.c.feat.7"
-msgstr "Reply notifications: whether shown, whether clicked"
+msgstr "Buying from the library: which step it reached and the result type"
 
 msgid "priv.c.feat.8"
-msgstr "Never the chat title or text"
+msgstr "Reply notifications: whether shown, whether clicked"
 
 msgid "priv.c.feat.9"
+msgstr "Never the chat title or text"
+
+msgid "priv.c.feat.10"
 msgstr "Picking a main market: which one you picked"
 
 msgid "priv.c.stuck.h"
 msgstr "Where things got stuck"
 
 msgid "priv.c.stuck.1"
-msgstr "Why a turn, AI connection or library strategy failed"
+msgstr "Why a turn, AI connection or library strategy failed, or that a turn hit the time limit"
 
 msgid "priv.c.stuck.2"
 msgstr "Card or top-up prompt shown, clicked, account ready on return"
@@ -4503,6 +4551,12 @@ msgstr "When an update is waiting at launch: whether it installed, the kind of r
 # 0.2.13 feature_used hd_first_bind (the note about pausing on account connection)
 msgid "priv.c.stuck.15"
 msgstr "When the note about pausing on account connection appears: only that it did, never the account, exchange or strategy"
+
+msgid "priv.c.stuck.16"
+msgstr "When the window or graphics process crashes: the kind of reason and the exit code"
+
+msgid "priv.c.stuck.17"
+msgstr "When the window or graphics process crashes: whether it was a second copy of the app, and whether hardware acceleration was on"
 
 msgid "priv.c.auth.h"
 msgstr "Sign-in and keys"
@@ -4571,7 +4625,7 @@ msgid "priv.never.6"
 msgstr "Event records contain no IP address"
 
 msgid "priv.fine"
-msgstr "Records are kept for 25 months. Anything that can’t be sent is dropped, and nothing in the app depends on it."
+msgstr "Records are kept for 25 months. If one can’t be sent, nothing in the app is affected."
 
 msgid "priv.kept"
 msgstr "While signed in, “off” and the app version are still sent, to stop reminder emails and check which features you can use. Earlier records are kept for 25 months."
@@ -4658,6 +4712,7 @@ msgstr "{venue} rejected this key, so it wasn’t saved. The IP may be missing f
 msgid "cx.chk.unknownV"
 msgstr "{venue} sent back account data that couldn’t be read, so nothing was saved. Try again in a few minutes."
 
+# kucoin-copy-2026-12-29 2.3:KuCoin 的金鑰版本太新時用這句
 msgid "cx.chk.noCheckV"
 msgstr "This version can’t check {venue} keys on this computer yet, so nothing was saved. Update Blave and try again."
 
@@ -4669,10 +4724,10 @@ msgid "cx.chk.secret"
 msgstr "The Secret Key doesn’t match the API Key; not saved. Paste it again, or create a new key (it’s shown only once)."
 
 msgid "cx.chk.clock"
-msgstr "This computer’s clock is too far off Binance’s, so the key couldn’t be checked and was not saved. Turn on automatic date and time in System Settings, then connect again."
+msgstr "This computer’s clock is too far off {venue}’s, so the key couldn’t be checked and was not saved. Turn on automatic date and time in System Settings, then connect again."
 
 msgid "cx.chk.clock.win"
-msgstr "Your clock is too far off Binance’s; not saved. Turn on “Set time automatically” in Windows Settings › Time & language › Date & time, then reconnect."
+msgstr "Your clock is too far off {venue}’s; not saved. Turn on “Set time automatically” in Windows Settings › Time & language › Date & time, then reconnect."
 
 msgid "cx.chk.rate"
 msgstr "Binance is temporarily limiting requests from this IP, so the key couldn’t be checked and was not saved. Wait a few minutes before trying again. Repeated retries extend the limit."
@@ -5945,6 +6000,9 @@ msgstr "The cloud machine wasn’t updated and nothing changed. Press Update Clo
 
 msgid "up.done.failedPartial"
 msgstr "The cloud update didn’t finish. Press Update Cloud Machine again to pick up where it stopped."
+
+msgid "up.done.kucoinSelf"
+msgstr "The cloud machine wasn’t updated and nothing changed. Updating would stop your own KuCoin connection, so contact support."
 
 msgid "up.err.noGit"
 msgstr "The cloud machine is missing a part the update needs. Contact us."
@@ -7499,9 +7557,6 @@ msgstr "Message to send"
 msgid "ns.previewEmpty"
 msgstr "—"
 
-msgid "ns.libLink"
-msgstr "Browse ready-made strategies"
-
 # 新增策略框的範例列(newstrategy.js NS_EX):三組名稱與邏輯四個市場共用,標的與週期在 NS_EX_SYM;字同 rpt.new.examples
 msgid "ns.ex"
 msgstr "Examples:"
@@ -7601,22 +7656,69 @@ msgstr "This hour's data fee couldn't be charged; top up and it's back right awa
 msgid "lib.why.unknown"
 msgstr "Your account's data status couldn't be checked."
 
-# ── 上網找點子(spec-0.1.13 §5、§7;只在這台電腦視角)。idea.mkt.any 是空字串:.po 的空 msgstr 等於沒翻,所以不進表,由 newstrategy.js 代空字串 ──
-msgid "idea.chip"
-msgstr "Search the Web for Ideas"
+msgid "ins.nav"
+msgstr "Ideas"
+
+msgid "ins.find"
+msgstr "Find Ideas"
+
+msgid "ins.web"
+msgstr "Web"
+
+msgid "ins.where"
+msgstr "Where to look"
+
+msgid "ins.go"
+msgstr "Start"
+
+msgid "ins.msg"
+msgstr "Find {n} backtestable {mkt}strategy ideas on {ch}{topic}."
+
+msgid "ins.none"
+msgstr "No {mkt} strategies in the Strategy Library."
+
+msgid "ins.costLib"
+msgstr "This turn is billed by Blave AI usage from your balance."
+
+msgid "ins.acctHint"
+msgstr "The agent browses with your account. Some sites don't allow this and may suspend it."
+
+msgid "ins.hasPlan"
+msgstr "Plan active"
+
+msgid "ins.noPlan"
+msgstr "No plan"
+
+msgid "ins.h.idea"
+msgstr "Idea"
+
+msgid "ins.h.src"
+msgstr "Source"
+
+msgid "ins.h.date"
+msgstr "Date"
+
+msgid "ins.gone"
+msgstr "Source no longer available"
+
+msgid "ins.deleted"
+msgstr "Deleted"
+
+msgid "ins.undo"
+msgstr "Undo"
+
+msgid "ins.histErr"
+msgstr "Couldn't read your history this time."
+
+msgid "ins.bt"
+msgstr "Backtest {name}"
+
+msgid "ins.pair"
+msgstr "{a}: {b}"
 
 # 首頁籤:打開用戶自己的 TradingView 圖表(welcome.js)
 msgid "wf.draw"
 msgstr "Draw a Line to Backtest"
-
-msgid "idea.descLead"
-msgstr "Nothing fits?"
-
-msgid "idea.link"
-msgstr "Have the agent search the web for ideas"
-
-msgid "idea.title"
-msgstr "Search the Web for Strategy Ideas"
 
 msgid "idea.mkt"
 msgstr "Market"
@@ -7635,9 +7737,6 @@ msgstr "e.g. funding rate, opening-range breakout"
 
 msgid "idea.cost"
 msgstr "This turn is billed by Blave AI usage from your balance; the more pages it reads, the more it uses."
-
-msgid "idea.msg"
-msgstr "Search the web for 3 backtestable {mkt}strategy ideas{topic}. For each, give the logic in a sentence or two, flag anything that would change my pick, and give the source URL. Say what all three share once, at the top. Save the exact entry and exit rules until I pick one. End by recommending one and letting me pick which one to backtest. No code yet, and no call on today's direction."
 
 # en 的 {mkt} 尾端帶一個空白、{topic} 前面帶一個空白(句子本身不留空白)
 msgid "idea.mkt.crypto"
@@ -7668,10 +7767,7 @@ msgid "br.unread"
 msgstr "Unread"
 
 msgid "br.unread.stat"
-msgstr "Loaded fine. The agent didn’t read this page"
-
-msgid "br.waiting"
-msgstr "Waiting for you"
+msgstr "The agent opened this page but didn’t read it closely"
 
 msgid "br.queued"
 msgstr "{n} queued"
@@ -7690,6 +7786,9 @@ msgstr "Used "
 
 msgid "br.summaryPost"
 msgstr " pages"
+
+msgid "br.summaryPostOne"
+msgstr " page"
 
 msgid "br.loading"
 msgstr "Loading"
@@ -7732,6 +7831,9 @@ msgstr "Sign-in needed"
 
 msgid "br.need.submit"
 msgstr "Ready to submit"
+
+msgid "br.need.action"
+msgstr "Click needed"
 
 msgid "br.need.captcha"
 msgstr "Search needs a robot check"
@@ -11260,6 +11362,9 @@ msgstr "Tick Read and Futures, not Withdraw."
 msgid "cx.perm.coinw"
 msgstr "Then edit the key: tick Futures, not Withdraw."
 
+msgid "cx.perm.kucoin"
+msgstr "Choose API Trading. Tick General and Futures, not Withdrawal."
+
 msgid "cx.perm"
 msgstr "Tick Read and Trade, not Withdraw."
 
@@ -12090,6 +12195,13 @@ msgstr "Still no result, so new entries on this symbol stay paused and this orde
 msgid "tm.evUnconfirmedNote"
 msgstr "This order may have filled, so don’t place it again yourself. Until the result is found, new entries on this symbol are paused and this order won’t be resent."
 
+# 富邦的單過了等的時間還是查不到(trOverdueKey);標題用 tr.ov.evUnconfirmedStuck
+msgid "tr.err.overdueClose"
+msgstr "Still no result for this close, so entries and closes here are on hold. Check your orders in the Fubon app and close there if you need to."
+
+msgid "tr.err.overdueEntry"
+msgstr "Still no result for this entry, so entries and closes here are on hold. Check your orders in the Fubon app and close there if you need to."
+
 # 台灣券商的平倉結果不明(trCloseWaitsSay):第一句 + 後半句。部位列、事件列、通知同一句;Halted = 下單停著,不講會再送
 msgid "tr.err.closeMayFilled"
 msgstr "This close may have filled."
@@ -12462,6 +12574,9 @@ msgstr "The position may have no stop. Blave places it again when it can, but no
 msgid "tr.ov.evProtectRejectedPastNote"
 msgstr "The price is past the trigger, so Blave is not placing it again now. Close on the exchange, or ask your agent to set a new stop price."
 
+msgid "tr.ov.evProtectMissingRegionNote"
+msgstr "{venue} isn’t taking stop orders because of a region restriction."
+
 msgid "tr.ov.evProtectRejectedReplacedNote"
 msgstr "The position is still open and it was placed again for what can be closed. It may be refused again, so ask your agent to check."
 
@@ -12579,17 +12694,30 @@ msgstr "Blave changed it from {user_price} back to {price}. For another price, t
 msgid "tr.ov.evProtectPutBackBareNote"
 msgstr "The price was changed on the exchange. For another price, tell your agent."
 
-msgid "tr.ov.evProtectEnlarged"
-msgstr "CoinW stop-loss is larger than Blave’s position"
-
 msgid "tr.ov.evProtectEnlargedNote"
 msgstr "The stop-loss at {price} was changed to {n} earlier, so it may close part of your own position. Set it to {to} in the exchange app."
 
-msgid "tr.ov.evProtectLargerPaused"
-msgstr "CoinW {stop} is larger than Blave’s position"
-
 msgid "tr.ov.evProtectLargerPausedNote"
 msgstr "The one at {price} is still {n} and may close your own position. Set it to {to} on the exchange. Don’t cancel it or add another."
+
+msgid "tr.ov.evProtectManyNote"
+msgstr "The {count} at {price} still add up to {n} and may close your own position. Cancel some on the exchange until the rest are {to} or less, and don’t add another."
+
+msgid "tr.ov.evProtectManyWasNote"
+msgstr "The {count} at {price} added up to {n} when placed and may close your own position. If they’re over {to} on the exchange, cancel some until they aren’t, and don’t add another."
+
+msgid "tr.ov.evProtectOneNote"
+msgstr "The one at {price} is still {n} and may close your own position. Cancel it on the exchange and don’t add another, which leaves no stop-loss."
+
+msgid "tr.ov.evProtectOneWasNote"
+msgstr "The one at {price} was {n} when placed and may close your own position. Cancel it on the exchange and don’t add another, which leaves no stop-loss."
+
+# 事件列與系統通知:Blave 平倉或停損觸發後,KuCoin 把用戶自己掛的平倉單撤掉或改小(trade.js trEventText、main.js p1Sync close_order_cut);改小的只進事件列
+msgid "tr.ov.evCloseCut"
+msgstr "KuCoin cancelled or reduced your closing order"
+
+msgid "tr.ov.evCloseCutNote"
+msgstr "Check what’s left in the KuCoin app. To put it back, use your own size only."
 
 msgid "tr.ov.evProtectNotPlaced"
 msgstr "{stop} may not be in place"
@@ -12617,6 +12745,15 @@ msgstr "Part of your position has no stop-loss"
 
 msgid "tr.ov.evProtectShortFiredNote"
 msgstr "The one at {price} closed only {n}, and {qty} is left. Set a stop-loss on the exchange, or close it."
+
+msgid "tr.ov.evProtectClosed"
+msgstr "Stop-loss didn’t close it, Blave did"
+
+msgid "tr.ov.evProtectClosedNote"
+msgstr "The stop-loss at {price} didn’t close all of the position, so Blave closed {qty} at market. The price may differ from your stop."
+
+msgid "tr.ov.evProtectUnfilledNote"
+msgstr "The {stop} at {price} triggered but didn’t close all of it."
 
 msgid "tr.ov.evProtectLeftSize"
 msgstr "Update your {stop} size yourself"
@@ -12756,6 +12893,12 @@ msgstr "Blave keeps trying and will tell you when it’s back."
 msgid "tm.evProtectMissingPaused"
 msgstr "Trading is paused, so Blave replaces it only after you press Start Trading."
 
+msgid "tm.evProtectMissingPast"
+msgstr "The price is past the trigger, so Blave is not placing it again now."
+
+msgid "tm.evProtectMissingRegion"
+msgstr "{venue} isn’t taking stop orders because of a region restriction. Close it yourself in the {venue} app, Blave’s part only."
+
 msgid "tm.evProtectMissingFix"
 msgstr "To act now, close the position on {venue}."
 
@@ -12863,6 +13006,15 @@ msgstr "It closed {n}. Blave still has {qty} with no stop-loss and won’t place
 
 msgid "tm.evProtectShortFiredFix"
 msgstr "Set one in the {venue} app, or close that {qty}."
+
+msgid "tm.evProtectUnfilled"
+msgstr "The {stop} at {price} on your {symbol} {side} on {venue} triggered but didn’t close all of it."
+
+msgid "tm.evProtectUnfilledLeft"
+msgstr "Blave still has {qty} with no stop-loss."
+
+msgid "tm.evProtectUnfilledFix"
+msgstr "To exit now, close only Blave’s part in the {venue} app."
 
 msgid "tm.evProtectShortBare"
 msgstr "Part of your {symbol} {side} on {venue} has no stop-loss."
@@ -12984,11 +13136,77 @@ msgstr "The {stop} at {price} was changed to {n} earlier, and Blave’s position
 msgid "tm.evProtectEnlargedFix"
 msgstr "Blave won’t change it. To cover only Blave’s part, set it to {qty} in the {venue} app."
 
+msgid "tm.evProtectClosed"
+msgstr "The {stop} at {price} on your {symbol} {side} on {venue} didn’t close all of the position, so Blave closed {qty} at market."
+
+msgid "tm.evProtectClosedPrice"
+msgstr "The price may differ from your stop."
+
+msgid "tm.evProtectNoTpTitle"
+msgstr "No take-profit on {venue}"
+
+msgid "tm.evProtectNoTp"
+msgstr "On {venue}, Blave places only the stop-loss. For a take-profit, ask your agent to build it into the strategy."
+
 msgid "tm.evProtectLargerPausedTitle"
 msgstr "{venue} {stop} is larger than Blave’s position"
 
 msgid "tm.evProtectLargerPausedNo"
 msgstr "Trading is paused, so Blave won’t change it."
+
+msgid "tm.evProtectManyShrank"
+msgstr "Your {symbol} {side} on {venue} shrank but its stop-losses didn’t, and Blave retries every round."
+
+msgid "tm.evProtectManyFrozen"
+msgstr "Your {symbol} {side} on {venue} shrank, and Blave won’t change its stop-losses while trading is paused."
+
+msgid "tm.evProtectManyUnread"
+msgstr "Your {symbol} {side} on {venue} shrank, but Blave can’t read its stop-losses and retries every round."
+
+msgid "tm.evProtectMany"
+msgstr "The {count} orders at {price} add up to {n} and Blave’s position is only {qty}, so they may close part of your own."
+
+msgid "tm.evProtectManyWas"
+msgstr "The {count} orders at {price} added up to {n} when placed and Blave’s position is only {qty}, so they may close part of your own."
+
+msgid "tm.evProtectManyFix"
+msgstr "To act now, cancel some in the {venue} app until the rest add up to {qty} or less."
+
+msgid "tm.evProtectManyUnreadFix"
+msgstr "To act now, check the {venue} app and, if they add up to more than {qty}, cancel some until they don’t."
+
+msgid "tm.evProtectManyRest"
+msgstr "Don’t add another. Any part left uncovered has no stop-loss."
+
+msgid "tm.evProtectManyAllFix"
+msgstr "To act now, cancel all {count} in the {venue} app."
+
+msgid "tm.evProtectManyUnreadAllFix"
+msgstr "To act now, check the {venue} app and cancel any that are still there."
+
+msgid "tm.evProtectManyNone"
+msgstr "Don’t add another, and note that Blave’s position then has no stop-loss."
+
+msgid "tm.evProtectOneShrank"
+msgstr "Your {symbol} {side} on {venue} shrank but its stop-loss didn’t, and Blave retries every round."
+
+msgid "tm.evProtectOneFrozen"
+msgstr "Your {symbol} {side} on {venue} shrank, and Blave won’t change its stop-loss while trading is paused."
+
+msgid "tm.evProtectOneUnread"
+msgstr "Your {symbol} {side} on {venue} shrank, but Blave can’t read its stop-loss and retries every round."
+
+msgid "tm.evProtectOne"
+msgstr "The order at {price} is still {n} and Blave’s position is only {qty}, so it may close part of your own."
+
+msgid "tm.evProtectOneWas"
+msgstr "The order at {price} was {n} when placed and Blave’s position is only {qty}, so it may close part of your own."
+
+msgid "tm.evProtectOneFix"
+msgstr "To act now, cancel it in the {venue} app."
+
+msgid "tm.evProtectOneUnreadFix"
+msgstr "To act now, check the {venue} app and cancel it if it’s still there."
 
 msgid "tm.evProtectNotPlaced"
 msgstr "Blave sent a {stop} for your {symbol} {side} on {venue} 3 times and can’t tell if any went through, so it has stopped."
@@ -13102,7 +13320,7 @@ msgid "tm.evCloseLag"
 msgstr "Positions not closed"
 
 msgid "tm.evCloseLagNote"
-msgstr "Blave hasn’t read the latest positions yet. Check your orders in your broker app before closing there."
+msgstr "Blave hasn’t read the latest positions yet. Check your orders in {broker}’s app before closing there."
 
 # 整家沒平成的系統通知(不是交易所拒單)
 msgid "tm.evCloseAllFail"
@@ -14438,22 +14656,22 @@ msgstr "Adding a card pays the first period, {p} TWD{fx}, then renews every {pd}
 msgid "pv.f.noTrial.v3NoNum"
 msgstr "Adding a card pays the first period, {p} TWD{fx}, then renews each period."
 
-msgid "priv.c.feat.10"
+msgid "priv.c.feat.11"
 msgstr "Opening the plan or machine box: where from, which size or billing cycle you picked and the result type"
 
-msgid "priv.c.feat.11"
+msgid "priv.c.feat.12"
 msgstr "Auto-tuning a strategy: the credit tier, why it stopped and how many rounds, never the results"
 
 # 0.1.59 答案鈕(answer_shown／answer_sent／answer_missed／answer_undo):只記幾顆、第幾顆
-msgid "priv.c.feat.12"
+msgid "priv.c.feat.13"
 msgstr "Answer buttons: how many appeared, which one you pressed or that you typed your own, never their text"
 
 # 0.1.59 海外(lib_mkt／lib_use_mkt／wd_mkt):只記市場代號,不記策略 id 或名稱。隱私政策附錄那句由 Wei 定稿
-msgid "priv.c.feat.13"
+msgid "priv.c.feat.14"
 msgstr "Library and data list: which market tab you picked and the market of strategies you install"
 
 # 0.1.66 回測資料來源(bt_flagged):只記 no_source／nomatch,不記策略、標的與程式碼。隱私政策附錄那句由 Wei 定稿
-msgid "priv.c.feat.14"
+msgid "priv.c.feat.15"
 msgstr "Backtests: whether prices came through Blave's data functions, never the strategy or symbol"
 
 msgid "p3.f.trialConvert"
@@ -14661,8 +14879,8 @@ msgid "sp.acct.readFail"
 msgstr "Couldn’t read the SinoPac Futures account. Retrying shortly."
 
 # 自動下單 › 部位表底:永豐剛送單、部位還在等券商回報(SnapshotLag,ORDER_SETTLE_S 內),帳上與差額寫「—」;不是串接失敗
-msgid "sp.posPending"
-msgstr "Waiting for SinoPac to report…"
+msgid "tr.posPending"
+msgstr "Waiting for {venue} to report…"
 
 msgid "sp.err.notSigned"
 msgstr "SinoPac says the account isn’t signed yet or is in review."
@@ -14786,8 +15004,26 @@ msgstr "Tick the futures and options (期權) account, 行情, 期貨業務 and 
 msgid "fb.net"
 msgstr "Networks outside Taiwan and VPNs can’t connect."
 
+msgid "fb.stops"
+msgstr "A strategy’s stops aren’t placed at Fubon. They won’t run while your computer is asleep, Blave is closed or trading is paused, and the position stays open."
+
+msgid "fb.prod.txf"
+msgstr "Full-size TAIEX"
+
+msgid "fb.prod.mxf"
+msgstr "Mini TAIEX"
+
+msgid "fb.prod.tmf"
+msgstr "Micro TAIEX"
+
 msgid "fb.pfxHint"
-msgstr "The .pfx you get from 匯出 on the same page."
+msgstr "The .pfx or .p12 you get from 匯出 on the same page."
+
+msgid "fb.pfxPicked"
+msgstr "Certificate file chosen"
+
+msgid "fb.err.pfxFile"
+msgstr "This isn’t a certificate file. Choose the one ending in .pfx or .p12."
 
 msgid "fb.err.pfxExp"
 msgstr "This certificate expired on {date}. Apply for a new one on Fubon and export it."
@@ -14867,9 +15103,6 @@ msgstr "Couldn’t read the Fubon account. Try again."
 msgid "fb.s.workerRetry"
 msgstr "Can’t reach Fubon. Retrying at {time}."
 
-msgid "fb.posPending"
-msgstr "Waiting for Fubon to report…"
-
 msgid "fb.done.lead"
 msgstr "Connected to Fubon Futures"
 
@@ -14907,13 +15140,13 @@ msgid "fb.ev.stopped"
 msgstr "Fubon login stopped"
 
 msgid "fb.ev.unreachMin"
-msgstr "Can’t reach Fubon for {n} min"
+msgstr "Fubon account unreadable for {n} min"
 
 msgid "fb.ev.unreachHour"
-msgstr "Can’t reach Fubon for {n} h"
+msgstr "Fubon account unreadable for {n} h"
 
 msgid "fb.ev.unreachNote"
-msgstr "Fubon strategies place no orders and no closes meanwhile. Blave keeps retrying."
+msgstr "To manage positions, use the Fubon app. Blave places no orders meanwhile, exits and stops included."
 
 msgid "fb.ev.recovered"
 msgstr "Fubon login restored"
@@ -14947,6 +15180,9 @@ msgstr "Computing signals…"
 
 msgid "tr.opt.catchAfter"
 msgstr "Calculated after you start"
+
+msgid "tr.opt.catchNoBook"
+msgstr "Your account already has a same-side position, so the catch-up can’t be calculated."
 
 msgid "tr.start.heldWait"
 msgstr "Amounts saved, but the catch-up orders weren't sent. No orders until a new signal. {why}"
@@ -15279,16 +15515,16 @@ msgid "pbn.btn.view"
 msgstr "View Plan"
 
 # 方案狀態橫幅的 pbn_shown／pbn_click／pbn_close:只記狀態類別、門檻、級別與鈕的種類,不帶金額與時刻。隱私政策附錄那句由 Wei 定稿
-msgid "priv.c.feat.15"
+msgid "priv.c.feat.16"
 msgstr "Plan notices: whether shown, clicked or dismissed, and the status category, never amounts"
 
-# 接資料批 1(spec agent-data-sources-2026-12-03;設計 data-sources-batch1-2026-12-03):左下選單「報告」下面那一列、資料頁標題、返回鈕
+# 接資料批 1(spec agent-data-sources-2026-12-03;設計 data-sources-batch1-2026-12-03):側欄最下面那一列、頁標題、返回鈕
 msgid "ud.nav"
-msgstr "Data"
+msgstr "Data Collection"
 
-# 選單「資料」列尾的灰字(資料頁清單上過期或失敗的筆數,兩種都中算一筆;暫停不算;做法同「帳號與方案」列尾;設計 avatar-menu-count-0171)
-msgid "ud.staleTail"
-msgstr "{n} need attention"
+# 側欄「資料收集」亮紅點時,滑過與讀屏念的字(清單上有過期或失敗的;暫停不算;不寫數量)
+msgid "ud.attn"
+msgstr "Data needs attention"
 
 # 資料頁右上描邊鈕,也是新增框的標題(文案密度 #1:框標題同按下去的鈕)
 msgid "ud.add"
@@ -15702,12 +15938,12 @@ msgstr "Filled {start}–{end}, {n} rows."
 msgid "ud.rc.fillForced"
 msgstr "Filled {start}–{end} anyway, {n} rows; dates that differed kept their values."
 
-# 設定 › 隱私「用了哪些功能」第 16 行(接資料批 1 的 ud_* 與 ud_stale_shown;canon 登記表語意欄寫這個行號)
-msgid "priv.c.feat.16"
-msgstr "Data page: adding data, filling history, adding keys and notices, never names, values or keys"
-
-# 設定 › 隱私「用了哪些功能」第 17 行(agent 改這台電腦側欄資料夾的 sfolder_agent;canon 登記表語意欄寫這個行號)
+# 設定 › 隱私「用了哪些功能」第 17 行(接資料批 1 的 ud_* 與 ud_stale_shown;canon 登記表語意欄寫這個行號)
 msgid "priv.c.feat.17"
+msgstr "Data Collection page: adding data, filling history, adding keys and notices, never names, values or keys"
+
+# 設定 › 隱私「用了哪些功能」第 18 行(agent 改這台電腦側欄資料夾的 sfolder_agent;canon 登記表語意欄寫這個行號)
+msgid "priv.c.feat.18"
 msgstr "Sidebar folders: the result type when AI sorts your strategies, never names"
 
 # 補歷史框第二步起標題列左側的圖示鈕(aria-label 與 title;設計補件「上一步」是全站框的新慣例,canon 提案 2)
@@ -16093,38 +16329,38 @@ msgstr "Error Log"
 
 msgid "sc.msgFix.gate"
 msgstr "The collection script of data \"{name}\" ({id}) fails the new check. Read lib.collect log {id}, fix it and try it."
-msgid "priv.c.feat.18"
+msgid "priv.c.feat.19"
 msgstr "TOUCHANCE quotes: the connect check's result type, connecting and disconnecting, never prices"
 
 # 0.2.0 團隊主機的埋點(team_action／team_join_confirmed／team_member_removed／team_ai_payer_empty);開關 TEAM_ON 關著時不列(app.js privPaint)
-msgid "priv.c.feat.19"
+msgid "priv.c.feat.20"
 msgstr "Team: action types such as create, approve and remove, never names or amounts"
 
 # feature_used chat_sent 的 src(值與送出點見 api openclaw/desktop_telemetry_registry.json 的 chat_sent);只記類別,不含句子
-msgid "priv.c.feat.20"
+msgid "priv.c.feat.21"
 msgstr "Sending a message: how it was sent, e.g. typed, by a button or automatically"
 
 # 0.2.3 選擇策略的自動重跑回測(api desktop_telemetry pick_auto_block／pick_auto_retry 的 code、feature_used 的 pick_auto_wait／pick_fix_ask);只記原因類別,不含策略名
-msgid "priv.c.feat.21"
+msgid "priv.c.feat.22"
 msgstr "Pick Strategies: why an automatic backtest update was blocked and Run Again presses, never strategy names"
 
-msgid "priv.c.feat.22"
+msgid "priv.c.feat.23"
 msgstr "Auto-trading overview: expanding more metrics, signing in or opening settings, and transfer adjustment actions, never amounts or dates"
 
-msgid "priv.c.feat.25"
+msgid "priv.c.feat.26"
 msgstr "Forms to fill in: number of questions, whether you changed a suggestion or typed, error type, never the content"
 
 # 用戶自己的 TradingView 圖表(renderer/tv-draw.js);字照設計稿 privacy-lines-and-bad-key-copy-2026-12-24 §4.2。26 是富邦那條分支的
-msgid "priv.c.feat.27"
+msgid "priv.c.feat.28"
 msgstr "TradingView: opening the chart and sending a pasted drawing, never the content or symbol"
 
-msgid "priv.c.feat.28"
+msgid "priv.c.feat.29"
 msgstr "Data Blave lacks for a drawing: market, interval and what’s missing, never the symbol"
 
-msgid "priv.c.feat.29"
+msgid "priv.c.feat.30"
 msgstr "Web pages you have open: the type of action the AI took and whether it’s TradingView, never the address or content"
 
-msgid "priv.c.feat.30"
+msgid "priv.c.feat.31"
 msgstr "Auto-trading notifications: which type and roughly how many, never the content, symbol, account or exchange"
 
 msgid "tc.name"
@@ -17167,6 +17403,10 @@ msgstr "Nothing is being sent, including exits and stops. Once it’s fixed, pre
 msgid "macct.rej.unavailableC"
 msgstr "The cloud machine can’t add accounts right now."
 
+# 雲端視角新增帳戶、主機的程式真的太舊時才用(trade.js trAcctRefuseText)
+msgid "macct.rej.oldC"
+msgstr "Update your server first to add accounts."
+
 msgid "macct.rej.limitC"
 msgstr "The cloud machine holds at most {n} accounts."
 
@@ -17342,19 +17582,19 @@ msgstr "The order program has a problem. Update Blave and try again."
 msgid "macct.rej.rejected"
 msgstr "The exchange didn’t accept this key, so it wasn’t saved. Check the key’s settings and try again."
 
-# 隱私 › 會收 › 用了哪些功能 第 23 條:多帳戶六個事件 macct_*(0.2.5;草稿待設計師定稿,隱私權政策同步由主 session 安排)
-msgid "priv.c.feat.23"
+# 隱私 › 會收 › 用了哪些功能 第 24 條:多帳戶六個事件 macct_*(0.2.5;草稿待設計師定稿,隱私權政策同步由主 session 安排)
+msgid "priv.c.feat.24"
 msgstr "Multiple accounts: adding, removing, starting, pausing, confirming, replacing keys, switching, saving amounts, and refusal categories, never account names or amounts"
 
 # 搬 MultiCharts 策略(mc_import／mc_data):只記讀到、部分、沒讀到
-msgid "priv.c.feat.24"
+msgid "priv.c.feat.25"
 msgstr "Moving a MultiCharts strategy: whether its source code and history could be read, never names"
 
-# 隱私 › 會收 › 用了哪些功能 第 26 條:四家期貨商的連接步驟(pres_*／capl_*／sinf_*／fubf_*)。字句不點名。
+# 隱私 › 會收 › 用了哪些功能 第 27 條:四家期貨商的連接步驟(pres_*／capl_*／sinf_*／fubf_*)。字句不點名。
 # 富邦開放那天(FUBON_LOCAL_ON 翻開)換成這句,tests/check_shell_fubon_local.js 的旗標那格會要求:
 #   Connecting a futures broker: which one, which step, and why it failed, never account, password or certificate
-msgid "priv.c.feat.26"
-msgstr "Connecting a futures broker: which one and which step you reached, never account, password or certificate"
+msgid "priv.c.feat.27"
+msgstr "Connecting a futures broker: which one, which step, and why it failed, never account, password or certificate"
 
 # 多帳戶 F 第三刀(設計師 12-19 定稿):暫停這個帳戶框(沿用 trAskStop)拆兩段的第一段(= 網頁 workspace_acct_stop_all_self)
 msgid "macct.stopLead"
@@ -17622,10 +17862,34 @@ msgid "xw.occupied"
 msgstr "Your own closing order is holding the contracts."
 
 msgid "xw.occupiedDo"
-msgstr "Cancel it in the CoinW app and Blave closes next round."
+msgstr "Cancel it in the {venue} app and Blave closes next round."
 
 msgid "xw.occupiedOff"
-msgstr "Cancel it in the CoinW app, but Blave won’t close the position afterwards."
+msgstr "Cancel it in the {venue} app, but Blave won’t close the position afterwards."
+
+msgid "xw.settling"
+msgstr "{venue} is settling and isn’t taking orders."
+
+msgid "xw.settlingDo"
+msgstr "Close it again in a few minutes."
+
+msgid "xw.region"
+msgstr "{venue} isn’t taking orders because of a region restriction."
+
+msgid "xw.regionOut"
+msgstr "Close it yourself in the {venue} app, Blave’s part only."
+
+msgid "xw.regionOutAll"
+msgstr "Close it yourself in the {venue} app."
+
+msgid "xw.regionAgain"
+msgstr "Blave retries every round and stops once you’ve closed it."
+
+msgid "xw.held"
+msgstr "New entries are on hold"
+
+msgid "xw.heldWhy"
+msgstr "Blave tries again from time to time and resumes once orders go through."
 
 # 平倉送不出去而且不會自己好(order_errors[] 的 wont_clear):字照同一份 §7。帳戶模式(xw.wcMode、wcOkxDo、wcBitgetDo)還沒定稿,只換這幾句
 msgid "xw.reduced"

@@ -4,7 +4,7 @@
 // 輸入是 cdp.js 在 isolated world 讀出來的節點描述(describe()),頁面腳本改不到那個世界的 DOM 原型。
 "use strict";
 const { realLink, face } = require("./inpage");
-const { writeWord } = require("./writewords");
+const { writeWord, sendWord } = require("./writewords");
 
 // 按鈕名稱命中就停下來請用戶按(多語;英文按字界比對,中日韓按子字串)。
 const ACTION_WORDS_EN = [
@@ -148,6 +148,12 @@ function sensitiveField(d) {
   return SENSITIVE_WORDS.test(all) || SENSITIVE_TEXT.test([d.title, d.labelledBy].filter(Boolean).join(" ")) || bareCode(d, all);
 }
 
+/** 這一步要用戶自己填密碼或驗證碼:元素在有密碼欄的表單裡,或本身就是敏感欄位。只影響狀態列怎麼寫,不影響分級 */
+const wantsSecret = (d) => !!d && (!!d.formHasPassword || (editableField(d) && sensitiveField(d)));
+
+/** 這一下是把東西送出去:表單的送出鈕,或名稱是送出、留言、發文、回覆。同上,只影響狀態列怎麼寫。看不到裡面的(iframe、closed shadow root)不猜 */
+const sendsOff = (d) => !!d && d.tag !== "iframe" && !d.opaque && (!!d.isSubmit || allNames(d).some(sendWord));
+
 /** 兩次 describe 是不是同一個東西(inpage.js face) */
 const sameFace = (a, b) => !!a === !!b && face(a) === face(b);
 
@@ -273,4 +279,4 @@ function captureBlank(bm, w, h) {
   return bg && !near(bg.c, base, CAPTURE_CUT_DIFF) ? "cut" : null;
 }
 
-module.exports = { classify, sameFace, captureFit, captureDrift, capturePoints, captureCovered, captureBlank, CAPTURE_DRIFT_MAX, sensitiveField, actionWord, searchContext, editableField, buttonLike, realLink, ACTION_WORDS_EN, ACTION_WORDS_CJK };
+module.exports = { classify, sameFace, captureFit, captureDrift, capturePoints, captureCovered, captureBlank, CAPTURE_DRIFT_MAX, sensitiveField, wantsSecret, sendsOff, actionWord, searchContext, editableField, buttonLike, realLink, ACTION_WORDS_EN, ACTION_WORDS_CJK };

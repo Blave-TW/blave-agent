@@ -364,6 +364,16 @@ contextBridge.exposeInMainWorld("blave", {
   browserPrefsSet: (p) => ipcRenderer.invoke("browser-prefs-set", p),
   browserClear: () => ipcRenderer.invoke("browser-clear"),
   tvOpen: () => ipcRenderer.invoke("tv-open"),
+  // 靈感捕捉(main.js「靈感捕捉」、browser/hub.js):key 只有 tv / web;歷史的列不帶網址,開來源送編號
+  hubOpen: (key) => ipcRenderer.invoke("hub-open", key),
+  tvSigned: () => ipcRenderer.invoke("tv-signed"),
+  ideaList: () => ipcRenderer.invoke("idea-list"),
+  ideaOpen: (id) => ipcRenderer.invoke("idea-open", id),
+  ideaOpenLink: (url) => ipcRenderer.invoke("idea-open-link", url),
+  ideaDelete: (id) => ipcRenderer.invoke("idea-delete", id),
+  ideaUndo: (id) => ipcRenderer.invoke("idea-undo", id),
+  ideaUndoClear: () => ipcRenderer.send("idea-undo-clear"),
+  onIdeasChanged: (fn) => ipcRenderer.on("ideas-changed", () => fn()),
   browserChartOpen: (sessionId) => ipcRenderer.invoke("browser-chart-open", sessionId),
   pineInstall: (ref) => ipcRenderer.invoke("pine-install", ref ? { session: ref.session, id: ref.id, strategy: ref.strategy } : null),
 });

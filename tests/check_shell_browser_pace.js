@@ -79,8 +79,8 @@ app.setPath("userData", fs.mkdtempSync(path.join(os.tmpdir(), "blave-pace-")));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 process.on("unhandledRejection", (e) => { console.log("UNHANDLED:", String(e)); app.exit(3); });
 app.whenReady().then(async () => {
-  const win = new BrowserWindow({ width: 1200, height: 800, show: false });
-  win.showInactive();   // 要看得到才收得到真的鍵盤事件;不搶前景
+  const win = new BrowserWindow({ width: 1200, height: 800, show: false, focusable: false, opacity: 0, skipTaskbar: true });
+  win.setIgnoreMouseEvents(true); win.showInactive();   // 要顯示才收得到真的鍵盤事件;全透明、點不到、不搶前景
   await win.loadURL("data:text/html,<p>host</p>");
   const srv = require("http").createServer((req, res) => {
     res.writeHead(200, { "content-type": "text/html" });

@@ -262,7 +262,8 @@ const ackCalls = (w) => w.posts.filter((p) => p.u.indexOf("/ack") >= 0).length;
         V("ValueError: no permission check exists for okx on this workspace (run 更新 blave agent first) — not saved").code === "NO_CHECK"
         && V("ValueError: REJECTED: okx did not accept this key (RuntimeError: 50113) — not saved").code === "REJECTED"
         && V("ValueError: UNKNOWN: okx's account answer could not be read — not saved").code === "UNKNOWN"
-        && V("RuntimeError: wrapped ValueError: LIB_BROKEN: x").code === "SEND_FAILED"); }
+        && V("RuntimeError: wrapped ValueError: LIB_BROKEN: x").code === "SEND_FAILED");
+      { const x = V("ValueError: CLOCK: this computer's clock is too far off kucoin's — not saved"); t("本機綁定 CLOCK:自己的代號(畫面講這台電腦的時間),不是交易所拒絕", x.ok === false && x.code === "CLOCK" && JSON.stringify(x.detail) === "{}"); } }
     t("連接結果:被拒原文用這一次送出的金鑰值再遮一次(模擬那三個不是祕密,不遮)", (() => {
       const r = M.interpretConnect({ ok: false, kind: "rejected", error: "boom KEYaaaaaaaa / SECbbbbbbbb paper" }, { BINANCE_API_KEY: "KEYaaaaaaaa", BINANCE_SECRET_KEY: "SECbbbbbbbb", PAPER_API_KEY: "paper" });
       return r.code === "REJECTED" && !/KEYaaaaaaaa|SECbbbbbbbb/.test(r.detail.error) && /paper/.test(r.detail.error); })()

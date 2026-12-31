@@ -67,7 +67,7 @@ app.whenReady().then(async () => {
     "app.js: faultCard().set": "engineFailed／minv", "engine.js: c = faultCard()": "engWarn", "app.js: dataCard = faultCard()": "dataCard", "app.js: c = faultCard()": "plan.done", "app.js: acctCard = faultCard()": "acctCard", "app.js: card = faultCard()": "addFault", "errreport.js: card = faultCard()": "errReport",
     // 0.1.57 改價 v3:planv3.js 的每一行(付款回程、額度提示、付了主機還沒開機…)都經 p3Card 這一處開卡
     "planv3.js: c = faultCard()": "p3Card",
-    "tv-draw.js: addMsg(\"sys\", t(\"tv.sending\")": "tvBusy" };
+    "tv-draw.js: addMsg(\"sys\", t(\"tv.sending\")": "tvBusy", "inspiration.js: addMsg(\"sys\", t(\"tv.sending\")": "tvBusy" };
   const unknown = [...new Set(sites)].filter((x) => !EMIT[x]), gone = Object.keys(EMIT).filter((x) => !sites.includes(x));
   ok("③ 每一處畫聊天系統行／卡的原始碼都在 EMIT 表、都有情境(" + new Set(sites).size + " 處)", !unknown.length && !gone.length, JSON.stringify({ unknown, gone }));
   const bareSet = [];

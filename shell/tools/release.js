@@ -41,7 +41,6 @@ function resolveTrack(env) {
 }
 
 const die = (m) => { console.error("\n✗ " + m); process.exit(1); };
-const step = (m) => console.log("\n▸ " + m);
 const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { cwd: SHELL, stdio: ["ignore", "pipe", "inherit"], encoding: "utf8", ...opts });
 const semver = (v) => (/^(\d+)\.(\d+)\.(\d+)$/.exec(v) || []).slice(1).map(Number);
 const newer = (a, b) => { const x = semver(a), y = semver(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
@@ -106,6 +105,87 @@ function pythonGate(repo, env) {
     return res;
   } finally { fs.rmSync(clone, { recursive: true, force: true }); }
 }
+/* 正式軌認測試軌的閘門結果(tests/check_shell_release_gate_reuse.js):同一台打包機、同一顆 commit、同一套環境,測試軌真的發出去、
+   閘門兩段都綠,正式軌就不再跑那兩段(驗一次、升級同一顆;打包與產物檢查照跑)。測試軌寫紀錄,只有正式軌讀;略過與否只在 main() 決定,
+   pythonGate 不知道有這回事(runtime 發版也叫它)。任何一項不符、紀錄不在、讀不懂、過了那一天 → 照舊全跑。 */
+const GATE_TRACK = "desktop/mac-test", GATE_SCHEMA = 1;
+const gateRecordFile = (version, head) => path.join(os.homedir(), ".config", "blave", `desktop-gate-${version}-${head}.json`);
+const taipeiDay = (ms) => new Date(ms + 8 * 3600e3).toISOString().slice(0, 10);
+const sha16 = (s) => crypto.createHash("sha256").update(s).digest("hex").slice(0, 16);
+// 會改變測試跑哪些段的環境變數。兩條軌本來就不同的、憑證、下面自己有一欄的不算;值只留雜湊(紀錄會整份印進 log)
+const GATE_ENV = /^(BLAVE_(?!RELEASE_|UPDATE_URL$|MAC_IDENTITY$|API_DIR$|WEB_DIR$|SPECS_DIR$|VENDOR_PYTHON$)\w*|ONLY|SHOW|TZ|CODEX_BIN|NODE_OPTIONS|NODE_PATH|PYTHONPATH)$/;
+// 直譯器的版本與裝了哪些套件
+const GATE_PY = "import importlib.metadata as m, json, sys; print(json.dumps([sys.version, sorted({f\"{d.metadata['Name']}=={d.version}\" for d in m.distributions()})]))";
+// 閘門的結果靠哪些東西成立。有一項問不出來就丟例外 = 不能沿用、也不能留紀錄。對照目錄與直譯器的預設同 pythonGate
+function gateFacts(repo, version, env) {
+  const ask = (cmd, args, cwd, e) => execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 << 20, ...(e ? { env: e } : {}) }).trim();
+  const tree = (dir) => {
+    if (!path.isAbsolute(dir)) throw new Error(`${dir} 不是絕對路徑`);
+    const p = fs.realpathSync(dir);
+    if (fs.realpathSync(ask("git", ["rev-parse", "--show-toplevel"], p)) !== p) throw new Error(`${p} 不是一個 repo 的根目錄`);
+    if (ask("git", ["status", "--porcelain"], p)) throw new Error(`${p} 的工作樹不乾淨`);
+    return { path: p, head: ask("git", ["rev-parse", "HEAD"], p) };
+  };
+  const up = path.dirname(path.resolve(repo)), py = env.PYTHON || path.join(repo, ".venv", "bin", "python");
+  const [pyVersion, packages] = JSON.parse(ask(py, ["-c", GATE_PY], os.tmpdir(), { PATH: env.PATH || "", HOME: env.HOME || "" }));
+  if (!packages.length) throw new Error(`${py} 問不出裝了哪些套件`);
+  // 打包用的套件與隨包直譯器都不在 git 裡。照同一份鎖定檔重裝,內容不變,所以連裝的時間也比:npm 裝完寫 .package-lock.json、fetch-python.sh 抓完寫 .blave-pbs
+  const sum = (f) => sha16(fs.readFileSync(f)), when = (f) => new Date(fs.statSync(f).mtimeMs).toISOString();
+  const mods = path.join(repo, "shell", "node_modules"), vend = path.join(repo, "shell", "vendor"), vp = env.BLAVE_VENDOR_PYTHON || vendorPython(repo);
+  const exe = (d) => [path.join(d, "bin", "python3"), path.join(d, "python.exe")].find((f) => fs.existsSync(f)) || path.join(d, "bin", "python3");
+  const pythons = (fs.existsSync(vend) ? fs.readdirSync(vend) : []).filter((n) => n.startsWith("python-")).sort();
+  return {
+    version, repo: tree(path.resolve(repo)), api: tree(env.BLAVE_API_DIR || path.join(up, "api")), web: tree(env.BLAVE_WEB_DIR || path.join(up, "web")),
+    specs: env.BLAVE_SPECS_DIR || path.join(up, ".claude", "output", "specs"),
+    python: { path: path.resolve(py), real: fs.realpathSync(py), version: pyVersion, packages: packages.length, packagesHash: sha16(packages.join("\n")) },
+    node: { version: process.version, path: fs.realpathSync(process.execPath) },
+    electron: fs.readFileSync(path.join(mods, "electron", "dist", "version"), "utf8").trim(),
+    nodeModules: { hash: sum(path.join(mods, ".package-lock.json")), installedAt: when(path.join(mods, ".package-lock.json")) },
+    vendorPython: { path: vp, hash: vp && sum(vp) },
+    vendor: Object.fromEntries(pythons.map((n) => { const d = path.join(vend, n), mark = path.join(d, ".blave-pbs"); return [n, { hash: sum(exe(d)), source: sum(mark), fetchedAt: when(mark) }]; })),
+    env: Object.fromEntries(Object.keys(env).filter((k) => GATE_ENV.test(k)).sort().map((k) => [k, sha16(env[k])])),
+  };
+}
+const flat = (o, at = "") => (o && typeof o === "object" ? Object.keys(o).flatMap((k) => flat(o[k], at ? at + "." + k : k)) : [[at, JSON.stringify(o)]]);
+// 兩份事實哪幾欄不一樣(只有一邊有的也算)
+function gateDiff(a, b) {
+  const x = new Map(flat(a)), y = new Map(flat(b));
+  return [...new Set([...x.keys(), ...y.keys()])].filter((k) => x.get(k) !== y.get(k));
+}
+// 回 { record } 或 { why }(= 全跑,why 是印出來的原因)。jsCount = 這一顆的 JS 閘門有幾支
+function gateReuse(file, facts, jsCount, now) {
+  try {
+    let st; try { st = fs.lstatSync(file); } catch (e) { return { why: e.code === "ENOENT" ? "沒有這一顆的測試軌紀錄" : "紀錄讀不到(" + e.code + ")" }; }
+    if (!st.isFile() || st.uid !== process.getuid() || st.mode & 0o077) return { why: "紀錄檔的權限或擁有者不對" };
+    const r = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (!r || r.schema !== GATE_SCHEMA || r.track !== GATE_TRACK || !r.facts || typeof r.facts !== "object") return { why: "紀錄的格式不對" };
+    const diff = gateDiff(r.facts, facts);
+    if (diff.length) return { why: "跟測試軌那次不一樣:" + diff.join("、") };
+    if (!r.js || !(jsCount > 0) || r.js.passed !== jsCount || !Array.isArray(r.js.skipped)) return { why: "JS 那段的結果不完整" };
+    const m = /^(\d+) 支:(\d+) 綠 \/ 0 紅 \/ 0 整支 SKIP/m.exec((r.python || {}).summary || "");
+    if (!m || m[1] !== m[2] || !(Number(m[1]) > 0)) return { why: "Python 那段的結果不完整" };
+    // 有些測試看現在的時間:從開始跑到寫下紀錄、到這一次讀,都要在同一個台北日曆日
+    const t = [r.startedAt, r.writtenAt].map(Date.parse).concat(now);
+    if (!t.every(Number.isFinite) || t[0] > t[1] || t[1] > t[2] || t.some((x) => taipeiDay(x) !== taipeiDay(now))) return { why: "不是今天(台北)跑的" };
+    return { record: r };
+  } catch (e) { return { why: "紀錄讀不懂(" + e.message + ")" }; }
+}
+function writeGateRecord(file, record) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = `${file}.${process.pid}`;
+  try { fs.writeFileSync(tmp, JSON.stringify(record, null, 2) + "\n", { flag: "wx", mode: 0o600 }); fs.renameSync(tmp, file); } finally { fs.rmSync(tmp, { force: true }); }
+}
+/* 每一步印起訖(台北時間)。那兩行縮排、不重複步驟的字:看進度的工具認的是「▸」開頭的那一行與它的字。
+   end 給 process 的 exit 事件:停在哪一步、那一步跑了多久也印得出來 */
+const took = (ms) => `${Math.floor(ms / 60000)} 分 ${Math.floor(ms / 1000) % 60} 秒`;
+function stepper(say, now) {
+  const hms = (t) => new Date(t + 8 * 3600e3).toISOString().slice(11, 19);
+  let at = null;
+  const end = () => { if (at === null) return; const t = now(); say(`  迄 ${hms(t)}(${took(t - at)})`); at = null; };
+  return { end, step: (m) => { end(); say("\n▸ " + m); at = now(); say(`  起 ${hms(at)}`); } };
+}
+// 螢幕鎖著時 macOS 不畫視窗、真按鍵送不到,開視窗的測試會紅得像產品壞了。問不出來就當沒鎖,照跑
+const screenLocked = (ask = () => execFileSync("/usr/sbin/ioreg", ["-n", "Root", "-d1"], { encoding: "utf8" })) => { try { return /"CGSSessionScreenIsLocked"\s*=\s*Yes/.test(ask()); } catch (_) { return false; } };
 const LOCK = path.join(SHELL, "dist", ".release.lock");
 // EPERM = 程序存在但不是我們的(例如另一個使用者跑的),也算活著
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
@@ -193,6 +273,8 @@ async function main() {
   if (!semver(version || "").length) die("用法:node tools/release.js <A.B.C> [--dry-run] [--first-release]   (版號必須是嚴格的三段數字:Squirrel 的防降版要求)");
   // 任何檢查之前先上鎖(演練也上):第二支起來就停在這,不會跑到打包、公證
   takeLock(version);
+  const { step, end } = stepper(console.log, Date.now);
+  process.on("exit", end);
   let restore = () => {};   // 寫了版號之後才有東西可還原(下面重新指定)
   for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143]]) process.on(sig, () => { restore(); process.exit(code); });
   // 產物是 universal(一份同時給 Apple Silicon 與 Intel),但發版流程只在 arm64 打包機驗過:Rosetta 下的 node 直接擋
@@ -238,16 +320,41 @@ async function main() {
   }
 
   step("閘門測試");
-  // 測試預設不起 Electron(tests/_electron_gate.js);發版要完整跑,只在這裡起的子行程帶開關。印出守門那行 SKIP = 有一段沒跑到,不放行
-  for (const t of fs.readdirSync(path.join(REPO, "tests")).filter((f) => /^(check_shell_.*|check_version_matrix_shell|check_tests_window_guard)\.js$/.test(f) && f !== "check_shell_paths.js")) {
-    let out = "";
-    try { out = run(process.execPath, [path.join(REPO, "tests", t)], { stdio: "pipe", env: { ...process.env, BLAVE_TEST_WINDOW: "1", ELECTRON_ENABLE_STACK_DUMPING: "1" } }); } catch (e) { die(`${t} 沒過(${e.signal ? "被訊號結束:" + e.signal : "結束碼 " + e.status}):\n${e.stdout || ""}${e.stderr || ""}`); }
-    if (/SKIP \(set BLAVE_TEST_WINDOW=1/.test(out)) die(`${t} 的 Electron 那段沒跑到:\n${out}`);
+  const jsTests = fs.readdirSync(path.join(REPO, "tests")).filter((f) => /^(check_shell_.*|check_version_matrix_shell|check_tests_window_guard)\.js$/.test(f) && f !== "check_shell_paths.js");
+  const look = () => { try { return { facts: gateFacts(REPO, version, process.env) }; } catch (e) { return { why: "環境問不齊(" + e.message.split("\n")[0] + ")" }; } };
+  const startedAt = Date.now(), was = look();
+  const reuse = track.test ? {} : was.facts ? gateReuse(gateRecordFile(version, was.facts.repo.head), was.facts, jsTests.length, startedAt) : was;
+  let record = null;   // 測試軌兩段都綠才有;真的發出去之後才寫
+  if (reuse.record) {
+    console.log("  測試軌今天對同一顆、同一套環境跑過而且全綠,JS 與 Python 兩段不重跑。測試軌的紀錄:");
+    console.log(JSON.stringify(reuse.record, null, 2).replace(/^/gm, "    "));
+  } else {
+    if (reuse.why) console.log("  兩段都重跑,沒有沿用測試軌的結果:" + reuse.why);
+    if (screenLocked()) die("螢幕鎖著,開視窗的測試一定會紅。先解鎖,測試跑完前不要鎖螢幕,再跑一次同一個指令");
+    // 測試預設不起 Electron(tests/_electron_gate.js);發版要完整跑,只在這裡起的子行程帶開關。印出守門那行 SKIP = 有一段沒跑到,不放行
+    const spent = [], skipped = [];
+    for (const t of jsTests) {
+      let out = ""; const at = Date.now();
+      try { out = run(process.execPath, [path.join(REPO, "tests", t)], { stdio: "pipe", env: { ...process.env, BLAVE_TEST_WINDOW: "1", ELECTRON_ENABLE_STACK_DUMPING: "1" } }); } catch (e) { die(`${t} 沒過(${e.signal ? "被訊號結束:" + e.signal : "結束碼 " + e.status})${screenLocked() ? "。現在螢幕鎖著,很可能是這個原因:解鎖後再跑一次同一個指令" : ""}:\n${e.stdout || ""}${e.stderr || ""}`); }
+      if (/SKIP \(set BLAVE_TEST_WINDOW=1/.test(out)) die(`${t} 的 Electron 那段沒跑到:\n${out}`);
+      spent.push([t, Date.now() - at]);
+      const skips = out.split("\n").filter((l) => /^\s*SKIP\b/.test(l)).map((l) => l.trim().slice(4).trim());   // 認法同 tests/_run_all.py
+      if (skips.length) skipped.push({ test: t, skips });
+    }
+    const pyAt = Date.now();
+    console.log(`  JS 測試 ${spent.length} 支,${took(pyAt - startedAt)};最慢的:${spent.sort((a, b) => b[1] - a[1]).slice(0, 10).map(([t, ms]) => `${t} ${Math.round(ms / 1000)} 秒`).join("、")}`);
+    if (skipped.length) console.log(`  JS 有段落沒跑到的 ${skipped.length} 支(照舊算綠):\n` + skipped.map((x) => `    ${x.test}:${x.skips.join(";")}`).join("\n"));
+    console.log("  Python 測試(tests/check_*.py,在 HEAD 的暫存 clone 上跑,全套約 15 分鐘)");
+    const py = pythonGate(REPO, process.env);   // 給測試的環境由 _run_all.py 的白名單決定
+    if (py.error) die(py.error);
+    console.log(py.summary.replace(/^/gm, "  "));
+    console.log(`  Python 測試,${took(Date.now() - pyAt)}`);
+    if (track.test && !dry) {
+      const now = look(), diff = was.facts && now.facts ? gateDiff(was.facts, now.facts) : null;
+      if (diff && !diff.length) record = { schema: GATE_SCHEMA, track: track.prefix, facts: now.facts, startedAt: new Date(startedAt).toISOString(), js: { passed: spent.length, skipped }, python: { summary: py.summary } };
+      else console.log("  這次的結果不留給正式軌用:" + (diff ? "測試跑的時候換過 " + diff.join("、") : was.why || now.why));
+    }
   }
-  console.log("  Python 測試(tests/check_*.py,在 HEAD 的暫存 clone 上跑,全套約 15 分鐘)");
-  const py = pythonGate(REPO, process.env);   // 給測試的環境由 _run_all.py 的白名單決定
-  if (py.error) die(py.error);
-  console.log(py.summary.replace(/^/gm, "  "));
 
   step(gate.bump ? "寫入版號、打包(簽章 + 公證,要幾分鐘)" : "打包(簽章 + 公證,要幾分鐘)");
   const before = { pkg: fs.readFileSync(pkgPath, "utf8"), lock: fs.readFileSync(lockPath, "utf8") };
@@ -292,6 +399,7 @@ async function main() {
       fetchSha512: async (key) => { step("從正式網址把 zip 抓回來比對"); const r = await fetch(`${URL_BASE}/${path.basename(key)}`, { cache: "no-store" }); if (r.status !== 200) throw new Error(`正式網址上抓不到 zip(status ${r.status})。latest-mac.yml 還沒換,線上不受影響`); return crypto.createHash("sha512").update(Buffer.from(await r.arrayBuffer())).digest("base64"); },
     });
     // 從這裡開始新版已經對外:失敗只警告
+    if (record) try { writeGateRecord(gateRecordFile(version, record.facts.repo.head), { ...record, writtenAt: new Date().toISOString() }); } catch (e) { res.warnings.push("閘門結果沒有記下來,正式軌會照舊整套重跑:" + e.message); }
     try { aws(["cloudfront", "create-invalidation", "--distribution-id", DIST, "--paths", `/${track.prefix}/latest-mac.yml`, `/${track.prefix}/Blave-${arch}.dmg`]); } catch (e) { res.warnings.push("清 CDN 快取沒成功(yml 是 no-cache,通常不影響):" + e.message.split("\n")[0]); }
     let seen = null;
     for (let i = 0; i < 20 && seen !== version; i++) {
@@ -308,4 +416,4 @@ async function main() {
   }
 }
 if (require.main === module) main().catch((e) => die(e && e.stack || String(e)));
-module.exports = { uploadPlan, publish, newer, semver, mayRelease, resolveTrack, foreignFilesInApps, lockDecision, loadEnvFile, pythonGate, vendorPython, DEFAULTS };
+module.exports = { uploadPlan, publish, newer, semver, mayRelease, resolveTrack, foreignFilesInApps, lockDecision, loadEnvFile, pythonGate, vendorPython, screenLocked, gateFacts, gateDiff, gateReuse, gateRecordFile, writeGateRecord, stepper, DEFAULTS };

@@ -147,7 +147,7 @@ try {
       /win\.once\("ready-to-show", \(\) => \{ mainFirstPaint = true;/.test(cut(src, "function createWindow(")) && /gpuOffMark\(process\.platform, type, reason, !mainFirstPaint, GPU_BOOT\.off\)/.test(src)
       && /startStep\("gpu flag", gpuBootClear\);/.test(cut(src, "app.whenReady().then(")) && /app\.on\("will-quit", \(\) => startStep\("gpu ok run", gpuOkRun\)\);/.test(src)
       && src.indexOf('startStep("gpu flag", gpuBootClear)') > src.indexOf("const mainWin = createWindow();"));
-    t("寫旗標的那一支另外掛 listener;既有 crashWatch 那條原封不動(gpu_gone 遙測照舊)", /app\.on\("child-process-gone", \(_e, d\) => \{ try \{ childGoneNote\(d\); \} catch \(_\) \{/.test(src) && /app\.on\("child-process-gone", \(_e, d\) => \{ if \(!quitting\) crashWatch\(\)\.childGone\(d && d\.type, d && d\.reason\); \}\);/.test(src)); }
+    t("寫旗標的那一支另外掛 listener;既有 crashWatch 那條原封不動(gpu_gone 遙測照舊)", /app\.on\("child-process-gone", \(_e, d\) => \{ try \{ childGoneNote\(d\); \} catch \(_\) \{/.test(src) && /app\.on\("child-process-gone", \(_e, d\) => \{ if \(!quitting\) crashWatch\(\)\.childGone\(d && d\.type, d && d\.reason, d && d\.exitCode\); \}\);/.test(src)); }
 
   // ── ④ 主視窗 show:false + ready-to-show + 保底 ──
   const win = (vis = false) => { const w = new EventEmitter(); w.shown = 0; w.isDestroyed = () => false; w.isVisible = () => vis || w.shown > 0; w.show = () => { w.shown++; }; return w; };

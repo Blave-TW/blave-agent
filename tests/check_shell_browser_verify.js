@@ -131,10 +131,14 @@ async function pure() {
   const callSrc = cut(idx, "async function call(");
   const withTab = TOOLS.filter((x) => x.inputSchema.properties.tab).map((x) => x.name);
   const gated = callSrc.slice(callSrc.indexOf("const x = tabFor(args.tab); if (x.e) return x.e;\n    const { t, v } = x;"));
-  const own = { browser_open: /if \(args\.tab\) \{\s*const x = tabFor\(args\.tab\); if \(x\.e\) return x\.e;/, browser_close: /if \(name === "browser_close"\) \{[^\n]*if \(verifying\(t\)\) return ERR\("needs_user_verification"/, browser_wait: /if \(!v \|\| !inView\(t\) \|\| policy\.agent\(v\.wc\.getURL\(\)\) \|\| verifying\(t\) \|\| \(await pageNo\(t, v\)\)\) return true;/ };
-  const miss = withTab.filter((n) => (own[n] ? !own[n].test(n === "browser_wait" ? idx : callSrc) : !gated.includes('"' + n + '"')));
+  const own = { browser_open: /if \(args\.tab\) \{\s*const x = tabFor\(args\.tab\); if \(x\.e\) return x\.e;/, browser_close: /if \(name === "browser_close"\) \{[^\n]*if \(verifying\(t\)\) return ERR\("needs_user_verification"/, browser_wait: /if \(!v \|\| !inView\(t\) \|\| agentNo\(v\.wc\.getURL\(\), t\) \|\| verifying\(t\) \|\| \(await pageNo\(t, v\)\)\) return true;/,
+    // 存點子:還沒查分頁就分出去,而且那條路上沒有分頁、頁面、等用戶那一步可碰(真的跑一次在下面 ③ A)
+    idea_save: /async function counted\(name, args, ctx\) \{\n\s*if \(noLease\(name, turnOf\(ctx\)\)\) return direct\(name, args, ctx\);/ };
+  const direct = cut(idx, "function direct(") + fs.readFileSync(path.join(SHELL, "browser", "ideaturn.js"), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+  t("存點子那條路:認得出是它才分出去,整條沒有分頁、頁面、視窗、等用戶那一步", /const noLease = \(name, key\) => name === "idea_save" \|\|/.test(idx) && /if \(name !== "idea_save"\) return ERR\(/.test(direct) && !/\btabs\.(?!get\(String\(a\.tab\)\)|set\(alias, url\))|\bviews\b|webContents|\.wc\b|\bemit\(|userDone|\.need\b|firstUse|acquire|\bcur\b/.test(direct));
+  const miss = withTab.filter((n) => (own[n] ? !own[n].test(n === "browser_wait" || n === "idea_save" ? idx : callSrc) : !gated.includes('"' + n + '"')));
   t("列舉:帶 tab 的 " + withTab.length + " 支工具每一支都有擋(tabFor 在驗證頁回 needs_user_verification)", withTab.length >= 14 && miss.length === 0 && /if \(verifying\(t\)\) return \{ e: ERR\("needs_user_verification"/.test(cut(idx, "function tabFor(")), miss);
-  t("browser_tabs 對驗證頁只回主機名、不回標題", /const hide = held\(t\) \|\| !!policy\.agent\(url\) \|\| verifying\(t\);/.test(idx) && /const held = \(t\) => !!t\.userControl && !own\(t\);/.test(idx));
+  t("browser_tabs 對驗證頁只回主機名、不回標題", /const hide = held\(t\) \|\| !!agentNo\(url, t\) \|\| verifying\(t\);/.test(idx) && /const held = \(t\) => !!t\.userControl && !own\(t\);/.test(idx));
   // 畫面
   const br = fs.readFileSync(path.join(SHELL, "renderer", "browser.js"), "utf8"), css = fs.readFileSync(path.join(SHELL, "renderer", "browser.css"), "utf8");
   const F = (name) => new Function("BR", "brTab", "brBlockNew", "brAppend", "brObserve", "brAddRow", "scrollChat", "brPaintHead", cut(br, "function " + name + "(") + "; return " + name + ";");
@@ -146,12 +150,65 @@ async function pure() {
     t("狀態列「等你操作」:每一種要用戶做的事,接手前、接手後都算在等;回合結束就不算", bad.length === 0, bad);
     tabs.set("p", { id: "p", need: null, user: true }); tabs.set("q", { id: "q", need: null, user: false });
     t("狀態列「等你操作」:交還或略過之後不算;沒人要他做事、他自己接手的頁也不算", needs(["p", "q"]) === false && needs(["gone"]) === false); }
+  { const op = br.split("\n").find((l) => l.startsWith("const brUserOp = ")), what = (...xs) => { const tabs = new Map(xs.map((x, i) => ["p" + i, x])); return new Function("BR", op + "\n" + cut(br, "function brNeedWhat(") + "; return brNeedWhat();")({ cur: { live: true, ids: [...tabs.keys(), "gone"] }, tabs }); };
+    const N = (kind, o) => ({ need: { kind }, by: "agent", ...o }), S = { need: { kind: "action", send: true }, by: "agent" }, other = ["captcha", "login", "file", "consent", "confirm"];
+    t("狀態列寫哪一種:要按送出、要按一下;其他種類不寫", what(N("submit")) === "submit" && what(N("action")) === "action" && other.every((k) => what(N(k)) === "") && what() === "");
+    t("…用戶接手了就不寫;同時有兩種、或有一頁他在操作也不寫;兩頁同一種照寫", what(N("submit", { user: true })) === "" && what(N("submit"), N("action")) === "" && what(N("submit"), N("login")) === "" && what(N("submit"), { by: "agent", user: true }) === ""
+      && what(N("submit"), N("submit"), { by: "agent" }, { by: "user", user: true }) === "submit" && what(S, N("submit")) === "submit" && what(S, S) === "submit" && what(S, N("action")) === "" && what({ ...S, user: true }) === "" && what({ ...S, need: { ...S.need, secret: true } }) === "", [what(N("submit", { user: true })), what(N("submit"), N("submit"))]); }
+  { // 分頁牆標題列、讀屏、回合狀態列:同一件事同一句(跑真的 brOnEvent／brStat／actWant,字從字串表取)
+    const app = fs.readFileSync(path.join(SHELL, "renderer", "app.js"), "utf8"), TXT = new Function(fs.readFileSync(path.join(SHELL, "renderer", "strings.js"), "utf8") + "; return STRINGS;")(), op = br.split("\n").find((l) => l.startsWith("const brUserOp = "));
+    const known = app.split("\n").find((l) => l.startsWith("const actKnown = ")), el = (tag, cls, text) => ({ kids: text == null ? [] : [String(text)], append(...a) { this.kids.push(...a); }, setAttribute() {} }), flat = (n) => (typeof n === "string" ? n : n.kids.map(flat).join(""));
+    const world = (lang) => { const tabs = new Map(), BR = { cur: { live: true, ids: [] }, tabs }, said = [], stub = { BR, STRINGS: TXT, t: (k, v) => String(TXT[lang][k]).replace(/\{(\w+)\}/g, (m, n) => v[n]), brEl: el, document: { createDocumentFragment: () => el() }, srSay: (s) => said.push(s), trackFeature: () => {}, brVerifyRow: () => {}, brPaint: () => {}, setTimeout: () => 0, sessionId: null,
+        brTab: (id) => { if (!tabs.has(id)) { tabs.set(id, { id, by: "agent", ph: "open" }); BR.cur.ids.push(id); } return tabs.get(id); } };
+      const api = new Function(...Object.keys(stub), op + "\n" + known + "\n" + ["brOnEvent", "brNeedsUser", "brNeedWhat", "brWaitSay", "brStat"].map((n) => cut(br, "function " + n + "(")).join("\n") + cut(app, "function actWant(") + cut(app, "function actLabel(") + "; return { on: brOnEvent, wall: () => brStat(BR.cur, false), line: () => actLabel(actKnown(actWant({ running: new Map() }, 0, brNeedsUser() && (brNeedWhat() || true)))) };")(...Object.values(stub));
+      return { on: (id, type, kind) => api.on({ id, type, kind }), ev: (e) => api.on(e), head: () => flat(api.wall().kids[0]), line: api.line, said }; };
+    const WANT = { zh: { submit: "等你按送出", action: "等你按這一步", login: "等你操作", file: "等你操作", captcha: "等你操作", confirm: "等你操作" }, en: { submit: "Waiting for you to submit", action: "Waiting for your click", login: "Waiting for you", file: "Waiting for you", captcha: "Waiting for you", confirm: "Waiting for you" } };
+    const off = []; for (const lang of ["zh", "en"]) for (const kind of Object.keys(WANT[lang])) { const w = world(lang); w.on("p", "need_user", kind); const got = [w.head(), w.said.join(), w.line()]; if (got.some((x) => x !== WANT[lang][kind])) off.push([lang, kind, got]); }
+    t("分頁牆標題列、讀屏、狀態列同一句:要按送出、要按一下、其他種類,兩語都是", off.length === 0, off);
+    const w = world("zh"), both = () => [w.head(), w.line()].join(); w.on("p", "need_user", "submit"); w.on("q", "need_user", "action"); const mix = both() + "," + w.said[1]; w.on("q", "need_clear"); const one = both(); w.on("p", "user_takeover"); const took = both();
+    t("…兩種混在一起、用戶接手後三處一起回到「等你操作」;剩一種就跟著換", mix === "等你操作,等你操作,等你操作" && one === "等你按送出,等你按送出" && took === "等你操作,等你操作", [mix, one, took]);
+    { // 登入、註冊頁:從真的分級(gate.classify)接起,走真的 judge／refuse／afterAction 那一段與 needUser,再進畫面
+      const G = require(path.join(SHELL, "browser", "gate.js")), idx = fs.readFileSync(path.join(SHELL, "browser", "index.js"), "utf8"), cutAt = (head) => { const i = idx.indexOf(head); return cut(idx.slice(i), head); };
+      const run = async (step, d, late) => { const w = world("zh"), sent = [], v = {}, tab = { id: "p", alias: "t1" };
+        const stub = { t: tab, v, args: { ref: "e1" }, d, pos: null, b: 7, key: "Enter", gate: G, C: { scrub: (s) => s }, views: new Map(), markNeed: async () => {}, emit: (type, e) => { sent.push(Object.assign({ type }, e)); w.ev(sent[sent.length - 1]); }, ERR: (error, message, o) => Object.assign({ error }, o), MSG: {}, tally: () => {}, refused: () => ({ error: "refused" }), own: () => false, userField: () => false,
+          grade: (a, _t, _v, x, k) => G.classify(a, x, k), settle: async () => (late ? { kind: "submit" } : null), tidy: async () => {}, cur: {}, countGate: () => {}, blockedMsg: () => "" };
+        const src = cutAt("function needUser(") + cutAt("async function afterAction(") + cutAt("const judge = (x) => {") + ";" + cutAt("const refuse = (g) => {") + ";";
+        const f = new Function(...Object.keys(stub), src + "; return { judge, refuse, afterAction };")(...Object.values(stub));
+        const g = G.classify(step, d, "Enter"), r = late ? await f.afterAction(tab, v, "", null, false, d) : step === "press" ? f.judge({ desc: d }) : f.refuse(g);
+        return { g, r, ev: sent[0], say: [w.head(), w.said.join(), w.line()] }; };
+      const form = { inForm: true, formMethod: "post" }, field = (o) => ({ tag: "input", role: "textbox", type: "text", name: "", ...form, ...o }), btn = (name, o) => ({ tag: "button", role: "button", type: "", name, ...form, isSubmit: true, ...o }), pw = { formHasPassword: true };
+      const same = (r, kind, say) => !r.g.ok && r.g.kind === kind && r.ev && r.ev.kind === kind && r.r.error === "needs_user" && r.r.kind === kind && !("secret" in r.r) && r.say.every((x) => x === say);
+      const LOGIN = [["press", field({ type: "password", ...pw }), "submit"], ["press", field({ type: "email", fieldName: "email", ...pw }), "submit"], ["press", field({ label: "驗證碼" }), "submit"], ["press", field({ autocomplete: "one-time-code" }), "submit"],
+        ...["下一步", "Next", "Create account"].map((n) => ["click", btn(n, pw), "submit"]), ...["登入", "Log in", "註冊", "Continue"].map((n) => ["click", btn(n, pw), "action"])];
+      const wrong = []; for (const [step, d, kind] of LOGIN) { const r = await run(step, d); if (!same(r, kind, "等你操作") || r.ev.secret !== true) wrong.push([step, d.name || d.type, r]); }
+      t("登入、註冊頁(密碼、email、驗證碼欄按 Enter;下一步、建立帳號、登入、註冊、繼續):三處都寫「等你操作」,請求卡與回給 agent 的種類不變(" + LOGIN.length + " 種)", wrong.length === 0, wrong);
+      const plain = []; for (const [step, d, kind, say] of [["click", btn("Next"), "submit", "等你按送出"], ["press", field({ fieldName: "nickname" }), "submit", "等你按送出"], ["click", btn("Buy"), "action", "等你按送出"], ["click", btn("Buy", { inForm: false, isSubmit: false }), "action", "等你按這一步"], ["click", btn("登入", { inForm: false, isSubmit: false }), "action", "等你按這一步"]]) {
+        const r = await run(step, d); if (!same(r, kind, say) || "secret" in r.ev) plain.push([step, d.name, r]); }
+      t("…表單裡沒有密碼欄的照舊寫按送出、按這一步,事件不帶 secret", plain.length === 0, plain);
+      { // 按的是送出鈕:只有狀態字換成「等你按送出」;分級、請求卡、那一列、回給 agent 的都還是 action
+        const off = { inForm: false, isSubmit: false }, link = { tag: "div", role: "button", ...off }, bad = [], keep = [];
+        for (const n of ["送出", "提交", "留言", "發佈", "發布", "回覆", "送出回覆", "發表留言", "Submit", "Send", "Post", "Reply", "Comment", "Post comment", "Send message", "Add a comment", "送出 →"]) for (const [step, o] of [["click", {}], ["click", off], ["click", { ...link, name: "", ariaLabel: n }], ["press", off]]) {
+          const r = await run(step, btn(n, o)); if (!same(r, "action", "等你按送出") || r.ev.send !== true) bad.push([step, n, r]); }
+        t("按的是送出鈕(送出、留言、發佈、回覆、Submit、Send、Post、Reply;表單裡外、只有 aria-label、游標停在上面按 Enter):三處寫「等你按送出」,種類照舊是 action", bad.length === 0, bad);
+        for (const n of ["買入", "下單", "刪除", "確認", "Confirm", "Delete", "登入", "訂閱這個討論串", "Subscribe", "Like", "按讚", "Follow", "追蹤", "Join", "加入社團", "Repost", "轉發", "Report post", "$4.99"]) {
+          const r = await run("click", btn(n, off)); if (!same(r, "action", "等你按這一步") || "send" in r.ev) keep.push([n, r]); }
+        const frame = await run("click", { tag: "iframe", name: "Comment form", title: "Comment form" }), blind = await run("press", { tag: "div", name: "Reply", opaque: true }), pwSend = await run("click", btn("送出", pw)), file = await run("click", { tag: "input", type: "file", isFileInput: true, name: "Send file" });
+        t("…一般按鈕、看不到裡面按的是什麼的,照舊寫「等你按這一步」;有密碼欄的照舊「等你操作」;選檔不帶這一格", keep.length === 0 && [frame, blind].every((r) => same(r, "action", "等你按這一步") && !("send" in r.ev)) && same(pwSend, "action", "等你操作") && same(file, "file", "等你操作") && !("send" in file.ev), [keep, frame, blind, pwSend, file]); }
+      const js = await run("click", btn("Next", { ...pw, type: "button", isSubmit: false }), true), js0 = await run("click", btn("Next", { type: "button", isSubmit: false }), true);
+      t("…按得下去、之後才送出表單的:一樣看那顆在不在有密碼欄的表單裡", js.g.ok && js.ev.kind === "submit" && js.ev.secret === true && js.say.every((x) => x === "等你操作") && js.r.kind === "submit" && js0.say.every((x) => x === "等你按送出"), [js, js0]);
+      t("…動作做完、沒按到、按到一半變了,都把那個元素帶進 afterAction", /return afterAction\(t, v, before, key, false, f && f\.desc\);/.test(idx) && /return afterAction\(t, v, before, null, false, d\);\n  \}/.test(idx) && /await afterAction\(t, v, before, null, true, d\)/.test(idx)
+        && (idx.match(/return notLanded\(t, v, before, [^\n]*?, (?:f && f\.desc|d)\);/g) || []).length === 3 && (idx.match(/return notLanded\(/g) || []).length === 3); }
+    t("…舊字串拿掉、沒有人再用", !("br.waiting" in TXT.zh) && !("br.waiting" in TXT.en) && !/br\.waiting/.test(br)); }
+  { const foot = (kind) => new Function("t", "brUserOp", cut(br, "function brFoot(") + "; return brFoot;")((k) => k, () => false)({ need: { kind } });
+    t("那一列:要按一下跟要送出分開寫", foot("action") === "br.need.action" && foot("submit") === "br.need.submit" && foot("login") === "br.need.login" && foot("consent") === "br.need.submit"); }
   { const tab = { id: "p", ph: "open" }, tabs = new Map([["p", tab]]), BR = { cur: { live: true, ids: ["p"] }, tabs }, line = [], later = [], painted = [];   // 跑真的 brOnEvent
-    const stub = { BR, brTab: (id) => tabs.get(id), brVerifyRow: () => {}, brPaint: (id) => painted.push(id), srSay: () => {}, t: (s) => s, setTimeout: (f) => later.push(f), actApply: () => line.push(api.needs()), sessionId: null };
+    const stub = { BR, trackFeature: () => {}, brTab: (id) => tabs.get(id), brVerifyRow: () => {}, brPaint: (id) => painted.push(id), srSay: () => {}, brWaitSay: () => "", t: (s) => s, setTimeout: (f) => later.push(f), actApply: () => line.push(api.needs()), sessionId: null };
     const api = new Function(...Object.keys(stub), cut(br, "function brOnEvent(") + cut(br, "function brNeedsUser(") + "; return { on: brOnEvent, needs: brNeedsUser };")(...Object.values(stub));
     const say = (ev) => { painted.length = 0; api.on(Object.assign({ id: "p" }, ev)); later.splice(0).forEach((f) => f()); return [line[line.length - 1], painted.length]; };
     const a = say({ type: "need_user", kind: "login" }), b = say({ type: "page_closed" }), n = line.length, c = say({ type: "page_closed" });
-    t("agent 關掉在等用戶的那一頁:「等你操作」跟著收,那一列重畫;沒在等的頁關掉不動狀態列", String(a) === "true,1" && String(b) === "false,1" && !tab.need && line.length === n, [a, b, c, tab]); }
+    t("agent 關掉在等用戶的那一頁:「等你操作」跟著收,那一列重畫;沒在等的頁關掉不動狀態列", String(a) === "true,1" && String(b) === "false,1" && !tab.need && line.length === n, [a, b, c, tab]);
+    { say({ type: "need_user", kind: "submit" }); const k = line.length; say({ type: "user_takeover" }); const took = line.length, back = say({ type: "handback" }); const idle = line.length; say({ type: "user_takeover" });
+      t("用戶接手那一頁、交還:狀態列當場重寫;沒有頁在等的時候接手不動", took === k + 1 && back[0] === false && idle === took + 1 && line.length === idle, line); tab.user = false; } }
   t("請求卡:說明句帶搜尋引擎的名字;出口鈕的字與送出的選擇跟著引擎走(Google → 改用 DuckDuckGo / ddg;DuckDuckGo → 這次不搜尋 / skip)",
     /captcha: t\("br\.ask\.captcha\.p", \{ engine: sum \|\| "Google" \}\)/.test(br) && /t\(k !== "captcha" \? "br\.ask\.skip" : lastEngine \? "br\.ask\.noSearch" : "br\.ask\.ddg"\)/.test(br)
     && /browserUserDone\(x\.id, k === "captcha" && !lastEngine \? "ddg" : "skip"\)/.test(br));
@@ -168,11 +225,11 @@ async function pure() {
     && zh["br.ask.noSearch"] === "這次不搜尋" && en["br.ask.noSearch"] === "Skip this search" && !!zh["br.notif.captcha"] && !!en["br.notif.captcha"], [zh["br.need.captcha"], zh["br.ask.captcha.p"]]);
   const main = fs.readFileSync(path.join(SHELL, "main.js"), "utf8");
   t("系統通知:只在 app 不在前景時發、字還沒交過來不發、點了把視窗叫到前面;雲端視角送出的回合不問", /if \(kind !== "captcha" \|\| BrowserWindow\.getFocusedWindow\(\) \|\| !tmLabels\.br_captcha \|\| !Notification\.isSupported\(\)\) return false;/.test(main)
-    && /notify: browserNotify,/.test(main) && /beginTurn\(win, sessionId, \{ userSent: rec\.origin === "desktop", noUser: !!viewing && viewing\.env === "cloud", noVerify: note === "report_once" \|\| note === "report_recur", noImage: \/\^deepseek\(\\\/\|-\)\/\.test\([^\n]*?\) \}\)/.test(main) && /br_captcha: t\("br\.notif\.captcha"\)/.test(fs.readFileSync(path.join(SHELL, "renderer", "trade.js"), "utf8")));
+    && /notify: browserNotify,/.test(main) && /beginTurn\(win, sessionId, \{ userSent: rec\.origin === "desktop", noUser: !!viewing && viewing\.env === "cloud", noVerify: note === "report_once" \|\| note === "report_recur", noImage: \/\^deepseek\(\\\/\|-\)\/\.test\([^\n]*?\), find, libIds: [^\n]*? \}\)/.test(main) && /br_captcha: t\("br\.notif\.captcha"\)/.test(fs.readFileSync(path.join(SHELL, "renderer", "trade.js"), "utf8")));
   { const idx = fs.readFileSync(path.join(SHELL, "browser", "index.js"), "utf8");
     // QA 0.1.59 R3-14:新增報告框送出的回合撞到驗證頁,等人等了 3.5 分鐘、報告頁卡在「agent 寫作中」。這種回合不交給人等:同人不在,當場退路
     t("新增報告框的回合(只認 report_once／report_recur 兩個代號)遇到驗證頁不問:beginTurn 帶 noVerify、這一輪記下、present() 回 false(同雲端視角),不發 need_user／通知",
-      /const TURN_NOTES = \["report_once", "report_recur"\];/.test(main) && /noVerify: note === "report_once" \|\| note === "report_recur"/.test(main)
+      /const TURN_NOTES = \["report_once", "report_recur", "idea_find"\];/.test(main) && /noVerify: note === "report_once" \|\| note === "report_recur"/.test(main)
       && /noVerify: !!\(opts && opts\.noVerify\)/.test(idx) && /noVerify: p\.noVerify/.test(idx) && /if \(!cur \|\| cur\.noUser \|\| cur\.noVerify\) return false;/.test(idx)
       && /if \(!present\(\)\) \{ c\.verifyEnd = "absent"; return "absent"; \}[\s\S]{0,200}needUser\(t, "captcha"/.test(idx)); }
   // 規則
@@ -233,7 +290,8 @@ if (!process.versions.electron) {
       google: { name: "Google", host: /^g\.test$/, search: /^\/search/, url: (q) => "http://g.test/search?q=" + encodeURIComponent(q), verify: VF.ENGINES.google.verify },
       ddg: { name: "DuckDuckGo", host: /^d\.test$/, search: /^\//, url: (q) => "http://d.test/html/?q=" + encodeURIComponent(q), verify: VF.ENGINES.ddg.verify },
     };
-    const B = require(path.join(SHELL, "browser")).createBrowser({ electron, stateDir: path.join(tmp, "snaps"), reportsDir: path.join(tmp, "reports"), getWin: () => win, uiLang: () => "en", track: () => {}, version: "test",
+    const kept = [];
+    const B = require(path.join(SHELL, "browser")).createBrowser({ ideas: { add: (r) => { kept.push(r); return { ok: true, id: "x" }; } }, electron, stateDir: path.join(tmp, "snaps"), reportsDir: path.join(tmp, "reports"), getWin: () => win, uiLang: () => "en", track: () => {}, version: "test",
       reducedMotion: () => true, engines, userPresent: () => HERE, notify: (k) => notes.push(k) });
     const ctx = { live: () => true };
     const call = (n, a) => B._call(n, a || {}, ctx);
@@ -255,12 +313,16 @@ if (!process.versions.electron) {
     const ARGS = { browser_open: { url: "http://news-a.test/x", tab: alias }, browser_snapshot: { tab: alias }, browser_read: { tab: alias }, browser_get: { tab: alias, what: "text" }, browser_click: { tab: alias, ref: "@e1" },
       browser_fill: { tab: alias, ref: "@e1", text: "x" }, browser_type: { tab: alias, ref: "@e1", text: "x" }, browser_press: { tab: alias, key: "Enter" }, browser_scroll: { tab: alias, direction: "down" },
       browser_screenshot: { tab: alias }, browser_capture: { tab: alias, ref: "@e1", report: "r1" }, browser_back: { tab: alias }, browser_close: { tab: alias } };
-    const touching = TOOLS.map((x) => x.name).filter((n) => TOOLS.find((x) => x.name === n).inputSchema.properties.tab && n !== "browser_wait");
+    const touching = TOOLS.map((x) => x.name).filter((n) => TOOLS.find((x) => x.name === n).inputSchema.properties.tab && !["browser_wait", "idea_save"].includes(n));   // 這兩支不碰頁面,各自在下面驗
     const refused = [];
     for (const n of touching) { if (!ARGS[n]) { refused.push(n + ":no-args-in-test"); continue; } const r = J(await call(n, ARGS[n])); if (r.ok !== false || r.error !== "needs_user_verification") refused.push(n + ":" + (r.error || "ok")); }
     t("A 列舉 " + touching.length + " 支會碰頁面的工具:每一支都回 needs_user_verification,理由寫給模型看", touching.length >= 13 && refused.length === 0 && /robot check/.test(last.message) && /user's to do/.test(last.message), refused);
     let r = J(await call("browser_wait", { tab: alias, until: "text", value: "unusual traffic", timeout_s: 2 }));
     t("A browser_wait until=text 不拿驗證頁的字來試探(立刻回,不讀頁面);browser_tabs 不回標題", r.ok === true && (() => { const x = J({ content: [{ text: JSON.stringify(r) }] }).tabs[0]; return x.title === "" && x.url === "g.test"; })(), r);
+    { // 存點子:驗證頁當來源 → 退回、什麼都沒存;分頁、等用戶那一步、送畫面的事件一樣都沒動(頁面沒被碰由下面那條驗)
+      const look = () => JSON.stringify([B._tabs.all().map((x) => [x.id, x.alias, x.url, x.status, x.verify, x.need, x.userDone, x.userControl, x.readTurn, x.readEver]), B._cur().acted, sent.length, hits.length]), was = look();
+      const byTab = J(await call("idea_save", { idea: "x", name: "x", tab: alias })), byUrl = J(await call("idea_save", { idea: "x", name: "x", url: wc.getURL() }));
+      t("A idea_save 拿驗證頁當來源:退回、沒存;分頁沒動、等用戶那一步還在", byTab.error === "source_unread" && byUrl.error === "source_unread" && kept.length === 0 && look() === was && B._verifying(alias) === true, [byTab, byUrl, kept, was, look()]); }
     r = J(await call("browser_open", { url: "http://g.test/sorry/index?continue=x" }));
     t("A agent 不能自己開驗證頁的網址", r.ok === false && r.error === "invalid_args", r);
     const before = sent.filter((e) => e.type === "thumb").length;

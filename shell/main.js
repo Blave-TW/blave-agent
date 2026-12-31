@@ -466,6 +466,7 @@ function tm() {
     deviceType: () => _deviceKind,
     // 策略三步(strat_*):daemon 寫在狀態檔的 strategy_kinds(runtime/local_daemon.strategy_kinds);daemon 還沒起 / 舊版狀態檔沒有 → 這輪跳過
     strategies: () => (_tradeHost ? ((_tradeHost.status().report || {}).strategy_kinds || null) : null),
+    strategiesAt: () => (_tradeHost ? ((_tradeHost.status().report || {}).strategy_kinds_at || 0) * 1000 : 0),
     // 開發版(npm start、測試用的 BLAVE_HOME)不送:不然每次開發重啟都在灌正式的漏斗。要實測送出設 BLAVE_TELEMETRY=1
     post: (u, b) => (telemetryLive() ? postJSON(u, b) : Promise.resolve()),
   });
@@ -477,9 +478,10 @@ function tm() {
    tm() 建立時讀 app.getLocale(),ready 之前是空的、整則會被形狀檢查丟掉:ready 之前發生的等 ready 再送 */
 const sessionFile = () => path.join(BASE, "state", "session.json");   // BASE 在下面才宣告:用到時才算
 let quitDone = false;   // will-quit 之後:視窗、renderer、GPU 正在收,這時掛掉的不算當機
-function crashTrack(kind) {
+function crashTrack(kind, gone) {
   if (quitDone) return;
-  const go = () => { try { tm().track("app_crash", { kind }); } catch (_) { /* 追蹤永遠不能炸 */ } };
+  const extra = gone ? require("./telemetry").crashExtra({ ...gone, lock: app.hasSingleInstanceLock(), hwOff: GPU_BOOT.off }) : null;
+  const go = () => { try { tm().track("app_crash", { kind, ...extra }); } catch (_) { /* 追蹤永遠不能炸 */ } };
   if (app.isReady()) go(); else app.once("ready", go);
 }
 let _crash = null;
@@ -490,10 +492,10 @@ function crashWatch() {
 // 主視窗的 renderer 掛掉:記一則,第一次順手重新載入(不留白畫面);第二次之後只記
 function rendGone(wc, d) {
   if (quitDone || quitting || quitConfirmed || restarting || !wc || wc.isDestroyed() || !isOurPageUrl(wc.getURL())) return false;
-  return crashWatch().rendGone(d && d.reason, wc);
+  return crashWatch().rendGone(d && d.reason, wc, d && d.exitCode);
 }
 app.on("render-process-gone", (_e, wc, d) => { try { rendGone(wc, d); } catch (_) { /* 同上 */ } });
-app.on("child-process-gone", (_e, d) => { if (!quitting) crashWatch().childGone(d && d.type, d && d.reason); });
+app.on("child-process-gone", (_e, d) => { if (!quitting) crashWatch().childGone(d && d.type, d && d.reason, d && d.exitCode); });
 /* 主行程 log 記每一次子行程結束(type / reason / exitCode 是 Electron 給的列舉與數字),加上 GPU 退路(shell/bootguard.js ③):
    Windows 上這次啟動主視窗第一次 ready-to-show 之前 GPU 行程非正常結束,就在 gpu-boot.json 記 gpuOff,下次啟動在 ready 之前關硬體加速
    (gpuOffMark)。結束中、更新重開時收掉的不算——那時 GPU 行程被收掉未必是 clean-exit */
@@ -534,12 +536,22 @@ process.on("uncaughtExceptionMonitor", (_err, origin) => crashTrack(origin === "
 // 錯誤回報(shell/errreport.js):同一個監聽、同步寫一行進工作區的記錄檔,問過用戶才送。寫不了就算了,永遠不拋
 process.on("uncaughtExceptionMonitor", (err) => { try { errReport().appendMain(err, __dirname); } catch (_) { /* 啟動早期 WS 還沒宣告 */ } });
 process.on("warning", (w) => { if (w && w.name === "UnhandledPromiseRejectionWarning") crashTrack("main_rej"); });
+let _unclean = null;
+function uncleanLog() {
+  if (!_unclean) _unclean = require("./telemetry").createUncleanLog({ version: app.getVersion(), read: () => uiPrefsRead().uncleanExit, write: (list) => uiPrefsPatch({ uncleanExit: list }),
+    enabled: () => telemetryLive() && tm().isEnabled(), track: (done, at) => tm().track("app_crash", { kind: "unclean_exit" }, done, at) });
+  return _unclean;
+}
 // ready 之後、拿到單一實例鎖的那一份才叫:上一次沒走到 will-quit 就補一則 unclean_exit,這一次先記成還沒正常結束
 function sessionBoot() {
   if (!fs.existsSync(BASE)) fs.mkdirSync(BASE, { recursive: true, mode: 0o700 });   // 新安裝:BASE 由這裡先建,權限要跟引擎安裝建的一樣(對話、金鑰都在裡面)
-  _lastEnd = require("./telemetry").sessionEnd(sessionFile());   // 要在下一行蓋掉檔案之前讀
+  _lastEnd = require("./telemetry").sessionEnd(sessionFile());   // 要在 sessionOpen 蓋掉檔案之前讀
+  // 同樣要在蓋掉之前存:存到一半當掉,下次還讀得到。出錯不能擋住下面的 session 檔與 trade_stopped
+  try { if (_lastEnd === "kill") uncleanLog().add(); } catch (_) { /* 追蹤永遠不能炸 */ }
   const unclean = require("./telemetry").sessionOpen(sessionFile());   // 只能叫這一次:第二次恆回 true
-  if (unclean) crashTrack("unclean_exit");
+  const send = () => { try { uncleanLog().flush(); } catch (_) { /* 同上 */ } };
+  send();
+  const rt = setInterval(send, require("./bootupdate").RESEND_MS); if (rt.unref) rt.unref();
   // trade_stopped:上一場在跑時 app 沒了 → 判成 killed／os_end,啟動後 10 分鐘才送(主行程自己的一次性計時,不借心跳)
   if (tradeStop().boot(unclean)) { const t = setTimeout(() => startStep("trade stop boot", () => tradeStop().bootDue()), require("./telemetry").STOP_BOOT_MS); if (t.unref) t.unref(); }
 }
@@ -667,6 +679,7 @@ function updater() {
     signed: feedUrl && process.platform === "win32" ? { keys: require("./update-keys.json") } : null,
     feedUrl, currentVersion: app.getVersion(),
     isTrading: () => !!tradeMaybeLive(),   // 保守判定:可能還在下單就不裝
+    mustUpdate: () => !!(_gate && _gate.state().blocked),   // 被最低版本閘擋著:自動的下載次數不設限
     // 正要裝的這段(確認框、停單收工、閒著自動裝在問畫面)不准查到新版就換掉已下載的那版
     busy: () => !!(restarting || quitAsking || moveAsking || quitConfirmed || quitting || _schedRunning),
     onState,
@@ -1059,6 +1072,7 @@ function syncDataAccess(want, signedIn = !!loadToken()) {
    撤銷是 best-effort:沒網路也要登得出去。回傳 revoked 讓畫面知道伺服器那邊有沒有成功,
    沒成功就提醒用戶到網站的「裝置」頁再撤一次。 */
 async function signOutBlave() {
+  dropOAuth();
   await rotator().settle();   // 在途的輪替先落地:要撤的是換完之後那顆,撤舊值伺服器回 200 卻沒撤到
   rotator().pause();          // 撤銷要等網路(最長 20 秒),這段期間定期檢查不許再換:換了就撤不到、伺服器留一列沒人持有的
   // 平台上這台的部位快照要在撤銷之前刪:撤銷之後這組憑證就刪不了(刪不成也照樣登出,api 讀取時會濾掉已撤銷的那台)
@@ -1118,6 +1132,9 @@ function postJSON(url, body, extra) {
 
 // 等待瀏覽器那段可以被取消(用戶關掉分頁就沒人會按「允許」,按鈕不能卡在那裡)。
 let pendingOAuth = null;
+let signOutEpoch = 0;   // 每登出一次加一(dropOAuth)
+// app 等 31 分鐘、授權頁網址帶的 exp 是 30 分鐘:app 要比網頁晚關,最後一秒按〔允許〕才不會撞到關掉的接收端。exp 只給授權頁自己看,api 不看
+const OAUTH_WAIT_MS = 31 * 60 * 1000, OAUTH_PAGE_S = 30 * 60;
 
 function cancelOAuth() {
   if (!pendingOAuth) return false;
@@ -1126,10 +1143,14 @@ function cancelOAuth() {
   p.abort();
   return true;
 }
-// 側欄「登入」在等待中再按(spec sidebar-conversion §6.1):把這次自己存的授權網址再開一次,不重產 state、不延長逾時。不收畫面傳來的任何字
+// 登出:先取消等待中的登入。授權已經回來、正在換 token 的取消不到,startOAuth 比對 signOutEpoch 自己作廢,不然登出完又變回登入
+function dropOAuth() { signOutEpoch++; cancelOAuth(); }
+// 側欄「登入」在等待中再按(spec sidebar-conversion §6.1):把這次自己存的授權網址再開一次,不重產 state、不延長逾時。不收畫面傳來的任何字。
+// 那一頁已經過期(打開只會看到「登入已過期」那句):結束這次等待、重新開始一次(startOAuth 認 OAUTH_RESTART)
 function reopenOAuth() {
   const p = pendingOAuth;
   if (!p || !p.url) return false;
+  if (Date.now() >= p.exp * 1000) { pendingOAuth = null; p.abort("OAUTH_RESTART"); return true; }
   shell.openExternal(p.url);
   return true;
 }
@@ -1152,6 +1173,7 @@ function loginFocus(forBlaveAi, s) {
 
 async function startOAuth(lang, forBlaveAi) {
   cancelOAuth();
+  const epoch = signOutEpoch;
   const verifier = b64url(crypto.randomBytes(32));
   const challenge = b64url(crypto.createHash("sha256").update(verifier).digest());
   const state = b64url(crypto.randomBytes(16));
@@ -1167,25 +1189,27 @@ async function startOAuth(lang, forBlaveAi) {
 
   const code = await new Promise((resolve, reject) => {
     // 逾時也要清掉 pendingOAuth:不清的話 reopenOAuth 會重開一個 server 已關的授權頁
-    const timer = setTimeout(() => { if (pendingOAuth === mine) pendingOAuth = null; server.close(); reject(new Error("OAUTH_TIMEOUT")); }, 300000);
+    const timer = setTimeout(() => { if (pendingOAuth === mine) pendingOAuth = null; server.close(); reject(new Error("OAUTH_TIMEOUT")); }, OAUTH_WAIT_MS);
     // 取消與逾時走同一個出口:關掉 server、清掉計時器,錯誤碼讓 renderer 認得出
     // 「這是我自己按的」,不要畫成失敗。
     const mine = pendingOAuth = {
       url: null,
-      abort: () => {
+      exp: Math.floor(Date.now() / 1000) + OAUTH_PAGE_S,
+      abort: (why) => {
         clearTimeout(timer); server.close();
         // 記號寫在 message 裡:IPC 只搬得動 message,自訂欄位到不了 renderer。
-        reject(new Error("OAUTH_CANCELLED"));
+        reject(new Error(why || "OAUTH_CANCELLED"));
       },
     };
     server.on("request", (req, res) => {
-      const u = new URL(req.url, "http://127.0.0.1");
-      if (u.pathname !== "/callback") { res.writeHead(404); res.end(); return; }
+      // 這個 port 本機任何程式、任何網頁都打得到,而且開半小時:不是這次的一律不理,不能讓它結束登入或丟例外
+      let u;
+      try { u = new URL(req.url, "http://127.0.0.1"); } catch (_) { res.writeHead(400); res.end(); return; }
+      if (u.pathname !== "/callback" || u.searchParams.get("state") !== state) { res.writeHead(404); res.end(); return; }
       res.writeHead(204); res.end();
       clearTimeout(timer);
       server.close();
-      pendingOAuth = null;
-      if (u.searchParams.get("state") !== state) return reject(new Error("OAUTH_STATE_MISMATCH"));
+      if (pendingOAuth === mine) pendingOAuth = null;   // 晚到的舊 callback 不能清掉新的那次
       const err = u.searchParams.get("error");
       if (err) return reject(new Error(err === "access_denied" ? "OAUTH_DENIED" : err));
       const c = u.searchParams.get("code");
@@ -1194,6 +1218,7 @@ async function startOAuth(lang, forBlaveAi) {
     const q = new URLSearchParams({
       client_id: CLIENT_ID, redirect_uri: redirectUri,
       code_challenge: challenge, code_challenge_method: "S256", state,
+      exp: String(mine.exp),
       device_label: deviceLabel(),
       // 註冊來源(api clean_signup_source 只收 [A-Za-z0-9_]):授權頁要把它寫進 localStorage.blave_src,註冊頁才讀得到
       src: "desktop_app",
@@ -1204,7 +1229,8 @@ async function startOAuth(lang, forBlaveAi) {
     if (!app.isPackaged) console.log("[oauth] " + authUrl);
     mine.url = authUrl;
     shell.openExternal(authUrl);
-  });
+  }).catch((e) => { if (e.message !== "OAUTH_RESTART") throw e; });
+  if (code === undefined) return startOAuth(lang, forBlaveAi);   // 授權頁過期才重開:換一個新的接收端、授權頁與期限,畫面那邊還在等同一次
 
   const r = await postJSON(`${API_BASE}/oauth/desktop/token`, {
     grant_type: "authorization_code", client_id: CLIENT_ID,
@@ -1224,6 +1250,10 @@ async function startOAuth(lang, forBlaveAi) {
   try { await relay().signOut(); } catch (_) { /* 刪不成:伺服器那份跟著舊 token 藏起來,30 天無活動自己清 */ }
   // signOut 最長約 7 秒,這段可能有輪替落地:再等一次再讀舊值,讀舊值到 saveToken 之間不能有 await(否則撤到的是輪替前那顆)
   await rotator().settle();
+  if (epoch !== signOutEpoch) {
+    postJSON(`${API_BASE}/oauth/desktop/revoke`, { token: r.body.access_token }).catch(() => {});
+    throw new Error("OAUTH_CANCELLED");
+  }
   const prevToken = loadToken();
   if (!saveToken(r.body.access_token)) {
     throw new Error("KEYCHAIN_UNAVAILABLE");
@@ -1257,6 +1287,7 @@ async function startOAuth(lang, forBlaveAi) {
   let timer = null;
   const s = forBlaveAi ? await Promise.race([acctNow, new Promise((ok) => { timer = setTimeout(() => ok(null), LOGIN_ACCT_WAIT_MS); })]) : null;
   clearTimeout(timer);
+  if (epoch !== signOutEpoch) throw new Error("OAUTH_CANCELLED");   // 存好之後才登出的(那次登出撤的就是這一顆):畫面不能當成登入成功
   if (!HEADLESS && loginFocus(forBlaveAi, s) === "steal") app.focus({ steal: true });
   return { ok: true, phoneOff };
 }
@@ -2975,7 +3006,7 @@ function minGate() {
   _gate = require("./minversion").createGate({
     currentVersion: app.getVersion(), fetchTiers: (force) => publicTiers(force),
     onChange: (st) => { for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed() && isOurPageUrl(w.webContents.getURL())) w.webContents.send("min-version-state", st); },
-    onBlocked: () => { try { updater().check(); } catch (_) { /* 沒有更新來源的包:畫面只會說需要更新 */ } },   // 被擋的那一刻就去找新版,不等 4 小時的節拍
+    onBlocked: () => { try { updater().check({ free: true }); } catch (_) { /* 沒有更新來源的包:畫面只會說需要更新 */ } },   // 被擋的那一刻就去找新版,不等 4 小時的節拍
     log: (m) => console.error("[min-version] " + m),
   });
   return _gate;
@@ -3087,6 +3118,60 @@ function libNoteLangs(v, pick) {
   const out = {};
   for (const k of ["zh", "en"]) { const x = pick(v[k]); if (x !== null) out[k] = x; }
   return Object.keys(out).length ? out : null;
+}
+/* ── 靈感捕捉(spec inspiration-page-2026-12-29;shell/ideas.js):歷史只在這台電腦,畫面只拿得到要畫的欄位,網址不交出去 ── */
+let _ideas = null;
+function ideas() {
+  if (!_ideas) _ideas = require("./ideas").createIdeas({ file: path.join(BASE, "state", "ideas.json"),
+    onChange: () => { const w = turnWin(); if (w) try { w.webContents.send("ideas-changed"); } catch (_) { /* 視窗正在關 */ } } });
+  return _ideas;
+}
+function ideaItem(r) {
+  const x = { id: r.id, date: r.date, idea: r.idea, ch: r.ch };
+  if (r.kind) x.kind = r.kind;
+  if (r.author) x.author = r.author;
+  if (r.ch === "web") x.host = new URL(r.url).hostname.replace(/^www\./, "");
+  if (r.ch === "lib") x.lib = r.library_id;
+  if (r.gone) x.gone = true;
+  return x;
+}
+function ideaList() { const rows = ideas().list(); return rows ? { ok: true, items: rows.map(ideaItem) } : { ok: false }; }
+// 這支還開得到嗎(清單上的,加上買過、下架了還能下載的);問不到 → null,不改記號
+async function ideaLibGone(id) {
+  const l = await libraryList(siteLang()); if (!l) return null;
+  if (l.strategies.some((s) => s.id === id)) return false;
+  const off = await libraryDelisted(siteLang()); return off ? !off.some((s) => s.id === id) : null;
+}
+async function ideaOpenRow(r) {
+  if (r.ch === "lib") { const gone = await ideaLibGone(r.library_id); if (gone !== null) ideas().gone(r.id, gone); return gone ? { lib: r.library_id, gone: true } : { lib: r.library_id }; }
+  if (r.kind === "chart") { const x = await browser().tvOpen(); return x && x.id ? { ...x, tvd: true } : x || { state: "fail" }; }
+  // 404、410 才算原文不在;開成功就把記號收掉。連不上、403 都不動
+  return browser().sourceOpen(r.url, (code) => { if (code === 404 || code === 410) ideas().gone(r.id, true); else if (code >= 200 && code < 400) ideas().gone(r.id, false); });
+}
+function ideaOpen(id) { const r = ideas().get(String(id || "")); return r ? ideaOpenRow(r) : { state: "missing" }; }
+function ideaOpenLink(url) { const r = typeof url === "string" ? ideas().byUrl(url) : null; return r ? ideaOpenRow(r) : { state: "none" }; }
+// 裝好一支策略庫的策略:「已安裝」對照表第一次記下它的當下(只有這台電腦;雲端安裝不走那支)
+async function ideaInstalled(id) {
+  const has = () => libCache && libCache.strategies.concat(libCache.off || []).find((s) => s.id === id);
+  if (!has()) await libraryList(siteLang());
+  const s = has(); if (s) ideas().add({ ch: "lib", library_id: id, idea: s.title, name: s.title });
+}
+/* 〔找靈感〕勾了策略庫:agent 開不了 blave.org,清單由這裡寫成 workspace/tmp 的一個檔給它讀,回合結束刪(turnFinish)。
+   標題與說明是作者寫的字,只進檔案、不進系統說明。市場:框的代號 → 策略庫的代號(renderer/library.js libMarket 同一套) */
+const IDEA_LIB_MKT = { crypto: "crypto", tw: "twstock", txf: "txf", us: "usstock" }, IDEA_LIB_CAT = { Crypto: "crypto", "TW Stock": "twstock", "US Stock": "usstock" }, IDEA_LIB_MAX = 60;
+async function ideaLibrary(sid, mkt) {
+  const l = await libraryList(siteLang()).catch(() => null); if (!l) return { lib: "unreadable", ids: [] };
+  const line = require("./ideas").line, market = (s) => s.market || IDEA_LIB_CAT[s.category] || null;
+  const rows = l.strategies.filter((s) => mkt === "any" || market(s) === IDEA_LIB_MKT[mkt]).slice(0, IDEA_LIB_MAX)
+    .map((s) => ({ library_id: s.id, title: line(s.title, 120), about: line(s.summary || s.description || "", 120), market: market(s), price: s.price > 0 ? s.price + " TWD" : "free", needs_blave_data: s.blave_data !== "none" }));
+  if (!rows.length) return { lib: "none", ids: [] };
+  try {
+    const dir = path.join(WS, "tmp"), name = `idea_library_${sid}.json`;
+    fs.mkdirSync(dir, { recursive: true });
+    if (fs.realpathSync(dir) !== path.join(fs.realpathSync(WS), "tmp")) return { lib: "unreadable", ids: [] };   // 同 libraryDownload:被換成往外的 symlink 就不寫
+    libWriteWs(dir, name, JSON.stringify(rows, null, 1));
+    return { lib: "ok", ids: rows.map((r) => r.library_id), file: path.join(dir, name) };
+  } catch (_) { return { lib: "unreadable", ids: [] }; }
 }
 let libCache = null;   // { at, lang, signedIn, strategies, off }(off = libraryDelisted 的那幾筆,跟清單一起作廢)
 async function libraryList(langRaw, force) {
@@ -3418,10 +3503,12 @@ function libraryInstalled(patch) {
   let m = {};
   try { m = libInstalledClean(JSON.parse(fs.readFileSync(libInstalledPath(), "utf8"))); } catch (_) { /* 沒有檔 / 壞掉:當空表 */ }
   if (!patch || typeof patch !== "object" || !Number.isInteger(patch.id) || patch.id <= 0) return m;
+  const first = patch.name !== null && !m[String(patch.id)];
   if (patch.name === null) delete m[String(patch.id)];
   else if (typeof patch.name === "string" && LIB_NAME_RE.test(patch.name)) m[String(patch.id)] = patch.name;
   else return m;
   try { fs.writeFileSync(libInstalledPath(), JSON.stringify(m), { mode: 0o600 }); } catch (_) { /* 寫不進去:這一次的記憶只在畫面上 */ }
+  if (first) try { ideaInstalled(patch.id).catch(() => {}); } catch (_) { /* 靈感捕捉的歷史少一筆,安裝不受影響 */ }
   return m;
 }
 // 這個帳號買過的(照購買日,新的在前);沒登入、讀不到 → null
@@ -3824,7 +3911,7 @@ function sinopac() {
 }
 /* 富邦期貨本機開通(fubon_local.js):同永豐那一段,只有電腦版。旗標關 = IPC 不註冊、補交不跑(解除連接除外);
    翻開要跟 runtime 的可讀開關(venue_traits _FUBON_READ)同一版,下單是另一個開關(_FUBON_MODES),renderer 的同名旗標也要同值(tests/check_shell_fubon_local.js) */
-const FUBON_LOCAL_ON = false;
+const FUBON_LOCAL_ON = true;
 let _fubon = null;
 function fubon() {
   if (!_fubon) _fubon = require("./fubon_local").createFubon({
@@ -3832,7 +3919,7 @@ function fubon() {
     seal: { available: () => safeStorage.isEncryptionAvailable(), encrypt: (v) => safeStorage.encryptString(v), decrypt: (b) => safeStorage.decryptString(b) },
     host: () => _tradeHost,
     pickFile: async () => { const w = BrowserWindow.getAllWindows()[0]; let dl; try { dl = app.getPath("downloads"); } catch (_) { dl = undefined; }
-      const r = await dialog.showOpenDialog(w, { defaultPath: dl, properties: ["openFile"], filters: [{ name: "PFX", extensions: ["pfx"] }] }); return r.canceled ? null : r.filePaths[0]; },
+      const r = await dialog.showOpenDialog(w, { defaultPath: dl, properties: ["openFile"], filters: [{ name: "PFX", extensions: ["pfx", "p12"] }] }); return r.canceled ? null : r.filePaths[0]; },
   });
   return _fubon;
 }
@@ -4252,10 +4339,11 @@ function browser() {
     reducedMotion: () => { try { return !!require("electron").systemPreferences.getAnimationSettings().prefersReducedMotion; } catch (_) { return false; } },
     loadPrefs: () => { try { return JSON.parse(fs.readFileSync(BROWSER_PREFS(), "utf8")); } catch (_) { return null; } },
     savePrefs: (p) => { try { fs.writeFileSync(BROWSER_PREFS(), JSON.stringify({ enabled: !!p.enabled }), { mode: 0o600 }); } catch (_) { /* 存不了就只在這次生效 */ } },
-    notify: browserNotify,
+    notify: browserNotify, ideas: ideas(),
     engines: fakeVerify ? fakeVerify.engines : undefined,
-    // 瀏覽器同時只給一輪用(租約):別條拿著時那個分頁的狀態列換字;等到逾時記一筆
-    onWait: (sid) => { sendTurn(sid, "turn-event", { type: "browser_wait" }); tm().track("feature_used", { name: "br_wait" }); },
+    // 瀏覽器同時只給一輪用(租約):別條拿著時那個分頁的狀態列換字,輪到了(或不等了)換回;等、等到逾時各記一筆
+    onWaiting: (sid, on) => sendTurn(sid, "turn-event", { type: "browser_wait", on }),
+    onWait: () => tm().track("feature_used", { name: "br_wait" }),
     onBusy: () => tm().track("feature_used", { name: "br_busy" }),
   });
   if (fakeVerify) fakeVerify.serve(require("electron").session.fromPartition(require("./browser").PARTITION)).catch(() => {});
@@ -4391,13 +4479,17 @@ function turnModelArgs({ relayPreset, model, useCodex, useBlave }) {
 const MESSAGE_MAX_BYTES = 1024 * 1024;   // 同 runtime/agent_turn.py 的 MESSAGE_STDIN_MAX
 /* 外殼給這一輪的指示(renderer 只交代號,字在 runtime/agent_turn.py TURN_NOTES):跟用戶的訊息分開送,不進泡泡也不進對話存檔。
    只認這張表上的;renderer 會渲染 LLM 的文字,不能讓它把任意字串送成系統層級的規則 */
-const TURN_NOTES = ["report_once", "report_recur"];
-async function runTurn(rec, { sessionId, message, model: rawModel, effort: rawEffort, viewing, note, attachments, suggestMode, firstChange: rawChange }) {
+const TURN_NOTES = ["report_once", "report_recur", "idea_find"];
+async function runTurn(rec, { sessionId, message, find: rawFind, model: rawModel, effort: rawEffort, viewing, note, attachments, suggestMode, firstChange: rawChange }) {
   const model = safeId(rawModel), effort = safeId(rawEffort);
   // 這個值會進命令列、SQL 參數與圖檔目錄名,只認外殼自己發的格式(startTurn 已驗過;這裡是縱深)
   if (!okSessionId(sessionId) || sessionId !== rec.sid) throw new Error("bad session id");
   replyTurnStart(sessionId);
   sessWaitingSave(sessionId, false);   // 這一句就是回答:等你回覆清掉(同 api /send → hdel waiting)
+  // 〔找靈感〕(spec inspiration-page §3.1):渠道與市場對過白名單才算;雲端視角、手機來的、渠道一個都不剩 → 連代號一起當沒帶
+  const find = note === "idea_find" && rec.origin === "desktop" && !(viewing && viewing.env === "cloud") ? require("./ideas").findOf(rawFind) : null;
+  if (note === "idea_find" && !find) note = null;
+  if (find) rec.ideas = [];
   // 訊息走 stdin:不是字串的話 stdin.end() 會拋、留下一支等不到 EOF 的子行程(稽核 R4)。上限同 runtime 的 --message-stdin
   if (typeof message !== "string" || Buffer.byteLength(message, "utf8") > MESSAGE_MAX_BYTES) throw new Error("bad message");
   // 聊天附件(shell/attach.js):同雲端那條契約——落地 workspace/tmp/inbound/、訊息尾端補一行給引擎;
@@ -4460,13 +4552,17 @@ async function runTurn(rec, { sessionId, message, model: rawModel, effort: rawEf
   if (plan.mcp) { mcpMount = await mcpCode().get(); if (mcpMount) mcpFile = require("./mcpcode").writeConfig(mcpDir(), mcpMount); }
   // 內建瀏覽器:同一份單次設定檔多一個 `blave_browser`(兩個 server 可以只有其一)。runtime 靠 --mcp-servers 分別知道掛了哪幾個
   let brMount = null;
+  const ideaLib = find && find.ch.includes("lib") ? await ideaLibrary(sessionId, find.mkt) : null;
+  if (ideaLib) rec.ideaFile = ideaLib.file || null;
   // userSent = 這一輪是人在這台電腦上按出來的(自動交還的前提:人在、剛動手)。打字的、畫面代組的固定句(轉出、範例、新增報告、交接確認框)
   // 都算——它們都是這台電腦上的人按的;renderer 的 typed 旗標不傳過來,這裡不分。要帶 false 的是「沒有人在這台電腦按送出」的回合:
   // 排程回合、雲端主機那邊發起的回合、手機來的回合(startTurn origin "mobile",通道還沒上線)、任何自動回合——
   // 由 rec.origin 決定:只有 desktop 帶 true。雲端視角(viewing.env === "cloud")另外用 noUser 標:人在,但畫面上不是這台電腦的對話
   // noVerify:報告框兩個代號的回合遇搜尋驗證不等人(QA R3-14;TURN_NOTES 新代號不自動繼承)
   if (fakeVerify) fakeVerify.arm();   // 這一輪的第一次搜尋先去假頁
-  try { brMount = await browser().beginTurn(win, sessionId, { userSent: rec.origin === "desktop", noUser: !!viewing && viewing.env === "cloud", noVerify: note === "report_once" || note === "report_recur", noImage: /^deepseek(\/|-)/.test(model || (useBlave ? BLAVE_DEFAULT : "")) }); } catch (_) { brMount = null; }
+  try { brMount = await browser().beginTurn(win, sessionId, { userSent: rec.origin === "desktop", noUser: !!viewing && viewing.env === "cloud", noVerify: note === "report_once" || note === "report_recur", noImage: /^deepseek(\/|-)/.test(model || (useBlave ? BLAVE_DEFAULT : "")), find, libIds: ideaLib ? ideaLib.ids : [] }); } catch (_) { brMount = null; }
+  // 瀏覽器沒掛上就沒有 idea_save:當一般的一句話跑
+  if (find) { if (brMount) { rec.ideas = brMount.ideas; brMount.find = { ch: find.ch, mkt: find.mkt, n: 3, ...(ideaLib ? { lib: ideaLib.lib } : {}) }; } else { note = null; rec.ideas = null; } }
   if (brMount) { require("./mcpcode").removeConfig(mcpFile); mcpFile = require("./mcpcode").writeConfig(mcpDir(), mcpMount, brMount); }
   const mcpServers = mcpFile ? [...(mcpMount ? ["blave"] : []), ...(brMount ? ["blave_browser"] : [])] : [];
   // 上網只有內建瀏覽器一條路(e2e 0.1.8 #125):runtime 看到這個變數就把引擎自己的 WebSearch / WebFetch 關掉,
@@ -4524,6 +4620,7 @@ async function runTurn(rec, { sessionId, message, model: rawModel, effort: rawEf
                     BLAVE_WEB_REPORT_TOKEN: imgToken, BLAVE_WEB_SESSION: sessionId } : {}),
     BLAVE_BROWSER: brState,
     ...(TURN_NOTES.indexOf(note) >= 0 ? { BLAVE_TURN_NOTE: note } : {}),
+    ...(brMount && brMount.find ? { BLAVE_IDEA_FIND: JSON.stringify(brMount.find) } : {}),   // 只有列舉值;清單在檔案裡
     // 送出那一刻中欄開著哪一頁(browser/index.js openPage):代號、網域、是不是圖表頁。標題是網頁寫的,不放進來
     ...(brState === "on" && brMount.page ? { BLAVE_USER_PAGE: JSON.stringify(brMount.page) } : {}),
     // 開發版:agent 從圖上讀出的線記一份在本機(lib/drawings.py),好跟實際畫的對
@@ -4571,6 +4668,7 @@ async function runTurn(rec, { sessionId, message, model: rawModel, effort: rawEf
   rec.child = child; rec.phase = "running";
   turnNice(child);
   let buf = "", turnAwaiting = false;
+  const turn = rec;   // 下面迴圈裡的 rec 是轉出那一筆
   const turnXp = [];   // 這一輪的轉出卡:回合結束才寫進 index(ts 要排在回覆之後)
   child.stdout.on("data", (d) => {
     rec.lastOut = Date.now();
@@ -4593,6 +4691,7 @@ async function runTurn(rec, { sessionId, message, model: rawModel, effort: rawEf
             if (dataAccess === "own") continue;   // 用戶自己的 API 方案 key:出路在網站 API 頁,不出資料卡(runtime 本來就不送,這裡再擋一次)
             if (c.code === "err005" || c.code === "err007") lastAcct = null;   // 帳號狀態在這 5 分鐘內變了:下一輪的 BLAVE_DATA_ACCESS 要重問
           }
+          if (c && c.type === "answers" && turn.ideas) continue;   // 〔找靈感〕那一輪的鈕由畫面照存下來的點子畫
           sendTurn(sessionId, "turn-event", c);
         } catch (_) {}
       }
@@ -4626,6 +4725,11 @@ function turnFinish(rec, end, awaiting) {
   turns.delete(rec.sid);
   if (rec.startedAt) turnStartAt.set(rec.sid, rec.startedAt);
   try { fs.rmSync(rec.stopFile, { force: true }); } catch (_) { /* 留著也無害:下一輪是新檔名 */ }
+  if (rec.ideaFile) { try { fs.rmSync(rec.ideaFile, { force: true }); } catch (_) { /* 下一次會蓋掉 */ } }
+  if (rec.ideas) {   // 〔找靈感〕那一輪:存了哪幾個(停止、失敗也帶)
+    const n = rec.ideas.length; end = { ...end, ideas: rec.ideas.slice() };
+    try { tm().track("idea_done", { n: n > 3 ? "4_7" : n === 3 ? "3" : n ? "1_2" : "0" }); } catch (_) { /* 追蹤不擋 */ }
+  }
   replyPending.set(rec.sid, { sid: rec.sid, awaiting: awaiting === true });   // 畫面判完 stopped／faulted 才送 reply-cue
   sendTurn(rec.sid, "turn-end", end);
   if (typeof rec.onEnd === "function") { try { rec.onEnd(end); } catch (_) { /* 掛勾壞掉不擋收尾 */ } }   // 手機通道接上時用
@@ -4896,13 +5000,14 @@ app.whenReady().then(() => {
      daemon 在引擎裝好之後才起(它要 workspace 與 venv),而且**不會自己啟動對帳器**——要用戶按「啟動下單」。 */
   handle("trade-status", () => Object.assign({}, tradeHost().status(), { hlLost: hyperliquid().keyLost() }));   // 頁首不再出〔解除暫停〕(Wei 12-15 裁示 8):不必再每輪掃策略資料夾判 selfOrdering
   handle("trade-events", (_e, q) => tradeHost().events({ days: q && Number(q.days) }));
-  handle("trade-equity", (_e, q) => tradeHost().equity({ days: q && (q.days === "all" ? "all" : Number(q.days)) }));
+  handle("trade-equity", (_e, q) => tradeHost().equity({ days: q && (q.days === "all" ? "all" : Number(q.days)), account: q && typeof q.account === "string" ? q.account : undefined }));
   ipcMain.handle("trade-send", async (e, cmd, args, _requestId, intent, since) => {   // _requestId 只有雲端那條路在用(cloudcmd.js),本機忽略
     if (!fromOurPage(e) || typeof cmd !== "string") return { ok: false, error: "NOT_ALLOWED" };
     const start = require("./minversion").START_CMDS.has(cmd), seq = tradeHost().stopSeq(args), stops = start ? (Number.isInteger(since) ? Math.min(since, seq) : seq) : null;   // 等版本閘那幾秒裡、或先存金額那段時間(since = 存檔回條帶的次數)按了暫停(畫面、選單列、手機):後按的贏,這個啟動不送
     // 最低版本閘:只擋啟動類(resume / resume_wait);暫停、改金額、移除金鑰永遠放行,已在跑的下單不主動停
     if (require("./minversion").START_CMDS.has(cmd)) { await minGate().ensureFresh(); if (!minGate().tradeAllowed(cmd)) return { ok: false, error: "UPDATE_REQUIRED" }; }
     const out = tradeHost().send(cmd, args && typeof args === "object" ? args : {}, { stops });
+    const before = start ? startStep("autostart", () => _tradeHost.status().report) : null;   // 跟送出同一刻、指令還沒被取走:開機自動開啟要知道這些帳戶以前下過單沒有
     if (require("./minversion").START_CMDS.has(cmd) || cmd === "restart_reconciler") {
       const at = awakeStartAt = Date.now(); startStep("awake", awakeSync);
       Promise.resolve(out).then((r) => { if ((!r || !r.ok) && awakeStartAt === at) { awakeStartAt = 0; startStep("awake", awakeSync); } }).catch(() => {});   // 沒送成:不是「剛按啟動」
@@ -4918,7 +5023,8 @@ app.whenReady().then(() => {
       const v = rep.venues || {}, ids = Object.keys(v).filter((k) => venueReady(v[k]));
       // mode = 按下的那條、pre = 開框時預選的那條(啟動框帶 "start:<mode>:<pre>",spec 0158-catchup-intro §1.8);沒帶的舊路照指令猜
       const how = /^start:(catch|wait|single):(catch|wait)$/.exec(typeof intent === "string" ? intent : "") || [null, cmd === "resume_wait" ? "wait" : "catch", cmd === "resume_wait" ? "wait" : "catch"];
-      if (ids.length) { tm().track("trade_started", { venue_kind: ids.every((k) => k === "paper") ? "paper" : "real", mode: how[1], pre: how[2] }); try { uiPrefsPatch({ tradeStartedAt: Date.now() }); } catch (_) { /* 記不住:提示格早一點出,不影響下單 */ } startStep("autostart", () => autostartAuto(!ids.every((k) => k === "paper"))); }
+      if (ids.length) { tm().track("trade_started", { venue_kind: ids.every((k) => k === "paper") ? "paper" : "real", mode: how[1], pre: how[2] }); try { uiPrefsPatch({ tradeStartedAt: Date.now() }); } catch (_) { /* 記不住:提示格早一點出,不影響下單 */ } }
+      startStep("autostart", () => autostartAuto(require("./telemetry").startsReal(before, rep, args, r.result)));   // 不看 ids:它只認得原本接的那個帳戶
       // 真錢接哪一家(spec desktop-live-venue-telemetry §3):清單另算、不包在 ids.length 裡——只剩後加帳戶(<venue>__a<n>)的機器 ids 是空的
       for (const lv of require("./telemetry").liveVenues(rep, venueReady)) tm().track("live_venue", { v: lv });
     }).catch(() => {});
@@ -5226,7 +5332,7 @@ app.whenReady().then(() => {
   });
   handle("min-version-state", () => minGate().state());
   handle("update-state", () => ({ ...updater().state(), backup: _officialBackup, restarting: !!restarting }));
-  ipcMain.handle("update-check", (e) => (fromOurPage(e) ? updater().check() : false));
+  ipcMain.handle("update-check", (e) => (fromOurPage(e) ? updater().check({ free: true }) : false));
   // 關於列的「移到應用程式…」與更新圓鈕(更新卡在唯讀位置時才出):照搬移那一問的關卡走,擋下的都要講原因;回 "turn" 由畫面講回覆中
   handle("update-move", () => askMoveToApps("manual"), false);
   // 膠囊 / 關於列按的:走 restartToUpdate(回合在跑不重開、下單中先問再收工)。confirmed 只有過了 fromOurPage 才認
@@ -5257,7 +5363,7 @@ app.whenReady().then(() => {
     return mobileViewState();
   }, null);
   // 切換的當下打一次 account_status:它帶著開關狀態,api 的提醒信立刻知道(沒登入就不打)
-  ipcMain.handle("telemetry-set", (e, on) => { if (!fromOurPage(e)) return false; tm().setEnabled(on === true); accountStatus(); return tm().isEnabled(); });
+  ipcMain.handle("telemetry-set", (e, on) => { if (!fromOurPage(e)) return false; if (on !== true) { uncleanLog().clear(); bootLog().clear(); } tm().setEnabled(on === true); accountStatus(); return tm().isEnabled(); });
   // 功能被使用(renderer 的 trackFeature):name 由 telemetry.js 對 feature_used 白名單驗,renderer 給的字不可信、不在表上就整則不送
   ipcMain.on("track-feature", (e, name, props) => { if (fromOurPage(e) && (USER_DATA_ON || !udTmName(name))) tm().track("feature_used", Object.assign({}, props && typeof props === "object" ? props : {}, { name })); });   // 第二格只收 telemetry.js FEATURE_EXTRA 點名的 name 與值,其餘鍵 track 不帶
   // 卡在哪一步(renderer 的 trackEvent):事件要在 FROM_RENDERER 上,屬性值再由 telemetry.js 對列舉驗
@@ -5286,6 +5392,15 @@ app.whenReady().then(() => {
   handle("pine-install", (_e, ref) => { const job = pineJob(ref && typeof ref === "object" ? ref : null); return job ? browser().pineInstall(job) : { state: "fail", why: "no_file" }; }, { state: "fail" });
   // 〔TradingView〕(browser/tv.js):開用戶自己的那一格圖表,只回代號與網址;agent 要看時自己用截圖工具
   handle("tv-open", () => browser().tvOpen(), null);
+  // 靈感捕捉(shell/ideas.js、browser/hub.js):畫面只送編號或格子的代號,網址由這裡拿
+  handle("hub-open", (_e, key) => browser().hubOpen(String(key || "")), { state: "fail" });
+  handle("tv-signed", () => browser().tvSigned(), true);
+  handle("idea-list", () => ideaList(), { ok: false });
+  handle("idea-open", (_e, id) => ideaOpen(id), { state: "fail" });
+  handle("idea-open-link", (_e, url) => ideaOpenLink(url), { state: "none" });
+  handle("idea-delete", (_e, id) => ({ ok: ideas().remove(String(id || "")) }), { ok: false });
+  handle("idea-undo", (_e, id) => ({ ok: ideas().undo(String(id || "")) }), { ok: false });
+  ipcMain.on("idea-undo-clear", (e) => { if (fromOurPage(e) && _ideas) _ideas.undoClear(); });
   handle("browser-chart-open", (_e, sid) => browser().chartOpen(String(sid || "")), false);
   /* 自帶資料來源(datasrc.js;在資料頁金鑰區與加金鑰框,總開關關著時退回 設定 › 資料來源)。金鑰的值只從 renderer 的框經過 datasrc-save／datasrc-save-many 一次,寫進 workspace 的 .env(拿 .env.lock);
      之後任何一支都不把值交回去——list 只有名稱與欄位名。五支都走 handle()(只收自家頁面,拒絕時回各自的形狀);參數在 datasrc.js 裡驗(名稱白名單、值不含換行與引號)。
@@ -5557,6 +5672,8 @@ app.whenReady().then(() => {
   });
   startStep("app state", () => { accountStatus(); });   // 已登入就補報一次現況:關掉開關之後沒再用的人,下次開 app 就送到(沒登入不打)
   startStep("updater", () => updater().start());
+  // 睡眠時計時器不走,下載也會斷:醒來補查一次(能不能查、要不要查由 updater.resume 判)
+  startStep("update wake", () => require("electron").powerMonitor.on("resume", () => updater().resume()));
   // 每天 06:00 自動更新:每分鐘看一次,只在 06:00–06:30 才判(schedupdate.js)。第二份 app 不排(兩份會搶同一次重開)
   if (app.hasSingleInstanceLock()) startStep("update schedule", () => {
     updSchedBoot();
@@ -5593,7 +5710,7 @@ const MENU_EN = { menuAbout: "About Blave", menuServices: "Services", menuHide: 
 // draftNote = 有草稿、但後面那道框(下單中 / 回合中 / 統一有部位)本來就會問:草稿那句併進那個框,不連跳兩個
 let draftOk = false, draftNote = false;
 const draftNoted = (d) => (draftNote && tmLabels.unsavedNote ? d + "\n\n" + tmLabels.unsavedNote : d);
-let tray = null, trayTimer = null, quitConfirmed = false, quitAsking = false, hiddenSaid = false, lastVenue = null, trayKey = "";
+let tray = null, trayTimer = null, quitConfirmed = false, quitAsking = false, hiddenSaid = false, lastVenue = null, lastTray = null, trayKey = "";
 /* 為了更新而重開(restartToUpdate)確認之後的那一段:null | "stopping"(收工中,最多 11 秒)| "installing"(已交給 quitAndInstall)。
    stopping 期間:入口再按不跳第二個框、選單列那一行停用、不開新回合、紅燈只收視窗、Cmd+Q 等它自己結束(稽核 0.1.10 P1-1 / P2-8) */
 let restarting = null;
@@ -5658,6 +5775,8 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_protect_not_resized_missing: "Position has no stop-loss",
   ev_protect_not_resized_missing_n: "Your {symbol} {side} on {venue} has no stop-loss right now. Its stop order is gone from the exchange, and Blave hasn’t been able to replace it. Blave keeps trying and will tell you when it’s back. To act now, close the position on {venue}.",
   ev_protect_not_resized_missing_paused_n: "Your {symbol} {side} on {venue} has no stop-loss right now. Its stop order is gone from the exchange, and Blave hasn’t been able to replace it. Trading is paused, so Blave replaces it only after you press Start Trading. To act now, close the position on {venue}.",
+  ev_protect_not_resized_missing_past_n: "Your {symbol} {side} on {venue} has no stop-loss right now. The price is past the trigger, so Blave is not placing it again now. To close, use {venue}, or ask your agent to set a new stop price.",
+  ev_protect_not_resized_missing_region_n: "Your {symbol} {side} on {venue} has no stop-loss right now. {venue} isn’t taking stop orders because of a region restriction. Close it yourself in the {venue} app, Blave’s part only.",
   ev_protect_not_resized_missing_unsure: "Position may have no stop-loss",
   ev_protect_not_resized_missing_unsure_paused_n: "Your {symbol} {side} on {venue} may have no stop-loss. Blave can’t read its stop order. Check the {venue} app first, and don’t set one yourself. If there is none, tell your agent “No stop in the app for {symbol} {side}”. Trading is paused, so Blave places it only after you press Start Trading. To act now, close the position on {venue}.",
   ev_protect_not_resized_missing_unsure_n: "Your {symbol} {side} on {venue} may have no stop-loss. Blave can’t read its stop order. Check the {venue} app first, and don’t set one yourself. If there is none, tell your agent “No stop in the app for {symbol} {side}”, and Blave will place it. To act now, close the position on {venue}.",
@@ -5710,12 +5829,30 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_protect_not_resized_user_resized: "Part of your position has no stop-loss",
   ev_protect_not_resized_put_back: "{stop} back at your strategy’s price",
   ev_protect_not_resized_enlarged: "{venue} stop-loss is larger than Blave’s position",
+  ev_protect_not_resized_closed_by_blave: "Stop-loss didn’t close it, Blave did",
+  ev_protect_not_resized_closed_by_blave_n: "The {stop} at {price} on your {symbol} {side} on {venue} didn’t close all of the position, so Blave closed {qty} at market. The price may differ from your stop.",
+  ev_protect_not_resized_no_tp: "No take-profit on {venue}",
+  ev_protect_not_resized_no_tp_n: "On {venue}, Blave places only the stop-loss. For a take-profit, ask your agent to build it into the strategy.",
+  ev_protect_not_resized_many_over_n: "Your {symbol} {side} on {venue} shrank but its stop-losses didn’t, and Blave retries every round. The {count} orders at {price} add up to {n} and Blave’s position is only {qty}, so they may close part of your own. To act now, cancel some in the {venue} app until the rest add up to {qty} or less. Don’t add another. Any part left uncovered has no stop-loss.",
+  ev_protect_not_resized_many_over_all_n: "Your {symbol} {side} on {venue} shrank but its stop-losses didn’t, and Blave retries every round. The {count} orders at {price} add up to {n} and Blave’s position is only {qty}, so they may close part of your own. To act now, cancel all {count} in the {venue} app. Don’t add another, and note that Blave’s position then has no stop-loss.",
+  ev_protect_not_resized_many_frozen_n: "Your {symbol} {side} on {venue} shrank, and Blave won’t change its stop-losses while trading is paused. The {count} orders at {price} add up to {n} and Blave’s position is only {qty}, so they may close part of your own. To act now, cancel some in the {venue} app until the rest add up to {qty} or less. Don’t add another. Any part left uncovered has no stop-loss.",
+  ev_protect_not_resized_many_frozen_all_n: "Your {symbol} {side} on {venue} shrank, and Blave won’t change its stop-losses while trading is paused. The {count} orders at {price} add up to {n} and Blave’s position is only {qty}, so they may close part of your own. To act now, cancel all {count} in the {venue} app. Don’t add another, and note that Blave’s position then has no stop-loss.",
+  ev_protect_not_resized_many_unread_n: "Your {symbol} {side} on {venue} shrank, but Blave can’t read its stop-losses and retries every round. The {count} orders at {price} added up to {n} when placed and Blave’s position is only {qty}, so they may close part of your own. To act now, check the {venue} app and, if they add up to more than {qty}, cancel some until they don’t. Don’t add another. Any part left uncovered has no stop-loss.",
+  ev_protect_not_resized_many_unread_all_n: "Your {symbol} {side} on {venue} shrank, but Blave can’t read its stop-losses and retries every round. The {count} orders at {price} added up to {n} when placed and Blave’s position is only {qty}, so they may close part of your own. To act now, check the {venue} app and cancel any that are still there. Don’t add another, and note that Blave’s position then has no stop-loss.",
+  ev_protect_not_resized_many_over: "{venue} {stop} is larger than Blave’s position",
+  ev_protect_not_resized_many_frozen: "{venue} {stop} is larger than Blave’s position",
+  ev_protect_not_resized_many_unread: "Can’t read an earlier {stop}",
+  ev_protect_not_resized_one_over_n: "Your {symbol} {side} on {venue} shrank but its stop-loss didn’t, and Blave retries every round. The order at {price} is still {n} and Blave’s position is only {qty}, so it may close part of your own. To act now, cancel it in the {venue} app. Don’t add another, and note that Blave’s position then has no stop-loss.",
+  ev_protect_not_resized_one_frozen_n: "Your {symbol} {side} on {venue} shrank, and Blave won’t change its stop-loss while trading is paused. The order at {price} is still {n} and Blave’s position is only {qty}, so it may close part of your own. To act now, cancel it in the {venue} app. Don’t add another, and note that Blave’s position then has no stop-loss.",
+  ev_protect_not_resized_one_unread_n: "Your {symbol} {side} on {venue} shrank, but Blave can’t read its stop-loss and retries every round. The order at {price} was {n} when placed and Blave’s position is only {qty}, so it may close part of your own. To act now, check the {venue} app and cancel it if it’s still there. Don’t add another, and note that Blave’s position then has no stop-loss.",
   ev_protect_not_resized_larger_paused: "{venue} {stop} is larger than Blave’s position",
   ev_protect_not_resized_larger_paused_n: "Your {symbol} {side} on {venue} shrank. The {stop} at {price} is still {n} and Blave’s position is only {qty}, so it may close part of your own. Trading is paused, so Blave won’t change it. To act now, set that one to {qty} in the {venue} app. Don’t cancel it or add another.",
   ev_protect_not_resized_larger_paused_was_n: "Your {symbol} {side} on {venue} shrank. The {stop} at {price} was {n} when placed and Blave’s position is only {qty}, so it may close part of your own. Trading is paused, so Blave won’t change it. To act now, set that one to {qty} in the {venue} app. Don’t cancel it or add another.",
   ev_protect_not_resized_not_placed_n: "Blave sent a {stop} for your {symbol} {side} on {venue} 3 times and can’t tell if any went through, so it has stopped. There may be a stop missing, or several. Check how many are in the {venue} app and tell your agent. Don’t cancel or add any yourself yet. To act now, close the position on {venue}.",
   qty_contracts: "{qty} ({c} contracts)", qty_contract: "{qty} (1 contract)",
   ev_protect_not_resized_stop_short_fired_n: "The {stop} at {price} on your {symbol} {side} on {venue} triggered before its size caught up. It closed {n}. Blave still has {qty} with no stop-loss and won’t place one. Set one in the {venue} app, or close that {qty}.",
+  ev_protect_not_resized_stop_short_unfilled: "Close didn’t go through, position still open",
+  ev_protect_not_resized_stop_short_unfilled_n: "The {stop} at {price} on your {symbol} {side} on {venue} triggered but didn’t close all of it. Blave still has {qty} with no stop-loss. To exit now, close only Blave’s part in the {venue} app.",
   ev_protect_not_resized_stop_short_bare_n: "Part of your {symbol} {side} on {venue} has no stop-loss. Check it in the {venue} app.",
   ev_protect_not_resized_left_to_user: "Update your {stop} size yourself", ev_protect_not_resized_left_to_user_closed: "Cancel your {stop} yourself", ev_protect_not_resized_left_to_user_closed_unsure: "Cancel your {stop} yourself",
   stop_sl: "stop-loss", stop_tp: "take-profit", stop_both: "stop-loss / take-profit",
@@ -5744,6 +5881,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_machine_restart_stopped_paper_n: "Nothing is managing your paper positions; exits and stops won’t run. Press Start Trading in Auto Trading to resume.",
   ev_machine_restart_stopped_hl_n: "Nothing is managing your positions; exits and stops won’t run. Press Start Trading in Auto Trading to resume.",
   ev_venue_stops_missing: "Bitget positions without a stop-loss", ev_venue_stops_missing_n: "After the account switch some positions have no stop-loss on Bitget. Trading continues; Blave won’t re-place them.",
+  ev_close_order_cut: "KuCoin cancelled or reduced your closing order", ev_close_order_cut_n: "Check what’s left in the KuCoin app. To put it back, use your own size only.",
   ev_data_gap_exposed: "No new bars, open position not managed", ev_data_gap_exposed_n: "The signal is stuck on the last bar, so the strategy won’t adjust its open position. Check the position.",
   ev_strategy_failed: "Not enough futures institutional data", ev_strategy_failed_n: "no signal this run, so no entries or exits; ask your agent",
   ev_venue_login_blocked: "President login stopped", ev_venue_login_blocked_n: "New orders and closes can’t go out. Press Sign In Again on the auto-trading page.",
@@ -5770,7 +5908,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_order_unconfirmed: "Order outcome unknown", ev_order_unconfirmed_n: "This order may have filled, so don’t place it again yourself. Until the result is found, new entries on this symbol are paused and this order won’t be resent.",
   ev_clock_skew_hold: "TAIEX futures entries paused", ev_clock_skew_hold_n: "This computer’s clock is off, so TAIEX futures entries are paused; closes still run. Open Blave to see how to fix it.",
   ev_manual_close_required: "Capital positions still open", ev_manual_close_required_n: "This computer can't sign in to Capital's order API. Close them in Capital's trading software.",
-  ev_manual_close_required_lag: "Positions not closed", ev_manual_close_required_lag_n: "Blave hasn’t read the latest positions yet. Check your orders in your broker app before closing there.",
+  ev_manual_close_required_lag: "Positions not closed", ev_manual_close_required_lag_n: "Blave hasn’t read the latest positions yet. Check your orders in {broker}’s app before closing there.",
   ev_manual_close_required_lag_crypto_n: "Not closed: {symbol}. Blave hasn’t read the latest positions yet. Check {venue}’s app first. If Blave’s part is still open, tell the AI “close all positions” again after 1 minute.",
   ev_manual_close_required_queued: "{broker} positions not closed", ev_manual_close_required_queued_n: "The last order’s result isn’t confirmed yet. Check your orders in your broker app before closing there.",
   ev_manual_close_required_no_fill_n: "The position is still open. Close it in your broker app.",
@@ -5806,6 +5944,8 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_close_quota_out_again: "After that, Blave resends it if it’s still open.",
   ev_order_unconfirmed_close_sent_n: "This close may have filled. Don’t trade this symbol yourself until the result is in.",
   ev_order_unconfirmed_close_sent_part_n: "This close partly filled, and the rest hasn’t been reported yet. Don’t trade this symbol yourself until the result is in.",
+  ev_order_unconfirmed_overdue_close_n: "Still no result for this close, so entries and closes here are on hold. Check your orders in the Fubon app and close there if you need to.",
+  ev_order_unconfirmed_overdue_entry_n: "Still no result for this entry, so entries and closes here are on hold. Check your orders in the Fubon app and close there if you need to.",
   ev_order_unconfirmed_entry_waits_n: "This order may have filled. The result takes up to 16 minutes, or until the open. Don’t trade this symbol yourself until then. Blave won’t open new entries either.",
   ev_order_unconfirmed_entry_streak_n: "{n} orders in a row weren’t confirmed. Check your orders in the {app} app. Blave will keep sending, so don’t trade this symbol yourself for now.",
   ev_order_unconfirmed_close_streak_n: "{n} closes in a row weren’t confirmed. The position may still be open, and Blave will keep sending. To close it yourself, press Pause Trading first, then check your orders in the {app} app before closing there.",
@@ -5829,8 +5969,9 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_stop_ask_close_all_only_n: "{held} wasn’t closed with the rest, because the {stop} may have closed it. Tell your agent how much the {stop} closed.",
   ev_order_unconfirmed_stuck: "Order outcome still unknown", ev_order_unconfirmed_stuck_n: "Still no result, so new entries on this symbol stay paused and this order won’t be resent. Tell your agent how much filled, and don’t place it again yourself.",
   stratOne: "", stratTwo: "", stratMany: "", withStrat: "",
-  xw_chase: "", xw_twap: "", xw_custom: "", xw_filled: "", xw_filledOff: "", xw_noneN: "", xw_noneNOff: "", xw_customMore: "", xw_twapCut: "", xw_twapCutWhat: "", xw_twapCutDo: "", xw_booked: "", xw_skipped: "", xw_refused: "", xw_again: "", xw_out: "", xw_spot: "", xw_occupied: "", xw_occupiedDo: "", xw_occupiedOff: "",   // p1Words
+  xw_chase: "", xw_twap: "", xw_custom: "", xw_filled: "", xw_filledOff: "", xw_noneN: "", xw_noneNOff: "", xw_customMore: "", xw_twapCut: "", xw_twapCutWhat: "", xw_twapCutDo: "", xw_booked: "", xw_skipped: "", xw_refused: "", xw_again: "", xw_out: "", xw_spot: "", xw_occupied: "", xw_occupiedDo: "", xw_occupiedOff: "", xw_settling: "", xw_settlingDo: "", xw_region: "", xw_regionOut: "", xw_regionOutAll: "", xw_regionAgain: "", xw_held: "", xw_heldWhy: "",   // p1Words
   xw_reduced: "", xw_wcKey: "", xw_wcKeyDo: "", xw_wcHl: "", xw_wcSymbol: "", xw_wcSymbolOut: "", xw_wcReduce: "", xw_wcReduceDo: "", xw_wcOkxDo: "", xw_wcMode: "", xw_wcBitgetDo: "", xw_wcCustom: "", xw_wcCustomDo: "", xw_wcCustomDoOff: "",
+  fb_TXF: "Full-size TAIEX", fb_MXF: "Mini TAIEX", fb_TMF: "Micro TAIEX",
   rh_all: "", rh_some: "", rh_entry: "", rh_left: "", rh_bare: "", rh_unread: "", rh_broken: "", rh_same: "", rh_brokenEntry: "", rh_gone: "", rh_both: "", rh_use: "", rh_not: "", rh_notBoth: "", rh_doUnread: "", rh_doAsk: "", rh_doLeft: "", rh_doSave: "", rh_doWalk: "", rh_xButton: "", rh_xOld: "", rh_xSpot: "", rh_xNow: "", rh_xAny: "", rh_of: "", rh_ofMany: "", rh_name: "", rh_and: "", rh_symMore: "", rh_stratMore: "", rh_other: "", rh_paper: "", rh_app: "", rh_appOther: "", rh_apps: "", rh_appsOther: "", rh_split: "", rh_splitWhy: "", rh_doSplit: "", rh_doSplitOff: "", rh_doneEntry: "",   // p1RouteSay
   // 有了雲端視角之後的字(字串表 tm.*)。**預設是空的 = renderer 還沒交**:空的時候相關的那一行 / 那一句 / 那個前綴整個不出現,
   // 行為跟以前一樣——不拿英文退路硬塞進中文的選單列。app 選單(menu*)例外:退路是 MENU_EN。
@@ -5841,7 +5982,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   // 重複提醒(remNotify;spec halt-silent-b §4)與句子裡的台灣期貨商短名:空的 = 還沒交字 = 不發
   remHaltTitle: "", remHaltSince: "", remHaltWhy: "", remHaltUp: "", remHaltDown: "", remUnreachTitle: "", remUnreachBody: "", remUnreachBodyCap: "", remBackTitle: "", hlLostTitle: "", hlLostTitleN: "", hlLostBody: "",
   brokerCapital: "", brokerPresident: "", brokerSinopac: "", brokerFubon: "",
-  stDayPnl: "", stFills: "", stFill: "",   // 狀態行尾的當日損益與成交(TT.dayTail):字還沒交就不出那一欄
+  stDayPnl: "", stDayExcl: "", stDayExclN: "", stFills: "", stFill: "",   // 狀態行尾的當日損益與成交(TT.dayTail):字還沒交就不出那一欄
   br_captchaTitle: "", br_captcha: "",   // 內建瀏覽器:搜尋要用戶過驗證(browserNotify);空的 = 還沒交字 = 不發
   moveTitle: "", moveBody: "", moveGo: "", moveNo: "",   // 搬到「應用程式」那一問(askMoveToApps):空的 = 還沒交字 = 不問
   moveAuthExists: "", moveAuthApps: "", gotIt: "",   // 搬移要授權時那個只有「知道了」的提示框;空的 = 不跳,只留 log
@@ -5939,10 +6080,15 @@ function tradeLive(st = _tradeHost ? _tradeHost.status() : null) {
   const id = Object.keys(r.venues).filter((k) => venueReady(r.venues[k])).sort()[0];
   return id ? { venue: id } : null;
 }
-// 已連上的交易所全都是模擬帳戶才算模擬(同畫面 trCfPaperOnly):模擬加真錢同時下單時,記號要標真錢
+// 連著的帳戶全都是模擬(加開的也看;在不在下單不管):重開停住的通知講不講交易所上的停損單
 function tradePaperOnly(st = _tradeHost ? _tradeHost.status() : null) {
-  const v = (st && st.report && st.report.venues) || {}, ids = Object.keys(v).filter((k) => venueReady(v[k]));
-  return ids.length > 0 && ids.every((id) => id === "paper");
+  const r = (st && st.report) || {};
+  return TT.hasMoney(r, true) && !TT.realAccts(r).length;
+}
+// 停掉這台電腦的下單只影響模擬帳戶(更新確認框的記號):沒有真錢帳戶在下單,框裡列的交易所也沒有真錢的
+function stopPaperOnly(st = _tradeHost ? _tradeHost.status() : null) {
+  const r = (st && st.report) || {};
+  return TT.hasMoney(r, true) && TT.realTrading(r) !== true && TT.leftVenues(r).every((id) => id === "paper");
 }
 // 接了 Hyperliquid(含混了別家、加開的帳戶):Blave 沒在那裡掛停損單,通知不講「交易所上的停損單照常有效」
 function tradeHasHl(st = _tradeHost ? _tradeHost.status() : null) {
@@ -6053,7 +6199,7 @@ async function restartToUpdate(opts) {
   }
   const live = tradeMaybeLive();   // 問草稿那段之間剛好停了:字裡的交易所名留空,不拋例外、也不列別家
   // paper = 真錢／模擬記號;讀不到交易所就不給(畫面不出記號、換不帶名字的那句)
-  if (!(await updAsk("trading", { venue: live ? quitVenue(live).trim() : "", cloud: !!TT.cloudTrading(cloudSt()), unsaved: !!note, ...(live && live.venue ? { paper: tradePaperOnly() } : {}) }))) return { ok: false, error: "CANCELED" };
+  if (!(await updAsk("trading", { venue: live ? quitVenue(live).trim() : "", cloud: !!TT.cloudTrading(cloudSt()), unsaved: !!note, ...(live && live.venue ? { paper: stopPaperOnly() } : {}) }))) return { ok: false, error: "CANCELED" };
   // 框開著的時候可能變了:回合開始了(程式觸發的)、updater 自己出錯了 → 不收工,什麼都沒動
   if (turnBusy()) return { ok: false, error: "TURN_BUSY" };
   const ph = phase();
@@ -6215,7 +6361,7 @@ const prefBool = (k) => { const v = uiPrefsRead()[k]; return typeof v === "boole
 function liveMarkSync(st, live) {
   if (!app.hasSingleInstanceLock()) return;
   const halted = TT.paused(st && st.report);
-  const m = require("./autostart").liveMark({ live: !!live, paperOnly: tradePaperOnly(st), halted, quitting: quitting || quitDone || !!restarting });
+  const real = TT.realTrading(st && st.report), m = require("./autostart").liveMark({ live: !!live, paperOnly: real === null ? null : !real, halted, quitting: quitting || quitDone || !!restarting });
   if (m === null) return;
   if (liveRealCache === undefined) liveRealCache = prefBool("tradeLiveReal");
   if (m === liveRealCache) return;   // 只在變了才寫檔,不每 5 秒寫一次
@@ -6470,7 +6616,7 @@ function updBootStart() {
   if (process.platform !== "win32" && !dev) return;
   if (!updAutoGet()) { log.add("off", _lastEnd); return; }
   updater().check();   // 不等平常的 30 秒;快取裡那一份照樣要過 feed、sha512 與驗章
-  const run = B.createBootRun({ now: Date.now, hidden: () => bgHidden, state: () => updater().state(), check: () => updater().check(), sig: () => updater().failErr && updater().failErr() === "signature",
+  const run = B.createBootRun({ now: Date.now, hidden: () => bgHidden, state: () => updater().state(), check: () => updater().check(), sig: () => updater().failErr && updater().failErr() === "signature", dlFailed: () => !!updater().dlFailed && updater().dlFailed(),
     failed: (ver) => { const f = updSchedRec().failed; return !!f && f === (ver || v); }, done: (r) => log.add(r, _lastEnd),
     judge: (r) => scheduledInstall(Date.now(), r) });
   const bt = setInterval(() => { run.tick().then((end) => { if (end) clearInterval(bt); }, (e) => console.error("[updater] boot: " + ((e && e.message) || e))); }, B.TICK_MS);
@@ -6565,43 +6711,56 @@ function moveKick() {
 }
 /* 選單列 / Dock 的狀態行(設計 spec-desktop-tray-resident-0.1.9 §2)。這台電腦那一行永遠講,沒在下單也講(TT.localLine);
    沒有交易所名可填的那幾態(還沒連接交易所…)換不帶 {money} 的樣板。字還沒交 → null;那時只有確定在下單才退回英文那一句 */
+const trayLine = (st) => TT.trayAcct(st, TT.localLine(st, lastTray || lastVenue));
+// 選單列寫的那一份:接的數字是好幾個真錢帳戶的就不寫一家的名字(TT.dayLine);只管字,別處照 trayLine
+const trayDayLine = (st) => { const l = trayLine(st); return l && l.money ? TT.dayLine(l, trayDayLocal(st), tmLabels, Date.now()) : l; };
 function trayLocalLine(live, st) {
-  const l = TT.localLine(st, lastVenue), base = l && TT.statusLine(l.money ? tmLabels.stLocal : tmLabels.stLocalOnly, l, tmLabels);
+  const l = trayDayLine(st), base = l && TT.statusLine(l.money ? tmLabels.stLocal : tmLabels.stLocalOnly, l, tmLabels);
   if (!base) return live ? tmLabels.running : null;
   // 帶交易所名的那幾態才接當日損益與成交(TT.dayTail;spec retention-p1 §5)。沒連交易所、讀不到狀態(stLocalOnly)不接
   return l.money ? base + TT.dayTail(trayDayLocal(st), tmLabels, Date.now()) : base;
 }
+// 當日損益太長、那一行沒寫的時候(TT.dayTail):提示用的全文
+function trayLocalFull(st) {
+  const l = trayDayLine(st), base = l && l.money && TT.statusLine(tmLabels.stLocal, l, tmLabels);
+  return base ? base + TT.dayTail(trayDayLocal(st), tmLabels, Date.now(), true) : null;
+}
 function trayCloudLine() {
-  const st = cloudSt(), l = TT.cloudLine(st), base = TT.statusLine(tmLabels.stCloud, l, tmLabels);
+  const st = cloudSt(), l = TT.trayAcct(st, TT.cloudLine(st)), base = TT.statusLine(tmLabels.stCloud, TT.dayLine(l, l && trayDayCloud(st), tmLabels, Date.now()), tmLabels);
   return base && l ? base + TT.dayTail(trayDayCloud(st), tmLabels, Date.now()) : base;
 }
 /* 當日損益:跟總覽同一份計算。本機 = 下單宿主的 equity().today(讀權益檔,60 秒最多讀一次);
-   雲端 = 雲端 overview 的 today(api,5 分鐘最多問一次,在背景問、這一輪先用手上那份;換帳號 epoch 變了就作廢) */
+   雲端 = 雲端 overview 的 today(api,5 分鐘最多問一次,在背景問、這一輪先用手上那份;換了人或主機(ownerKeyOf)、過了台北半夜就作廢)。
+   雲端那份是整台一個數、今天一整天的:今天看過模擬帳戶(paper)、現在有真錢帳戶,就到半夜都不寫 */
 const TRAY_DAY_LOCAL_MS = 60000, TRAY_DAY_CLOUD_MS = 300000;
 let trayDayL = { at: 0, v: null }, trayDayC = { at: 0, v: null, epoch: null, busy: false, ccy: null };
 function trayDayLocal(st) {
   const now = Date.now();
   if (now - trayDayL.at >= TRAY_DAY_LOCAL_MS) {
     trayDayL.at = now;
-    try { const e = _tradeHost ? _tradeHost.equity({ days: 1 }) : null; trayDayL.v = e ? { today: e.today, ccy: e.currency } : null; } catch (_) { trayDayL.v = null; }
+    try { const e = _tradeHost ? _tradeHost.equity({ days: 1 }) : null; trayDayL.v = e; } catch (_) { trayDayL.v = null; }
   }
-  return Object.assign({ report: st && st.report }, TT.manyAccts(st && st.report) ? null : trayDayL.v);   // 接了兩個以上帳戶時權益檔只記其中一個:不寫(總覽全部帳戶那一頁也不放)
+  const e = trayDayL.v;   // 接了兩個以上帳戶:e.today 只是其中一個帳戶的,看 e.accounts(剛接上、手上那份還沒有就都算不出來;手上那份有、這一輪回報沒帶清單也看它)
+  return Object.assign({ report: st && st.report }, TT.manyAccts(st && st.report) || (e && e.accounts) ? { accts: (e && e.accounts) || [] } : e && { today: e.today, ccy: e.currency, venue: e.venue });
 }
 function trayDayCloud(st) {
-  const now = Date.now(), ep = st ? st.epoch : null;
-  if (trayDayC.epoch !== ep) trayDayC = { at: 0, v: null, epoch: ep, busy: false, ccy: null };
+  const now = Date.now(), ep = st && st.cloud ? require("./cloud").ownerKeyOf(st.cloud) : null, day = TT.TPE_DAY(now), rep = (st && st.report) || {};
+  if (trayDayC.epoch !== ep || trayDayC.day !== day) trayDayC = { at: 0, v: null, epoch: ep, day, paper: false, busy: false, ccy: null };
+  if (TT.hasMoney(rep, true)) trayDayC.paper = true;
   const ccy = st ? cloudHost().overviewCurrency() : null;   // 跟總覽同一個幣;換了就重問,不等五分鐘
   if (!trayDayC.busy && (now - trayDayC.at >= TRAY_DAY_CLOUD_MS || trayDayC.ccy !== ccy)) {
     const mine = trayDayC; mine.at = now; mine.busy = true; mine.ccy = ccy;
     cloudHost().overview(1, ccy, true).then((r) => { mine.v = r && r.code === "OK" && r.curve ? { today: r.curve.today, ccy: r.curve.currency } : null; })
       .catch(() => { mine.v = null; }).finally(() => { mine.busy = false; });
   }
-  return Object.assign({ report: st && st.report }, trayDayC.v);
+  return Object.assign({ report: st && st.report }, trayDayC.paper && TT.hasMoney(rep, false) ? null : trayDayC.v);
 }
 // 選單列／Dock 選單被打開(spec retention-p1 §5 tray_open:有沒有人看選單列);每次重建的選單都要重掛
 function trayOpened() { tm().track("feature_used", { name: "tray_open" }); }
 // 「…」= 按了會先跳確認框(before-quit 那兩道:可能在下單、回合在跑);不會跳的時候用不帶「…」的那一句(同 app 選單;HIG)
 const trayQuitLabel = (maybe) => (maybe || anyTurn() ? tmLabels.quit : tmLabels.menuQuit || MENU_EN.menuQuit);
+// 狀態那兩行:不能按;這台電腦那一行有沒寫完的,停在上面看得到全文
+const trayStatus = (m) => [m.local, m.cloud].filter(Boolean).map((label) => ({ label, enabled: false, ...(label === m.local && m.full && m.full !== label ? { toolTip: m.full } : {}) }));
 // 一組一組排,組跟組之間一條分隔線:缺席的組連它上面那條一起不出(不會兩條疊在一起、不會以分隔線開頭或結尾)
 const trayGroups = (groups) => groups.filter((g) => g.length).flatMap((g, i) => (i ? [{ type: "separator" }, ...g] : g));
 // 選單列那一行沒有 IPC 回得到畫面:被還沒做完的交易擋下時另送一聲,那句話由畫面寫在側欄(問的那一刻視窗已經叫到前面)
@@ -6611,7 +6770,7 @@ function updTradeBusy(code) { const w = draftMainWin(); if (w) { try { w.webCont
    只放安全方向的動作:不給啟動下單;暫停只給這台電腦,雲端的暫停要用戶在雲端視角親手做 */
 function trayMenu(m) {
   const menu = Menu.buildFromTemplate(trayGroups([
-    [m.local, m.cloud].filter(Boolean).map((label) => ({ label, enabled: false })),
+    trayStatus(m),
     // 可以按(0.1.10):下單中會先問,字尾「…」;回合在跑停用、不帶「…」(選單列沒有 tooltip 講原因,同聊天那一格只停用)
     // 為了更新正在重開(收工中 / 安裝中):字換「重新啟動中…」、停用
     m.update ? [{ label: m.update.restarting ? tmLabels.restarting : tmLabels.updateReady + (m.update.ask && !m.update.busy ? "…" : ""), enabled: !m.update.busy, click: () => { restartToUpdate().catch((e) => console.error("[updater] restart: " + ((e && e.message) || e))).then((r) => { if (r && /^TRADE_(BUSY|UNSURE)$/.test(r.error)) updTradeBusy(r.error); }); } }] : [],
@@ -6623,7 +6782,7 @@ function trayMenu(m) {
 }
 // Dock 選單 = 同一組狀態行 + 暫停(打開、結束 Dock 本來就有)。選單列圖示可能被系統藏掉(瀏海、macOS 26 的允許清單),Dock 是一定在的那條路(HIG)
 function trayDockMenu(m) {
-  const menu = Menu.buildFromTemplate(trayGroups([[m.local, m.cloud].filter(Boolean).map((label) => ({ label, enabled: false })), m.pause ? [{ label: pauseLabel(), click: pauseFromMenu }] : []]));
+  const menu = Menu.buildFromTemplate(trayGroups([trayStatus(m), m.pause ? [{ label: pauseLabel(), click: pauseFromMenu }] : []]));
   menu.on("menu-will-show", trayOpened);
   return menu;
 }
@@ -6641,12 +6800,14 @@ function trayImage(alert) {
 function traySync() {
   const st = _tradeHost ? _tradeHost.status() : null, live = tradeLive(st);
   if (live) lastVenue = live.venue;
+  // 這一輪讀得到才記:讀不到回報的那幾輪,選單列照上一次看到的寫,不退回原本那個帳戶
+  if (st && st.report && !st.report.error && st.report.venues) lastTray = (trayLine(st) || {}).venue || null;
   startStep("live mark", () => liveMarkSync(st, live));
   startStep("trade stop", () => tradeStopTick(st, live));
   startStep("login notify", () => loginNotifySync(st));
   const maybe = live || tradeMaybeLive(st), show = !!maybe || trayLabelsIn;
   // alert = 圖示右上角加點(TT.localAlert;spec halt-silent-b §5):「已暫停」字面分不出自動與自己按的,點要另外進 key
-  const m = { local: trayLocalLine(live, st), cloud: trayCloudLine(), update: updateWaiting() || restarting ? { ask: !!maybe, busy: !!(anyTurn() || restarting), restarting: !!restarting } : null, pause: !!maybe, quit: trayQuitLabel(maybe),
+  const m = { local: trayLocalLine(live, st), full: trayLocalFull(st), cloud: trayCloudLine(), update: updateWaiting() || restarting ? { ask: !!maybe, busy: !!(anyTurn() || restarting), restarting: !!restarting } : null, pause: !!maybe, quit: trayQuitLabel(maybe),
     alert: TT.localAlert(st, TT.localLine(st, lastVenue)) };
   // 每一行的字、暫停有沒有出都進 key:少一樣,換語言之後要等別的欄位變了才會重建
   const key = JSON.stringify([show, m, pauseLabel(), tmLabels.open, m.update ? tmLabels.updateReady : "", m.update && m.update.restarting ? tmLabels.restarting : ""]);
@@ -6663,7 +6824,7 @@ function traySync() {
     if (WIN) tray.on("click", showMain);   // Windows 系統匣慣例:左鍵打開、右鍵選單。macOS 設了 context menu 點一下就是開選單,不掛
   } else if (trayAlertOn !== m.alert) { tray.setImage(trayImage(m.alert)); trayAlertOn = m.alert; }   // 只在兩張圖之間換,不閃
   // 有點的那幾態,滑過的字講這台電腦的狀態,蓋過「重新啟動以完成更新」(更新那一行還在選單裡;Wei 12-15 裁示 4)
-  tray.setToolTip(m.alert && m.local ? m.local : m.update ? (m.update.restarting ? tmLabels.restarting : tmLabels.updateReady) : m.local || app.name);
+  tray.setToolTip(m.alert && m.local ? m.full || m.local : m.update ? (m.update.restarting ? tmLabels.restarting : tmLabels.updateReady) : m.full || m.local || app.name);
   tray.setContextMenu(trayMenu(m));
   trayKey = key;
 }
@@ -6758,7 +6919,9 @@ const p1CloseStar = (e) => e.kind == null && e.symbol === "*" && P1_CLOSE_STAR_R
 /* 平倉結果不明的列要帶進通知的記號(同 renderer trCloseSome、trCloseWaitSay、trCloseWaitsSay,api agent_event_copy):short = 約 2 分鐘內查得到;
    part_filled = 已成交幾口、其餘還沒回報(查到其餘沒成交的 still_open 不算);close_sent = 台灣四家只帶 reduce_only、下一筆不等它的平倉 */
 function p1CloseWaits(type, e) {
-  const un = type === "order_unconfirmed" && e.stuck !== true && e.close_all !== true, all = p1CloseCase(type, e) === "no_report", tw = ["capital", "president", "sinopac", "fubon"].indexOf(e.exchange) >= 0;
+  const un = type === "order_unconfirmed" && e.stuck !== true && e.close_all !== true;
+  if (un && e.overdue === true && p1Str(e.exchange).replace(/__a\d{1,3}$/, "") === "fubon") return { overdue: e.reduce_only === true ? "close" : "entry" };   // 等的時間過了還是查不到(同 renderer trOverdueKey、api notify.overdue)
+  const all = p1CloseCase(type, e) === "no_report", tw = ["capital", "president", "sinopac", "fubon"].indexOf(e.exchange) >= 0;
   const waits = un && e.close_waits === true, sent = un && !waits && e.reduce_only === true && e.entry_waits !== true && !p1Streak(e) && tw;
   if (!waits && !sent && !all) return {};
   const part = e.part_filled === true && e.still_open !== true, streak = waits && !part && e.reduce_only === true && Number.isInteger(e.streak) && e.streak >= 2;   // 同 renderer trCloseWaitsSay
@@ -6767,6 +6930,7 @@ function p1CloseWaits(type, e) {
 }
 // 上面那幾種的內文;不是這幾種、沒帶 short 的全部平倉回 null(照原本的)
 function p1CloseWaitsNote(type, p) {
+  if (p.overdue) return tmLabels["ev_order_unconfirmed_overdue_" + p.overdue + "_n"] || null;
   if (p.close_streak && tmLabels.ev_order_unconfirmed_close_streak_n) return p1StreakNote(p);
   const part = p.part_filled ? "_part" : "", k = type === "close_unconfirmed" ? (p.close_waits_short ? "ev_close_unconfirmed_short" : null)
     : p.close_waits ? "ev_order_unconfirmed_close_waits" + (p.close_waits_short ? "_short" : "") : p.close_sent ? "ev_order_unconfirmed_close_sent" : null;
@@ -6792,10 +6956,10 @@ const p1UnreachLong = (ev) => ev.type === "exchange_unreachable" && !!ev.payload
 // 接回:對帳器過了帳戶守門才發的那一版(gated);沒帶這欄的舊 lib 讀到就發,不算接回
 const p1Recovered = (ev) => ev.type === "exchange_recovered" && !!ev.payload && ev.payload.gated === true && typeof ev.payload.venue === "string" && TT.VENUE_ID.test(ev.payload.venue);
 // 電腦睡醒、停損沒跟著部位改數量(P2):Wei 定『只推播＋事件列』(睡醒 11-17、停損 11-29),電腦版推播＝本機系統通知;不亮紅點
-const P2_NOTIFY_TYPES = ["machine_woke", "protect_not_resized", "ledger_short", "ledger_short_unsure", "ledger_back", "exit_leftover", "netted_writeoff", "stop_records_read", "strategy_failed"];
+const P2_NOTIFY_TYPES = ["machine_woke", "protect_not_resized", "ledger_short", "ledger_short_unsure", "ledger_back", "exit_leftover", "netted_writeoff", "stop_records_read", "strategy_failed", "close_order_cut"];
 // protect_not_resized 照 reason 選內文(其餘 = failed,照 change 選 _up／_down);restored 等另有標題
 const PROTECT_REASONS = ["partial", "restored", "missing", "resize_unseen", "took_yours", "stop_stuck", "stop_short", "left_to_user", "rejected", "rejected_gave_up", "locked_full", "locked"];
-const PROTECT_P1 = ["missing", "rejected", "rejected_gave_up", "locked_full", "took_yours", "stop_stuck", "stop_short", "stops_alike", "no_stop_by_user"];   // 同 api level_for
+const PROTECT_P1 = ["missing", "rejected", "rejected_gave_up", "locked_full", "took_yours", "stop_stuck", "stop_short", "stops_alike", "no_stop_by_user", "closed_by_blave"];   // 同 api level_for
 const protectLeftSame = (p) => p.reason === "left_to_user" && p.unsure === true && p.change !== "closed" && !!p.qty && p.stop_qty === p.qty;   // 變回掛的時候的數量:改過的人才要改回來(同 api)
 /* 用戶把停損改成別的張數、還是蓋得住 Blave 的部位(改大、剛好):沒有缺,不通知(同 api notify.stop_covers、renderer trStopCovers)。
    數量不齊、單位不同、讀不懂的都算蓋不住 */
@@ -6805,7 +6969,7 @@ function protectStopCovers(p) {
   return has.length === 2 && part.length === 2 && has[1] === part[1] && num(part[0]) > 0 && num(has[0]) >= num(part[0]);
 }
 /* 不照 reason 選句的那幾種(同 api notify._protect_case):同一張連掛 3 次都查不到(gave_up,不看 reason)、分不出是誰掛的(maybe_yours)、只差價格、
-   減碼時讀不到、幾張一樣的、用戶自己撤掉或改小(no_stop_by_user)、改了價格又改回來的(price_put_back)、先前改大而 Blave 後來減碼的(larger_by_user)、下單暫停中變小的(larger_paused);欄位不齊、CoinW 其餘的 failed、認不得的 reason 用通用句(_not_done)。"" = 照原本的選 */
+   減碼時讀不到、幾張一樣的、用戶自己撤掉或改小(no_stop_by_user)、改了價格又改回來的(price_put_back)、先前改大而 Blave 後來減碼的(larger_by_user)、下單暫停中變小的(larger_paused)、停損拆成幾筆、加起來比 Blave 的部位大的(larger_many、why unread_many)、策略要停利而這家只掛停損的(no_take_profit)、停損沒平掉而 Blave 用市價補平的(closed_by_blave);欄位不齊、停損跟著 Blave 帳本走的那幾家(follow)其餘的 failed、認不得的 reason 用通用句(_not_done)。"" = 照原本的選 */
 function protectCase(p) {
   const all = (...ks) => ks.every((k) => !!p[k]), r = p.reason, many = Number.isInteger(p.count) && p.count >= 2;
   if (p.gave_up === true) return "_not_placed";
@@ -6822,10 +6986,15 @@ function protectCase(p) {
   if (r === "no_stop_by_user" && p.change === "cancelled") return "_user_cancelled";
   if (r === "no_stop_by_user" && p.change === "resized" && !protectStopCovers(p)) return "_user_resized" + (all("price", "stop_qty", "qty") ? "" : "_bare");
   if (r === "price_put_back") return "_put_back" + (all("price", "user_price") ? "" : "_bare");   // 機器讀到已經改回才寫,少了價格也不能說「可能還沒改好」
+  if (r === "no_take_profit") return "_no_tp";
+  if (r === "closed_by_blave") return all("price", "qty") ? "_closed_by_blave" : "_not_done";   // 部位已經平了,欄位不齊也不能說沒有停損
   if (r === "larger_by_user" && all("price", "stop_qty", "qty")) return "_enlarged";
-  if (r === "larger_paused" && all("price", "stop_qty", "qty")) return "_larger_paused" + (p.unsure === true ? "_was" : "");   // 下單暫停中,Blave 不會去改
+  if (r === "larger_paused" && all("price", "stop_qty", "qty")) return String(p.venue || "").replace(/__a\d{1,3}$/, "") !== "kucoin" ? "_larger_paused" + (p.unsure === true ? "_was" : "")   // 下單暫停中,Blave 不會去改
+    : p.unsure === true ? "_one_unread" : p.frozen === true ? "_one_frozen" : "_one_over";   // KuCoin 會再試(frozen 的不會),單子不能改數量:只叫他撤
+  if ((r === "larger_many" || (r === "failed" && p.why === "unread_many")) && many && all("price", "stop_qty", "qty")) return (r === "failed" || p.unsure === true ? "_many_unread" : p.frozen === true ? "_many_frozen" : "_many_over") + (p.each_over === true ? "_all" : "");   // 只叫他撤;每一筆都太大就只剩全撤
   if (r === "stops_alike" && many && all("price", "stop_qty")) return "_alike";
-  return r === "stops_alike" || (r === "failed" && String(p.venue || "").replace(/__a\d{1,3}$/, "") === "coinw") || (!!r && r !== "failed" && PROTECT_REASONS.indexOf(r) < 0) ? "_not_done" : "";
+  const follow = p.stops_follow_book === true || String(p.venue || "").replace(/__a\d{1,3}$/, "") === "coinw";   // 機器帶的旗標(lib/venue_traits);沒帶的舊機器只有 CoinW
+  return r === "stops_alike" || (r === "failed" && follow) || (!!r && r !== "failed" && PROTECT_REASONS.indexOf(r) < 0) ? "_not_done" : "";
 }
 // left_to_user:Blave 已出場、不會去撤的那張會平到用戶自己的;分不出是誰掛的,Blave 不會動它;其他照 P2。只差價格的停損還在、張數也對,P2
 function protectP1(p) {
@@ -6833,17 +7002,17 @@ function protectP1(p) {
   return c === "_not_placed" || (c !== "_old_price" && !protectStopCovers(p) && (PROTECT_P1.indexOf(p.reason) >= 0 || (p.reason === "left_to_user" && (p.change === "closed" || (p.maybe_yours === true && !protectLeftSame(p))))));
 }
 // left_to_user(Blave 不再改的那張,數量對不上了)照 change 與讀不讀得到選;Blave 已出場的另有標題
-// 內文的變體:rejected 照有沒有補掛、價格越過沒;missing 先看讀不讀得到(unsure 另有標題),再看是不是暫停中;failed 照 change(沒帶=部位沒變、只是沒對齊)
+// 內文的變體:rejected 照有沒有補掛、價格越過沒;missing 先看讀不讀得到(unsure 另有標題),再看價格越過沒、是不是暫停中;failed 照 change(沒帶=部位沒變、只是沒對齊)
 function protectVariant(p) {
   const own = protectCase(p); if (own) return own;
   if (p.reason === "failed" && p.unsure === true) return "_failed_unsure" + (p.price ? "" : "_any");   // Blave 已出場、讀不到先前那張還在不在(同 api)
   if (PROTECT_REASONS.indexOf(p.reason) < 0) return p.change === "down" ? "_down" : p.change === "up" ? "_up" : "_unaligned";
-  if (p.reason === "missing") return "_missing" + (p.unsure === true ? (p.paused === true ? "_unsure_paused" : "_unsure") : p.paused === true ? "_paused" : "");
+  if (p.reason === "missing") return "_missing" + (p.unsure === true ? (p.paused === true ? "_unsure_paused" : "_unsure") : p.past === true ? "_past" : p.why === "region" ? "_region" : p.paused === true ? "_paused" : "");
   if (protectLeftSame(p)) return "_left_to_user_same";
   if (p.reason === "took_yours" && p.qty && p.stop_qty === p.qty) return "_took_yours_all";   // Blave 在那一邊已經沒有部位
   // stop_stuck(Blave 自己的舊停損撤不掉)、stop_short(停損比 Blave 的部位小):欄位不齊或 change 認不得,只講知道的(同 api)
   if (p.reason === "stop_stuck") return "_stop_stuck_" + (!p.price ? "bare_any" : !p.stop_qty || ["closed", "moved", "both"].indexOf(p.change) < 0 ? "bare" : p.change + (p.change === "moved" && p.paused === true ? "_paused" : ""));
-  if (p.reason === "stop_short") return "_stop_short_" + (!p.price || !p.stop_qty || !p.qty || ["stuck", "fired"].indexOf(p.change) < 0 ? "bare" : p.change + (p.change === "stuck" && p.paused === true ? "_paused" : ""));
+  if (p.reason === "stop_short") return "_stop_short_" + (!p.price || !p.stop_qty || !p.qty || ["stuck", "fired", "unfilled"].indexOf(p.change) < 0 ? "bare" : p.change + (p.change === "stuck" && p.paused === true ? "_paused" : ""));
   if (p.reason === "left_to_user") return "_left_to_user_" + (["up", "down_all", "closed"].indexOf(p.change) >= 0 ? p.change : "down") + (p.unsure === true ? "_unsure" : "");
   return "_" + p.reason + (p.reason === "rejected" ? (p.replaced === true ? "_replaced" : p.past === true ? "_past" : "") : "");
 }
@@ -6888,24 +7057,26 @@ function p1CloseHead(mcr, who, unexplained, part) {
 // 全部平倉之後才成交的新倉:寫得出是哪一家就寫,讀不到才寫「券商 app」
 // 全部平倉那張查到沒成交、部位還在:字同 api notify._CLOSE_NOT_FILLED 等;讀不到是哪一家(在飛的單,exchange 是 *)的用 _any
 const p1NotFilledNote = (p) => { const k = "ev_order_unconfirmed_released_" + p.not_filled, on = p.venue && p.venue !== "*", stop = tmLabels[p.stop_kind === "tp" ? "stop_tp" : p.stop_kind === "both" ? "stop_ask_both" : "stop_ask_sl"] || "";
-  return TT.venueFill(tmLabels[k + (on ? "_n" : "_any_n")], on ? remVenue(p.venue) : "", uiLang === "zh", "{broker}").replace("{symbol}", () => p.symbol).replace("{stop}", () => stop); };
+  return TT.venueFill(tmLabels[k + (on ? "_n" : "_any_n")], on ? remVenue(p.venue) : "", uiLang === "zh", "{broker}").replace(p1Prod(p, p.symbol) === p.symbol ? "{symbol}" : /\{symbol\} (?=[\u3400-\u9fff])|\{symbol\}/, () => p1Prod(p, p.symbol)).replace("{stop}", () => stop); };   // 商品名是中文,後面不留空格
 /* 下單方式沒做完(exec_style)、平倉沒成功而部位還在(still_booked)、TWAP 自己當掉:標題與內文。字照 designer exec-failed-and-app-stop-copy §1、§3、§5、§7,由畫面交過來(xw_*),還沒交就照原本那則。
    是哪一種同 renderer trWordCase、api notify.still_booked／exec_failed(tests/check_shell_order_words.js) */
 function p1WordCase(e) {
   if (!e || e.kind != null || e.unseen === true || e.close_all === true) return null;
-  if (e.still_booked === "occupied" && e.reason !== "resumed") return "occupied";   // 用戶自己掛的平倉單佔住張數(CoinW);全部平倉時被擋的那列也算
+  if (["occupied", "settling", "region"].indexOf(e.still_booked) >= 0 && e.reason !== "resumed") return e.still_booked;   // 用戶自己掛的平倉單佔住張數(CoinW)、交易所一直在結算、因地區限制不收單(KuCoin,用戶按的平倉才有);全部平倉那列也算
   if (P1_CLOSE_STAR_RE.test(String(e.error || ""))) return null;
   if (e.still_booked === "refused" || e.still_booked === "skipped") return e.still_booked;
+  if (e.leg === "entry" && e.entries_held === "region") return "held";   // 整家的新倉先不送(lib/portfolio)
   const style = ["chase", "twap", "custom"].indexOf(e.exec_style) >= 0;
   if (p1WontClear(e) && (e.exec_filled === false || (e.exec_style == null && e.wont_clear !== "custom"))) return "wont";
   if (!style) return null;
   return e.exec_filled === true ? "filled" : e.exec_filled === false ? "none" : e.exec_style === "twap" ? "lost" : null;
 }
 // 平倉送不出去、不會自己好的原因;同 renderer trWontClear／trWontSay(tests/check_shell_order_words.js)
-function p1WontClear(e) { return e.leg === "reduce" && ["key", "symbol", "reduce", "mode", "custom"].indexOf(e.wont_clear) >= 0 ? e.wont_clear : null; }
+function p1WontClear(e) { return e.leg === "reduce" && ["key", "symbol", "reduce", "mode", "custom", "region"].indexOf(e.wont_clear) >= 0 ? e.wont_clear : null; }
 function p1WontSay(p, v) {   // Hyperliquid 不寫按哪一顆:要看錢包狀態,機器端目前也不會送這種(lib/order_hyperliquid 沒有 key_permission)
   const L = (k) => tmLabels["xw_" + k], nm = p1RouteVenue(v), F = (k) => (nm ? p1RouteFill(L(k), { venue: nm }) : "");
   if (p.wont === "symbol") return { why: L("wcSymbol"), todo: "" };
+  if (p.wont === "region") return { why: p1RouteFill(L("region"), { venue: nm || tmLabels.rh_other }), todo: "" };
   if (p.wont === "reduce") return { why: L("wcReduce"), todo: F("wcReduceDo") };
   if (p.wont === "custom") return { why: L("wcCustom"), todo: L(p.halted ? "wcCustomDoOff" : "wcCustomDo") };
   if (p.wont === "mode") return { why: p1RouteFill(L("wcMode"), { venue: nm || tmLabels.rh_other }), todo: v === "okx" ? L("wcOkxDo") : v === "bitget" ? L("wcBitgetDo") : "" };
@@ -6918,14 +7089,20 @@ function p1Words(e) {   // 回 { head, note, sym } 或 null;帶帳戶的 TWAP �
   if (e.type === "execution_interrupted") return p1TwapSym(p) ? { head: L("twapCut"), note: say(L("twapCutWhat"), L("twapCutDo")), sym: p1TwapSym(p) } : null;
   if (e.type === "order_error" && p.route) return p1RouteSay(p.route, p.halted === true);
   if (e.type !== "order_error" || !p.word) return null;
-  if (p.word === "occupied") return L("occupied") ? { head: L("booked"), note: say(L("occupied"), L(p.halted || p.closing ? "occupiedOff" : "occupiedDo")) } : null;
+  if (p.word === "occupied") return L("occupied") ? { head: L("booked"), note: say(L("occupied"), p1RouteFill(L(p.halted || p.closing ? "occupiedOff" : "occupiedDo"), { venue: p1RouteVenue(p1Str(p.exchange).replace(/__a\d{1,3}$/, "")) || tmLabels.rh_other })) } : null;
+  if (p.word === "settling") return L("settling") ? { head: L("booked"), note: say(p1RouteFill(L("settling"), { venue: p1RouteVenue(p1Str(p.exchange).replace(/__a\d{1,3}$/, "")) || tmLabels.rh_other }), L("settlingDo")) } : null;
+  if (p.word === "region" || p.word === "held") {
+    if (!L("region")) return null;
+    const v = p1RouteVenue(p1Str(p.exchange).replace(/__a\d{1,3}$/, "")) || tmLabels.rh_other, why = p1RouteFill(L("region"), { venue: v });
+    return p.word === "held" ? { head: L("held"), sym: "", note: say(why, !p.halted && L("heldWhy")) } : { head: L("booked"), note: say(why, p1RouteFill(L(p.whole ? "regionOutAll" : "regionOut"), { venue: v })) };
+  }
   const v = p1Str(p.exchange).replace(/__a\d{1,3}$/, ""), x = p.wont && L("wcKey") ? p1WontSay(p, v) : null;
   if (p.word === "filled" && x && p.wont !== "custom") return { head: L(p.style), note: say(L(p.halted ? "filledOff" : "filled"), x.why, x.todo) };
   if (p.word === "wont") {   // 急著出場那句:只減一部分、不知道是不是整筆的不寫(照做會平掉整份)
     if (!x) return null;
     const tw = ["capital", "president", "sinopac", "fubon"].indexOf(v) >= 0, all = p.closes === "all";
-    const out = /@spot$/.test(p.symbol) ? L("spot") : !all ? "" : say(tw ? p1RouteFill(tmLabels.rh_xNow, { app: p1RouteFill(tmLabels.rh_app, { name: remVenue(v) }) }) : TT.venueFill(L("out"), remVenue(v), uiLang === "zh", "{app}"), p.wont === "symbol" && L("wcSymbolOut"));
-    return { head: L(p.closes === "part" ? "reduced" : "booked"), note: p.wont === "mode" ? say(x.why, out, x.todo) : say(x.why, x.todo, !p.halted && p.wont !== "custom" && L("again"), out) };   // 帳戶模式要部位平掉才換得了:怎麼處理放最後,不寫會再試
+    const out = /@spot$/.test(p.symbol) ? L("spot") : !all ? "" : p.wont === "region" ? p1RouteFill(L("regionOut"), { venue: p1RouteVenue(v) || tmLabels.rh_other }) : say(tw ? p1RouteFill(tmLabels.rh_xNow, { app: p1RouteFill(tmLabels.rh_app, { name: remVenue(v) }) }) : TT.venueFill(L("out"), remVenue(v), uiLang === "zh", "{app}"), p.wont === "symbol" && L("wcSymbolOut"));
+    return { head: L(p.closes === "part" ? "reduced" : "booked"), note: p.wont === "mode" ? say(x.why, out, x.todo) : p.wont === "region" ? say(x.why, out, !p.halted && L(all && out ? "regionAgain" : "again")) : say(x.why, x.todo, !p.halted && p.wont !== "custom" && L("again"), out) };   // 帳戶模式要部位平掉才換得了:怎麼處理放最後,不寫會再試
   }
   if (p.word === "filled" || p.word === "none") return { head: L(p.style), note: say(L((p.word === "filled" ? "filled" : "noneN") + (p.halted ? "Off" : "")), p.style === "custom" && L("customMore")) };
   return { head: L("booked"), note: say(L(p.word), !p.halted && L("again"), /@spot$/.test(p.symbol) ? L("spot") : TT.venueFill(L("out"), remVenue(p.exchange.replace(/__a\d{1,3}$/, "")), uiLang === "zh", "{app}")) };
@@ -6942,6 +7119,9 @@ function p1RouteHeld(e) {
     spot: all ? all.length > 0 && all.every(spot) : (text.indexOf(",") >= 0 ? text.split(",").slice(0, -1) : [text]).every((s) => s === "" || s === "*" || spot(s)),
     paper: now === "paper" && (!old || old === "paper" || (!!left && !left.length)) };
 }
+// 富邦的通知寫商品名,不寫代號;別家照舊(同 renderer trFbSyms)。字還沒交過來就寫代號
+const p1FbProd = (sym) => { const m = /^(TXF|MXF|TMF)(?:[A-L]\d)?$/.exec(sym); return (m && tmLabels["fb_" + m[1]]) || sym; };
+const p1Prod = (p, sym) => ([p.exchange, p.venue, p.broker, p.account].some((v) => String(v || "").replace(/__a\d{1,3}$/, "") === "fubon") ? String(sym || "").split(",").map((x) => p1FbProd(x.trim())).join(uiLang === "zh" ? "、" : ", ") : sym);
 const p1RouteVenue = (v) => (v === "paper" ? tmLabels.rh_paper : ["capital", "president", "sinopac", "fubon"].indexOf(v) >= 0 ? remVenue(v) : Object.prototype.hasOwnProperty.call(TT.VENUE_LABELS, v) ? TT.VENUE_LABELS[v] : { bitget: "Bitget", hyperliquid: "Hyperliquid" }[v] || null);
 function p1RouteFill(tpl, vals) {
   const s = Object.keys(vals).reduce((x, k) => { const p = "{" + k + "}"; return vals[k] === "" ? x.split(p + " ").join("").split(p).join("") : TT.venueTpl(x, vals[k], uiLang === "zh", p); }, String(tpl || ""));
@@ -6951,7 +7131,7 @@ function p1RouteSay(h, off) {   // h = p1RouteHeld 的回傳;字還沒交就回 
   const L = (k) => tmLabels["rh_" + k], F = (k, v) => p1RouteFill(L(k), v), zh = uiLang === "zh", comma = (l) => l.join(zh ? "、" : ", "), join = (...x) => x.filter(Boolean).join(zh ? "" : " ");
   if (!L("all")) return null;
   const list = (l) => (l.length < 2 ? l[0] || "" : F("and", { a: comma(l.slice(0, -1)), b: l[l.length - 1] })), uniq = (l) => [...new Set(l.map((x) => x.replace(/@spot$/i, "")))];
-  const syms = (l) => { const u = uniq(l); return u.length < 4 ? list(u) : F("symMore", { a: comma(u.slice(0, 3)), n: u.length, more: u.length - 3 }); };
+  const syms = (l) => { const u = uniq(l).map((x) => (h.old === "fubon" || h.now === "fubon" ? p1FbProd(x) : x)); return u.length < 4 ? list(u) : F("symMore", { a: comma(u.slice(0, 3)), n: u.length, more: u.length - 3 }); };
   const oldNm = p1RouteVenue(h.old), nowNm = p1RouteVenue(h.now), old = oldNm || L("other"), now = nowNm || "", app = (nm) => (nm ? F("app", { name: nm }) : L("appOther"));
   const left = h.how === "entry" && !h.why && !!h.old && !!h.left && h.left.length > 0;
   const split = h.how === "entry" && h.why === "split_layout";
@@ -6999,7 +7179,8 @@ function p1StopAsk(p) {
 // protect_not_resized 的 PROTECT_P1 reason 照 P1 亮紅點(同 api level_for)
 const p2Notify = (e) => P2_NOTIFY_TYPES.indexOf(e.type) >= 0 && !(e.type === "protect_not_resized" && !!e.payload && protectP1(e.payload)) && !(!!e.payload && e.payload.left_close === true);
 // 策略執行失敗只叫一種:期貨三大法人天數不夠、那支策略手上有真錢部位(機器判,一段只帶一次;manager/wait_for_bar.py _alert_failed_run)。其他原因只進事件列
-const p1Event = (ev) => !(ev.type === "strategy_failed" && !(ev.payload && ev.payload.short_held === true)) && !(ev.type === "protect_not_resized" && protectStopCovers(ev.payload)) && (P1_EVENT_TYPES.indexOf(ev.type) >= 0 || P2_NOTIFY_TYPES.indexOf(ev.type) >= 0);
+// 用戶自己的平倉單被 KuCoin 動到:整張撤掉(gone)才叫,改小只進事件列(同 api level_for)
+const p1Event = (ev) => !(ev.type === "close_order_cut" && !(ev.payload && ev.payload.gone === true)) && !(ev.type === "strategy_failed" && !(ev.payload && ev.payload.short_held === true)) && !(ev.type === "protect_not_resized" && protectStopCovers(ev.payload)) && (P1_EVENT_TYPES.indexOf(ev.type) >= 0 || P2_NOTIFY_TYPES.indexOf(ev.type) >= 0);
 // 內文的 {keys}(記號名換成標的)、{d}(睡了多久),同 renderer trHangKeys / trSleepText;{symbol}、{side}(讀不到:en 寫 position、zh 連後面的空格一起拿掉,同 api)、{venue}(交易所名由呼叫端給)
 function p1Fill(note, p, venue) {
   if (typeof note !== "string" || !p) return note;
@@ -7032,7 +7213,7 @@ function p1HeldFill(tpl, p) {
 function p1Set(p) {
   const q = String(p.qty || "—").slice(0, 32), c = p.contracts;
   // 只有要他自己到 app 填數量的那幾則(同 api _with_contracts);其他的 {qty} 是部位
-  const fill = (p.reason === "left_to_user" && p.change !== "closed") || p.reason === "stop_short" || p.reason === "larger_by_user" || p.reason === "larger_paused" || (p.reason === "failed" && (p.why === "unread" || /^_maybe_up/.test(protectCase(p))));
+  const fill = (p.reason === "left_to_user" && p.change !== "closed") || (p.reason === "stop_short" && p.change !== "unfilled") || p.reason === "larger_by_user" || /^_larger_paused/.test(protectCase(p)) || (p.reason === "failed" && (p.why === "unread" || /^_maybe_up/.test(protectCase(p)))) || /^_many_(over|frozen|unread)$/.test(protectCase(p));
   if (!fill || !Number.isInteger(c) || c <= 0) return q;
   return String((c === 1 ? tmLabels.qty_contract : tmLabels.qty_contracts) || "{qty}").replace("{qty}", () => q).replace("{c}", () => c.toLocaleString("en-US"));
 }
@@ -7103,7 +7284,7 @@ function p1LeftByCloseAll(r, e) {
 }
 /* at = 機器查到結果的時間(秒):從那時到現在一直停著、沒有再平過這個帳戶(時間讀不到當平過)、這一家沒有對不上帳,才能叫他自己平。
    逐條同 api agent_overview._to_close(對不上帳只看管得到這個帳戶的暫停,認不出是哪一家的也算);不知道是哪個帳戶(*)的看每一個 */
-const P1_VENUES = ["binance", "bingx", "okx", "gateio", "bybit", "capital", "president", "sinopac", "fubon", "stockcoin", "bitunix", "coinw", "hyperliquid", "paper", "bitget"];   // api notify._VENUE_NAMES
+const P1_VENUES = ["binance", "bingx", "okx", "gateio", "bybit", "capital", "president", "sinopac", "fubon", "stockcoin", "bitunix", "coinw", "kucoin", "hyperliquid", "paper", "bitget"];   // api notify._VENUE_NAMES
 function p1ToClose(r, e, at) {
   const ven = (x) => String(x || "").replace(/__a\d{1,3}$/, ""), id = e.account || e.exchange, any = !id || id === "*", venue = ven(e.exchange);
   if (!(at > 0) || e.interrupted === true || venue === "paper") return false;
@@ -7211,7 +7392,7 @@ function p1FromState(r, mark, nowS) {   // 純函式:halt / 拒單從狀態檔�
           ...(p1LedgerUnread(type, e) ? { unread: true } : {}), ...(p1Spot(e) ? { spot: p1Spot(e) } : {}),
           ...(P1_HELD_KINDS.indexOf(type) >= 0 ? { side: p1Str(e.side), own_qty: e.own_qty, own_contracts: e.own_contracts } : {}),
           ...(P1_SAY_KINDS.concat(P1_HELD_KINDS).indexOf(type) >= 0 || P1_UNSURE_TYPES.indexOf(type) >= 0 ? { account: p1Str(e.account) || p1Str(e.exchange) } : {}),   // 60 秒節流照帳戶分:兩個帳戶同一分鐘都讀不到,各叫一則
-          ...(mc || {}), ...(type !== "order_error" ? {} : p1CloseStar(e) ? { star: true } : { ...(typeof e.leg === "string" ? { leg: p1Str(e.leg) } : {}), ...(e.unseen === true ? { unseen: true } : {}), ...(word ? { word, style: p1Str(e.exec_style), ...(p1WontClear(e) ? { wont: e.wont_clear, closes: p1Str(e.closes) } : {}), ...(word === "occupied" && P1_CLOSE_STAR_RE.test(p1Str(e.error)) ? { closing: true } : {}), ...(p1HaltedNow(r, e) ? { halted: true } : {}) } : {}), account: p1Str(e.account) || p1Str(e.exchange) }),
+          ...(mc || {}), ...(type !== "order_error" ? {} : p1CloseStar(e) ? { star: true } : { ...(typeof e.leg === "string" ? { leg: p1Str(e.leg) } : {}), ...(e.unseen === true ? { unseen: true } : {}), ...(word ? { word, style: p1Str(e.exec_style), ...(p1WontClear(e) ? { wont: e.wont_clear, closes: p1Str(e.closes) } : {}), ...(word === "region" && e.whole === true ? { whole: true } : {}), ...(word === "occupied" && P1_CLOSE_STAR_RE.test(p1Str(e.error)) ? { closing: true } : {}), ...(p1HaltedNow(r, e) ? { halted: true } : {}) } : {}), account: p1Str(e.account) || p1Str(e.exchange) }),
           ...((mc || p1CloseStar(e)) && typeof e.account === "string" && e.account ? { account: e.account } : {}),
           ...(unx ? { unxAt: String(e.exchange || "").replace(/^\*$|__a\d{1,3}$/, "") } : {}),
           ...(type === "tw_clock_unchecked" && P1_CLOCK_CASES.indexOf(e.clock) >= 0 ? { clock: e.clock } : {}) } });
@@ -7356,7 +7537,7 @@ function notifWatch(n, what, type) {   // type:自動下單的才給,記跳了�
 }
 /* 60 秒節流的鍵:每個標的、每個帳戶各一則(Wei 12-26),同一件事重複回報才擋。帳戶沒帶就用交易所;平倉沒做成的與登入停了的再照原因分、拒單再照進場或出場分、
    結果不明的再照是不是卡著分,停損的再照那一張與連掛都查不到分,金庫照每一筆分。不在這裡的型別(自動暫停、下單中斷、時鐘、睡醒、升級沒跟上等)是整台或整個帳戶的事:一個帳戶一則 */
-const P1_EACH = P1_SAY_KINDS.concat(P1_HELD_KINDS, P1_UNSURE_TYPES, ["order_error", "close_quota_out", "manual_close_required", "close_unconfirmed", "execution_stuck", "venue_login_blocked", "venue_stops_missing", "data_gap_exposed", "strategy_failed"]);
+const P1_EACH = P1_SAY_KINDS.concat(P1_HELD_KINDS, P1_UNSURE_TYPES, ["order_error", "close_quota_out", "manual_close_required", "close_unconfirmed", "execution_stuck", "venue_login_blocked", "venue_stops_missing", "data_gap_exposed", "strategy_failed", "close_order_cut"]);
 function p1Throttle(e) {
   const p = e.payload || {}, acct = p.account || p.exchange || p.venue || p.broker, key = (...v) => [e.type, ...v].map(p1Str).join(":");
   if (e.type === "protect_not_resized") return key(acct, p.reason, p.change, p.gave_up === true && "gave_up", p.symbol, p.side, p.price, p.qty);
@@ -7466,11 +7647,12 @@ function p1Sync() {
     const star = e.type === "order_error" && !!e.payload && e.payload.star === true;
     const unseen = e.type === "order_error" && !!e.payload && e.payload.unseen === true;   // 平倉沒成交、帳戶也讀不到部位:自己的標題與內文,不說交易所拒單
     const words = hangAcct ? null : p1Words(e), spot = p1SpotSay(e);
-    const sym = spot ? "" : words && words.sym ? words.sym.slice(0, 24) : !star && !stopHeld && e.payload && typeof e.payload.symbol === "string" && e.payload.symbol !== "*" ? e.payload.symbol.replace(/@spot$/, "").slice(0, 24) : "";
+    const sym = spot ? "" : words && words.sym != null ? words.sym.slice(0, 24) : !star && !stopHeld && e.payload && typeof e.payload.symbol === "string" && e.payload.symbol !== "*" ? e.payload.symbol.replace(/@spot$/, "").slice(0, 24) : "";
+    const symSay = p1Prod(e.payload || {}, sym);
     if (!Notification.isSupported()) continue;
     // 這裡的事件全部來自這台電腦的狀態檔:標題第一個詞講是哪一邊(雲端的通知之後由它自己的來源加 notifPrefixCloud)
     const closeAll = e.type === "order_unconfirmed" && e.payload && e.payload.close_all === true;
-    const stuck = !closeAll && e.type === "order_unconfirmed" && e.payload && e.payload.stuck === true;
+    const stuck = !closeAll && e.type === "order_unconfirmed" && e.payload && (e.payload.stuck === true || !!e.payload.overdue);   // overdue:同一個標題,內文見 p1CloseWaitsNote
     // 永豐登入停了:自己那組字;內文照原因(spec sinopac-connect §6.2,不帶券商原文)。讀不到帳戶不走這裡(remNotify)
     const sinopac = !!e.payload && e.payload.venue === "sinopac" && e.type === "venue_login_blocked";
     const capital = e.type === "venue_login_blocked" && !!e.payload && e.payload.venue === "capital";
@@ -7491,7 +7673,7 @@ function p1Sync() {
     const unexplained = e.type === "halt" && e.payload && e.payload.unexplained === true && !!e.payload.reason;
     const quotaAcct = e.type === "close_quota_out" ? p1CloseAcct(e.payload, r) : "", quota = e.type !== "close_quota_out" ? null : (quotaAcct || remVenue("sinopac")) + (uiLang === "zh" && /[\x21-\x7e]$/.test(quotaAcct) ? " " : "");
     const who = mcr || star ? p1CloseAcct(e.payload, r) : unexplained && e.payload.account ? p1CloseAcct(e.payload, r) || remVenue(e.payload.venue) : "";
-    const head = (unexplained && tmLabels.ev_halt_unexplained) || (spot && spot[0]) || (words && (e.payload.route ? p1RouteAcct(e.payload, r) : "") + words.head) || (quota !== null && tmLabels.ev_close_quota_out.replace("{broker}", () => quota)) || (mcr === "no_report" && e.payload.part_filled && tmLabels.ev_close_unconfirmed_part) || (ask && ask[0]) || (!protect && tmLabels["ev_" + e.type + variant]) || (protect && (tmLabels["ev_" + e.type + protect.replace(/_(many|more|was)$/, "").replace(/^(_unread_maybe|_user_resized|_put_back|_missing_unsure)_(any|bare|paused)$/, "$1").replace(/^_maybe_(up|down)$/, "_maybe_size")] || tmLabels["ev_" + e.type + "_" + e.payload.reason])) || tmLabels["ev_" + e.type];
+    const head = (unexplained && tmLabels.ev_halt_unexplained) || (mcr === "snapshot_lag" && !e.payload.crypto && e.payload.broker && tmLabels.ev_manual_close_required_queued) || (spot && spot[0]) || (words && (e.payload.route ? p1RouteAcct(e.payload, r) : "") + words.head) || (quota !== null && tmLabels.ev_close_quota_out.replace("{broker}", () => quota)) || (mcr === "no_report" && e.payload.part_filled && tmLabels.ev_close_unconfirmed_part) || (ask && ask[0]) || (!protect && tmLabels["ev_" + e.type + variant]) || (protect && (tmLabels["ev_" + e.type + protect.replace(/_(many|more|was|all)$/, "").replace(/^(_unread_maybe|_user_resized|_put_back|_missing_unsure)_(any|bare|paused)$/, "$1").replace(/^_maybe_(up|down)$/, "_maybe_size").replace(/^_one_unread$/, "_many_unread").replace(/^_one_\w+$/, "_larger_paused")] || tmLabels["ev_" + e.type + "_" + e.payload.reason])) || tmLabels["ev_" + e.type];
     const title = hangAcct ? head.replace("{name}", () => hangAcct + (uiLang === "zh" && /[\x21-\x7e]$/.test(hangAcct) ? " " : "")) : who ? p1CloseHead(star ? null : mcr, who, unexplained, e.payload.part_filled) : mcr ? head.replace("{broker}", () => remVenue(e.payload.broker)) : stopHeld ? p1HeldFill(head, e.payload) : protect ? p1Fill(head, e.payload, venueName(e.payload.venue)).replace(/^[a-z]/, (c) => c.toUpperCase()) : head;   // 英數結尾的名字跟中文之間空一格(同 trade.js trPadLatin)
     // 下單結果不明、追蹤不了而整台暫停:講可能已成交、不要手動補單、怎麼恢復,不是只有「什麼單都不送」
     // 帳戶對不上(unexplained):標題講對不上,內文是機器寫的那句原因(已帶核對步驟)
@@ -7515,6 +7697,7 @@ function p1Sync() {
       : sinopac && e.type === "venue_login_blocked" ? tmLabels["ev_venue_login_blocked_sinopac_n_" + String(e.payload.reason || "UNKNOWN")] || tmLabels.ev_venue_login_blocked_sinopac_n_UNKNOWN
       : fubon ? tmLabels["ev_venue_login_blocked_fubon_n_" + String(e.payload.reason || "UNKNOWN")] || tmLabels.ev_venue_login_blocked_fubon_n_UNKNOWN
       : mcr === "no_fill" ? tmLabels.ev_manual_close_required_no_fill_n
+      : mcr === "snapshot_lag" ? tmLabels.ev_manual_close_required_lag_n.replace("{broker}", () => remVenue(e.payload.broker))
       : e.type === "machine_restart_stopped" && tradeHasHl() && tmLabels.ev_machine_restart_stopped_hl_n ? tmLabels.ev_machine_restart_stopped_hl_n
       // 模擬帳戶重開停住:沒有交易所,不講「交易所上的停損單照常有效」(spec retention-p1 §6.1)
       : e.type === "machine_restart_stopped" && tradePaperOnly() && tmLabels.ev_machine_restart_stopped_paper_n ? tmLabels.ev_machine_restart_stopped_paper_n
@@ -7522,10 +7705,10 @@ function p1Sync() {
       : vault && p1Usdc((e.payload || {}).usdc) === null ? tmLabels.ev_hl_vault_deposit_no_amt_n
       : cert ? p1CertNote(e.payload)
       : p1Fill(tmLabels["ev_" + e.type + (variant || protect) + "_n"] || tmLabels["ev_" + e.type + "_n"], e.payload, protect && venueName(e.payload.venue));
-    // 多帳戶才接帳戶名,同金庫存入那則;沒取名的寫交易所名,不空著。登入停了、停損沒帶過來、停損比部位大的標題自己有交易所名:有取名才接
-    const titled = e.type === "venue_login_blocked" || e.type === "venue_stops_missing" || protect === "_enlarged" || /^_larger_paused/.test(protect);
+    // 多帳戶才接帳戶名,同金庫存入那則;沒取名的寫交易所名,不空著。登入停了、停損沒帶過來、停損比部位大、沒有掛停利、平倉單被撤的標題自己有交易所名:有取名才接
+    const titled = e.type === "venue_login_blocked" || e.type === "venue_stops_missing" || e.type === "close_order_cut" || protect === "_enlarged" || protect === "_no_tp" || /^_(larger_paused|one_over|one_frozen|many_over|many_frozen)/.test(protect);
     const sayAcct = Array.isArray(r.trade_accounts) && r.trade_accounts.length > 1 && (said || protect || titled || e.type === "execution_stuck" || (e.type === "order_error" && !star && !(words && e.payload.route))) ? p1CloseAcct(e.payload, r, !titled) : "";
-    const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, title + (sayAcct ? " · " + sayAcct : "") + (sym || vaultAcct ? " · " + (sym || vaultAcct) : "")), body: p1WithStrat(e.payload && (Array.isArray(e.payload.strategies) ? e.payload.strategies : typeof e.payload.strategy === "string" ? [e.payload.strategy] : null), note, p1StratLabel) });
+    const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, title + (sayAcct ? " · " + sayAcct : "") + (sym || vaultAcct ? " · " + (symSay || vaultAcct) : "")), body: p1WithStrat(e.payload && (Array.isArray(e.payload.strategies) ? e.payload.strategies : typeof e.payload.strategy === "string" ? [e.payload.strategy] : null), note, p1StratLabel) });
     p1Alive.add(n); const drop = () => p1Alive.delete(n);
     n.on("click", () => { drop(); showMain(); }); n.on("close", drop); n.on("failed", drop); notifWatch(n, "p1 " + e.type, e.type);
     const strat = e.payload && typeof e.payload.strategy === "string" ? e.payload.strategy : "";
@@ -7640,7 +7823,7 @@ app.on("browser-window-created", (_e, win) => {
     }
     e.preventDefault(); win.hide(); draftOk = false; draftNote = false; bgHidden = true;   // 只收起來、沒結束:這一次「要離開」不算數
     // 「背景照常下單」那則只在真的在下單時講(字寫的是下單);讀不到券商帳戶滿 30 分、重試中不講(沒在下單)。攔截照舊看 trading,不動
-    const st0 = _tradeHost ? _tradeHost.status() : null, readFail = !!(st0 && st0.report && !st0.report.error && TT.readFailing(st0.report));
+    const st0 = _tradeHost ? _tradeHost.status() : null, readFail = !!(st0 && st0.report && !st0.report.error && (TT.recAny(st0.report) === null ? TT.readFailing(st0.report) : (trayLine(st0) || {}).state === "readFailing"));   // 好幾個帳戶:照選單列那一行
     if (trading && !hiddenSaid && !readFail && tmLabels.hidden && Notification.isSupported()) { hiddenSaid = true; notifWatch(new Notification({ title: tmLabels.running, body: tmLabels.hidden }), "hidden", "hidden").show(); }
     // 「允許手機對話」開著:關視窗 = 收進背景。第一次收起時講一次(存 ui-prefs,不每次講)
     else if (phone && !trading && tmLabels.phoneHidden && Notification.isSupported() && !phoneHiddenSaid()) { phoneHiddenSaidSet(); notifWatch(new Notification({ title: tmLabels.phoneHiddenTitle, body: tmLabels.phoneHidden }), "phone hidden").show(); }

@@ -1928,6 +1928,7 @@ html[data-platform="win32"] .flag-pop.sg-pick { width: calc(224px + var(--scroll
 .del-where[hidden] { display: none; }
 /* 改用自己的 AI 的 modal(app.js laiPaint):第一行講誰收錢,底下兩列 .cn-row;腳只有〔重新偵測〕,靠左 */
 .lai-lede { margin: 0 0 var(--space-4); }
+#lai-wait { margin: var(--space-12) 0; }
 .lai-foot { justify-content: flex-start; }
 #lai-rows .btn-quiet::before { inset: calc(50% - 22px) -4px; }   /* 〔怎麼安裝〕熱區固定 44 高、對著列中線,視覺不動 */
 

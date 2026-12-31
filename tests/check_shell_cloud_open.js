@@ -35,7 +35,7 @@ function paint(lang, kind, token, pv, o) {
   const V = { h: mo ? "" : "2", pr: mo ? 1440 : null, b: "300", d: "", n: 0, u: "", gu: "", x: "", cy: "", q: "999", ...nums, ...(o.v || {}) };
   const env = { document: { createElement: (tag) => new El(tag), activeElement: null }, $: (id) => E[id], t, LANG: lang, hasToken: token, acct: ac, acctPending: false, pub: pb,
     planView: () => pv, planVars: () => V, planSpec: (own) => { if (o.onSpec) o.onSpec.push(!!own); return o.pub === false ? null : { tier: o.tier || "linux_starter", label: "Starter", vcpu: 2, ram: 4 }; }, ENV: { sig: {}, askedAt: o.onAsk ? 0 : Date.now() }, planSince: o.slow ? 1 : 0, PLAN_SLOW_MS: o.slow ? 0 : 1e9, planErr: o.err || null,
-    planLoginBusy: !!o.loginBusy, cur: "claude", window: { blave: { openExternal: (u) => seen().push("ext:" + u), cloudRefresh: () => seen().push("cloudRefresh") } }, trEl: (tag, cls, text) => { const n = new El(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; },
+    planLoginBusy: !!o.loginBusy, oauthPending: !!o.oauth, cur: "claude", window: { blave: { openExternal: (u) => seen().push("ext:" + u), cloudRefresh: () => seen().push("cloudRefresh") } }, trEl: (tag, cls, text) => { const n = new El(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; },
     planOpen() { seen().push("planOpen"); }, planLogin() {}, planRelogin() {}, planAsk() {}, acctUrl: () => "u", acctCheck() { seen().push("acctCheck"); }, pubLoad: async () => { if (o.onAsk) o.onAsk.push("pubLoad"); }, envPlanChanged() {}, trPollSoon() { seen().push("after"); }, hoBack() {}, hoStay() {},
     p3TrialV3: () => !!o.p3trial, planMo: () => mo, planFailing: () => false, planRepay() {}, planPriceOk: (v) => (mo ? !!v.pr : !!(v.p && v.h)), bindGo: (n) => seen().push("bind:" + n), planWebGo() {}, planHostGo() {}, trackFeature: (n) => seen().push("feature:" + n) };
   env.cloudPricingGo = new Function("trackFeature", "window", "LANG", cut(app, "cloudPricingGo") + "\nreturn cloudPricingGo;")(env.trackFeature, env.window, lang);
@@ -107,6 +107,8 @@ for (const lang of ["zh", "en"]) {
     && mainBtn(er).textContent === mainBtn(er0).textContent && !("plan.changeCard" in S) && !("plan.err.charge" in S), er.text);
   const rl = paint(lang, "none", true, "revoked", { mo: true });
   ok(lang + " 登入失效:狀態頁,一句＋重新登入,不留招攬字", noPitch(rl) && rl.text.includes(S["env.empty.relogin"]) && mainBtn(rl).textContent === S["plan.relogin"], rl.text);
+  const rw = paint(lang, "none", true, "revoked", { mo: true, oauth: true });
+  ok(lang + " 登入失效、登入在等:那顆換成取消,不再寫重新登入(spec desktop-login-timeout §5)", mainBtn(rw).textContent === S["oauth.cancel"], rw.text);
   const go = paint(lang, "starting", true, "plan", { mo: true }), slow = paint(lang, "starting", true, "plan", { mo: true, slow: true });
   ok(lang + " 開通中:呼吸點＋一句,沒有停用的假鈕;比平常久才出重新查看", noPitch(go) && !mainBtn(go) && go.text === S["env.empty.starting"] && one(go, "dot").className === "dot busy" && slow.text.startsWith(S["plan.err.slow"]) && mainBtn(slow).textContent === S["plan.recheck"], go.text);
   ok(lang + " env.empty.starting 刪掉後半句機制", !/這一頁會自己換|This page changes/.test(S["env.empty.starting"]));

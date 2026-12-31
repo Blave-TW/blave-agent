@@ -515,7 +515,11 @@ function createRelay(opts) {
   }
   /* 暫扣的字放行;next = 這段接下來的狀態 */
   function holdRelease(sid, a, next) { const h = a.hold; if (h) forward(sid, a, { type: "text", text: h }, false); a.hold = next; }
-  function onTurn(sid, ch, payload) {
+  function onTurn(sid, ch, data) {
+    // 引擎原文(detail)沒遮過、原因(reason)只給電腦版的卡用:在最前面就拿掉,下面怎麼轉都不會帶到手機
+    // done 的 stopped(滿 35 分鐘)也是只給電腦版接那一行的
+    const { detail: _detail, reason: why, stopped: _stopped, ...bare } = data && typeof data === "object" ? data : {};
+    const payload = data && (data.type === "error" || data.type === "done") ? bare : data;
     const a0 = active.get(sid);
     // 認領中(started 還在路上、手機那一輪還沒開跑):這條上的回合事件都不是手機的——電腦前的人那輪不轉給手機,它的 turn-end 也不收掉認領中那筆
     if (a0 && a0.claiming) return;
@@ -536,7 +540,8 @@ function createRelay(opts) {
         return;
       }
       if (end) {
-        const heldCode = faultCodeOf(a.hold, a.kind), reason = heldCode || (type === "error" && payload.code === "needs_login" ? "engine_signed_out" : null);
+        const heldCode = faultCodeOf(a.hold, a.kind), reason = heldCode || (type !== "error" ? null : payload.code === "needs_login" ? "engine_signed_out"
+          : why === "limit" && (a.kind === "codex" || a.kind === "claude") ? "usage_limit" : null);
         const held = a.hold, code = reason && (a.toolRan ? "partial" : reason);
         a.ended = true;
         if (heldCode) a.hold = null; else holdRelease(sid, a, null);

@@ -32,15 +32,15 @@ ok("電腦版 TR_VENUE_CCY_OTHER 讀得到(旗標寫法的旗標也讀得到)", 
 const wa = web.indexOf("const CX_VENUES = ["), wb = web.indexOf("\n        ];\n", wa), wt = {};
 if (wa >= 0 && wb > wa) for (const m of web.slice(wa, wb).matchAll(/\{\s*id: "(\w+)"[^{}]*?ccy: "(\w+)"/g)) wt[m[1]] = m[2];
 const sorted = (o) => JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]]));
-ok("幣別對照表兩邊同一份(十五個帳戶)", Object.keys(dt).length === 15 && sorted(dt) === sorted(wt), sorted(dt) + " vs " + sorted(wt));
+ok("幣別對照表兩邊同一份(十六個帳戶)", Object.keys(dt).length === 16 && sorted(dt) === sorted(wt), sorted(dt) + " vs " + sorted(wt));
 // 連接框案一(spec connect-account-plan1 §3、§2-1):「到 X 建金鑰」的網址(keyUrl)兩邊同值、沒有的那家兩邊都沒有;交易所磚的順序兩邊一樣
 { const dk = {}, wk = {}, dOrd = JSON.parse((/^const CX_TILE_ORDER = (\[[^\]]*\]);/m.exec(desk) || [0, "[]"])[1]);
   if (cx) for (const m of cx[1].matchAll(/(\w+): \{([^}]*)\}/g)) { const u = /keyUrl: "([^"]+)"/.exec(m[2]); dk[m[1]] = u ? u[1] : null; }
   const wItems = wa >= 0 && wb > wa ? [...web.slice(wa, wb).matchAll(/\{\s*id: "(\w+)"([^{}]*)\}/g)] : [];
   for (const m of wItems) if (Object.prototype.hasOwnProperty.call(dk, m[1])) { const u = /keyUrl: "([^"]+)"/.exec(m[2]); wk[m[1]] = u ? u[1] : null; }
   const wOrd = wItems.map((m) => m[1]).filter((id) => dOrd.includes(id));
-  ok("連接框 keyUrl 兩邊同一份(電腦版 CX_VENUES 每一家;沒有的那幾家兩邊都沒有)", Object.keys(dk).length === 9 && Object.values(dk).filter(Boolean).length >= 6 && sorted(dk) === sorted(wk), sorted(dk) + " vs " + sorted(wk));
-  ok("連接框交易所磚順序兩邊一樣(含 Hyperliquid)", dOrd.length === 10 && JSON.stringify(dOrd) === JSON.stringify(wOrd), JSON.stringify(dOrd) + " vs " + JSON.stringify(wOrd)); }
+  ok("連接框 keyUrl 兩邊同一份(電腦版 CX_VENUES 每一家;沒有的那幾家兩邊都沒有)", Object.keys(dk).length === 10 && Object.values(dk).filter(Boolean).length >= 6 && sorted(dk) === sorted(wk), sorted(dk) + " vs " + sorted(wk));
+  ok("連接框交易所磚順序兩邊一樣(含 Hyperliquid)", dOrd.length === 11 && JSON.stringify(dOrd) === JSON.stringify(wOrd), JSON.stringify(dOrd) + " vs " + JSON.stringify(wOrd)); }
 // 階段表(canon › 回合狀態列 9):電腦版 app.js 與網頁 workspace.html 的 PHASE_OF / PHASE_NONE 同一份——網頁稽核改了表,這裡就紅
 const appSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "app.js"), "utf8");
 const phaseOf = (src) => { const m = /const PHASE_OF = \{([\s\S]*?)\};/.exec(src); const o = {}; if (m) for (const x of m[1].matchAll(/(\w+): "(\w+)"/g)) o[x[1]] = x[2]; return o; };
@@ -203,12 +203,14 @@ for (const lang of ["zh", "en"]) {
     evProtectShort: "protect_short", evProtectShortSetNote: "protect_short_set_note", evProtectOldPrice: "protect_old_price", evProtectOldPriceNote: "protect_old_price_note", evProtectOverUnreadNote: "protect_over_unread_note",
     evProtectAlike: "protect_alike", evProtectAlikeNote: "protect_alike_note", evProtectNotDone: "protect_not_done", evProtectNotDoneNote: "protect_not_done_note", evProtectMaybeClosed: "protect_maybe_closed", evProtectMaybeClosedNote: "protect_maybe_closed_note",
     evProtectMaybeClosedManyNote: "protect_maybe_closed_many_note", evProtectMaybeSize: "protect_maybe_size", evProtectMaybeSizeNote: "protect_maybe_size_note", evProtectMaybeSizeTwoNote: "protect_maybe_size_two_note", evProtectMaybeSizeManyNote: "protect_maybe_size_many_note", evProtectMaybeGoneNote: "protect_maybe_gone_note", evProtectMaybeSizeWasNote: "protect_maybe_size_was_note",
-    evProtectUserOffNote: "protect_user_off_note", evProtectUserResizedNote: "protect_user_resized_note", evProtectPutBack: "protect_put_back", evProtectPutBackNote: "protect_put_back_note", evProtectPutBackBareNote: "protect_put_back_bare_note", evProtectEnlarged: "protect_larger", evProtectEnlargedNote: "protect_larger_note", evProtectLargerPaused: "protect_larger_paused", evProtectLargerPausedNote: "protect_larger_paused_note", evProtectNotPlaced: "protect_not_placed", evProtectNotPlacedNote: "protect_not_placed_note", evProtectShortFiredNote: "protect_short_fired_note" };
+    evProtectUserOffNote: "protect_user_off_note", evProtectUserResizedNote: "protect_user_resized_note", evProtectPutBack: "protect_put_back", evProtectPutBackNote: "protect_put_back_note", evProtectPutBackBareNote: "protect_put_back_bare_note", "tm.evProtectEnlargedTitle": "protect_larger", evProtectEnlargedNote: "protect_larger_note", "tm.evProtectLargerPausedTitle": "protect_larger_paused", evProtectLargerPausedNote: "protect_larger_paused_note", evProtectOneNote: "protect_one_note", evProtectOneWasNote: "protect_one_was_note", evProtectManyNote: "protect_many_note", evProtectManyWasNote: "protect_many_was_note", "tm.evProtectNoTpTitle": "protect_no_tp", "tm.evProtectNoTp": "protect_no_tp_note", evProtectClosed: "protect_closed", evProtectClosedNote: "protect_closed_note", evProtectNotPlaced: "protect_not_placed", evProtectNotPlacedNote: "protect_not_placed_note", evProtectShortFiredNote: "protect_short_fired_note",
+    evProtectUnfilledNote: "protect_unfilled_note", "tm.evProtectUnfilledLeft": "protect_unfilled_left", "tm.evProtectUnfilledFix": "protect_unfilled_fix" };
+  const dk = (d) => (d.startsWith("tm.") ? d : "tr.ov." + d);
   for (const lang of ["zh", "en"]) {
     const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
     const absent = Object.values(MISS).filter((w) => typeof wp["workspace_ov_ev_" + w] !== "string");
     if (absent.length) console.log(`NOTE  停損不見、停損觸發 ${lang}:網頁還沒有 ${absent.join(", ")}(上了之後這裡會逐字比)`);
-    const bad = Object.entries(MISS).filter(([d, w]) => !dp["tr.ov." + d] || (typeof wp["workspace_ov_ev_" + w] === "string" && dp["tr.ov." + d] !== wp["workspace_ov_ev_" + w].replace(/%\((\w+)\)s/g, "{$1}"))).map(([d]) => d);
+    const bad = Object.entries(MISS).filter(([d, w]) => !dp[dk(d)] || (typeof wp["workspace_ov_ev_" + w] === "string" && dp[dk(d)] !== wp["workspace_ov_ev_" + w].replace(/%\((\w+)\)s/g, "{$1}"))).map(([d]) => d);
     ok(`停損不見、停損觸發 ${lang}:電腦版有這幾句,網頁有的逐字一致(${Object.keys(MISS).length} 句)`, bad.length === 0, bad.join(", "));
   } }
 // 永豐的事件短名與台指期判斷(App 同批):電腦版對照表有 sinopac,網頁兩處券商名與全部平倉延後的台指期判斷也認 sinopac
@@ -406,14 +408,15 @@ const START_PAIRS = { "tr.start": "workspace_pf_start", "tr.opt.legend": "worksp
   "tr.opt.catchComputing": "workspace_pf_opt_catch_computing", "tr.opt.catchLate": "workspace_pf_opt_catch_late", "tr.opt.catchRetry": "workspace_pf_opt_catch_retry",
   // 0.1.60 加入並啟動下單(spec add-then-start-0160 A-1、A-3;表面表要求字串配對):金額框主鈕、取消啟動框後說明行兩句
   "sp.cf.addStart": "workspace_sp_cf_add_start", "sp.addedIdle": "workspace_sp_added_idle", "sp.addedHalted": "workspace_sp_added_halted",
-  // 0.1.60 永豐送單後等快照(SnapshotLag):部位表那一格
-  "sp.posPending": "workspace_pf_sp_pos_pending",
   // 0.1.62 啟動框部位未知(spec 0162 a-start-catch §4):等交易所回報部位 1 分鐘逾時、讀帳失敗
   "tr.opt.catchPosLate": "workspace_pf_opt_catch_pos_late", "tr.opt.catchReadErr": "workspace_pf_opt_catch_read_err",
   "tr.cloud.restartStopped": "workspace_pf_paused_restart", "tr.cloud.restartStoppedFlat": "workspace_pf_paused_restart_flat" };
 for (const lang of ["zh", "en"]) {
   const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
   const bad = Object.entries(START_PAIRS).filter(([d, w]) => typeof dp[d] !== "string" || dp[d] !== wp[w]);
+  // 送單後等快照(SnapshotLag):電腦版帶券商名,網頁只會有永豐、句子寫死它
+  const wait = dp["tr.posPending"] || "", web = wp.workspace_pf_sp_pos_pending;
+  ok(`送單後等回報 ${lang}:網頁那句就是電腦版的句子(帶券商名,或填了永豐)`, wait.includes("{venue}") && [wait, wait.replace("{venue}", lang === "zh" ? "永豐" : "SinoPac")].includes(web), wait + " vs " + web);
   ok(`啟動下單框 ${lang} 兩邊逐字一致(${Object.keys(START_PAIRS).length} 句)`, bad.length === 0, bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";"));
 }
 // Blave AI 402 卡(spec login-upgrade-buttons-0150 §1.5、§5 第 13 條):沒卡、有卡兩態的句子與四顆鈕字,zh / en 逐字一致。任一邊沒有這個 key 也算紅
@@ -434,6 +437,9 @@ const KF_EXEMPT = {
   "kf.ns": "同上",
   "kf.msgCheck": "同上(送給 agent 的固定句)",
   "kf.net": "連不上:本機網路是用戶修得了的;雲端主機的網路不是,網頁沒有這一張",
+  "kf.timeEnd": "滿 35 分鐘講明:這次只做電腦版(spec desktop-turn-fault-reason §6);雲端同為 35 分鐘,要做另開一份",
+  "kf.time": "同 kf.timeEnd",
+  "kf.timeBare": "同 kf.timeEnd",
   "kf.cloudGated": "卡上對象是雲端、雲端主機不能接指令:網頁單主機,主機不能接指令時輸入框本身就停用",
   "kf.partBare": "中途斷了的短句:畫面上這一輪沒有步驟收據可指(接上的回合、零工具寫到一半就斷)。網頁收到 chunk 當下出卡、沒有接上去的回合",
   "fault.noCreditPart": "既有卡與「中途斷了」／「步驟超限」並存時把「沒有跑」換成「沒有跑完」:網頁的 402 卡與失敗卡是同一個 chunk 二選一,不會並存",
@@ -523,7 +529,7 @@ const SINO_PAIRS = { "sp.title": "workspace_sino_title", "sp.keyPage": "workspac
   "sp.ev.unreachMin": "workspace_sino_ev_unreach_min", "sp.ev.unreachHour": "workspace_sino_ev_unreach_hour", "sp.ev.unreachNote": "workspace_sino_ev_unreach_note",
   "sp.ev.unreachNoteLong": "workspace_sino_ev_unreach_note_long", "sp.acct.readFail": "workspace_sino_acct_read_fail",
   // 網頁用通用 key 的那幾句
-  "sp.fixKey": "workspace_pf_change_key", "sp.s.setupRun": "workspace_cap_s_setup_run", "sp.posPending": "workspace_pf_sp_pos_pending", "sp.venue": "trust_venue_sinopac" };
+  "sp.fixKey": "workspace_pf_change_key", "sp.s.setupRun": "workspace_cap_s_setup_run", "sp.venue": "trust_venue_sinopac" };
 const SINO_WEB_ONLY = {
   workspace_sino_err_host_old: "引的是各表面自己的更新鈕(網頁「立即更新」、電腦版 sp.err.hostOld「更新雲端主機」),同 evRestartStopFailedNote",
   workspace_sino_key_retry: "網頁主機金鑰過期自動重送前的那一句;電腦版 0.1.65 由 cloud_sinopac 帶碼重試、撞到用掉的碼改走驗證碼重寄(cx.kc.resent),字待裁" };
@@ -676,7 +682,7 @@ const UNCONFIRMED_PAIRS = {
   "tr.ov.evUnconfirmedReleasedCloseAllOpen": "workspace_ov_ev_unconfirmed_released_close_all_none_open",
   "tr.ov.evUnconfirmedReleasedCloseAllRestOpen": "workspace_ov_ev_unconfirmed_released_close_all_none_rest_open",
   // 啟動框先算訊號、改用帳戶內的帳那句、團隊主機只有擁有者能操作(0.2.8)
-  "tr.opt.catchAfter": "workspace_pf_opt_catch_after", "tr.start.heldWait": "workspace_pf_start_held_wait", "tr.start.bookChange": "workspace_pf_book_change", "tr.start.bookChangeUp": "workspace_pf_book_change_up", "team.ownerOnly": "hlc_err_owner",
+  "tr.opt.catchAfter": "workspace_pf_opt_catch_after", "tr.opt.catchNoBook": "workspace_pf_opt_catch_no_book", "tr.start.heldWait": "workspace_pf_start_held_wait", "tr.start.bookChange": "workspace_pf_book_change", "tr.start.bookChangeUp": "workspace_pf_book_change_up", "team.ownerOnly": "hlc_err_owner",
   "tr.ov.evUnconfirmedInterruptedNote": "workspace_ov_ev_unconfirmed_interrupted_note",
   "tr.err.unconfirmedManual": "workspace_pf_err_unconfirmed_manual",
   "tr.err.stopsUnread": "workspace_pf_err_stops_unread",
@@ -714,7 +720,7 @@ for (const lang of ["zh", "en"]) {
       const e = { ts: iso(0.4), symbol: "TMF", symbols: "TMF", exchange: v, kind: "close_unconfirmed", reason: "no_report", error: "x", still_open: true, still_open_at: (T1 + 100) * 1000, part_filled: part };
       const d = world({ report: { halt, trade_accounts: undefined, order_errors: [e] } }), cls = (y, c) => y.all().filter((z) => z.cls.has(c)); d.S.ov.ui = gone ? [{ type: "resume", ts: T1 + 150 }] : []; d.S.ov.uiAt = 1;
       d.run("(x, y) => { LANG = x; t = y; }")(lang, say); const r = d.run("trReport")(), p = d.run("trCloseRowText")(e, T0, d.run("trUnxMode")(r, e));
-      const b = cls(d.run("trOvEvents")(r, false), "ev-row").map((y) => cls(y, "body")[0]).filter((y) => /TMF/.test(y.textContent) && !y.textContent.startsWith(dp["tr.ov.evHaltUnexplained"])), dim = b[0] && cls(b[0], "dim")[0];
+      const b = cls(d.run("trOvEvents")(r, false), "ev-row").map((y) => cls(y, "body")[0]).filter((y) => y.textContent.includes(v === "fubon" ? dp["fb.prod.tmf"] : "TMF") && !y.textContent.startsWith(dp["tr.ov.evHaltUnexplained"])), dim = b[0] && cls(b[0], "dim")[0];
       const got = { line: p.line, red: p.red, ev: b.length === 1 ? (dim ? dim.textContent.replace(/^— /, "") : b[0].kids[0].textContent) : b.length + " 列" }, want = W({ halt }, gone, e, T0);
       if (JSON.stringify(got) !== JSON.stringify(want)) bad.push([lang, v, x, part, gone, JSON.stringify(got), JSON.stringify(want)].join(" ")); } }
   ok(`平倉查到沒成交、部位還在:對不上的是沒有、別家、富邦、這一家,事件列與部位表兩邊逐字同(${n} 格)`, n === 120 && !bad.length, bad.slice(0, 4).join("\n")); }
@@ -831,7 +837,7 @@ for (const lang of ["zh", "en"]) {
   let D = null, W = null, err = "", n = 0; const off = [], seen = new Set();
   try { D = new Function("trAcctVenue", (/^const TR_PROTECT_REASONS = .*$/m.exec(desk) || [""])[0] + "\n" + cut(desk, "", "trProtectCase") + "\n" + cut(desk, "", "trProtectP1") + "\nreturn (d) => [trProtectCase(d), trProtectP1(d)];")(venue);
     W = new Function("pfAcctVenue", (/^ +const PF_STOP_REASONS = .*$/m.exec(web) || [""])[0] + "\n" + cut(web, P, "pfStopCase") + "\n" + cut(web, P, "pfStopP1") + "\nreturn (d) => [pfStopCase(d), pfStopP1(d)];")(venue); } catch (e) { err = e.message; }
-  if (D && W) for (const reason of [undefined, "failed", "left_to_user", "stop_stuck", "stop_short", "stops_alike", "took_yours", "missing", "partial", "no_stop_by_user", "price_put_back", ...["larger_by_user", "larger_paused"].filter((r) => web.includes(r)), "oops"]) for (const change of [undefined, "up", "down", "closed", "price", "stuck", "fired", "cancelled", "resized"]) for (const why of [undefined, "price", "unread", "tp_short"])
+  if (D && W) for (const reason of [undefined, "failed", "left_to_user", "stop_stuck", "stop_short", "stops_alike", "took_yours", "missing", "partial", "no_stop_by_user", "price_put_back", ...["larger_by_user", "larger_paused", "larger_many", "no_take_profit", "closed_by_blave"].filter((r) => web.includes(r)), "oops"]) for (const change of [undefined, "up", "down", "closed", "price", "stuck", "fired", "cancelled", "resized"]) for (const why of [undefined, "price", "unread", ...["unread_many"].filter((r) => web.includes(r)), "tp_short"])
     for (const f of [{}, { maybe_yours: true }, { unsure: true }, { maybe_yours: true, unsure: true }, { gave_up: true }]) for (const gap of [{}, { count: 2 }, { price: "" }, { stop_qty: null }, { stop_qty: "3" }, { stop_qty: "3", count: 3 }]) for (const v of ["coinw__a2", "stockcoin"]) { const d = { ...V, reason, change, why, ...f, ...gap, venue: v }, a = JSON.stringify(D(d)), b = JSON.stringify(W(d)); n++; seen.add(JSON.parse(a)[0]); if (a !== b) off.push(JSON.stringify(d) + a + b); }
   ok("CoinW 停損那幾則:哪一句、是不是 P1,兩邊相同(" + n + " 種組合)", n > 10000 && !off.length && ["maybe_gone", "maybe_unread", "user_off", "user_resized", "put_back"].every((k) => seen.has(k)), err + off.slice(0, 3).join(" | ")); }
 // 永豐查滿、平倉 0 點前不會再送(close_quota_out):部位表那一列什麼時候在、取代哪一筆,兩邊真的跑一遍
@@ -1738,7 +1744,7 @@ const P0160_PAIRS = { "tr.cloud.updRunning": "workspace_pf_rej_upd_running", "up
   "up.done.cloud": "workspace_upd_done_cloud", "up.done.cloudRestarted": "workspace_upd_done_restarted", "up.done.paused": "workspace_upd_done_paused",
   "up.done.restartFailed": "workspace_upd_done_restart_failed", "up.done.restartDeferred": "workspace_upd_done_restart_deferred",
   "up.done.failedNone": "workspace_upd_done_failed_none", "up.done.failedPartial": "workspace_upd_done_failed_partial",
-  "up.err.noGit": "workspace_upd_err_no_git", "up.cf.ledeBare": "workspace_upd_cf_lede_bare", "up.cf.d3": "workspace_upd_cf_d3",
+  "up.err.noGit": "workspace_upd_err_no_git", "up.done.kucoinSelf": "workspace_upd_done_kucoin_self", "cx.note.kucoinCloud": "workspace_cx_note_kucoin", "tr.ov.evCloseCut": "workspace_ov_ev_close_cut", "tr.ov.evCloseCutNote": "workspace_ov_ev_close_cut_note", "up.cf.ledeBare": "workspace_upd_cf_lede_bare", "up.cf.d3": "workspace_upd_cf_d3",
   "tr.usLockNew": "workspace_pf_us_lock_new", "tr.usLockStored": "workspace_pf_us_lock_stored",
   "tr.usSymbol.rejected": "workspace_pf_rej_us_symbol", "tr.usVenue.rejected": "workspace_pf_rej_us_venue", "tr.acct.cash": "workspace_pf_acct_cash",
   "xp.msgLabel.xq": "workspace_xp_msg_label_xq", "xp.msgLabel.mc": "workspace_xp_msg_label_mc", "xp.msgLabel.pine": "workspace_xp_msg_label_pine",
@@ -1808,9 +1814,11 @@ for (const lang of ["zh", "en"]) {
   if (/^if \(HL_ON\) \{ CX_VENUES\[HYPERLIQUID\] = /m.test(desk) && fs.existsSync(path.join(__dirname, "..", "lib", "order_hyperliquid.py"))) dIds.push("hyperliquid");
   dIds.sort();
   const wCrypto = wa >= 0 && wb > wa ? [...web.slice(wa, wb).matchAll(/\{\s*id: "(\w+)", group: "crypto"([^{}]*)\}/g)].filter((m) => !/custom: true/.test(m[2])).map((m) => m[1]) : [];
-  const orderable = (id) => fs.existsSync(path.join(__dirname, "..", "lib", "order_" + id + ".py"));
+  // lib 進了樹但閘門還關著的下不了單,兩邊都不算;開的那一天兩邊都要有
+  const shut = (id) => { const m = require("../shell/cloudcmd.js")[id.toUpperCase() + "_VERIFIED_MODES"]; return Array.isArray(m) && !m.length; };
+  const orderable = (id) => fs.existsSync(path.join(__dirname, "..", "lib", "order_" + id + ".py")) && !shut(id);
   const wTradable = wCrypto.filter(orderable).sort();
-  ok("槓桿提示的加密所範圍兩邊同一份(下得了單的那幾家,含 bitunix、coinw)", dIds.length >= 8 && dIds.includes("bitunix") && dIds.includes("coinw") && JSON.stringify(dIds) === JSON.stringify(wTradable) && dIds.every(orderable),
+  ok("槓桿提示的加密所範圍兩邊同一份(下得了單的那幾家,含 bitunix、coinw、kucoin)", dIds.length >= 8 && dIds.includes("bitunix") && dIds.includes("coinw") && dIds.includes("kucoin") && JSON.stringify(dIds) === JSON.stringify(wTradable) && dIds.every(orderable),
     JSON.stringify(dIds) + " vs " + JSON.stringify(wTradable));
   // 句 4 的判斷:兩邊的真函式各自跑同一組案例(交易所認法與顯示名各給同一份樁),結果要一樣;門檻比畫出來的兩位小數(1.996 出、1.994 不出)
   const vmm = require("vm"), cutW = (src, n) => { const i = src.indexOf("function " + n + "("); if (i < 0) return ""; let d = 0; for (let k = src.indexOf("{", i); k < src.length; k++) { if (src[k] === "{") d++; else if (src[k] === "}" && --d === 0) return src.slice(i, k + 1); } return ""; };
@@ -2210,6 +2218,7 @@ for (const lang of ["zh", "en"]) {
     NO_ACCOUNT: ["macct.rej.goneC", "pfAcctRejGone"], NOT_MULTI_ACCOUNT: ["macct.rej.notMultiC", "pfAcctRejNotMulti"], MACHINE_HALTED: ["macct.rej.haltedC", "pfAcctRejHalted"], RESTART_STOPPED: ["macct.rej.restartC", "pfAcctRejRestart"],
     ONE_PER_MACHINE: ["macct.rej.oneC", "pfAcctRejOne"], OS_UNSUPPORTED: ["macct.rej.osC", "pfAcctRejOs"] };
   const ACCT_REFUSE_EXTRA = [["macct.rej.sameNoName", "pfAcctSameNoName"], ["macct.rej.unbindBusyAny", "pfAcctUnbindBusyAny"],   // 沒點名帳戶的那一句
+    ["macct.rej.oldC", "pfAcctUpdateFirst"],   // 新增帳戶被拒、雲端主機的程式太舊
     ["macct.changed", "pfAcctChanged"], ["macct.dupName", "pfAcctDupName"], ["macct.dupNameC", "pfAcctDupName"], ["macct.ubX0", "pfAcctUbX0"]];                   // 改名撞名(兩個視角各一句)、解除框(兩個視角共用一句)
   const ACCT_REFUSE_DESK_ONLY = ["UPDATE_WORKSPACE", "INCOMPLETE_PAIR", "LIB_BROKEN", "REJECTED"];   // 本機金鑰閘與舊 workspace lib(網頁的新增走雲端連接框,不經這張表)
   const ACCT_REFUSE_DESK_ONLY_C = ["UPDATE_WORKSPACE"];   // 雲端主機的程式太舊 → 更新雲端主機(網頁的 _rej_update_app 講頁面太舊,沒有對應句)
@@ -2301,12 +2310,17 @@ for (const lang of ["zh", "en"]) {
   if (!/TR\.env === "cloud" && Object\.prototype\.hasOwnProperty\.call\(TR_ACCT_REFUSE_KEY_C, rf\.code\) \? TR_ACCT_REFUSE_KEY_C\[rf\.code\] : TR_ACCT_REFUSE_KEY\[rf\.code\]/.test(deskSrc)) bad.push("拒收句沒照視角挑 TR_ACCT_REFUSE_KEY_C");
   /* MULTI_ACCOUNT_UNAVAILABLE 兩個意思:新增帳戶 = 現在不能新增;其他帳戶指令 = 帳戶狀態剛變了。兩邊的函式各跑一次新增／不是新增 */
   { const wFn = (() => { const i = web.indexOf("        const PF_ACCT_REFUSE_RE ="); return web.slice(i, web.indexOf("\n        }\n", i) + 11); })(), I18N = new Proxy({}, { get: (_, k) => k });
-    const wRun = new Function("I18N", "pfAcctById", "tplText", "pfAcctMax", "cxVenueFill", "cxVenueName", "pfAcctVenue", wFn + "; return pfAcctRefuse;")(I18N, () => null, (x) => x, () => 5, (x) => x, (x) => x, (x) => x);
+    const wOf = (os, ver) => new Function("I18N", "pfAcctById", "tplText", "pfAcctMax", "cxVenueFill", "cxVenueName", "pfAcctVenue", "pfOsType", "pfRaw", wFn + "; return pfAcctRefuse;")(I18N, () => null, (x) => x, () => 5, (x) => x, (x) => x, (x) => x, os, { workspace_version: ver }), wRun = wOf("linux");
     const cutD = (n) => deskSrc.slice(deskSrc.indexOf("function " + n + "("), deskSrc.indexOf("\n}\n", deskSrc.indexOf("function " + n + "(")) + 3), reD = /^const TR_ACCT_REFUSE_RE = [^\n]*/m.exec(deskSrc)[0];
-    const dRun = (env) => new Function("TR", "t", "TR_ACCT_REFUSE_KEY", "TR_ACCT_REFUSE_KEY_C", "trReport", "trAcctList", "trTidyZh", "TR_ACCT_MAX", "trSendError", "TR_ACCT_ID_RE", reD + /^function trAcctRefuse\([^\n]*/m.exec(deskSrc)[0] + cutD("trAcctRefuseText") + "; return trAcctRefuseText;")({ env }, (k) => k, dKeyMap, dKeyMapC, () => ({}), () => [], (x) => x, 5, () => "GENERIC", /^x$/);
+    const dRun = (env, os, ver) => new Function("TR", "t", "TR_ACCT_REFUSE_KEY", "TR_ACCT_REFUSE_KEY_C", "trReport", "trAcctList", "trTidyZh", "TR_ACCT_MAX", "trSendError", "TR_ACCT_ID_RE", reD + /^function trAcctRefuse\([^\n]*/m.exec(deskSrc)[0] + cutD("trAcctRefuseText") + "; return trAcctRefuseText;")({ env, st: { cloud: { machine: { os_type: os } } } }, (k) => k, dKeyMap, dKeyMapC, () => ({ workspace_version: ver }), () => [], (x) => x, 5, () => "GENERIC", /^x$/);
     const E = "MULTI_ACCOUNT_UNAVAILABLE", w = [wRun(E, null, true).text, wRun(E, null).text, wRun(E, { id: "okx__a2" }, false).text], d = ["local", "cloud"].map((e) => ["add", "save", "start", "stop"].map((k) => dRun(e)({ ok: false, error: E }, k)));
     if (JSON.stringify(w) !== JSON.stringify(["pfAcctUnavailable", "pfAcctChanged", "pfAcctChanged"]) || JSON.stringify(d) !== JSON.stringify([["macct.rej.unavailable", "macct.changed", "macct.changed", "macct.changed"], ["macct.rej.unavailableC", "macct.changed", "macct.changed", "macct.changed"]]))
-      bad.push(E + " 沒照是不是新增帳戶分兩句:" + JSON.stringify([w, d])); }
+      bad.push(E + " 沒照是不是新增帳戶分兩句:" + JSON.stringify([w, d]));
+    // 新增帳戶、雲端主機的程式真的太舊:兩邊同一組案例,同時講先更新或同時不講
+    const OLD = "2026-12-09", SO = "SINGLE_ONLY: this machine keeps one exchange account in this version", cases = [[E, "linux", OLD, 1], [E, "linux", "2026-12-30", 1], [E, "linux", "2026-12-30-b", 0], [E, "linux", "2027-01-05", 0],
+      [E, "linux", undefined, 0], [E, "linux", "dev", 0], [E, "windows", OLD, 0], [E, null, OLD, 0], [SO, "linux", OLD, 0], ["SINGLE_ONLY: cannot be added here until blave agent is updated", "linux", OLD, 1], ["UPDATE_WORKSPACE", "linux", undefined, 1]];
+    cases.forEach(([err, os, ver, first]) => { const a = [wOf(os, ver)(err, null, true).text, dRun("cloud", os, ver)({ ok: false, error: err }, "add")], want = first ? ["pfAcctUpdateFirst", "macct.rej.oldC"] : ["pfAcctUnavailable", "macct.rej.unavailableC"];
+      if (JSON.stringify(a) !== JSON.stringify(want)) bad.push("主機太舊那句兩邊不同:" + JSON.stringify([err, os, ver, a])); }); }
   const codes = Object.keys(dKeyMap);
   ok("多帳戶(設計稽核 M9／程式稽核 r2 N5):帳戶類拒收句兩個視角一碼一句同網頁 pfAcctRefuse(zh／en;只放過撇號,其餘 " + Object.keys(ACCT_REFUSE_SUB).length + " 句逐句登記;雲端句不講這台電腦;電腦版獨有本機 "
     + ACCT_REFUSE_DESK_ONLY.length + "／雲端 " + ACCT_REFUSE_DESK_ONLY_C.length + " 碼)",
@@ -2347,10 +2361,10 @@ for (const lang of ["zh", "en"]) {
   const off = W && D ? grid.filter((d) => { const a = W(d), b = D(d); return JSON.stringify(a && [a.n ? a.qty : null, a.n]) !== JSON.stringify(b); }) : null;
   ok("…用戶自己有多少的判斷兩邊同一個答案(" + grid.length + " 格)", !!off && !off.length && grid.some(D), err || JSON.stringify(off && off.slice(0, 3))); }
 
-// 下單方式沒做完、平倉沒成功而部位還在(電腦版 xw.*、網頁 workspace_xw_*):兩邊同字。只有電腦版系統通知用的五句網頁沒有。
+// 下單方式沒做完、平倉沒成功而部位還在(電腦版 xw.*、網頁 workspace_xw_*):兩邊同字。只有電腦版系統通知用的八句網頁沒有。
 // 該有哪幾句照 trade.js 真的用到的算:少一句(兩邊一起少也算)、多一句沒人用的都紅
 for (const lang of ["zh", "en"]) {
-  const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po")), only = ["xw.out", "xw.noneN", "xw.noneNOff", "xw.customMore", "xw.wcSymbolOut"];
+  const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po")), only = ["xw.out", "xw.noneN", "xw.noneNOff", "xw.customMore", "xw.wcSymbolOut", "xw.regionOut", "xw.regionOutAll", "xw.regionAgain"];
   const key = (k) => "workspace_xw_" + k.slice(3).replace(/[A-Z]/g, (c) => "_" + c.toLowerCase()), all = Object.keys(dp).filter((k) => k.startsWith("xw.")).sort(), used = [...new Set([...desk.matchAll(/"(xw\.[A-Za-z0-9]+)"/g)].map((m) => m[1]))].sort(), ks = all.filter((k) => !only.includes(k));
   const bad = ks.filter((k) => !dp[k] || dp[k] !== wp[key(k)]).map((k) => [k, dp[k], wp[key(k)]]), extra = Object.keys(wp).filter((k) => k.startsWith("workspace_xw_") && !ks.some((x) => key(x) === k));
   const odd = [...used.filter((k) => !all.includes(k)), ...all.filter((k) => !used.includes(k)), ...only.filter((k) => !all.includes(k))];

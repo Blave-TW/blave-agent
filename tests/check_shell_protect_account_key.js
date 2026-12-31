@@ -7,6 +7,7 @@ const between = (a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i); if 
 const fn = (n) => between("function " + n + "(", "\n}\n") + "\n}\n";
 const NOW = Math.floor(Date.now() / 1000), NAMES = "P1_SAY_KINDS P1_HELD_KINDS P1_UNSURE_TYPES P1_EACH PROTECT_REASONS PROTECT_P1 P2_NOTIFY_TYPES P1_AMR_REASONS P1_ACCT_TYPES p1Str protectLeftSame".split(" ");
 const code = NAMES.map((n) => between("const " + n + " = ", "\n")).join("\n") + "\n" + ["protectStopCovers", "protectCase", "protectP1", "protectVariant", "p1Fill", "p1CloseWaits", "p1CloseWaitsNote", "p1CloseAcct", "p1HangAcct", "p1Throttle", "p1TwapSym", "p1SpotSay", "p1Words"].map(fn).join("\n") + between("const p2Notify = ", "\n") + "\n"
+  + between("const p1FbProd = ", "const p1RouteVenue = ")
   + between("const P1_MERGE = ", "\n/* 點了併成一則") + "\n" + between("function p1Sync()", "\n/* 重複提醒那三則的字");
 const show = (payloads, accts) => { const out = [], N = Object.assign(function (x) { out.push(x.title); return { on() {}, show() {} }; }, { isSupported: () => true });
   new Function("Notification", "TT", "events", "_tradeHost", "require", `let p1Marks = { id: 0, halt: 0, err: 0, unx: [], rem: {} }, p1Badge = 0; const p1Num = (v) => (typeof v === "number" ? v : null), p1LastShown = {}, p1ErrCool = {}, p1Alive = new Set(), app = {}, BrowserWindow = {}, uiLang = "zh", p1StratLabel = null, tmLabels = { ev_protect_not_resized: "標題", ev_protect_not_resized_n: "句", ev_protect_not_resized_enlarged: "標題 {venue} 停損比 Blave 的部位大" };

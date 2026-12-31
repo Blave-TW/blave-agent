@@ -917,7 +917,7 @@ const draft = (o) => Object.assign({ picked: ["btc", "tw", "n5"], edits: { n5: 2
         before: { amounts: both, exchanges: { btc: "binance", tw: "paper" } }, send: both, strategies: { btc: BTC, tw: TW } }],
       ["反過來:同時綁 Binance＋模擬、兩支都路由模擬(Binance 閒著)→ 台股與加密都照模擬列", { env: ["binance", "paper"], manifest: ["binance", "paper"], firing: true,
         before: { amounts: both, exchanges: { btc: "paper", tw: "paper" } }, send: both, strategies: { btc: BTC, tw: TW } }],
-      ["稽核 S4:綁了沒有 lib 的交易所＋模擬(清單兩家都有)→ runtime 不繼承", { env: ["kucoin", "paper"], manifest: ["kucoin", "paper"], libs: { paper: ["order", "account"] }, firing: true,
+      ["稽核 S4:綁了沒有 lib 的交易所＋模擬(清單兩家都有)→ runtime 不繼承", { env: ["mexc", "paper"], manifest: ["mexc", "paper"], libs: { paper: ["order", "account"] }, firing: true,
         before: { amounts: { btc: 500 }, exchanges: { btc: "" } }, send: { btc: 500 }, strategies: { btc: BTC } }],
       ["投資組合(Type C,台股一多一空)、綁模擬帳戶、沒路由、在跑:空頭壓 0", { ...P, firing: true, before: { amounts: { pc: 1000000 }, exchanges: { pc: "" } }, send: { pc: 1000000 }, strategies: { pc: PC } }],
       // 反例:讀得到帳時路由變動不進標題(模擬台股空單補路由,放寬會誤寫「儲存並下單」;同網頁 moved 只在讀不到帳時算)
@@ -935,8 +935,8 @@ const draft = (o) => Object.assign({ picked: ["btc", "tw", "n5"], edits: { n5: 2
       }
     }
     { const sc = { ...P, firing: true, before: { amounts: { btc: 500 }, exchanges: { btc: "" } }, send: { btc: 500 }, strategies: { btc: BTC } };
-      const a = run(sc).B, b = run({ ...sc, env: ["kucoin", "paper"], manifest: ["kucoin", "paper"], libs: { paper: ["order", "account"] } }).B;
-      ok("存檔後的路由 · 綁定集合讀報告的 save_routing:同一份畫面綁定,runtime 的集合不同,框跟著 runtime(單一模擬列單、多綁 kucoin 不列)", a.orders.length === 1 && b.orders.length === 0 && !b.fire, J([a, b])); }
+      const a = run(sc).B, b = run({ ...sc, env: ["mexc", "paper"], manifest: ["mexc", "paper"], libs: { paper: ["order", "account"] } }).B;
+      ok("存檔後的路由 · 綁定集合讀報告的 save_routing:同一份畫面綁定,runtime 的集合不同,框跟著 runtime(單一模擬列單、多綁 mexc 不列)", a.orders.length === 1 && b.orders.length === 0 && !b.fire, J([a, b])); }
     // 設計稽核 r2 M2:〔模擬〕只在只綁模擬時;統一＋模擬同綁(排序 paper 在 president 前)也寫〔實盤〕(同網頁 pfIsPaper)
     { bag({ firing: true, paper: true, edits: { btc: 1000 } }); const r = ctx.TR.st.report; r.venues = { paper: V, president: V };
       r.account.venues.president = { ok: true, equity: 1e6, currency: "TWD", positions: {} }; const f = open();

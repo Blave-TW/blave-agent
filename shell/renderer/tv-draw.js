@@ -1,5 +1,5 @@
 /* 〔TradingView〕:用戶自己的圖表開在中欄(agent 自己看得到那一頁:shell/browser/index.js openPage);把線複製貼進輸入框也收(spec tv-embedded-drawing-2026-12-24;主行程 shell/browser/tv.js)。
-   入口在左下角選單(app.js amPaint)。用到 app.js 的 $ / t / takeAttachments / setAttachments / attachedFiles / trackFeature / addMsg / srSay、
+   入口是〔畫線回測〕:首頁(welcome.js)與靈感捕捉的 TradingView 那格(inspiration.js)。用到 app.js 的 $ / t / takeAttachments / setAttachments / attachedFiles / trackFeature / addMsg / srSay、
    browser.js 的 BR / brTab / brEl / brExpand、pine-install.js 的 TV / tvPrefs、export.js 的 xpLocal——都在呼叫時才取。 */
 const TD = { together: false, told: false };
 
@@ -32,9 +32,7 @@ function tdText(list) {
   const l = tdLabel(list), one = l.name ? l.name + " · " + t(l.kind) : t("tv.d.plain");
   return l.n > 1 ? t("tv.d.many", { what: one, n: l.n, more: l.n - 1 }) : one;
 }
-const tdCan = () => TV.draw === true && TV.on === true && xpLocal();   // 入口沒開、設定裡關掉內建瀏覽器、切到雲端視角:選單沒有這一列(同「送進 TradingView」)
-
-const tdShown = () => !!(BR.exp && BR.exp.mode === "one" && brTab(BR.exp.id).tvd);
+const tdCan = () => TV.draw === true && TV.on === true && xpLocal();   // 入口沒開、設定裡關掉內建瀏覽器、切到雲端視角:打不開(同「送進 TradingView」)
 
 /* 把一份畫線掛上輸入框。還沒送出的畫線只留一份:新的換掉舊的;內容一樣就不動 */
 function tdTake(files) {

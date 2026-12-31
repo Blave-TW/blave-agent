@@ -61,4 +61,14 @@ function writeWord(name, o) {
   const opens = !!(o && o.opens) || /^[\s\p{P}\p{S}]*\p{N}|\p{N}[\s\p{P}\p{S}kKmMbB萬万]*$/u.test(s.replace(/@\S+/g, "@"));
   return (!opens || !!(o && o.submit)) && all.some((x) => TALK.test(x));
 }
-module.exports = { writeWord, clean, tooLong };
+
+/* 送出、留言、發文、回覆:把寫好的東西送出去的鈕。整顆鈕以這些字開頭才算(「送出回覆」「Post comment」);按讚、追蹤、加入、轉發不是。只影響狀態列怎麼寫 */
+const SEND = new RegExp("^(?:" + [
+  "(?:submit|send|post|publish|tweet|reply|comment)(?![\\p{L}\\p{N}'’-])",
+  "(?:add|leave|write|make)(?: (?:a|an|the|your|my|new))* (?:comment|reply|response|remark|review|post)s?$",
+  "(?:立即|馬上|马上|確定|确定|確認|确认|我要)?(?:送出|提交|傳送|传送|發送|发送|發佈|發布|发布|發表|发表|張貼|张贴|貼出|投稿|發文|发文|發帖|发帖|發推|发推|傳訊息|發訊息|发消息|留言|回覆|回复|回應|回应|評論|评论)",
+  "(?:新增|撰寫|寫|写)(?:留言|回覆|回复|回應|回应|評論|评论)",
+  "送信|返信|コメントする|ツイート|ポストする", "댓글 (?:달기|쓰기|작성|등록)|답글|게시", "(?:bình luận|trả lời|gửi|đăng(?: bài)?)$", "(?:enviar|comentar|responder|publicar|postar)(?!\\p{L})",
+].join("|") + ")", "iu");
+const sendWord = (name) => SEND.test(strip(clean(name)));
+module.exports = { writeWord, sendWord, clean, tooLong };

@@ -120,7 +120,7 @@ function rptLeave(env) {
 /* envShowMain(trade.js)的最後一步(libShowMain 之後):報告開著就蓋掉其餘視圖。gate = 雲端沒主機可看(開通頁),那時側欄入口也藏著 */
 function rptShowMain(gate) {
   const on = !gate && rptBag().open, was = !$("rpt").hidden;
-  if (on) { $("rp").hidden = true; $("tr").hidden = true; $("po").hidden = true; $("main-empty").hidden = true; $("lib").hidden = true; $("tr-nav").removeAttribute("aria-current"); $("po-nav").removeAttribute("aria-current"); $("lib-nav").removeAttribute("aria-current"); }
+  if (on) { $("rp").hidden = true; $("tr").hidden = true; $("po").hidden = true; $("main-empty").hidden = true; $("lib").hidden = true; $("tr-nav").removeAttribute("aria-current"); $("po-nav").removeAttribute("aria-current"); $("ins-nav").removeAttribute("aria-current"); }
   $("rpt").hidden = !on;
   if (on && (!was || RPT.paintedEnv !== libEnv())) { rptPaint(); if (was) rptLoad(libEnv(), false); }   // 剛打開 / 切視角(兩邊都開著也要換成這一邊那袋)
   if (typeof frLayout === "function") frLayout();   // 首開置中:envShowMain 兩個分支都以這支收尾,中欄排定了才判(renderer/firstrun.js,唯一一處判斷)

@@ -5,6 +5,7 @@ const fs = require("fs"), path = require("path");
 const R = path.join(__dirname, "..", "shell", "renderer");
 const read = (f) => fs.readFileSync(path.join(R, f), "utf8");
 const src = read("userdata.js"), app = read("app.js"), trade = read("trade.js"), reports = read("reports.js"), results = read("results.js"), html = read("index.html"), css = read("userdata.css");
+const STR = new Function(read("strings.js") + "\nreturn STRINGS;")();
 let red = 0; const ok = (n, c) => { console.log((c ? "PASS  " : "FAIL  ") + n); if (!c) red++; };
 
 const pure = src.slice(src.indexOf("/* ── 純邏輯"), src.indexOf("/* ── 純邏輯到此"));
@@ -24,17 +25,26 @@ ok("index.html:#ud 中欄、#udm-scrim 框殼、#rp-ud 在策略頁首、#tr-ud 
   /<div class="ud" id="ud" role="region" data-i18n-aria="ud\.nav" hidden><\/div>/.test(html) && /id="udm-scrim"[^>]*aria-labelledby="udm-title"/.test(html)
   && html.indexOf('id="rp-ud"') > html.indexOf('id="rp-logic"') && html.indexOf('id="rp-ud"') < html.indexOf('id="rp-tabs"')
   && html.indexOf('id="tr-ud"') > html.indexOf('id="tr-quote"') && /<script src="errreport\.js"><\/script>\s*<script src="userdata\.js"><\/script>\s*<script src="welcome\.js"><\/script>/.test(html) && /href="userdata\.css"/.test(html));
-ok("選單:「報告」下面一列「資料」,列尾灰字只在有過期或失敗時出、aria-label 帶列尾、資料頁開著時 aria-current;頭像不加點",
-  /kids\.push\(rpt, \.\.\.\(udRow \? \[udRow\] : \[\]\), \.\.\.\(tvRow \? \[tvRow\] : \[\]\), gap\(\), set\);/.test(app) && /udRow = item\("ud\.nav", \(\) => udMenuGo\(\), u\.tail \? mk\("span", "v", u\.tail\) : null\);/.test(app)
-  && /if \(u\.current\) udRow\.setAttribute\("aria-current", "page"\);/.test(app) && /tail = n > 0 \? t\("ud\.staleTail"/.test(src) && !/am-dot[^\n]*ud/.test(app));
+ok("側欄最下面一列「資料收集」,按了走 udMenuGo;總開關關著不出;左下選單沒有「資料」、頭像不加點",
+  /<button class="strat-row" id="ud-nav" type="button" hidden>/.test(html) && html.indexOf('id="ud-nav"') > html.indexOf('id="tr-nav"') && html.indexOf('id="ud-nav"') < html.indexOf("</nav>", html.indexOf('id="side-nav"'))
+  && /\$\("ud-nav"\)\.addEventListener\("click", udMenuGo\);/.test(src) && !/ud\.nav|udMenu/.test(app) && !/am-dot[^\n]*ud/.test(app));
+{ const mk = () => { const n = { hidden: true, attrs: {}, kids: [], className: "", setAttribute(k, v) { n.attrs[k] = v; }, removeAttribute(k) { delete n.attrs[k]; if (k === "title") n.title = ""; }, append(x) { n.kids.push(x); x.remove = () => { n.kids = n.kids.filter((y) => y !== x); }; }, querySelector: (q) => n.kids.find((x) => "." + x.className === q) || null }; return n; };
+  const nav = mk(), ud = { hidden: true }, S = { LANG: "zh" }, fn = (name) => { const i = src.indexOf("function " + name + "("); return src.slice(i, src.indexOf("\n}\n", i) + 2); };
+  const C = new Function("$", "udEl", "t", "S", "const UD = { on: true, open: false, staleN: 0 }; const udOn = () => UD.on;" + "\n" + fn("udNavPaint").replace(/\bLANG\b/g, "S.LANG") + "\nreturn { UD, udNavPaint };")(
+    (id) => (id === "ud-nav" ? nav : ud), (_t, c) => { const n = mk(); n.className = c; return n; }, (k) => STR[S.LANG][k], S);
+  C.udNavPaint(); const quiet = !nav.hidden && nav.kids.length === 0 && !("aria-label" in nav.attrs);
+  C.UD.staleN = 3; C.udNavPaint(); C.udNavPaint();
+  ok("有資料要處理:最右邊一顆點(只有一顆、讀屏略過)、滑過與整列念得出來、不寫數量", quiet && nav.kids.length === 1 && nav.kids[0].className === "nav-dot" && nav.kids[0].attrs["aria-hidden"] === "true" && nav.title === "有資料要處理" && nav.attrs["aria-label"] === "資料收集，有資料要處理" && !/\{n\}/.test(STR.zh["ud.attn"] + STR.en["ud.attn"]), nav.attrs);
+  S.LANG = "en"; C.udNavPaint(); const en = nav.attrs["aria-label"]; C.UD.open = true; ud.hidden = false; C.UD.staleN = 0; C.udNavPaint();
+  ok("換語言跟著換;處理完點與兩個字都拿掉;資料頁開著時 aria-current;總開關關掉就藏", en === "Data Collection, Data needs attention" && nav.kids.length === 0 && !("aria-label" in nav.attrs) && !nav.title && nav.attrs["aria-current"] === "page" && (C.UD.on = false, C.udNavPaint(), nav.hidden === true), [en, nav.attrs]); }
 { const line = (re) => (src.match(re) || [""])[0];
   const C = new Function("$", line(/function scListState\(s\) \{[^\n]+\}/) + "\n" + line(/const udAttn = [^\n]+/) + "\n" + line(/function udCountSet\(sets\) \{[^\n]+\}/)
-    + "\nconst UD = { staleN: 0 }; return { UD, udCountSet };")(() => null);
+    + "\nconst UD = { staleN: 0 }; const udNavPaint = () => { UD.painted = (UD.painted || 0) + 1; }; return { UD, udCountSet };")(() => null);
   const sc = (state) => ({ kind: "script", sc: { state } });
   C.udCountSet([{ stale: true }, { stale: true }, sc("fail"), sc("paused"), { stale: true, ...sc("fail") }, sc("ok"), {}]);
   const n1 = C.UD.staleN; C.udCountSet([sc("paused"), sc("ok"), {}]);
-  ok("選單列尾數過期或失敗(兩種都中算一筆;暫停、正常不算);udLoad 與 udCount 都把整份清單交給 udCountSet",
-    n1 === 4 && C.UD.staleN === 0 && (src.match(/udCountSet\(r\.sets\)/g) || []).length === 2); }
+  ok("要處理的數過期或失敗(兩種都中算一筆;暫停、正常不算);udLoad 與 udCount 都把整份清單交給 udCountSet,數字一變就重畫側欄那一列(跟選單開不開無關)",
+    n1 === 4 && C.UD.staleN === 0 && C.UD.painted === 2 && (src.match(/udCountSet\(r\.sets\)/g) || []).length === 2); }
 { const i = app.indexOf("function applyLangChoice("), body = app.slice(i, app.indexOf("\n}\n", i));
   ok("換語言:資料頁開著就照新語言重畫(清單與詳情;視覺稽核 0171 P8)", /if \(typeof udPaint === "function" && UD\.open && !\$\("ud"\)\.hidden\) udPaint\(\);/.test(body)); }
 ok("雲端視角按「資料」先切回這台電腦;切不了不動;按了記 side_menu_data", /ENV\.cur === "cloud"\)\) && !envSwitchGuarded\("local"\)\) return;/.test(src) && /if \(await udOpen\(null\)\) trackFeature\("side_menu_data"\);/.test(src));

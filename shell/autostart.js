@@ -36,10 +36,11 @@ function openedAtLogin(app, platform, argv) {
 const autoPlan = ({ pref, real, supported: sup }) => sup === true && real === true && typeof pref !== "boolean";
 /* 開機提醒(Wei 12-03):本機對帳器每次開 app 都是停的,開機啟動後要提醒用戶按「啟動下單」。
    只發給上次在用真錢自動下單、不是自己暫停的人(暫停是他自己的動作,§2 不回音)。
-   liveMark:true／false 寫進 ui-prefs tradeLiveReal;null = 看不出來(剛啟動、對帳器死掉、結束中收工)不動,所以重開機前那一刻的狀態留得住 */
+   liveMark:true／false 寫進 ui-prefs tradeLiveReal;null = 看不出來(剛啟動、對帳器死掉、結束中收工)不動,所以重開機前那一刻的狀態留得住。
+   paperOnly = 在下單的只有模擬帳戶;null = 模擬在下單、真錢帳戶沒暫停卻沒在跑,一樣不動 */
 function liveMark({ live, paperOnly, halted, quitting }) {
   if (quitting) return null;
-  if (live) return !paperOnly;
+  if (live) return paperOnly === null ? null : !paperOnly;
   return halted ? false : null;
 }
 // 畫面交字之前等著(中文用戶不先看到英文);等太久用英文退路照發。回 true 發、false 不發、null 再等

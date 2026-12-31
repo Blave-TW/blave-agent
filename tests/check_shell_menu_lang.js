@@ -58,6 +58,7 @@ function run(throwing) {
     WS: "/ws", require: (m) => {
       if (m === "./bootguard") return require(path.join(__dirname, "..", "shell", "bootguard.js"));   // 0.1.55 引擎等主視窗載完(stub 的 createWindow 不回視窗 → 當場起;tests/check_shell_bootguard.js 另外測)
       if (m === "./devicetype") return { detectDeviceType: () => { if (throwing.has("device")) throw new Error("device"); return Promise.resolve("laptop"); } };
+      if (m === "electron") return { powerMonitor: { on: (ev) => log.push("power:" + ev) } };   // 電腦醒來補查更新(tests/check_shell_updater.js 另外測)
       if (m !== "./attach") throw new Error("unexpected require " + m); return { prune: (ws) => { if (throwing.has("prune")) throw new Error("prune"); log.push("prune:" + ws); } }; },
     console: { error: (m) => errors.push(m) },
   };

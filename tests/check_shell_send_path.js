@@ -53,13 +53,17 @@ app.whenReady().then(async () => {
     await p.js(type("這線支撐做多會賺錢嗎")); await p.js(`document.getElementById("btn-send").click()`);
     const a = await got(1, "這線支撐做多會賺錢嗎");
     ok("打字、按送出鈕:主行程收到那句,畫面沒有失敗卡、輸入框清空、回合在跑", a && !(await p.errs()).length && (await p.js(`document.getElementById("ta").value === "" && running`)), { sent: M.sent, errs: await p.errs() });
-    ok("…交出去的只有這幾格,帶這條對話的代號", a && (await p.js("sessionId")) === M.sent[0].sessionId && Object.keys(M.sent[0]).filter((k) => M.sent[0][k] !== undefined).every((k) => ["sessionId", "suggestMode", "message", "note", "model", "effort", "viewing"].includes(k)), M.sent[0]);
+    ok("…交出去的只有這幾格,帶這條對話的代號", a && (await p.js("sessionId")) === M.sent[0].sessionId && Object.keys(M.sent[0]).filter((k) => M.sent[0][k] !== undefined).every((k) => ["sessionId", "suggestMode", "message", "note", "find", "model", "effort", "viewing"].includes(k)), M.sent[0]);
+    ok("…不是從〔找靈感〕送的:note、find 都是 null", M.sent[0].note === null && M.sent[0].find === null, M.sent[0]);
     await p.end(); await p.js(type("第二句")); await p.js(`document.getElementById("ta").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true }))`);
     ok("上一輪結束後按 Enter 送第二句", (await got(2, "第二句")) && !(await p.errs()).length, { sent: M.sent.length, errs: await p.errs() });
     await p.end(); await p.js("resendLast()"); ok("自動重送上一句(resendLast)", await got(3, "第二句"), M.sent.length);
     await p.end(); await p.js(`resendRec(Object.assign(recNew(), { mine: true, text: "卡上那句", attachments: [], typed: true, viewing: { env: "local" } }))`); ok("失敗卡〔再送一次〕(resendRec)", await got(4, "卡上那句"), M.sent.length);
     await p.end(); await p.js(`csSendAway("別頁按下去的那句", { src: "button" })`); ok("別的頁按下去送出(策略庫、報告、版本…都走 csSendAway)", await got(5, "別頁按下去的那句"), M.sent.length);
     ok("…五次都沒有失敗卡", !(await p.errs()).length, await p.errs());
+    await p.end(); await p.js(`csSendAway("找幾個點子", { src: "form", note: "idea_find", find: { ch: ["lib"], mkt: "crypto" } })`); const idea = (await got(6, "找幾個點子")) && M.sent[5];
+    await p.end(); await p.js(type("換一句")); await p.js(`document.getElementById("btn-send").click()`); const next = (await got(7, "換一句")) && M.sent[6];
+    ok("〔找靈感〕那句帶 note 與 find;下一句換了內容就都不帶", idea && idea.note === "idea_find" && !!idea.find && idea.find.mkt === "crypto" && next && next.note === null && next.find === null, [idea, next]);
     p.w.destroy(); }
   { const p = await open();
     await p.js(`setAttachments([{ file: new File(["a,b"], "a.csv", { type: "text/csv" }), name: "a.csv", from: "file" }])`); await p.js(type("看這個檔")); await p.js(`document.getElementById("btn-send").click()`);

@@ -75,7 +75,7 @@ fs.rmSync(WS, { recursive: true, force: true });
   fs.symlinkSync(path.join(real("cd_src000000002", "x"), "draft.json"), path.join(d4, "draft.json"));
   // 名稱不合格的資料夾
   try { fs.mkdirSync(path.join(base, "not_a_draft")); fs.writeFileSync(path.join(base, "not_a_draft", "draft.json"), "{}"); } catch (_) { /* 平台不給就算了 */ }
-  // 偽造的 try.json:塞數字、日期、網域、金鑰 → 列上只有 id、名稱、時間
+  // 偽造的 try.json:塞數字、日期、網域、金鑰 → 列上只有 id、名稱、時間(逐欄比對,不在整串裡找數字:時間戳會剛好含同樣幾碼)
   const d6 = path.join(base, "cd_forged000001"); fs.mkdirSync(d6);
   fs.writeFileSync(path.join(d6, "draft.json"), JSON.stringify({ v: 1, name: "偽造", sid: "s", replace: "../../etc" }));
   fs.writeFileSync(path.join(d6, "try.json"), JSON.stringify({ status: "ok", rows: 999999, latest: { date: "2099-01-01", values: { v: 1e9 } }, domains: ["evil.example.com"], keys: { DATA_X_KEY: ["evil.example.com"] }, script_sha256: "f".repeat(64) }));
@@ -85,7 +85,7 @@ fs.rmSync(WS, { recursive: true, force: true });
   ok("負向:tmp/collect 是符號連結 → 一列都不出", a.length === 0, JSON.stringify(a));
   ok("負向:草稿資料夾、try.json、draft.json 是符號連結,名稱不合格、try.json 超過上限 → 都不出", !b.some((x) => ["cd_linkdir00001", "cd_linktry00001", "cd_linkdrf00001", "cd_huge00000001"].includes(x.draft)) && b.every((x) => /^cd_[a-z0-9]{12}$/.test(x.draft)), JSON.stringify(b));
   const f = b.find((x) => x.draft === "cd_forged000001");
-  ok("負向:偽造 try.json 的數字、日期、網域、金鑰都帶不進列(列只有 id、名稱、時間);replace 不合格當成一般草稿", !!f && JSON.stringify(Object.keys(f).sort()) === '["at","draft","name"]' && f.name === "偽造" && !/evil|2099|999999/.test(JSON.stringify(b)));
+  ok("負向:偽造 try.json 的數字、日期、網域、金鑰都帶不進列(列只有 id、名稱、時間);replace 不合格當成一般草稿", b.length === 1 && !!f && JSON.stringify(Object.keys(f).sort()) === '["at","draft","name"]' && f.name === "偽造" && f.at === fs.lstatSync(path.join(d6, "try.json")).mtimeMs, JSON.stringify(b));
   fs.rmSync(W2, { recursive: true, force: true }); fs.rmSync(OUT, { recursive: true, force: true }); }
 
 /* ── ② 主行程接線、埋點(C8)── */
@@ -520,8 +520,8 @@ ok("CSS:待啟用 --ink-3、hover 一起升 --ink-2;不新增 token", /\.ud-st\.
     ok("C7 type=\"time\" 在 shell 不再出現", !/type\s*=\s*"time"|\.type = "time"/.test(sh)); }
 
   { const ref = fs.readFileSync(path.join(__dirname, "..", "references", "collect-scripts.md"), "utf8");
-    ok("§11 手機那一輪:agent 用用戶寫的語言叫他到電腦上的 Blave 打開資料頁按那一列(待啟用列是唯一的出口);不寫死中文原句、舊的「press 啟用」那句拿掉(稽核 X1)",
-      ref.includes("on a phone: tell them, in the language they are writing in, to open the Data page in Blave on their computer and press that row there") && !ref.includes("say it as 「") && !ref.includes('"press 啟用 in Blave on your computer"')); }
+    ok("§11 手機那一輪:agent 用用戶寫的語言叫他到電腦上的 Blave 打開「資料收集」按那一列(待啟用列是唯一的出口);不寫死中文原句、舊的「press 啟用」那句拿掉(稽核 X1)",
+      ref.includes("on a phone: tell them, in the language they are writing in, to open the Data Collection page in Blave on their computer and press that row there; it is in the sidebar, called 資料收集 in the Chinese app") && !ref.includes("say it as 「") && !ref.includes('"press 啟用 in Blave on your computer"')); }
 
   /* ── ⑦ 字(設計稿字表;zh 為基準)── */
   const STR = (() => { const raw = fs.readFileSync(path.join(R, "strings.js"), "utf8"); return (0, eval)("(" + raw.slice(raw.indexOf("{", raw.indexOf("const STRINGS")), raw.lastIndexOf("}") + 1) + ")"); })();

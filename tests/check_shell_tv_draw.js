@@ -20,7 +20,7 @@ const world = (o) => {
     addMsg: (c, s) => { w.sys.push(s); return { dataset: {} }; }, srSay: (s) => w.say.push(s), paneSt: { chat: { off: !!w.chatOff } }, paneToggle: () => { w.opened = true; }, trackFeature: (n) => w.track.push(n), window: { blave: { attachNameMax: 120, tvOpen: async () => w.reply, browserChartOpen: async (s) => { w.asked = (w.asked || 0) + 1; w.sid = s; return w.chart; } } }, DOMParser: Dom, File: FileS, sessionId: "S1", setTimeout: (f, ms) => { w.next = { f, ms }; return 1; }, clearTimeout: () => { w.next = null; } };
   const names = Object.keys(deps);
   w.api = new Function(...names, "w", "let attachedFiles = [];\nfunction setAttachments(l) { attachedFiles = l && l.length ? l : []; tdHintPaint(); }\n" + (app.match(/const ATTACH_MAX_BYTES = [^;]+;/) || [""])[0] + (app.match(/const ATTACH_MAX_FILES = [^;]+;/) || [""])[0]
-    + cut("attachName") + cut("takeAttachments") + cut("pasteDrawing") + "\n" + src + "\nreturn { TD, tdLabel, tdInterval, tdText, tdTake, tdOpen, tdCan, tdShown, tdPhSync, pasteDrawing, setAttachments, get files() { return attachedFiles; } };")(...names.map((n) => deps[n]), w);
+    + cut("attachName") + cut("takeAttachments") + cut("pasteDrawing") + "\n" + src + "\nreturn { TD, tdLabel, tdInterval, tdText, tdTake, tdOpen, tdCan, tdPhSync, pasteDrawing, setAttachments, get files() { return attachedFiles; } };")(...names.map((n) => deps[n]), w);
   return w;
 };
 const line = (o) => ({ source: { type: o.type || "LineToolTrendLine", id: "x", points: o.points || [{ time_t: 1, offset: 0, price: 10 }, { time_t: 2, offset: 0, price: o.up ? 12 : 8 }], state: { symbol: o.symbol === undefined ? "BINANCE:BTCUSDT" : o.symbol, interval: o.iv || "240" } } });
@@ -78,7 +78,6 @@ const clip = (...s) => `<span data-tradingview-clip="${JSON.stringify({ sources:
   { const x = world({ draw: false }); await x.api.tdOpen(); ok("入口沒開:沒有這一列、按不出東西", x.api.tdCan() === false && !x.exp.length); }
   await w.api.tdOpen(); ok("雲端視角按不出東西", !w.exp.length);
   w = world(); await w.api.tdOpen(); ok("打開:中欄展開那一格,不走用網址找分頁的那條", JSON.stringify(w.exp) === '[["p1",true]]' && w.tabs.p1.by === "user" && w.tabs.p1.tvd === true, w.exp);
-  w.BR.exp = { mode: "one", id: "p1" }; const cur = [w.api.tdShown()]; w.BR.exp = { mode: "one", id: "p2" }; cur.push(w.api.tdShown()); w.BR.exp = { mode: "wall" }; cur.push(w.api.tdShown()); w.BR.exp = null; cur.push(w.api.tdShown()); ok("中欄開著的是不是這一格", cur.join() === "true,false,false,false", cur);
   w = world({ reply: { state: "busy" } }); await w.api.tdOpen(); ok("正在貼進 TradingView:說一聲,不切中欄", !w.exp.length && w.sys.join() === "tv.sending");
   w = world({ reply: { state: "off" } }); await w.api.tdOpen(); ok("設定剛關掉:重讀設定,不開", !w.exp.length && w.prefs === 1);
 

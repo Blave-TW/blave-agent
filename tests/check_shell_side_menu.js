@@ -21,7 +21,7 @@ function paint(o) {
     rptMenuGo: () => log.push("rpt"), setOpen: () => log.push("set"), planOpen: () => log.push("plan"), usageUrl: () => "USAGE", docsHomeUrl: () => "DOCS",
     acctOutAsk: (a) => log.push("out:" + a), trackFeature: (n) => log.push("tm:" + n), window: { blave: { openExternal: (u) => log.push("ext:" + u) } },
     upDotNow: () => ({ on: !!o.cloudDot, key: o.cloudDot ? "2026-11-23" : null }), rpWfUpdate: () => log.push("wfupd"),
-    udOn: () => !!o.ud, udMenuRow: () => ({ tail: "", aria: "", current: false }), udMenuGo: () => log.push("ud"), tdCan: () => !!o.tv, tdShown: () => !!o.tvShown, tdOpen: () => log.push("tv") };
+  };
   vm.runInNewContext(cutFn(app, "amPaint") + "\namPaint();", ctx);
   const rows = menu.children.map((k) => (k.className === "am-gap" ? "GAP" : k.className === "am-who" ? "who:" + k.textContent : k.children[0].textContent));
   return { menu, rows, log, items: menu.children.filter((k) => k.className === "am-i") };
@@ -48,15 +48,10 @@ function paint(o) {
   t("沒亮:設定列沒有值、沒有 aria-label,照舊 setOpen", q.items[1].children.length === 1 && !q.items[1].attrs["aria-label"] && q.log.join() === "close:true,tm:side_menu_set,set", q.log); }
 { const p = paint({ inn: false });
   t("§A4 沒登入:報告、分隔線、設定、使用教學;沒有 email 那一行", p.rows.join() === "報告,GAP,設定,使用教學", p.rows); }
-{ // 〔TradingView〕:跟報告、資料同一層,排在「資料」下面;登入、沒登入都一樣;入口沒開就沒有這一列(上面幾段都沒有)
-  t("組與組之間是 1px 線,顏色走 token,不內縮", /\n\.am-gap \{ height: 1px; margin: var\(--space-6\) 0; background: var\(--border-hairline\); \}/.test(css));
-  const p = paint({ inn: false, ud: true, tv: true }), q = paint({ inn: true, ud: true, tv: true, tvShown: true }), row = p.items[2];
-  t("〔TradingView〕排在「資料」下面、「設定」那一組上面", p.rows.join() === "報告,資料,TradingView,GAP,設定,使用教學" && q.rows.slice(0, 5).join() === "報告,資料,TradingView,GAP,設定", [p.rows, q.rows]);
-  row.on.click(); t("…按下先收選單再開圖表;沒有說明句", p.log.join() === "close:true,tv" && !row.title && !("tv.d.open.tip" in STR.zh), [p.log, row.title]);
-  t("…圖表開在中欄時 aria-current=page,其他時候沒有", q.items[2].attrs["aria-current"] === "page" && !row.attrs["aria-current"]);
-  t("…資料頁關著也出得來", paint({ inn: false, tv: true }).rows.join() === "報告,TradingView,GAP,設定,使用教學"); }
+{ t("組與組之間是 1px 線,顏色走 token,不內縮", /\n\.am-gap \{ height: 1px; margin: var\(--space-6\) 0; background: var\(--border-hairline\); \}/.test(css));
+  t("〔TradingView〕與「資料」不在選單裡了(搬進靈感捕捉與側欄)", paint({ inn: true }).rows.slice(0, 3).join() === "報告,GAP,設定" && !/tdOpen|tv\.d\.open/.test(cutFn(app, "amPaint"))); }
 for (const k of ["pending", "busy"]) { const p = paint({ inn: true, [k]: true });
-  t("§A4 登入在等(" + (k === "pending" ? "oauthPending" : "planLoginBusy") + "):不出「登出」與它上面的空白", p.rows.join() === "報告,GAP,設定,帳號與方案,用量與帳務,使用教學", p.rows); }
+  t("登入在等(" + (k === "pending" ? "oauthPending" : "planLoginBusy") + ")也出「登出」(spec desktop-login-timeout §2.4)", p.rows.join() === "報告,GAP,設定,帳號與方案,用量與帳務,使用教學,GAP,登出", p.rows); }
 { const p = paint({ inn: true, st: "" });
   t("§A4 狀態字取不到就不畫(只有「帳號與方案」四個字)", p.items[2].children.length === 1); }
 { const p = paint({ inn: false, rptOn: true });

@@ -1422,7 +1422,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("不亮綠點:切換器那一格只在 running 才亮(unconfirmed 不借用 running)", /\n  if \(state !== "running"\) return out;\n[\s\S]{0,1400}?\n  out\.run = true;\n  return out;\n\}/.test(src) && trExecState(C0({ gated: false })) !== "running"); }
   { // 事件清單補兩種
     const ev = src.slice(src.indexOf("const TR_EV_P1 = ["), src.indexOf("function trOvEvents("));
-    var trVenueLabel = (x) => x, t = (k, v) => k + (v ? JSON.stringify(v) : "");
+    var PAPER = "paper", CX_VENUES = {}, trVenueLabel = (x) => x, t = (k, v) => k + (v ? JSON.stringify(v) : "");
     eval(ev.replace(/^const /gm, "var "));
     ok("S4 machine_restart_stop_failed 事件:同網頁那一列(可能沒停住;先暫停、再更新)", J(trEventText("machine_restart_stop_failed", {}).slice(0, 2)) === J(["tr.ov.evRestartStopFailed", "tr.ov.evRestartStopFailedNote"]));
     ok("machine_restart_stopped 事件(0.1.62 Wei):只留標題「主機重開，已暫停下單」,不帶「什麼單都不送」", J(trEventText("machine_restart_stopped", {}).slice(0, 2)) === J(["tr.ov.evRestartStopped", null]));
@@ -1478,6 +1478,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && J(pe({ reason: "missing" })) === J(["tr.ov.evProtectMissing", "tr.ov.evProtectMissingNote", 1])
         && J(pe({ reason: "missing", paused: true })) === J(["tr.ov.evProtectMissing", "tr.ov.evProtectMissingPausedNote", 1])
         && J(pe({ reason: "missing", paused: true, unsure: true })) === J(["tr.ov.evProtectMissingUnsure", "tr.ov.evProtectMissingUnsurePausedNote", 1])
+        && J(pe({ venue: "kucoin__a2", reason: "missing", paused: true, why: "region" })) === J(["tr.ov.evProtectMissing", "tr.ov.evProtectMissingRegionNote" + J({ venue: "KuCoin" }), 1])
         && J(pe({ reason: "missing", unsure: true })) === J(["tr.ov.evProtectMissingUnsure", "tr.ov.evProtectMissingUnsureNote", 1])
         && J(pe({ reason: "resize_unseen" })) === J(["tr.ov.evProtectNotResized", "tr.ov.evProtectResizeUnseenNote", 2])
         && J(pe({ reason: "failed", unsure: true, price: "62,000/70,000", stop_qty: "0.5 BTC", stop_kind: "both" })) === J(["tr.ov.evProtectUnread" + J({ stop: "tm.stopBoth" }), "tr.ov.evProtectUnreadNote" + J({ price: "62,000／70,000" }), 2])
@@ -1494,6 +1495,9 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && J(pe({"reason": "stop_short", "change": "stuck", "paused": false, "price": "1", "stop_qty": "2 BTC", "qty": "3 BTC", "stop_kind": "sl"})) === J(["tr.ov.evProtectShort", "tr.ov.evProtectShortSetNote" + J({"price": "1", "n": "2 BTC", "qty": "3 BTC", "to": "3 BTC"}), 1])
         && J(pe({"reason": "stop_short", "change": "stuck", "paused": true, "price": "1", "stop_qty": "2 BTC", "qty": "3 BTC", "stop_kind": "sl"})) === J(["tr.ov.evProtectShort", "tr.ov.evProtectShortSetNote" + J({"price": "1", "n": "2 BTC", "qty": "3 BTC", "to": "3 BTC"}), 1])
         && J(pe({"reason": "stop_short", "change": "fired", "paused": false, "price": "1", "stop_qty": "2 BTC", "qty": "3 BTC", "stop_kind": "sl"})) === J(["tr.ov.evProtectShort", "tr.ov.evProtectShortFiredNote" + J({"price": "1", "n": "2 BTC", "qty": "3 BTC"}), 1])
+        && J(pe({ reason: "stop_short", change: "unfilled", contracts: 3, price: "50,000", stop_qty: "2 BTC", qty: "3 BTC", stop_kind: "sl" })) === J(["xw.booked", ["tr.ov.evProtectUnfilledNote" + J({ stop: "tm.stopSl", price: "50,000" }), "tm.evProtectUnfilledLeft" + J({ qty: "3 BTC" })].join(LANG === "zh" ? "" : " ")
+          + (LANG === "zh" ? "" : " ") + "tm.evProtectUnfilledFix" + J({ venue: trVenueLabel("stockcoin", true) }), 1]) && J(pe({ reason: "stop_short", change: "unfilled", price: "1", stop_qty: "2 BTC" })) === J(["xw.booked", null, 1])
+        && J(pe({ reason: "missing", past: true, paused: true })) === J(["tr.ov.evProtectMissing", "tr.ov.evProtectRejectedPastNote", 1]) && J(pe({ reason: "missing", past: true, unsure: true })) === J(["tr.ov.evProtectMissingUnsure", "tr.ov.evProtectMissingUnsureNote", 1])
         && J(pe({"reason": "stop_short", "change": "x", "paused": false, "price": "1", "stop_qty": "2 BTC", "qty": "3 BTC", "stop_kind": "sl"})) === J(["tr.ov.evProtectShort", null, 1])
         && J(pe({"reason": "stop_short", "change": "fired", "price": "1", "stop_qty": "2 BTC", "stop_kind": "sl"})) === J(["tr.ov.evProtectShort", null, 1])
         && J(pe({ reason: "left_to_user", change: "up", price: "62,000/70,000", stop_qty: "0.5 BTC", qty: "0.8 BTC", stop_kind: "both" })) === J(["tr.ov.evProtectLeftSize" + J({ stop: "tm.stopBoth" }), "tr.ov.evProtectLeftSizeNote" + J({ price: "62,000／70,000", n: "0.5 BTC", qty: "0.8 BTC" }), 2])
@@ -1510,7 +1514,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && pe({ venue: "bitunix", reason: "partial" })[1] === "tr.ov.evProtectPartial" && pe({ reason: "partial" })[1] === "tr.ov.evProtectPartial"); }
     { // CoinW 停損其餘那幾種(網頁 pfStopCase):標題、附註、級別各一列;值不齊換成通用那句,不留 {price} 之類的空格
       const V = { price: "50,000", stop_qty: "0.008 BTC", qty: "0.003 BTC", stop_kind: "sl" }, K = "tr.ov.evProtect";
-      const pe = (d) => { const x = trEventText("protect_not_resized", { venue: "coinw", symbol: "BTCUSDT", side: "long", ...V, ...d }) || []; return [x[0].replace(/\{.*$/, "").slice(K.length), String(x[1] || "").replace(/\{.*$/, "").slice(K.length), x[2]].join("|"); };
+      const pe = (d) => { const x = trEventText("protect_not_resized", { venue: "coinw", symbol: "BTCUSDT", side: "long", ...V, ...d }) || []; return [x[0].replace(/\{.*$/, "").replace(/^t(m|r\.ov)\.evProtect/i, ""), String(x[1] || "").replace(/\{.*$/, "").replace(/^t(m|r\.ov)\.evProtect/, ""), x[2]].join("|"); };
       const M = { maybe_yours: true }, F = { reason: "failed" }, L = { reason: "left_to_user" }, S = { reason: "stop_short" };
       const want = [[{ ...F, gave_up: true }, "NotPlaced|NotPlacedNote|1"], [{ reason: "missing", gave_up: true, ...M }, "NotPlaced|NotPlacedNote|1"],
         [{ ...L, ...M, change: "closed" }, "MaybeClosed|MaybeClosedNote|1"], [{ ...L, ...M, change: "closed", count: 2 }, "MaybeClosed|MaybeClosedManyNote|1"], [{ ...L, ...M, change: "up" }, "MaybeSize|MaybeSizeNote|1"], [{ ...L, ...M, change: "down", qty: "" }, "MaybeSize|NotDoneNote|1"],
@@ -1522,11 +1526,21 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         [{ reason: "price_put_back", user_price: "51,000" }, "PutBack|PutBackNote|2"], [{ reason: "price_put_back", user_price: "51,000", price: "" }, "PutBack|PutBackBareNote|2"], [{ ...S, ...M, change: "stuck" }, "MaybeSize|MaybeSizeNote|1"], [{ ...S, ...M, change: "fired" }, "Short|NotDoneNote|1"], [{ ...F, ...M, why: "tp_short" }, "MaybeSize|MaybeSizeNote|2"],
         [{ ...F, ...M, why: "price" }, "NotDone|NotDoneNote|2"], [{ reason: "stop_stuck", change: "moved", ...M }, "NotDone|NotDoneNote|1"], [{ reason: "took_yours", ...M }, "Took|TookNote|1"],
         [{ ...F, why: "price" }, "OldPrice|OldPriceNote|2"], [{ reason: "stop_stuck", change: "price" }, "OldPrice|OldPriceNote|2"], [{ reason: "stop_stuck", change: "price", price: "" }, "Stuck||1"], [{ ...F, why: "unread" }, "Unread|OverUnreadNote|2"], [{ ...F, why: "unread", qty: "" }, "NotDone|NotDoneNote|2"], [{ ...F, unsure: true }, "Unread|UnreadNote|2"],
-        [{ reason: "stops_alike", count: 2 }, "Alike|AlikeNote|1"], [{ reason: "stops_alike", count: 1 }, "NotDone|NotDoneNote|1"], [{ ...F, why: "full" }, "NotDone|NotDoneNote|2"], [{ ...F, venue: "coinw__a2" }, "NotDone|NotDoneNote|2"], [{ reason: "price_put_back" }, "PutBack|PutBackBareNote|2"],
+        [{ reason: "stops_alike", count: 2 }, "Alike|AlikeNote|1"], [{ reason: "stops_alike", count: 1 }, "NotDone|NotDoneNote|1"], [{ ...F, why: "full" }, "NotDone|NotDoneNote|2"], [{ ...F, venue: "coinw__a2" }, "NotDone|NotDoneNote|2"], [{ ...F, venue: "kucoin", stops_follow_book: true }, "NotDone|NotDoneNote|2"], [{ ...F, venue: "kucoin", stops_follow_book: true, why: "price" }, "OldPrice|OldPriceNote|2"], [{ reason: "price_put_back" }, "PutBack|PutBackBareNote|2"],
         // 先前被改大、Blave 後來減碼
-        [{ reason: "larger_by_user", change: "down" }, "Enlarged|EnlargedNote|2"], ...["price", "stop_qty", "qty"].map((k) => [{ reason: "larger_by_user", change: "down", [k]: "" }, "NotDone|NotDoneNote|2"]),
+        [{ reason: "larger_by_user", change: "down" }, "EnlargedTitle|EnlargedNote|2"], ...["price", "stop_qty", "qty"].map((k) => [{ reason: "larger_by_user", change: "down", [k]: "" }, "NotDone|NotDoneNote|2"]),
         // 下單暫停中 Blave 的部位變小
-        [{ reason: "larger_paused", change: "down" }, "LargerPaused|LargerPausedNote|2"], [{ reason: "larger_paused", change: "down", unsure: true }, "LargerPaused|OverUnreadNote|2"], [{ reason: "larger_paused", change: "down", qty: "" }, "NotDone|NotDoneNote|2"],
+        [{ reason: "larger_paused", change: "down" }, "LargerPausedTitle|LargerPausedNote|2"], [{ reason: "larger_paused", change: "down", unsure: true }, "LargerPausedTitle|OverUnreadNote|2"], [{ reason: "larger_paused", change: "down", qty: "" }, "NotDone|NotDoneNote|2"],
+        // KuCoin 的單筆:只叫他撤
+        ...[[{}, "LargerPausedTitle|OneNote|2"], [{ frozen: true, venue: "kucoin__a2" }, "LargerPausedTitle|OneNote|2"], [{ unsure: true }, "Unread|OneWasNote|2"], [{ price: "" }, "NotDone|NotDoneNote|2"], [{ stop_qty: "" }, "NotDone|NotDoneNote|2"]].map(([d, w]) => [{ reason: "larger_paused", change: "down", venue: "kucoin", stops_follow_book: true, ...d }, w]),
+        [{ reason: "no_take_profit", venue: "kucoin", stops_follow_book: true, price: "", stop_qty: "", qty: "" }, "NoTpTitle|NoTp|2"], [{ reason: "no_take_profit", venue: undefined, stops_follow_book: true }, "NotDone|NotDoneNote|2"],
+        // 停損沒平掉、Blave 用市價補平了;值不齊用通用句
+        [{ reason: "closed_by_blave", venue: "kucoin", stops_follow_book: true, stop_qty: "" }, "Closed|ClosedNote|1"], ...["price", "qty"].map((k) => [{ reason: "closed_by_blave", venue: "kucoin", stops_follow_book: true, [k]: "" }, "NotDone|NotDoneNote|1"]), [{ reason: "made_up_later", venue: "kucoin", stops_follow_book: true }, "NotDone|NotDoneNote|2"],
+        // 好幾張加起來的:不叫他把「那張」改成 Blave 的數量
+        ...[[{ reason: "larger_many", change: "down", paused: true }, "LargerPausedTitle|ManyNote|2"], [{ reason: "larger_many", frozen: true, each_over: true }, "LargerPausedTitle|ManyNote|2"], [{ reason: "larger_many", unsure: true }, "Unread|ManyWasNote|2"], [{ reason: "failed", why: "unread_many" }, "Unread|ManyWasNote|2"], [{ reason: "stop_short", change: "stuck_many" }, "Short||1"]]
+          .flatMap(([d, w]) => [[d, w], ...(d.reason === "stop_short" ? [] : [{ count: 1 }, { count: undefined }, { price: "" }, { stop_qty: "" }, { qty: "" }, { venue: undefined }].map((g) => [{ ...d, ...g }, "NotDone|NotDoneNote|2"]))]).map(([d, w]) => [{ venue: "kucoin", stops_follow_book: true, count: 3, ...d }, w]),
+        // 標題帶交易所名的那兩種:帶旗標的別家也用自己那句,讀不到是哪一家用通用句
+        ...[["larger_by_user", "EnlargedTitle|EnlargedNote|2"], ["larger_paused", "LargerPausedTitle|OneNote|2"]].flatMap(([reason, line]) => [[{ reason, change: "down", venue: "kucoin", stops_follow_book: true }, line], [{ reason, change: "down", venue: undefined, stops_follow_book: true }, "NotDone|NotDoneNote|2"]]),
         [{ ...F, change: "up", venue: "stockcoin" }, "NotResized|FailedUp|2"], [{ ...S, change: "stuck" }, "Short|ShortSetNote|1"], [{ ...S, change: "stuck", paused: true }, "Short|ShortSetNote|1"]];
       const got = want.map(([d]) => pe(d));
       ok("CoinW 停損那幾則:標題、附註、級別照 gave_up → maybe_yours → why 選;值不齊用通用句", J(got) === J(want.map((x) => x[1])), J(got.filter((g, i) => g !== want[i][1])));
@@ -1535,9 +1549,17 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         raw({ ...F, gave_up: true, stop_kind: undefined })[0].includes("tm.stopBoth") && raw({ ...F, gave_up: true, stop_kind: "sl" })[0].includes("tm.stopSl") && raw({ ...F, ...M, why: "tp_short" })[0].includes("tm.stopTp")
         && raw({ reason: "stops_alike", count: 2 }).slice(0, 2).every((x) => x.includes('"n":"2"')) && raw({ ...L, ...M, change: "up", contracts: 300 })[1].includes("tm.qtyContracts")
         && /"qty":"0\.003 BTC"/.test(raw({ reason: "no_stop_by_user", change: "resized", contracts: 3 })[1]) && /"user_price":"51,000／70,000"/.test(raw({ reason: "price_put_back", user_price: "51,000/70,000" })[1])
+        && ((r) => [0, 1].every((i) => r[i].includes('"venue":"kucoin"')) && r[7] === null)(raw({ reason: "no_take_profit", venue: "kucoin", stops_follow_book: true }))
         && raw({ reason: "larger_by_user", contracts: 3 })[1].includes("tm.qtyContracts")
-        && J([{}, { venue: "coinw__a2" }, { price: "" }].map((o) => raw({ reason: "larger_by_user", ...o })[7])) === J([null, "coinw__a2", "coinw"])
-        && J(["okx", undefined].map((venue) => raw({ reason: "larger_by_user", venue })[0])) === J(["tr.ov.evProtectNotResized", "tr.ov.evProtectNotResized"])); }
+        && ((r) => r[0].includes('"venue":"kucoin"') && r[7] === null && r[1].includes('"n":"0.008 BTC"') && r[1].includes('"count":"3"') && r[1].includes("tm.qtyContracts"))(raw({ reason: "larger_many", venue: "kucoin", stops_follow_book: true, count: 3, contracts: 3 }))
+        && J([{}, { venue: "coinw__a2" }, { price: "" }, { venue: "kucoin", stops_follow_book: true }].map((o) => raw({ reason: "larger_by_user", ...o })[7])) === J([null, "coinw__a2", "coinw", null])
+        && raw({ reason: "larger_by_user", venue: "kucoin", stops_follow_book: true })[0].includes('"venue":"kucoin"') && raw({ reason: "larger_paused", venue: "coinw__a2" })[0].includes('"venue":"coinw"')
+        && J(["okx", undefined].map((venue) => raw({ reason: "larger_by_user", venue })[0])) === J(["tr.ov.evProtectNotResized", "tr.ov.evProtectNotResized"]));
+      const KC = { venue: "kucoin", stops_follow_book: true, change: "down" };
+      ok("…標題沒寫交易所的(讀不到),列上照寫是哪一家;寫了的才拿掉", J([{ reason: "larger_paused", unsure: true }, { reason: "larger_many", unsure: true, count: 3 }, { reason: "failed", why: "unread_many", count: 3 }, { reason: "larger_paused" }, { reason: "larger_many", count: 3 }].map((o) => raw({ ...KC, ...o })[7])) === J(["kucoin", "kucoin", "kucoin", null, null]));
+      const SP = new Function(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8") + "\nreturn STRINGS;")(), tab = src.slice(src.indexOf('= { not_placed: ["tr.ov.evProtectNotPlaced"'));
+      const heads = [...tab.slice(0, tab.indexOf("}[kase]")).matchAll(/[:?] \["([^"]+)"/g)].map((m) => m[1]);
+      ok("…標題有沒有 {venue} 跟 key 的 …Title 對得上(兩語)", heads.length > 20 && ["zh", "en"].every((l) => heads.every((k) => typeof SP[l][k] === "string" && SP[l][k].includes("{venue}") === /Title$/.test(k))), J(heads)); }
     { // Bitunix 進連接框(0.1.68):顯示名由 CX_VENUES 給,不再有特例
       const lab = src.slice(src.indexOf("function trVenueLabel("), src.indexOf("function trIsPaper("));
       const cxv = /const CX_VENUES = \{([\s\S]*?)\};/.exec(src)[1];
@@ -1556,6 +1578,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && trEventText("strategy_failed", { error: "UsStockUnavailable: x", transient: true })[1] === "tr.ov.evStrategyFailedReasonTransient"
       && trEventText("strategy_failed", {})[1] === "tr.ov.evStrategyFailedReasonNone" && trEventText("strategy_failed", { error: 42 })[1] === "tr.ov.evStrategyFailedReasonNone"
       && trEventText("strategy_failed", { error: "  \n " })[1] === "tr.ov.evStrategyFailedReasonNone");
+    ok("close_order_cut:改小 P3 一般字、整張撤掉 P2,字相同,標題加一句;別家不畫", J(trEventText("close_order_cut", { venue: "kucoin", symbol: "BTCUSDT" }).slice(0, 3)) === J(["tr.ov.evCloseCut", "tr.ov.evCloseCutNote", 3]) && trEventText("close_order_cut", { venue: "okx" }) === null
+      && J(trEventText("close_order_cut", { venue: "kucoin", symbol: "BTCUSDT", gone: true, order: "1" }).slice(0, 3)) === J(["tr.ov.evCloseCut", "tr.ov.evCloseCutNote", 2]));
     ok("venue_mode_switched(Bitget 換帳戶類型、倉位全對上):P3 一般字、照 mode 選句、沒有註解;別家不畫",
       J(trEventText("venue_mode_switched", { venue: "bitget", mode: "uta" }).slice(0, 3)) === J(["tr.ov.evBitgetUta", null, 3])
       && trEventText("venue_mode_switched", { venue: "bitget", mode: "classic" })[0] === "tr.ov.evBitgetClassic"
@@ -1630,10 +1654,15 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     let trVenueLabel = (v) => v.toUpperCase();
     var CXF = { env: "cloud", venue: "okx" }, cxCloudIp = () => "1.2.3.4", trSendError = (r) => (r.machineState === "stopped" ? "" : "send:" + r.error);
     eval(src.slice(src.indexOf("function trRejectText("), src.indexOf("/* 部位表點策略名的落點")));
+    var trRouteVenue = () => "KuCoin"; eval(src.slice(src.indexOf("const CX_KUCOIN_TEXT = "), src.indexOf("function cxChkTextVenue(")).replace("const ", "var "));
     eval(src.slice(src.indexOf("function cxChkTextCloud("), src.indexOf("const cxCalm")));
     const T = (code, detail) => cxChkTextCloud({ code, detail: detail || {} });
+    ok("雲端連 KuCoin:因地區限制、統一帳戶照這台電腦那幾句,不印原文", ["[order_reject:region_blocked] KuCoin /x code=40010", "KuCoin [kucoin_account_mode:unified] x"].map((x) => T("REJECTED", { error: "kucoin did not accept this key: " + x })).join() === ["cx.err.kucoinRegion", "cx.err.kucoinUta"].map((k) => t(k, { venue: "KuCoin" })).join());
+    ok("KuCoin 的金鑰比程式認得的新:雲端講先更新主機程式,這台電腦講先更新 Blave;其他幾種金鑰兩邊同一句", T("REJECTED", { error: "kucoin did not accept this key: KuCoin [kucoin_key_newer] x" }) === 'cx.venueUpdate{"venue":"KuCoin"}'
+      && cxKucoinText("KuCoin [kucoin_key_newer] x") === 'cx.chk.noCheckV{"venue":"KuCoin"}' && T("REJECTED", { error: "KuCoin [kucoin_key_old] x" }) === cxKucoinText("KuCoin [kucoin_key_old] x"));
     { const ST = new Function(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8") + "\nreturn STRINGS;")();
-      ok("本機時鐘不準:Windows 換 cx.chk.clock.win(Windows 設定的路徑,不寫「系統設定」)", /c === "CLOCK" \? t\(window\.blave\.platform === "win32" \? "cx\.chk\.clock\.win" : "cx\.chk\.clock"\)/.test(src)
+      ok("本機時鐘不準:Windows 換 cx.chk.clock.win(Windows 設定的路徑,不寫「系統設定」)", /c === "CLOCK" \? t\(window\.blave\.platform === "win32" \? "cx\.chk\.clock\.win" : "cx\.chk\.clock", \{ venue: trVenueLabel\(CXF\.venue, true\) \}\)/.test(src)
+        && ["zh", "en"].every((l) => ["cx.chk.clock", "cx.chk.clock.win"].every((k) => ST[l][k].includes("{venue}") && !/Binance/.test(ST[l][k])))
         && /Windows 設定 › 時間與語言/.test(ST.zh["cx.chk.clock.win"]) && !/系統設定/.test(ST.zh["cx.chk.clock.win"]) && /Windows Settings/.test(ST.en["cx.chk.clock.win"])); }
     ok("S5 每個代號一句;時鐘 / 網路 / 限速三種用雲端版", T("CLOCK") === "cx.chk.clockCloud" && T("NETWORK") === 'cx.chk.networkCloud{"venue":"OKX"}' && T("RATE_LIMITED") === "cx.chk.rateCloud"
       && T("RATE_BANNED") === "cx.chk.bannedCloud" && T("RATE_BACKOFF") === "cx.chk.backoffCloud" && T("IP_OR_KEY") === "cx.chk.ipOrKey" && T("INCOMPLETE_PAIR") === "cx.chk.incomplete" && T("TRADING_DISABLED") === "cx.chk.trading");
@@ -1643,7 +1672,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && T("REJECTED", { error: "z".repeat(300) }) === 'tr.cloud.cmdRejected{"err":"' + "z".repeat(200) + '"}' && T("CMD_UNKNOWN") === "tr.cloud.cxUnknown"
       && T("UNDELIVERED", { error: "MACHINE_NOT_RUNNING", machineState: "stopped" }) === "side.stopped" && T("UNDELIVERED", { error: "RATE_LIMITED" }) === "send:RATE_LIMITED"); }
   { // 本機綁 OKX 等四家:LIB_BROKEN 是這台電腦的程式壞了(帶原因、叫人回報),UNKNOWN 只留給交易所回應看不懂
-    const fn = src.slice(src.indexOf("function cxChkTextVenue("), src.indexOf("function cxChkText("));
+    const fn = src.slice(src.indexOf("const CX_KUCOIN_TEXT = "), src.indexOf("function cxChkText("));
     const ctx = require("vm").createContext({ CXF: { env: "local", venue: "okx" }, CX_VENUES: { okx: { label: "OKX", pass: true } }, trVenueLabel: () => "OKX", trErrToken: () => null,
       t: (k, o) => k + (o ? JSON.stringify(o) : "") });
     require("vm").runInContext(fn, ctx);
@@ -1659,6 +1688,9 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         Object.keys(want).every((c) => TV(c) === want[c] && TX("local", "okx", c) === want[c] && TX("cloud", "okx", c) === want[c])
         && TX("local", "binance", "TRADING_DISABLED") === "cx.chk.trading" && TX("local", "binance", "IP_OR_KEY") === "cx.chk.ipOrKey" && TX("cloud", "binance", "IP_OR_KEY") === "cloud:IP_OR_KEY",
         J(Object.keys(want).map((c) => [TV(c), TX("local", "okx", c), TX("cloud", "okx", c)])));
+      const kcSay = (reason) => { cx2.CXF.venue = "kucoin"; return require("vm").runInContext("cxChkTextVenue(" + J({ code: "REJECTED", detail: { reason } }) + ")", cx2); };
+      ok("KuCoin 說金鑰、密碼、簽名或 IP 不對(400003–400006):跟雲端同一句;其他原因照印", ["400003", "400004", "400005", "400006"].every((c) => kcSay("KucoinError: kucoin /api/v1/account-overview code=" + c + ": Invalid KC-API-PASSPHRASE") === want.IP_OR_KEY)
+        && kcSay("KucoinError: kucoin /x code=400007: y").startsWith("cx.chk.rejectedV"), J(kcSay("code=400004: x")));
       ok("B4:兩句 V 版兩語都帶 {venue}、不指方向(上面／下面／above／below)、不寫死 Binance",
         ["cx.chk.tradingV", "cx.chk.ipOrKeyV"].every((k) => ["zh", "en"].every((l) => /\{venue\}/.test(ST4[l][k] || "") && !/上面|下面|above|below|Binance/i.test(ST4[l][k]))), J(["zh", "en"].map((l) => [ST4[l]["cx.chk.tradingV"], ST4[l]["cx.chk.ipOrKeyV"]]))); }
     const ST = new Function(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8") + "\nreturn STRINGS;")();
@@ -1788,7 +1820,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       // 0.1.58 R1:停用條件多了「還沒讀到帳」,原因句重算中優先
       && /const catchOff = recomputing \|\| !plan0;/.test(start)
       // 0.1.62(spec 0162 a-start-catch §2–3):重算中 → 讀帳失敗 → 等交易所回報部位 → 還沒讀到帳 → 等訊號,原因句各一種
-      && /const catchWhy = recomputing \? t\("tr\.cloud\.recomputing"\)\n\s*: trUnrouted\(r\)\.length \? t\("tr\.opt\.catchAfterSave"\)\n\s*: kind === "err" \? trTidyZh\(t\("tr\.opt\.catchReadErr", \{ venue: vName\(trStartAny\(r, trPosErrId\)\) \}\)\)\n\s*: posWait \? waitWhy\(t\("sp\.posPending"\), trTidyZh\(t\("tr\.opt\.catchPosLate", \{ venue: vName\(lagId\) \}\)\)\)\n\s*: !read \|\| kind === "read" \? t\("tr\.opt\.catchNeedRead"\) : sigFail \? trStartFailWhy\(sigFail\) : sigAfter \? t\("tr\.opt\.catchAfter"\) : sigWait \? waitWhy\(t\("tr\.opt\.catchComputing"\), t\("tr\.opt\.catchLate"\)\) : null;/.test(start)
+      && /const catchWhy = recomputing \? t\("tr\.cloud\.recomputing"\)\n\s*: trUnrouted\(r\)\.length \? t\("tr\.opt\.catchAfterSave"\)\n\s*: kind === "err" \? trTidyZh\(t\("tr\.opt\.catchReadErr", \{ venue: vName\(trStartAny\(r, trPosErrId\)\) \}\)\)\n\s*: posWait \? waitWhy\(trPosWaitSay\(lagId\), trTidyZh\(t\("tr\.opt\.catchPosLate", \{ venue: vName\(lagId\) \}\)\)\)\n\s*: !read \|\| kind === "read" \? t\("tr\.opt\.catchNeedRead"\) : kind === "book" \? t\("tr\.opt\.catchNoBook"\) : sigFail \? trStartFailWhy\(sigFail\) : sigAfter \? t\("tr\.opt\.catchAfter"\) : sigWait \? waitWhy\(t\("tr\.opt\.catchComputing"\), t\("tr\.opt\.catchLate"\)\) : null;/.test(start)
       // 0.1.71 留存 P1 §1:等訊號時有策略在報錯 → 講是哪支＋鈕,不轉圈(行為在 check_shell_start_box.js)
       && /const sigFail = sigWait \? trStartFail\(r\) : null, sigAfter = sigWait && !sigFail && trSigAfter\(r\);/.test(start)
       // 0.1.60 讀到帳、等訊號:轉圈＋正在算、1 分鐘後逾時句＋〔重新整理〕;0.1.62 等快照同一套(行為在 check_shell_start_box.js)
@@ -2098,8 +2130,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         "sp.s.setupRun", "sp.s.loginRun", "sp.s.simRun", "sp.s.simWait", "sp.s.workerRun",   // 永豐清單列右側(renderer/sinopac.js 同 capRow)
         "tr.presBooting",    // 標題下狀態行:統一下單程式剛起、第一筆帳戶回報還沒回來(trPresBooting),不掛在任何控件上
         "tr.typecPending",   // 投資組合還沒有權重時表格格子裡的字(機器在算第一輪,Wei 10-15 改「計算中…」),不掛在任何控件上
-        "sp.posPending",     // 自動下單 › 部位表底:永豐剛送單、部位還在等回報(trPosPending),不掛在任何控件上
-        "fb.posPending",     // 富邦連接框完成頁:權益數還在等回報(renderer/fubon.js fbEqWait,只給讀屏),不掛在任何控件上
+        "tr.posPending",     // 自動下單 › 部位表底:剛送單、部位還在等回報(trPosPending;永豐、富邦連接框完成頁的讀屏同一句),不掛在任何控件上
         "ud.h.checking",     // 補歷史框「檢查中」那一步的狀態句(renderer/userdata.js;role=status 的段落),不掛在任何控件上
         "sc.trying",         // 收集腳本設定卡「試跑中」那一步的狀態句(renderer/userdata.js;role=status 的段落),不掛在任何控件上
         "team.loading"];     // 團隊頁讀取中(renderer/team.js;role=status 的段落),不掛在任何控件上
@@ -2440,7 +2471,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       ok("trLoadCurve:等回應的期間切了區間 → 這份不寫進來(curve 仍是 null,由新區間那一趟填)", o4.curve === null && o4.curveErr === false); }
     // 原文:一條畫圖路——總覽三支不看 TR.env(只有資料來源看);曲線一律畫、不再依視角跳過;讀不到那一句與資金異動那一句兩語都在
     ok("總覽的 trPaintOver / trOvStats / trOvCurve 原文裡沒有 TR.env 分支(一條路,TR.env 只決定資料來源)", ["trPaintOver", "trOvStats", "trOvCurve"].every((n) => !/TR\.env\s*[!=]==/.test(cutF(n).replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")))
-      && /out\.appendChild\(trOvStats\(\)\);\n\s*if \(fee\.length\) out\.appendChild\(trHlFeeBox\(fee\)\);[^\n]*\n\s*\/\*[^*]*\*\/\n\s*if \(shows\) \{\n\s*out\.appendChild\(trOvPerf\(\)\);[^\n]*\n\s*out\.appendChild\(trOvCurve\(z\)\);[^\n]*\n\s*out\.appendChild\(trOvMonthly\(\)\);[^\n]*\n\s*out\.appendChild\(trOvFlows\(\)\);[^\n]*\n\s*\} else out\.appendChild\(trOvRecGo\(\)\);\n\s*out\.appendChild\(trOvEvents\(r, z\)\);/.test(cutF("trPaintOver")) && /TR\.ov\.curveErr,/.test(cutF("trPaintOver")));
+      && /out\.appendChild\(trOvStats\(\)\);\n\s*if \(fee\.length\) out\.appendChild\(trHlFeeBox\(fee\)\);[^\n]*\n\s*\/\*[^*]*\*\/\n\s*if \(shows\) \{\n\s*out\.appendChild\(trOvPerf\(\)\);[^\n]*\n\s*out\.appendChild\(trOvCurve\(z\)\);[^\n]*\n\s*out\.appendChild\(trOvMonthly\(\)\);[^\n]*\n\s*out\.appendChild\(trOvFlows\(\)\);[^\n]*\n\s*\}\n\s*out\.appendChild\(trOvEvents\(r, z\)\);/.test(cutF("trPaintOver")) && /TR\.ov\.curveErr,/.test(cutF("trPaintOver")));
     { const po = (l) => fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", l + ".po"), "utf8");
       const get = (l, k) => { const m = po(l).match(new RegExp('msgid "' + k.replace(/\./g, "\\.") + '"\\nmsgstr "([^\\n]*)"')); return m ? m[1] : null; };
       // spec C-10.1:作廢的七個字串兩語都拿掉(權益畫整段、hover 第三行拿掉);basisNote 留著(那是這台電腦口徑換過,不是資金異動)
@@ -2634,6 +2665,10 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         ok(`被拒(${env}):只能看的富邦 → fb.readOnly.rejected 帶顯示名`, xr === 'fb.readOnly.rejected {"name":"grid","more":""}', xr);
         const mv = se("ValueError: MARKET_VENUE: 「grid」的標的是 BTCUSDT,群益期貨只能下台指期(TXF／MXF／TMF)——請取消勾選後再儲存", "save", env);
         const gen = env === "cloud" ? "tr.cloud.cmdRejected" : "tr.cmdRejected";
+        for (const [zh, code, want] of [["統一期貨", "NOT_TXF", "pres.venue"], ["永豐期貨", "NOT_TXF", "sp.venue"], ["富邦期貨", "NOT_TXF", "fb.venue"], ["群益期貨", "MARKET_VENUE", null]]) {
+          const got = [`「grid」的標的是 BTCUSDT,${zh}只能下台指期(TXF／MXF／TMF)`, `「grid」是投資組合(Type C)策略,${zh}只能下台指期(TXF／MXF／TMF)單一合約`].map((b) => se(`ValueError: ${code}: ${b}——請取消勾選後再儲存`, "save", env));
+          ok(`被拒(${env}):${zh}只能下台指期 → 句子寫的是${zh}`, got.every((g) => (want ? g === `tr.notTxf.rejected {"name":"grid","more":"","venue":"${want}"}` : /^tr\.marketVenue\.rejected .*"capital":"cap\.venue"/.test(g))), got);
+        }
         ok(`被拒(${env}):TYPE_B → tr.typeB.rejected;NOT_TXF → tr.notTxf.rejected 帶顯示名與交易所名(pres.venue,不寫死);MARKET_VENUE → tr.marketVenue.rejected 帶統一／群益在地名;其他代碼走一般那句、去掉例外名與代碼`,
           b === 'tr.typeB.rejected {"name":"grid","more":""}' && x === 'tr.notTxf.rejected {"name":"grid","more":"","venue":"pres.venue"}'
           && mv === 'tr.marketVenue.rejected {"name":"grid","more":"","president":"pres.venue","capital":"cap.venue"}' && u === gen + ' {"err":"「spy」用到美股資料"}', J([b, x, mv, u]));
@@ -3106,12 +3141,15 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
           { const part = { filled: false, part_filled: true }, got = [ent(part, {}), ent(part), ent({ ...part, filled: true }, {}), ent({ ...part, closed_apart: true }, {}), ent({ ...part, closed_apart: true }), ent({ filled: false, closed_apart: true }, {}), ent({ ...part, part_filled: 1 }, {})];
             ok("新倉已成交幾口、其餘查到沒成交(part_filled):只說其餘的沒有成交,停著、或同標的還有新倉在等(closed_apart)時不說恢復開倉;有成交、一口都沒成交的平倉、不是 true 照舊",
               J(got) === J(["|NoneRest", "|NoneRestHalted", "|Filled", "|NoneRestHalted", "|NoneRestHalted", "|CloseApart", "|None"]), J(got)); }
-          { const row = (o, rep = H, ui = []) => { const b = paintEv({ ...rep, order_errors: [{ ...RL, close_all: undefined, released: undefined, exchange: "sinopac", symbol: "TMF", ...o }] }, 7, { uiAt: 1, ui }).filter((n) => n.className === "ev-row").map((n) => n.kids.find((k) => k.className === "body")).find((x) => /TMF/.test(x.textContent)); return b.kids[0].className + "|" + b.textContent; };
+          { const row = (o, rep = H, ui = []) => { const b = paintEv({ ...rep, order_errors: [{ ...RL, close_all: undefined, released: undefined, exchange: "sinopac", symbol: "TMF", ...o }] }, 7, { uiAt: 1, ui }).filter((n) => n.className === "ev-row").map((n) => n.kids.find((k) => k.className === "body")).find((x) => /TMF|fb\.prod\.tmf/.test(x.textContent)); return b.kids[0].className + "|" + b.textContent; };
             const un = [row({ released: true, filled: false, unsure: true }), row({ released: true, filled: false, unsure: true, close_waits: true, close_waits_short: true })];
             ok("停住過、之後沒有結果的單(unsure):標題「還是不明」、去永豐看,不寫沒成交,新倉平倉同一句", un.every((x) => /^\|tr\.ov\.evUnconfirmedStuck TMF.*— tr\.ov\.evUnconfirmedUnsureNote/.test(x) && !/Released/.test(x)), J(un));
             const w = [row({ close_waits: true, close_waits_short: true }, {}), row({ close_waits: true }, {})];
             const cw = (o, rep = {}, ui = []) => row(o, rep, ui).split("— ").pop().replace("Filledtr.", "Filled tr."), S0 = { close_waits: true, close_waits_short: true }, HH = { halt: { halted: true } }, P = { part_filled: true };
             ok("平倉還沒結果的兩種:沒收到回覆(約 2 分鐘)、已收單沒回報(最多 16 分鐘),各先講這筆平倉可能已經成交", /— tr\.err\.closeMayFilled ?tr\.err\.closeWaitShort$/.test(w[0]) && /— tr\.err\.closeMayFilled ?tr\.err\.closeWaitLong$/.test(w[1]), J(w));
+            { const F = { exchange: "fubon", overdue: true }, got = [row({ ...F, reduce_only: true, close_waits: true }, {}), row({ ...F, entry_waits: true }, {}), row({ ...F, reduce_only: true, close_waits: true }), row({ ...F, exchange: "sinopac", entry_waits: true }, {})];
+              ok("富邦的單過了等的時間還查不到(overdue):標題「還是不明」,平倉、新倉各一句,停著時同一句;別家照舊", /^err\|tr\.ov\.evUnconfirmedStuck fb\.prod\.tmf.*— tr\.err\.overdueClose$/.test(got[0]) && /^err\|tr\.ov\.evUnconfirmedStuck fb\.prod\.tmf.*— tr\.err\.overdueEntry$/.test(got[1])
+                && /tr\.err\.overdueClose$/.test(got[2]) && /tr\.ov\.evUnconfirmed TMF.*— tr\.err\.unconfirmedEntryWaits$/.test(got[3]), J(got)); }
             { const got = [cw({ ...S0, ...P }), cw({ close_waits: true, ...P }), cw(S0, HH), cw({ ...S0, ...P }, HH), cw({ close_waits: true }, HH), cw({ close_waits: true, ...P }, HH), cw({ ...S0, part_filled: 1 })];
               ok("…已成交幾口的換第一句;下單停著時不說會照訊號再送、也不說急著平先看委託", J(got) === J([["Part", "ShortPart"], ["Part", "Long"], ["May", "ShortHalted"], ["Part", "ShortHalted"], ["May", "LongHalted"], ["Part", "LongHalted"], ["May", "Short"]].map(([a, b]) => `tr.err.close${a}Filled tr.err.closeWait${b}`)), J(got)); }
             { const R0 = { reduce_only: true }, got = [cw(R0), cw({ ...R0, ...P }), cw(R0, HH), cw({ ...R0, exchange: "fubon" }), cw({ ...R0, exchange: "okx" }), cw({ ...R0, stuck: true }), cw({ reduce_only: "x" }), cw({ ...R0, streak: 3 })];

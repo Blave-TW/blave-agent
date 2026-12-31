@@ -53,7 +53,8 @@ ok("report-share / report-sharelist 不再開帳號與方案", !/setCat\("plan"\
 
 /* 2. planSignIn 本身:等待中鈕字換「取消等待」、結束還原;等待中再按 = planLogin 的取消;回合在跑照樣登入(回合中鎖減量放開登入);呼叫端已換掉字就不蓋回去 */
 function harness() {
-  const C = { planLoginBusy: false, planLoginOut: false, oauthPending: false, running: false, calls: 0, resolve: null, t: (k) => k };
+  const C = { planLoginBusy: false, oauthPending: false, running: false, calls: 0, again: 0, resolve: null, t: (k) => k };
+  C.oauthAgain = async () => { C.again++; return true; }; C.cancelled = 0; C.window = { blave: { cancelOAuth: () => { C.cancelled++; if (C.resolve) C.resolve(); } } };
   C.planLogin = () => { C.calls++; if (C.planLoginBusy) { C.resolve(); return Promise.resolve(); } C.planLoginBusy = C.oauthPending = true; return new Promise((r) => { C.resolve = () => { C.planLoginBusy = C.oauthPending = false; r(); }; }); };
   vm.createContext(C);
   vm.runInContext(cut(app, "planSignIn").replace(/^async function planSignIn/m, "var planSignIn = async function"), C);
@@ -64,9 +65,9 @@ function harness() {
   const p = C.planSignIn(b);
   ok("按下去就走 planLogin,鈕字換成取消等待", C.calls === 1 && b.textContent === "oauth.cancel");
   C.planSignIn(null); const b2 = btn(); b2.textContent = "cn.blave.btn"; C.planSignIn(b2);
-  ok("等待中從字不是取消的地方再按(分享框、被重畫過的鈕):不取消正在走的那次", C.calls === 1 && C.planLoginBusy === true);
+  ok("等待中從字不是取消的地方再按(分享框、被重畫過的鈕):不取消正在走的那次,重開同一個授權頁(spec desktop-login-timeout §2.3)", C.calls === 1 && C.planLoginBusy === true && C.again === 2);
   C.planSignIn(b);
-  ok("等待中按那顆「取消等待」= 取消(planLogin 自己的取消分支)", C.calls === 2);
+  ok("等待中按那顆「取消等待」= 取消,不重開授權頁", C.cancelled === 1 && C.calls === 1 && C.again === 2);
   await p;
   ok("結束後鈕字還原", b.textContent === "cn.blave.btn", b.textContent);
 
@@ -79,11 +80,11 @@ function harness() {
   ok("回合在跑:照樣登入(回合中鎖減量第一期放開登入,check_shell_busy_lock ②)", C.calls === 1 && b.textContent === "oauth.cancel");
   C.resolve(); await pRun;
   C = harness(); C.oauthPending = true; await C.planSignIn(null);
-  ok("別的登入在等(模型接入那條):不另開一次", C.calls === 0);
+  ok("別的登入在等(模型接入那條):不另開一次,重開同一個授權頁", C.calls === 0 && C.again === 1);
   { // planLogin 回結果(策略庫分取消與失敗)、不換 AI:只拿 token,oauthStart 不帶 intent;token 換到之後查帳號失敗不算登入失敗
-    const P = { t: (k) => k, planLoginBusy: false, oauthPending: false, planLoginOut: false, hasToken: false, planErr: 1, setHint() {}, planPaint() {}, waitChanged() {}, trackFeature() {}, acctPaintAcct() {}, balLoad() {}, LANG: "zh", document: { querySelectorAll: () => [] }, args: null, fail: null, acctFail: false, window: { blave: {} } };
+    const P = { t: (k) => k, kinds: [], trackEvent: (n, p) => { P.kinds.push(n + ":" + p.kind); }, planLoginBusy: false, oauthPending: false, hasToken: false, planErr: 1, setHint() {}, planPaint() {}, waitChanged() {}, trackFeature() {}, acctPaintAcct() {}, balLoad() {}, LANG: "zh", document: { querySelectorAll: () => [] }, args: null, fail: null, acctFail: false, window: { blave: {} } };
     P.oauthStart = async (...a) => { P.args = a; if (P.fail) throw new Error(P.fail); return {}; }; P.acctCheck = async () => { if (P.acctFail) throw new Error("NETWORK_DOWN"); };
-    vm.createContext(P); vm.runInContext(cut(app, "planLogin").replace(/^async function planLogin/m, "var planLogin = async function"), P);
+    vm.createContext(P); vm.runInContext(app.match(/^const oauthCode = [^\n]*\nconst oauthFailKind = [^\n]*$/m)[0] + "\n" + cut(app, "planLogin").replace(/^async function planLogin/m, "var planLogin = async function"), P);
     const r1 = await P.planLogin(), tok1 = P.hasToken, args1 = JSON.stringify(P.args);
     P.acctFail = true; P.hasToken = false; const r2 = await P.planLogin(), tok2 = P.hasToken; P.acctFail = false;
     P.hasToken = false; P.fail = "Error invoking remote method 'start-oauth': Error: OAUTH_TIMEOUT"; const r3 = await P.planLogin(), tok3 = P.hasToken;
@@ -96,19 +97,13 @@ function harness() {
   C = harness(); const p3 = C.planSignIn(null); C.resolve(); await p3;
   ok("沒有鈕(分享框的確認鈕)也能登入", C.calls === 1);
 
-  /* 2b. 稽核 M1:設定外面開始的登入,關設定不取消;設定裡面開始的(設定 › 帳號與方案的 planLogin、公開連結 shlSignIn)照舊取消 */
-  C = harness(); C.planSignIn(btn());
-  const outFlag = C.planLoginOut; C.resolve();
-  C = harness(); C.planSignIn(btn(), true);
-  ok("planSignIn 從設定外面開始 → planLoginOut = true;帶 inSettings(公開連結)→ false", outFlag === true && C.planLoginOut === false);
-  { const sc = cut(app, "setClose"), pl = cut(app, "planLogin");
-    ok("setClose 只取消設定裡開始的登入:oauthPending 而且不是(planLoginBusy 且 planLoginOut);planLogin 收尾清掉 planLoginOut;公開連結帶 inSettings",
-      /if \(oauthPending && !\(planLoginBusy && planLoginOut\)\) window\.blave\.cancelOAuth\(\);/.test(sc) && !/oauthPending \|\| planLoginBusy/.test(sc)
-      && /planLoginBusy = oauthPending = planLoginOut = false;/.test(pl) && /await planSignIn\(b, true\)/.test(cut(shl, "shlSignIn")));
-    // setClose 的判斷原式在純 node 跑:四種狀態
-    const cond = /if \((oauthPending && !\(planLoginBusy && planLoginOut\))\)/.exec(sc)[1], dec = (o, b, out) => vm.runInNewContext(cond, { oauthPending: o, planLoginBusy: b, planLoginOut: out });
-    ok("關設定:外面開始的 planSignIn 在等 → 不取消;設定裡的 planLogin 在等 → 取消;模型接入(blaveGo)在等 → 取消;沒在等 → 不叫",
-      dec(true, true, true) === false && dec(true, true, false) === true && dec(true, false, false) === true && dec(false, false, false) === false); }
+  /* 2b. 關設定不取消等待中的登入,不管從哪裡開始(spec desktop-login-timeout §2.1:人可能還在瀏覽器註冊)。真的跑 setClose;取消的鈕還在設定 › 模型接入 */
+  { const close = (st) => { const n = { hidden: false, classList: { remove() {}, contains: () => false }, focus() {} }, X = { oauthFrom: null, cur: null, ...st, cancelled: 0, $: () => n, document: { documentElement: n }, akClear() {}, rulesClear() {}, libRefresh() {}, sidePaint() {} };
+      X.window = { blave: { cancelOAuth: () => { X.cancelled++; } } }; vm.createContext(X); vm.runInContext(cut(app, "setClose") + "\nsetClose();", X); return X.cancelled === 0 && n.hidden === true; };
+    ok("關設定不取消登入:設定 › 模型接入開始的(blaveGoNow)", close({ oauthPending: true, planLoginBusy: false }));
+    ok("關設定不取消登入:帳號與方案、公開連結開始的(planLogin)", close({ oauthPending: true, planLoginBusy: true }));
+    ok("關設定不取消登入:聊天失效卡開始的(blaveLoginFlow),中途開關設定", close({ oauthPending: true, planLoginBusy: false, cur: "blave", oauthFrom: "blave" }));
+    ok("關設定不取消登入:等的期間換過 AI;沒在等也照常關", close({ oauthPending: true, planLoginBusy: false, cur: "codex" }) && close({ oauthPending: false, planLoginBusy: false })); }
   /* 2c. 稽核 S1:等待中重畫的登入鈕直接畫成「取消等待」,按了取消同一次;planLogin 收尾把這些鈕換回原字 */
   { const G = { t: (k) => k, planLoginBusy: true }; vm.createContext(G); vm.runInContext(cut(app, "signInLabel"), G);
     const b9 = G.signInLabel(btn(), "cn.blave.btn"); G.planLoginBusy = false; const b10 = G.signInLabel(btn(), "cn.blave.btn");
@@ -121,7 +116,7 @@ function harness() {
     /signInLabel\(libEl\("button", "btn-out"\), t\("cn\.blave\.btn"\)\)/.test(shl) && /if \(b1\) \{ if \(!ready && \(!hasToken \|\| card\._relogin \|\| authRevoked\(\)\)\) b1\.dataset\.signin = t\(hasToken \? "fault\.authBtn" : "pv\.signin"\); else delete b1\.dataset\.signin; \}/.test(cut(app, "dataCardSync")));
   C = harness(); b = btn(); b.textContent = "oauth.cancel"; b.dataset.signin = "cn.blave.btn"; C.planLoginBusy = true; C.resolve = () => { C.planLoginBusy = false; };
   C.planSignIn(b);
-  ok("等待中重畫過、畫成取消等待的那顆:按了就是取消同一次", C.calls === 1 && C.planLoginBusy === false);
+  ok("等待中重畫過、畫成取消等待的那顆:按了就是取消同一次", C.cancelled === 1 && C.calls === 0 && C.planLoginBusy === false);
 
   /* 3. 各入口真的叫 planSignIn */
   const hit = [];
@@ -229,11 +224,11 @@ function harness() {
     ok("重新偵測:等 Blave 登入中不清「已在瀏覽器開啟」(按鈕與回前景都是);沒在等照清;登入成功進門前自己清(oauthPending 到 finally 才放),「手機對話已關」那句留著", got.join() === "0,1,0,1" && /if \(!\(lr && lr\.phoneOff\)\) setHint\(null\);[^\n]*\n    enterWorkspace\("blave", \{\}\);\n  \} catch/.test(cut(app, "blaveGoNow")), got.join()); }
   { // B1:等待中本機變成可用、換了語言,取消後照現況重畫,不是還原開始那一刻的字;設定那顆照舊還原
     const run = async (own) => { const G1 = { lang: "zh", LANG: "zh", hasToken: false, cur: null, localReady: false, oauthPending: false, feat: [], conn: { hidden: false }, b: { dataset: { mode: "try" }, textContent: "zh:cn.blave.try", isConnected: true, focus() {} }, reject: null,
-        t: (k) => G1.lang + ":" + k, document: { activeElement: null, querySelector: () => ({ classList: { toggle() {} }, setAttribute() {}, removeAttribute() {} }) }, connectLock() {}, setHint() {}, waitChanged() {}, trackFeature() {}, trackEvent() {}, mktStart() {}, mktBack: () => false, oauthGaveUp: () => true, acctPaintAcct() {}, mdlPaint() {}, cnFreePaint() {}, cnFreeMode: () => !G1.localReady, enterWorkspace() {},
+        t: (k) => G1.lang + ":" + k, document: { activeElement: null, querySelector: () => ({ classList: { toggle() {} }, setAttribute() {}, removeAttribute() {} }) }, connectLock() {}, setHint() {}, waitChanged() {}, trackFeature() {}, trackEvent() {}, mktStart() {}, mktBack: () => false, oauthFailKind: () => "blave_cancel", acctPaintAcct() {}, mdlPaint() {}, cnFreePaint() {}, cnFreeMode: () => !G1.localReady, enterWorkspace() {},
         window: { blave: { hasBlaveToken: async () => false } }, oauthStart: () => new Promise((_, no) => { G1.reject = no; }) };
       G1.other = { dataset: { mode: "m" }, textContent: "orig", isConnected: true, focus() {} };
       G1.$ = (id) => (id === "btn-blave" ? G1.b : id === "view-connect" ? G1.conn : {});
-      vm.createContext(G1); vm.runInContext(cut(app, "paintBlaveBtn") + "\n" + cut(app, "blaveGoNow"), G1);
+      G1.oauthFrom = null; vm.createContext(G1); vm.runInContext(cut(app, "paintBlaveBtn") + "\n" + cut(app, "blaveGoNow"), G1);
       const p = G1.blaveGoNow(own ? G1.b : G1.other); await new Promise((r) => setTimeout(r, 0));
       const mid = (own ? G1.b : G1.other).textContent; G1.localReady = true; G1.lang = "en"; G1.reject(new Error("OAUTH_CANCELLED")); await p;
       return own ? [mid, G1.b.textContent, G1.b.dataset.mode, G1.b.className].join("|") : [mid, G1.other.textContent, G1.other.dataset.mode].join("|"); };

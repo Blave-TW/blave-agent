@@ -397,7 +397,7 @@ ok("form.js:六個網頁共用常數(parity 比原文)、只收 id ask、狀態�
   const extra = Object.keys(zh).concat(Object.keys(en)).filter((k) => k.startsWith("form.") && !(k in WANT));
   ok("8 條 form.* 字串 zh／en 逐字(.po;台指期型錄、資料那一句、placeholder 都拿掉),沒有多的", Object.keys(WANT).length === 8 && bad.length === 0 && extra.length === 0, bad.map((k) => k + ": " + zh[k] + " / " + en[k]).concat(extra));
   ok("strings.js 也有(po2js 重跑過)", Object.keys(WANT).every((k) => STR.zh[k] === WANT[k][0] && STR.en[k] === WANT[k][1]) && !Object.keys(STR.zh).some((k) => /^form\.(txf_backtest|note)\./.test(k)));
-  ok("隱私清單新增 priv.c.feat.25(表單的 n／own／chg／why;不含題目、選項、自打的字),app.js 的功能那一群 1–30 連號", !!zh["priv.c.feat.25"] && !!en["priv.c.feat.25"] && /\["feat", 30\]/.test(app) && zh["priv.c.feat.25"] === "填答表單：記題數、有沒有改建議或自己打、出錯的類別，不含題目與答案"); }
+  ok("隱私清單新增 priv.c.feat.26(表單的 n／own／chg／why;不含題目、選項、自打的字),app.js 的功能那一群 1–31 連號", !!zh["priv.c.feat.26"] && !!en["priv.c.feat.26"] && /\["feat", 31\]/.test(app) && zh["priv.c.feat.26"] === "填答表單：記題數、有沒有改建議或自己打、出錯的類別，不含題目與答案"); }
 { const tok = read("tokens.css"), root = tok.slice(0, tok.indexOf('[data-theme="dark"] {')), dark = tok.slice(tok.indexOf('[data-theme="dark"] {'));
   ok("tokens.css light:卡殼 bg-body 無框;radio off 欄位底＋greyLight 框、on 填 control-fill＋白點", /--cf-bg: var\(--bg-body\); --cf-border: transparent;/.test(root) && /--check-bg: var\(--surface-field\);/.test(root) && /--check-border: var\(--color-greyLight\);/.test(root)
     && /--check-on-bg: var\(--control-fill\);/.test(root) && root.includes("--check-on-radio: url(\"data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8'%3e%3ccircle r='2' fill='%23ffffff'/%3e%3c/svg%3e\");"));

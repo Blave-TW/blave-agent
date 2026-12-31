@@ -1,6 +1,6 @@
 // 多帳戶測試共用的假環境:整支 trade.js 真的跑起來,只換掉送指令、讀狀態、確認框與時鐘。給 check_shell_macct_pending.js、check_shell_macct_view.js、check_shell_save_account.js(o.po:策略組合那張表也真的畫;o.pf:連 portfolio.js 一起跑)。
 const fs = require("fs"), path = require("path");
-const src = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
+const src = ["dayaccts.js", "trade.js"].map((f) => fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", f), "utf8")).join("\n");
 const J = JSON.stringify, T0 = 1_800_000_000_000;
 
 function world(o) {
@@ -42,7 +42,7 @@ function world(o) {
     setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, requestAnimationFrame() {}, localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, confirmBox: (b) => boxes.push(b), delCtx: null, delClose: () => { $("del-scrim").hidden = true; }, srSay() {}, trackEvent() {}, trackFeature() {} };
   const env = new Proxy(base, { has: (x, k) => typeof k === "string" && (k in x || !(k in globalThis)), get: (x, k) => (k === Symbol.unscopables ? undefined : k in x ? x[k] : stub), set: (x, k, v) => { x[k] = v; return true; } });
   if (o.pf) { base.document.getElementById = $; base.MutationObserver = base.ResizeObserver = class { observe() {} }; }
-  const run = new Function("env", "with (env) { " + (o.fubon ? src.replace("const FUBON_LOCAL_ON = false;", "const FUBON_LOCAL_ON = true;") : src) + (o.pf ? "\n" + fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "portfolio.js"), "utf8") : "") + "\n; return (c) => eval(c); }")(env);
+  const run = new Function("env", "with (env) { " + (o.fubon ? src.replace(/^const FUBON_LOCAL_ON = (?:true|false);$/m, "const FUBON_LOCAL_ON = true;") : src) + (o.pf ? "\n" + fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "portfolio.js"), "utf8") : "") + "\n; return (c) => eval(c); }")(env);
   const cloud = o.env === "cloud"; ids.__ = null; $("del-scrim").hidden = true;
   env.__api = api; env.__st = st;
   run(`__S = TR_BAGS.${cloud ? "cloud" : "local"}; TR = __S; ENV.cur = "${cloud ? "cloud" : "local"}"; __S.api = __api; __S.st = __st; __S.open = true; __S.view = "tr"; __S.tab = "over";

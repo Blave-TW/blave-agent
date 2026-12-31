@@ -20,7 +20,7 @@ const table = src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction t
     ok("① 跟電腦版上的 " + f + "/venue_traits.py 同值", J(got) === J(CC.HYPERLIQUID_VERIFIED_MODES), got);
   }
   const t = (k, v) => k + (v ? J(v) : "");
-  const tables = (testnet) => new Function("window", "t", table.replace(/^const /gm, "var ") + "\n" + cut("trEnvNames") + cut("trVenueLabel") + "return { local: cxVenuesFor('local'), cloud: cxVenuesFor('cloud'), names: trEnvNames('hyperliquid'), label: trVenueLabel('hyperliquid'), ccy: trVenueCcy('hyperliquid') };")(testnet === null ? undefined : { blave: { hlTestnet: testnet } }, t);
+  const tables = (testnet) => new Function("window", "t", "TR_BAGS", table.replace(/^const /gm, "var ") + "\n" + cut("trEnvNames") + cut("trVenueLabel") + "return { local: cxVenuesFor('local'), cloud: cxVenuesFor('cloud'), names: trEnvNames('hyperliquid'), label: trVenueLabel('hyperliquid'), ccy: trVenueCcy('hyperliquid') };")(testnet === null ? undefined : { blave: { hlTestnet: testnet } }, t, { cloud: { st: { cloud: { kucoin_open: true } } } });
   const open = CC.HYPERLIQUID_VERIFIED_MODES.length > 0, off = tables(false), on = tables(true);
   ok("① 清單有值兩個視角都列、空的都不列;解除綁定的名字拿得到", off.local.includes("hyperliquid") === open && off.cloud.includes("hyperliquid") === open && J(off.names) === J(["hyperliquid_api_key", "hyperliquid_secret_key"]) && off.label === "Hyperliquid");
   const order = JSON.parse(/^const CX_TILE_ORDER = (\[[^\]]*\]);/m.exec(src)[1]), noHl = order.filter((v) => v !== "hyperliquid");

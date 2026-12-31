@@ -54,7 +54,7 @@ const authUnknown = eval("(" + app.match(/^const authUnknown = (.*);$/m)[1] + ")
     && LL.indexOf("r = { ok: false") < LL.indexOf("loginPending = null;") && LL.indexOf("loginPending = null;") < LL.indexOf("await detectFresh();"));
   { // 真的跑一次 localLogin(連結畫面那一列):例外之後 loginPending 清掉、detect 被叫、那一列畫成登入沒完成
     const log = { detect: 0, paints: 0 };
-    const ctx = { loginPending: null, oauthPending: false, ROWMSG: { claude: null, codex: null }, LAI: { msg: {} }, lastDetect: null, LANG: "zh",
+    const ctx = { loginPending: null, oauthPending: false, cur: null, ROWMSG: { claude: null, codex: null }, LAI: { msg: {} }, lastDetect: null, LANG: "zh",
       $: () => ({ querySelector: () => null, focus: () => {} }), setHint: () => {}, paintRows: () => { log.paints++; }, laiPaint: () => {}, laiOn: () => false, srSay: () => {}, t: (k) => k, trackEvent: () => {}, trackFeature: () => {},
       rowMsgText: () => "", whyState, connect: () => {},
       agentLoginRun: async () => { throw new Error("spawn EBADF"); },

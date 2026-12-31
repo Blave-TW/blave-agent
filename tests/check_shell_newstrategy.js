@@ -4,7 +4,7 @@
 //   ② 接線(原文):index.html 的 ＋ / chip / 框的骨架與載入順序;trapTab 擴到 input / textarea;escTop 鏈有 #ns-scrim;telemetry 白名單有 strategy_new;沒有 innerHTML。
 //   ③ 用隨包的 Electron 開真的 index.html:＋ 開框(焦點到名稱欄、空表單送出 disabled 且 aria-describedby 指到 ns-hint、預覽「—」)→ 填一格預覽即時 = 組句、送出 enabled →
 //      送出 → 送到對話的就是那句、關框、表單清空、焦點到對話輸入框、strategy_new;失敗 → 框留著、欄位不清、腳那一句;雲端視角三處目的地記號;停機 → 送出 disabled + 閘門句;
-//      回合中 → disabled + turn.busy;策略庫連結關框開策略庫;歡迎頁 chip 開框不送訊息;Esc / 取消關框、焦點回 ＋。
+//      回合中 → disabled + turn.busy;〔靈感捕捉〕連結關框開那一頁;歡迎頁 chip 開框不送訊息;Esc / 取消關框、焦點回 ＋。
 // 跑法:node tests/check_shell_newstrategy.js(找不到 shell/node_modules 的 Electron 時 ③ SKIP,①② 照跑)
 const fs = require("fs"), path = require("path"), vm = require("vm"), os = require("os");
 const SHELL = path.join(__dirname, "..", "shell"), R = path.join(SHELL, "renderer");
@@ -52,27 +52,12 @@ if (!process.versions.electron) {
   ok("① 那句與它的 key 整個拿掉:兩張字串表、兩份 .po 都沒有 ns.msgDefault,也沒有「本位永續」/「USDT-margined」字樣", !("ns.msgDefault" in STR.zh) && !("ns.msgDefault" in STR.en)
     && !/ns\.msgDefault/.test(po("zh") + po("en")) && !/本位永續|USDT-margined/.test(strings + src));
 
-  // 上網找點子的那句(spec-0.1.13 §1.5 / §7)
-  const IS = (L) => ({ msg: STR[L]["idea.msg"], topicTpl: STR[L]["idea.topicTpl"], mkt: { crypto: STR[L]["idea.mkt.crypto"], tw: STR[L]["idea.mkt.tw"], txf: STR[L]["idea.mkt.txf"], us: STR[L]["idea.mkt.us"], any: "" } });
-  ok("① ideaCompose zh:市場代進、方向進「」;不限 / 沒方向就整段不帶(逐字照 spec §7)", P.ideaCompose("tw", "外資連買", IS("zh")) === "上網幫我找 3 個台股可以回測的策略點子，方向是「外資連買」。每個用一兩句講邏輯，標出會影響我挑選的提醒，並附來源網址；所有點子共通的事開頭講一次就好。進出場細節等我挑了再給。最後推薦一個，讓我挑一個開始回測。先不要寫程式，也不要給今天的多空判斷。"
-    && P.ideaCompose("any", "", IS("zh")) === "上網幫我找 3 個可以回測的策略點子。每個用一兩句講邏輯，標出會影響我挑選的提醒，並附來源網址；所有點子共通的事開頭講一次就好。進出場細節等我挑了再給。最後推薦一個，讓我挑一個開始回測。先不要寫程式，也不要給今天的多空判斷。");
-  ok("① ideaCompose en:市場尾端一個空白、方向前面一個空白", P.ideaCompose("crypto", "funding rate", IS("en")) === 'Search the web for 3 backtestable crypto strategy ideas around "funding rate". For each, give the logic in a sentence or two, flag anything that would change my pick, and give the source URL. Say what all three share once, at the top. Save the exact entry and exit rules until I pick one. End by recommending one and letting me pick which one to backtest. No code yet, and no call on today\'s direction.'
-    && P.ideaCompose("any", null, IS("en")).startsWith("Search the web for 3 backtestable strategy ideas. For each"));
-  ok("① ideaCompose 台指期:句子點名 TXF／MXF／TMF,agent 才會去找台指期策略、用台指期資料回測", P.ideaCompose("txf", "", IS("zh")).startsWith("上網幫我找 3 個台指期（TXF／MXF／TMF）可以回測的策略點子。每個")
-    && P.ideaCompose("txf", "", IS("en")).startsWith("Search the web for 3 backtestable TAIEX futures (TXF/MXF/TMF) strategy ideas. For each"));
-  ok("① ideaCompose 方向清洗:控制字元 → 空白、連續空白合併、去頭尾、截 40;只剩空白 → 不帶;方向裡的 {mkt} / {topic} 不再被代換", P.ideaCompose("any", "  a\n\tb\u0000  c  ", { msg: "[{mkt}|{topic}]", topicTpl: "<{t}>", mkt: { any: "" } }) === "[|<a b c>]"
-    && P.ideaCompose("any", "x".repeat(60), { msg: "{mkt}{topic}", topicTpl: "{t}", mkt: { any: "" } }).length === 40 && P.ideaCompose("any", " \n ", { msg: "{mkt}{topic}.", topicTpl: "<{t}>", mkt: { any: "" } }) === "."
-    && P.ideaCompose("tw", "{mkt}{topic}", { msg: "{mkt}{topic}", topicTpl: "<{t}>", mkt: { tw: "T" } }) === "T<{mkt}{topic}>");
-  ok("① ideaCompose 美股(0.1.30 Wei):照另外三個市場的寫法代進「美股」/ US stock", P.ideaCompose("us", "", IS("zh")) === "上網幫我找 3 個美股可以回測的策略點子。每個用一兩句講邏輯，標出會影響我挑選的提醒，並附來源網址；所有點子共通的事開頭講一次就好。進出場細節等我挑了再給。最後推薦一個，讓我挑一個開始回測。先不要寫程式，也不要給今天的多空判斷。"
-    && P.ideaCompose("us", "", IS("en")).startsWith("Search the web for 3 backtestable US stock strategy ideas. For each"));
-  ok("① ideaCompose 範本壞掉 → null(寧可不送):msg 少一個槽 / 兩個槽、topicTpl 沒有 {t}、市場不在表上", [P.ideaCompose("any", "", { msg: "{topic}", topicTpl: "{t}", mkt: { any: "" } }), P.ideaCompose("any", "", { msg: "{mkt}{mkt}{topic}", topicTpl: "{t}", mkt: { any: "" } }),
-    P.ideaCompose("any", "x", { msg: "{mkt}{topic}", topicTpl: "t", mkt: { any: "" } }), P.ideaCompose("jp", "", IS("zh")), P.ideaCompose("toString", "", IS("zh")), P.ideaCompose("any", "", null)].every((x) => x === null));
   // ── ② 接線 ──
-  ok("② index.html:側欄「策略」標題旁 #strat-add(aria-haspopup=dialog、aria-label ns.title、inline svg);首頁 #wf-ns 是籤列最後一顆(找點子、策略庫之後、資料摺疊 #wl-fold 之前);0.2.4 入門步驟②的 #chat-ns 拿掉、newstrategy.js 不再接它;#chat-lib 退役", /<div class="strat-head" id="strat-head"><span class="label" data-i18n="ws\.strategies"><\/span><button class="strat-add" id="strat-add" type="button" aria-haspopup="dialog" data-i18n-aria="ns\.title"><svg/.test(html)
-    && html.indexOf('id="wf-ns"') > html.indexOf('id="wf-lib"') && html.indexOf('id="wf-ns"') < html.indexOf('id="wl-fold"') && /<button class="wc-chip" id="wf-ns" type="button" data-i18n="ns\.chip"><\/button>/.test(html) && !html.includes('id="chat-lib"') && !html.includes('id="chat-eg"') && !html.includes('id="chat-ns"') && !/"chat-ns"/.test(src));
-  ok("② 框的骨架:#ns-scrim(dialog、預設 hidden)> form#ns-modal.set-modal.del-modal;五格(name / symbol / timeframe / indicators / logic)、預覽 .cf-quote#ns-preview(aria-live)、腳 .foot-msg(role=status)+ 策略庫連結 + 取消 + submit(預設 disabled)", /<div class="scrim" id="ns-scrim" role="dialog" aria-modal="true" aria-labelledby="ns-title" hidden>\s*<form class="set-modal del-modal" id="ns-modal">/.test(html)
+  ok("② index.html:側欄「策略」標題旁 #strat-add(aria-haspopup=dialog、aria-label ns.title、inline svg);首頁 #wf-ns 是籤列最後一顆(找靈感、畫線回測之後、資料摺疊 #wl-fold 之前);0.2.4 入門步驟②的 #chat-ns 拿掉、newstrategy.js 不再接它;#chat-lib 退役", /<div class="strat-head" id="strat-head"><span class="label" data-i18n="ws\.strategies"><\/span><button class="strat-add" id="strat-add" type="button" aria-haspopup="dialog" data-i18n-aria="ns\.title"><svg/.test(html)
+    && html.indexOf('id="wf-ns"') > html.indexOf('id="wf-draw"') && html.indexOf('id="wf-ns"') < html.indexOf('id="wl-fold"') && /<button class="wc-chip" id="wf-ns" type="button" data-i18n="ns\.chip"><\/button>/.test(html) && !html.includes('id="chat-lib"') && !html.includes('id="chat-eg"') && !html.includes('id="chat-ns"') && !/"chat-ns"/.test(src));
+  ok("② 框的骨架:#ns-scrim(dialog、預設 hidden)> form#ns-modal.set-modal.del-modal;五格(name / symbol / timeframe / indicators / logic)、預覽 .cf-quote#ns-preview(aria-live)、腳 .foot-msg(role=status)+ 〔找靈感〕連結 + 取消 + submit(預設 disabled)", /<div class="scrim" id="ns-scrim" role="dialog" aria-modal="true" aria-labelledby="ns-title" hidden>\s*<form class="set-modal del-modal" id="ns-modal">/.test(html)
     && ["name", "symbol", "timeframe", "indicators", "logic"].every((n) => new RegExp('name="' + n + '"').test(html)) && /<div class="cf-quote empty" id="ns-preview" aria-live="polite"><\/div>/.test(html) && /<span class="foot-msg" id="ns-msg" role="status"><\/span>/.test(html)
-    && /<button type="button" class="btn-quiet" id="ns-lib" data-i18n="ns\.libLink">/.test(html) && /<button type="submit" class="btn-fill" id="ns-submit" data-i18n="ns\.submit" disabled>/.test(html) && /<span class="envm" id="ns-env" hidden>/.test(html) && /<span class="del-where" id="ns-where" hidden>/.test(html));
+    && /<button type="button" class="btn-quiet" id="ns-lib" data-i18n="ins\.nav">/.test(html) && /<button type="submit" class="btn-fill" id="ns-submit" data-i18n="ns\.submit" disabled>/.test(html) && /<span class="envm" id="ns-env" hidden>/.test(html) && /<span class="del-where" id="ns-where" hidden>/.test(html));
   ok("② newstrategy.js 在 report-blocks.js 之後、app.js 之前載;沒有 innerHTML;strategy_new 在 telemetry.js 白名單、送出點只在 r.started 之後", html.indexOf('src="newstrategy.js"') > html.indexOf('src="report-blocks.js"') && html.indexOf('src="newstrategy.js"') < html.indexOf('src="app.js"')
     && !/innerHTML|insertAdjacentHTML/.test(src) && require(path.join(SHELL, "telemetry.js")).EVENTS.feature_used.name.includes("strategy_new") && /if \(!ok\) \{[^\n]*return; \}[^\n]*\n[\s\S]*?libTrack\("strategy_new"\)/.test(cutFn(src, "nsSend")) && /nsLock\(true\);[\s\S]*?await csSendAway[\s\S]*?nsLock\(false\);/.test(cutFn(src, "nsSend")) && /\["ns-submit", "ns-cancel", "ns-close"\]/.test(src)
     && /<span class="modal-btns"><button type="button" class="btn-out" id="ns-cancel"[^\n]*<button type="submit" class="btn-fill" id="ns-submit"[^\n]*<\/span>/.test(html));
@@ -98,7 +83,7 @@ if (!process.versions.electron) {
     { const at = [{ args: [], noId: true }, { args: [], redrawn: "off" }, { args: [], off: true }].map((o) => run(o).at); ok("② 開框的鈕沒有 id 又被重畫掉、重畫後是停用的、本來就停用:焦點退到看得見的那一頁標題,不掉到 body", at.join() === "po-h,po-h,po-h", at.join()); }
     ok("② Esc / 取消 / ✕ / 點背景(nsClose() 不帶 true)照舊:焦點回開框的鈕、不碰輸入框;接線沒有別處帶 true", esc.at === "strat-add" && esc.log === "focus:strat-add" && evt.at === "strat-add"
       && (src.match(/nsClose\(true\)/g) || []).length === 1 && (src.match(/nsClose\(\)/g) || []).length === 4, JSON.stringify([esc, evt]));
-    // 上網找點子框:同一套(ideaClose 重用 nsFocusChat)
+    // 找靈感框:同一套(ideaClose 重用 nsFocusChat)
     const runI = (o) => {
       const log = [], D = { activeElement: null };
       const el = (id, x) => Object.assign({ id, hidden: false, inert: false, textContent: "", isConnected: true, offsetParent: {}, classList: { remove() {} }, focus() { if (!this.disabled) { D.activeElement = this; log.push("focus:" + id); } } }, x);
@@ -110,29 +95,29 @@ if (!process.versions.electron) {
       return { log: log.join(","), at: D.activeElement && D.activeElement.id, inert: els["view-ws"].inert, opener: C.IDEA.opener };
     };
     const iSent = runI({ args: [true], list: true, paneOff: true }), iGated = runI({ args: [true], gated: true }), iEsc = runI({ args: [] }), iEvt = runI({ args: [{ type: "click" }] });
-    ok("② 找點子框送出成功(ideaClose(true))→ 先收清單、展開聊天欄,焦點在 #ta、不回開框的鈕;ideaSend 成功那條帶 true;nsFocusChat 只有一份",
+    ok("② 找靈感框送出成功(ideaClose(true))→ 先收清單、展開聊天欄,焦點在 #ta、不回開框的鈕;ideaSend 成功那條帶 true;nsFocusChat 只有一份",
       iSent.at === "ta" && iSent.log === "list:false,pane:chat:false,focus:ta" && !iSent.inert && iSent.opener === null && /if \(!ok\) \{[^\n]*return; \}[\s\S]*?ideaClose\(true\);/.test(cutFn(src, "ideaSend"))
       && (src.match(/function nsFocusChat\(/g) || []).length === 1 && (src.match(/\$\("ta"\)/g) || []).length === 1, JSON.stringify(iSent));
-    ok("② 找點子框:輸入框接不了焦點(防呆)退回開框的鈕;Esc / 取消 / ✕ / 點背景(ideaClose() 不帶 true)照舊回開框的鈕、不碰輸入框;只有一處帶 true",
+    ok("② 找靈感框:輸入框接不了焦點(防呆)退回開框的鈕;Esc / 取消 / ✕ / 點背景(ideaClose() 不帶 true)照舊回開框的鈕、不碰輸入框;只有一處帶 true",
       iGated.at === "wf-idea" && iEsc.at === "wf-idea" && iEsc.log === "focus:wf-idea" && iEvt.at === "wf-idea"
       && (src.match(/ideaClose\(true\)/g) || []).length === 1 && (src.match(/ideaClose\(\)/g) || []).length === 3, JSON.stringify([iGated, iEsc, iEvt])); }
   ok("② 猜市場那一套不留死碼:newstrategy.js 沒有 nsPartMarket / nsWantsDefault / NS.bases / dflt,主行程沒有 cryptoBases / crypto-bases,preload 沒有 cryptoBases",
     !/nsPartMarket|nsWantsDefault|nsIsTw|NS_TW_|NS_US_SHAPE|NS\.bases|\bbases\b|dflt|msgDefault|cryptoBases/.test(src) && !/cryptoBases|crypto-bases/.test(mainSrc) && !/cryptoBases|crypto-bases/.test(preloadSrc));
   ok("② app.js:trapTab 圈到 input / textarea;escTop 鏈有 #ns-scrim 與 #idea-scrim(在 del 之後、cx 之前);回合三個出口都 nsSync;applyStatic 叫 nsRepaint", /querySelectorAll\("button, select, input, textarea"\)/.test(cutFn(appSrc, "trapTab")) && /!\$\("rpn-scrim"\)\.hidden \? rptNewClose : !\$\("ns-scrim"\)\.hidden \? nsClose : !\$\("idea-scrim"\)\.hidden \? ideaClose : !\$\("cx-scrim"\)\.hidden/.test(cutFn(appSrc, "escTop"))
     && /if \(typeof nsSync === "function"\) nsSync\(\);/.test(require("fs").readFileSync(require("path").join(__dirname, "..", "shell", "renderer", "chattabs.js"), "utf8")) && /if \(typeof nsRepaint === "function"\) nsRepaint\(\);/.test(cutFn(appSrc, "applyStatic")));
-  ok("② 找點子框的骨架(spec-0.1.13 §5.2):#idea-scrim(dialog、hidden)> form#idea-modal.set-modal.del-modal;沒有雲端記號;市場分段 role=group 指到 label、五顆 aria-pressed(加密／台股／台指期／美股／不限,預設不限;美股 0.1.30);方向欄 maxlength 40、autocomplete off;預覽 .cf-quote aria-live;腳 foot-msg role=status + 取消 + 送出",
+  ok("② 找靈感框的骨架(inspiration-page §2.5):#idea-scrim(dialog、hidden)> form#idea-modal.set-modal.del-modal;沒有雲端記號;市場分段 role=group 指到 label、五顆 aria-pressed(加密／台股／台指期／美股／不限,預設不限;美股 0.1.30);方向欄 maxlength 40、autocomplete off;渠道勾選 #idea-chs 有組名(內容由 INS_CH 畫);沒有預覽;腳 foot-msg role=status + 取消 + 送出",
     /<div class="scrim" id="idea-scrim" role="dialog" aria-modal="true" aria-labelledby="idea-title" hidden>\s*<form class="set-modal del-modal" id="idea-modal">/.test(html) && !/id="idea-env"/.test(html)
     && /<div class="lib-seg idea-seg" id="idea-mkt" role="group" aria-labelledby="idea-mkt-l">/.test(html) && /<span class="fld-l" id="idea-mkt-l" data-i18n="idea\.mkt">/.test(html) && /data-mkt="any" aria-pressed="true" data-i18n="idea\.any"/.test(html)
     && /data-mkt="crypto"[^>]*><\/button>\s*<button[^>]*data-mkt="tw"[^>]*><\/button>\s*<button type="button" data-mkt="txf" aria-pressed="false" data-i18n="lib\.mkt\.txf"><\/button>\s*<button type="button" data-mkt="us" aria-pressed="false" data-i18n="lib\.mkt\.us"><\/button>\s*<button[^>]*data-mkt="any"/.test(html.slice(html.indexOf('id="idea-mkt"')))
     && /IDEA\.mkt = mkt === "crypto" \|\| mkt === "tw" \|\| mkt === "txf" \|\| mkt === "us" \? mkt : "any";/.test(cutFn(src, "ideaOpen"))
-    && /<input class="f-input txt" id="idea-topic" name="topic" maxlength="40" autocomplete="off" data-i18n-ph="idea\.topicPh">/.test(html) && /<div class="cf-quote" id="idea-preview" aria-live="polite"><\/div>/.test(html) && /<span class="foot-msg" id="idea-msg" role="status"><\/span>/.test(html)
-    && /<button type="button" class="btn-out" id="idea-cancel" data-i18n="del\.cancel"><\/button><button type="submit" class="btn-fill" id="idea-submit" data-i18n="ns\.submit"><\/button>/.test(html));
-  ok("② 找點子框接線:只在這台電腦視角開、別的框開著不開;焦點 60ms 給方向欄;inert;選字中的 Enter 不送;送出照 ideaGate(只看回合、固定本機)、成功才關框清欄並送 idea_sent{from};trapTab;envCanSwitch 認它;nsSync / nsRepaint 帶到它",
+    && /<input class="f-input txt" id="idea-topic" name="topic" maxlength="40" autocomplete="off" data-i18n-ph="idea\.topicPh">/.test(html) && /<span class="fld-l" id="idea-chs-l" data-i18n="ins\.where"><\/span><div class="chs" id="idea-chs" role="group" aria-labelledby="idea-chs-l"><\/div>/.test(html) && !/id="idea-preview"/.test(html) && /<span class="foot-msg" id="idea-msg" role="status"><\/span>/.test(html)
+    && /<button type="button" class="btn-out" id="idea-cancel" data-i18n="del\.cancel"><\/button><button type="submit" class="btn-fill" id="idea-submit" data-i18n="ins\.go"><\/button>/.test(html));
+  ok("② 找靈感框接線:只在這台電腦視角開、別的框開著不開;焦點 60ms 給方向欄;inert;選字中的 Enter 不送;送出照 ideaGate(只看回合、固定本機)、成功才關框清欄並送 idea_sent{from};trapTab;envCanSwitch 認它;nsSync / nsRepaint 帶到它",
     /if \(!sc\.hidden \|\| libEnv\(\) !== "local"\) return;/.test(cutFn(src, "ideaOpen")) && /envCanSwitch\(\)\) return;/.test(cutFn(src, "ideaOpen")) && /\$\("idea-topic"\)\.focus\(\); \}, 60\);/.test(cutFn(src, "ideaOpen")) && /\$\("view-ws"\)\.inert = true;/.test(cutFn(src, "ideaOpen"))
     && /e\.key === "Enter" && \(e\.isComposing \|\| e\.keyCode === 229\)\) e\.preventDefault\(\);/.test(src) && /if \(ideaGate\(\) !== "free"\) \{ ideaRefresh\(\); return; \}/.test(cutFn(src, "ideaSend")) && /env: "local", cloud: null/.test(cutFn(src, "ideaGate"))
     && /if \(!ok\) \{ IDEA\.fail = true; ideaRefresh\(\); return; \}[\s\S]*ideaClose\(true\);[\s\S]*\$\("idea-modal"\)\.reset\(\);[\s\S]*trackEvent\("idea_sent", \{ from \}\)/.test(cutFn(src, "ideaSend")) && /trapTab\(e, g\("idea-modal"\)\)/.test(src)
-    && /\$\("idea-scrim"\)\.hidden/.test(cutFn(read(path.join(R, "trade.js")), "envCanSwitch")) && /if \(!\$\("idea-scrim"\)\.hidden\) ideaRefresh\(\);/.test(cutFn(src, "nsSync")) && /if \(!\$\("idea-scrim"\)\.hidden\) ideaRefresh\(\);/.test(cutFn(src, "nsRepaint")));
-  ok("② 框底那句:只在引擎是 Blave AI 時講 idea.cost,其他引擎整行 hidden(不留空白);「不會下單。」連字串一起拿掉", /const hint = typeof cur !== "undefined" && cur === "blave" \? t\("idea\.cost"\) : "";\n\s*\$\("idea-hint"\)\.textContent = hint; \$\("idea-hint"\)\.hidden = !hint;/.test(cutFn(src, "ideaRefresh"))
+    && /\$\("idea-scrim"\)\.hidden/.test(cutFn(read(path.join(R, "trade.js")), "envCanSwitch")) && /if \(!\$\("idea-scrim"\)\.hidden\) ideaRefresh\(\);/.test(cutFn(src, "nsSync")) && /if \(!\$\("idea-scrim"\)\.hidden\) \{ ideaChPaint\(\); ideaRefresh\(\); \}/.test(cutFn(src, "nsRepaint")));
+  ok("② 框底那句:只在引擎是 Blave AI 時講 idea.cost(只勾策略庫講 ins.costLib),其他引擎整行 hidden(不留空白);「不會下單。」連字串一起拿掉", /const hint = typeof cur !== "undefined" && cur === "blave" \? t\(insFindWeb\(IDEA\) \? "idea\.cost" : "ins\.costLib"\) : "";\n\s*\$\("idea-hint"\)\.textContent = hint; \$\("idea-hint"\)\.hidden = !hint;/.test(cutFn(src, "ideaRefresh"))
     && !/idea\.noOrders/.test(src) && !("idea.noOrders" in STR.zh) && !("idea.noOrders" in STR.en) && !!STR.zh["idea.cost"] && !!STR.en["idea.cost"]);
   { const keys = [...new Set([...src.matchAll(/\bt\("(ns\.[^"]+)"/g)].map((m) => m[1]).concat([...html.matchAll(/data-i18n(?:-aria|-ph)?="(ns\.[^"]+)"/g)].map((m) => m[1])))];
     const missing = keys.filter((k) => !(k in STR.zh) || !(k in STR.en));
@@ -161,7 +146,7 @@ if (!process.versions.electron) {
       /g\("ns-modal"\)\.addEventListener\("input", \(\) => \{ nsExSel\(null\); nsRefresh\(\); \}\);/.test(src) && /\$\("ns-modal"\)\.reset\(\); nsExSel\(null\);/.test(cutFn(src, "nsSend"))
       && /nsExSel\(null\);/.test(cutFn(src, "nsClose")) && /nsExPaint\(\);/.test(cutFn(src, "nsOpen")) && /nsExPaint\(\);/.test(cutFn(src, "nsRepaint"))
       && /if \(typeof nsRepaint === "function"\) nsRepaint\(\);/.test(cutFn(read(path.join(R, "market.js")), "mktApply")));
-    ok("② 框底拿掉「不知道從哪開始？」(ns.libHint 字串與引用都沒了),#ns-lib 文字連結留著", !/ns\.libHint/.test(html + src) && !("ns.libHint" in STR.zh) && !("ns.libHint" in STR.en) && /<span class="ns-lib-hint"><button type="button" class="btn-quiet" id="ns-lib" data-i18n="ns\.libLink">/.test(html)); }
+    ok("② 框底拿掉「不知道從哪開始？」(ns.libHint 字串與引用都沒了),#ns-lib 文字連結留著(字與去處跟〔找靈感〕走)", !/ns\.libHint/.test(html + src) && !("ns.libHint" in STR.zh) && !("ns.libHint" in STR.en) && /<span class="ns-lib-hint"><button type="button" class="btn-quiet" id="ns-lib" data-i18n="ins\.nav">/.test(html)); }
 
   // ── ③ 交給 Electron ──
   const bin = GATE.bin(SHELL, "③");
@@ -231,8 +216,8 @@ app.whenReady().then(async () => {
   // 首頁籤〔新增策略〕:開框不送訊息;策略庫連結:關框、開策略庫
   const n0 = await js("window.__ns.sent.length");
   await js(`(async () => { document.getElementById("wf-ns").click(); await new Promise((r) => setTimeout(r, 100)); })()`); await wait(60); b = await box();
-  r = await js(`(async () => { document.getElementById("ns-lib").click(); await new Promise((r) => setTimeout(r, 120)); return { open: !document.getElementById("ns-scrim").hidden, lib: !document.getElementById("lib").hidden, sent: window.__ns.sent.length }; })()`);
-  ok("③ 首頁〔新增策略〕開框(焦點到名稱欄)、不送訊息;「看策略庫的現成策略」→ 關框、開策略庫", b.open && b.focus === "ns-name" && r.sent === n0 && !r.open && r.lib, JSON.stringify([b, r]));
+  r = await js(`(async () => { document.getElementById("ns-lib").click(); await new Promise((r) => setTimeout(r, 120)); return { open: !document.getElementById("ns-scrim").hidden, lib: !document.getElementById("ins").hidden, sent: window.__ns.sent.length }; })()`);
+  ok("③ 首頁〔新增策略〕開框(焦點到名稱欄)、不送訊息;〔靈感捕捉〕(找靈感不能用時)→ 關框、開那一頁", b.open && b.focus === "ns-name" && r.sent === n0 && !r.open && r.lib, JSON.stringify([b, r]));
   // 雲端視角:三處目的地記號;停機 → 送出 disabled + ho.gate.stopped
   r = await js(`(async () => { running = false; libLeave(); ENV.cur = "cloud"; TR_BAGS.cloud.st = { cloud: { code: "OK", machine: { state: "stopped" } } }; document.getElementById("cv-empty").hidden = true; envShowMain(); nsOpen(document.getElementById("strat-add")); await new Promise((r) => setTimeout(r, 100));
     const f = document.getElementById("ns-modal"); f.elements.name.value = "y"; f.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`); b = await box();

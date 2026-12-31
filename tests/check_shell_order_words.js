@@ -25,7 +25,13 @@ eval(vars(cut(src, "/* ── 純邏輯(", "/* ── 純邏輯到此")) + "\n" 
     .every((x) => want({ error: "x", still_booked: "refused", ...x }) === null && P1({ error: "x", still_booked: "refused", ...x }) === null));
   // 用戶自己掛的平倉單佔住張數(CoinW):全部平倉時被擋的那列(close-all:)也算;api 那份還不認得這個值,先只比畫面與主行程
   { const O = { symbol: "BTCUSDT", exchange: "coinw", error: "x", still_booked: "occupied" }, r2 = [{}, { error: "close-all: x" }, { exec_style: "chase", exec_filled: false }, { kind: "exit_leftover" }, { unseen: true }, { close_all: true }, { reason: "resumed", error: "close-all: x" }].map((x) => ({ ...O, ...x }));
-    ok("佔住張數的平倉:畫面與主行程判得一樣", J(r2.map((e) => trWordCase(e))) === J(["occupied", "occupied", "occupied", null, null, null, null]) && J(r2.map((e) => trWordCase(e))) === J(r2.map(P1)), [r2.map((e) => trWordCase(e)), r2.map(P1)]); }
+    ok("佔住張數的平倉:畫面與主行程判得一樣", J(r2.map((e) => trWordCase(e))) === J(["occupied", "occupied", "occupied", null, null, null, null]) && J(r2.map((e) => trWordCase(e))) === J(r2.map(P1)), [r2.map((e) => trWordCase(e)), r2.map(P1)]);
+    const r4 = r2.map((e) => ({ ...e, still_booked: "settling" }));
+    ok("…交易所一直在結算的也是", J(r4.map((e) => trWordCase(e))) === J(["settling", "settling", "settling", null, null, null, null]) && J(r4.map((e) => trWordCase(e))) === J(r4.map(P1)), [r4.map((e) => trWordCase(e)), r4.map(P1)]); }
+  { const O = { symbol: "BTCUSDT", exchange: "kucoin", error: "x" }, r5 = [{ still_booked: "region" }, { still_booked: "region", error: "close-all: x" }, { still_booked: "region", reason: "resumed", error: "close-all: x" }, { still_booked: "region", unseen: true },
+      { leg: "reduce", wont_clear: "region" }, { leg: "entry", wont_clear: "region" }, { leg: "entry", entries_held: "region" }, { leg: "entry", entries_held: "region", exec_style: "chase", exec_filled: true }, { leg: "reduce", entries_held: "region" }, { leg: "entry", entries_held: "x" }, { leg: "entry", entries_held: "region", kind: "exit_leftover" }].map((x) => ({ ...O, ...x }));
+    ok("因地區限制不收單:畫面與主行程判得一樣", J(r5.map((e) => trWordCase(e))) === J(["region", "region", null, null, "wont", null, "held", "held", null, null, null]) && J(r5.map((e) => trWordCase(e))) === J(r5.map(P1)), [r5.map((e) => trWordCase(e)), r5.map(P1)]); }
+  const regionRows = ["region", "x", undefined].flatMap((v) => [["entry", "still_booked"], ["reduce", "still_booked"], ["reduce", "wont_clear"], ["entry", "entries_held"]].flatMap(([leg, k]) => [undefined, "chase"].map((exec_style) => JSON.parse(J({ symbol: "BTCUSDT", exchange: "kucoin", error: "x", leg, [k]: v, exec_style, exec_filled: exec_style && false })))));
   const wontRows = [];   // 給 api 比的(那邊用欄位認全部平倉與別種列,也還不認得佔住張數)
   // 平倉送不出去、不會自己好(wont_clear):太小、佔住張數、讀不到部位、有成交過、TWAP 當掉的先;進場列、認不得的值照舊
   { const W = { symbol: "BTCUSDT", exchange: "okx", error: "x", leg: "reduce" }, r3 = [];
@@ -38,15 +44,15 @@ eval(vars(cut(src, "/* ── 純邏輯(", "/* ── 純邏輯到此")) + "\n" 
     ok("…讀不到部位、太小、佔住張數、有成交過、TWAP 當掉、全部平倉的先", J([{ unseen: true }, { still_booked: "refused" }, { still_booked: "occupied" }, { exec_style: "chase", exec_filled: true }, { exec_style: "twap" }, { error: "close-all: x" }].map((x) => c3({ wont_clear: "key", ...x }))) === J([null, "refused", "occupied", "filled", "lost", null])); }
   const py = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "notify.py");
   if (!fs.existsSync(py) || !/^def still_booked\(/m.test(fs.readFileSync(py, "utf8"))) console.log("SKIP  api 端比對(需要 monorepo 版面或 BLAVE_API_DIR,而且那份 api 認得 still_booked)");
-  else { const all = rows.concat(/^def wont_clear\(/m.test(fs.readFileSync(py, "utf8")) ? wontRows : []), r = spawnSync("python3", ["-I", "-c", `
+  else { const all = rows.concat(/^def wont_clear\(/m.test(fs.readFileSync(py, "utf8")) ? wontRows : [], /^def entries_held\(/m.test(fs.readFileSync(py, "utf8")) ? regionRows : []), r = spawnSync("python3", ["-I", "-c", `
 import ast, json, re, sys
 tree = ast.parse(open(sys.argv[1], encoding="utf-8").read()); ns = {"re": re}
-names = {"_EXEC_STYLES", "_STILL_BOOKED_WHY", "still_booked", "exec_failed", "_twap_symbol", "wont_clear", "_wont_kind", "_WONT_CLEAR_WHY"}
+names = {"_EXEC_STYLES", "_STILL_BOOKED_WHY", "still_booked", "exec_failed", "_twap_symbol", "wont_clear", "_wont_kind", "_WONT_CLEAR_WHY", "_REGION_WHY", "_REGION_OUT", "entries_held", "_ENTRIES_HELD"}
 body = [n for n in tree.body if getattr(n, "name", None) in names or isinstance(n, ast.Assign) and getattr(n.targets[0], "id", None) in names]
 exec(compile(ast.Module(body=body, type_ignores=[]), "notify", "exec"), ns)
 out = []
 for d in json.load(sys.stdin):
-    try: out.append(ns["still_booked"]("order_error", d) or ("wont_clear" in ns and ns["wont_clear"]("order_error", d) and "wont") or ns["exec_failed"]("order_error", d))
+    try: out.append(ns["still_booked"]("order_error", d) or ("wont_clear" in ns and ns["wont_clear"]("order_error", d) and "wont") or ("entries_held" in ns and ns["entries_held"]("order_error", d) and "held") or ns["exec_failed"]("order_error", d))
     except TypeError: out.append("TypeError")
 print(json.dumps(out))`, py], { input: J(all), encoding: "utf8" }), c = JSON.parse(r.stdout || "null"), w = all.map(trWordCase);
     ok("api 判得一樣(" + all.length + " 格)", J(w) === J(c), c ? all.map((e, i) => [e, w[i], c[i]]).filter((x) => x[1] !== x[2]).slice(0, 5) : r.stderr); } }
@@ -79,10 +85,22 @@ const SREF = { ...REF, symbol: "ETHUSDT@spot" };
   const gone = [say(SREF, lr({ actual: {} })), say(SREF, lr({ ledger: {} })), say(SREF, lr({ actual: {} }), true), say({ ...SREF, ts: iso(600), last_at: iso(20) }), say(SREF, fill(2))];
   ok("現貨:帳戶或 Blave 的紀錄已經沒有、好一陣子沒再試、之後成交過,只寫原因", gone.every((x) => x === only), gone);
   ok("…一直在試的舊列、之前的成交、別的標的的成交照講", [say({ ...SREF, ts: iso(600), last_at: iso(2) }), say(SREF, fill(9)), say(SREF, fill(2, { symbol: "BTCUSDT" }))].every((x) => x.endsWith(SPOT))); }
-{ const O = { still_booked: "occupied" }, ALL = { ...O, error: "close-all: x" }, B = "你掛的平倉單佔住了張數。", DO = B + "到 CoinW app 撤掉，Blave 下一輪就會平。", OFF = B + "到 CoinW app 撤掉，但 Blave 不會接著平。", old = { ts: iso(600), last_at: iso(20) };
+{ const O = { still_booked: "occupied" }, ALL = { ...O, error: "close-all: x" }, B = "你掛的平倉單佔住了張數。", DO = B + "到 OKX app 撤掉，Blave 下一輪就會平。", OFF = B + "到 OKX app 撤掉，但 Blave 不會接著平。", old = { ts: iso(600), last_at: iso(20) };
   const gone = { last_reconcile: { ...rep().last_reconcile, actual: {} } }, fill = { orders: [{ ts: iso(1), symbol: "BTCUSDT", exchange: "okx", legs: [{ executed_qty: 1 }] }] };
   const got = [say(O), say(O, {}, true), say(O, HALT), say(ALL, HALT), say({ ...ALL, ...old }, HALT), say({ ...O, ...old }, {}, true), say(O, gone), say(ALL, { ...gone, ...HALT }), say(O, fill), say({ ...O, ...old }), say(ALL)];
-  ok("用戶自己掛的平倉單佔住張數:叫他撤掉,停著、全部平倉的不說下一輪會平;部位不在了、平掉過、沒再試的舊列、已經再啟動的全部平倉只留第一句", J(got) === J([DO, DO, OFF, OFF, OFF, DO, B, B, B, B, B].map((x) => H + x)), got); }
+  { const SET = { still_booked: "settling", exchange: "kucoin" }, W = "KuCoin 正在結算，暫時不收單。", all = { ...SET, error: "close-all: x" }, fk = { orders: [{ ...fill.orders[0], exchange: "kucoin" }] };
+    const s = [say(all, HALT), say(all, HALT, true), say(SET), say(all, { ...gone, ...HALT }), say(all, fk), say({ ...all, ...old }, HALT)];
+    ok("交易所一直在結算:過幾分鐘再平一次;部位不在了、平掉過、舊的那列只留第一句", J(s) === J([W + "過幾分鐘再平一次。", W + "過幾分鐘再平一次。", W + "過幾分鐘再平一次。", W, W, W].map((x) => H + x)), s);
+    const S = "這筆單沒有成立。", tab = (o, r) => { const x = rep(r); TR.st.report = x; const w = trOrderWords(x, row({ ...all, ...o }), true); return [w.head + "|" + w.note, w.act]; };
+    const past = [tab({ ts: iso(16) }, HALT), tab({ ts: iso(600), error: "x" }), tab({ ts: "?" }, HALT), tab({ ts: iso(600), last_at: iso(16) }, { ...gone, ...HALT })], now2 = [tab({ ts: iso(14) }, HALT), tab({ ts: iso(600), last_at: iso(14) }, HALT)];
+    ok("…部位表那一行看最後一次失敗(last_at):15 分鐘內照寫結算,超過或讀不出時間就換成一般那句,不說會再試;部位還在就照舊標紅", J(past) === J([[H + S, true], [H + S, true], [H + S, true], [H + S, false]]) && J(now2) === J([[H + W + "過幾分鐘再平一次。", true], [H + W + "過幾分鐘再平一次。", true]]), [past, now2]); }
+  { const W = "KuCoin 因地區限制不收單。", R = { still_booked: "region", exchange: "kucoin", error: "close-all: x" }, E = { leg: "entry", entries_held: "region", exchange: "kucoin", exec_style: "chase", exec_filled: false }, L = { leg: "reduce", wont_clear: "region", closes: "all", exchange: "kucoin" };
+    const act = (r) => { const x = rep(r); TR.st.report = x; return trOrderWords(x, row(R), true).act; }, note = (() => { const x = rep(), e = row({ ...E, error: "[order_reject:region_blocked] x" }); TR.st.report = x; return trOrderWordNote(trOrderWords(x, e), e, false, true); })();
+    const s = [say(R, HALT), say(E), say(E, HALT), say(L), say(L, HALT), say({ ...L, closes: "part" }), say(L, gone), note], AG = "Blave 每輪會再試。", HE = "Blave 會隔一陣子再試，收單就恢復。";
+    ok("因地區限制不收單:平倉、減碼、新倉各寫各的,停著不說會再試;部位還在的平倉標紅", J(s) === J([H + W, "新倉先不送|" + W + HE, "新倉先不送|" + W, H + W + AG, H + W, "減碼沒成功，部位還在|" + W + AG, H + W, W + HE]) && act(HALT) === true && act({ ...gone, ...HALT }) === false, s); }
+  ok("用戶自己掛的平倉單佔住張數:叫他撤掉,停著、全部平倉的不說下一輪會平;部位不在了、平掉過、沒再試的舊列、已經再啟動的全部平倉只留第一句", J(got) === J([DO, DO, OFF, OFF, OFF, DO, B, B, B, B, B].map((x) => H + x)), got);
+  const at = (exchange) => say({ ...O, exchange }, {}, true);
+  ok("…寫的是那一列的交易所;加開的帳戶也寫交易所名,認不得的不寫別家的名字", J(["coinw", "kucoin", "kucoin__a2"].map(at)) === J(["CoinW", "KuCoin", "KuCoin"].map((v) => H + DO.replace("OKX", v))) && !/CoinW|\{/.test(at("mybroker")), ["coinw", "kucoin", "kucoin__a2", "mybroker"].map(at)); }
 { const line = (o, lev) => { const x = rep(), e = row(o); TR.st.report = x; return trOrderWordsLine(trOrderWords(x, e, true), e, lev); }, MIN = "[order_reject:below_min_size] x";
   const got = [line(FIL), line({ ...NONE, error: "[order_reject:insufficient_margin] x" }, true), line({ ...REF, error: MIN }), line({ ...FIL, error: MIN })];
   ok("部位表那一行:沒做完的接原因;認得的原因不重講「沒有下單」;平倉沒成功的不叫他調高金額", got[0] === "限價追價沒做完：Bad price。已經有成交，還差的下一輪會照訊號再送。" && got[1] === "自訂下單沒做完：保證金不夠。這次沒有成交，5 分鐘內會照訊號再送。" && got[2] === "平倉沒成功，部位還在：交易所說數量太小。Blave 每輪會再試。" && got[3].startsWith("限價追價沒做完：這次調整量低於") && !got.some((x) => /沒有下單|。。/.test(x)), got);
@@ -132,8 +150,18 @@ const DO = { key: "到 OKX 打開交易權限。", symbol: "", reduce: "可能�
     "自訂下單沒做完 · BTCUSDT|這次沒有成交，部位跟策略想要的不一樣。5 分鐘內會照訊號再送。一直這樣，就請 agent 檢查這個下單方式。", "自訂下單沒做完 · BTCUSDT|這次沒有成交，部位跟策略想要的不一樣。一直這樣，就請 agent 檢查這個下單方式。",
     "平倉沒成功，部位還在 · BTCUSDT|策略「a」：交易所說數量太小。Blave 每輪會再試。" + OUT, "平倉沒成功，部位還在 · BTCUSDT|交易所說數量太小。" + OUT, "平倉沒成功，部位還在 · ETHUSDT|交易所說數量太小。Blave 每輪會再試。" + SPOT];
   ok("系統通知:沒做完、平倉沒成功各自的標題與內文", J(got) === J(want), got.filter((x, i) => x !== want[i]));
-  const OCC = { still_booked: "occupied" }, oc = [show(OCC), show(OCC, HT), show({ ...OCC, error: "close-all: x" }), show({ ...OCC, exchange: "paper" }), show({ ...OCC, silent: true })].map((x) => x.join()), OB = "平倉沒成功，部位還在 · BTCUSDT|你掛的平倉單佔住了張數。到 CoinW app 撤掉，";
+  const OCC = { still_booked: "occupied" }, oc = [show(OCC), show(OCC, HT), show({ ...OCC, error: "close-all: x" }), show({ ...OCC, exchange: "paper" }), show({ ...OCC, silent: true })].map((x) => x.join()), OB = "平倉沒成功，部位還在 · BTCUSDT|你掛的平倉單佔住了張數。到 OKX app 撤掉，";
   ok("…用戶自己掛的平倉單佔住張數", J(oc) === J([OB + "Blave 下一輪就會平。", OB + "但 Blave 不會接著平。", OB + "但 Blave 不會接著平。", "", ""]), oc);
+  { const s = [show({ still_booked: "settling", exchange: "kucoin", error: "close-all: x" }, HT), show({ still_booked: "settling", exchange: "kucoin", error: "close-all: x" }, HT, "en")].map((x) => x.join());
+    ok("…交易所一直在結算", J(s) === J(["平倉沒成功，部位還在 · BTCUSDT|KuCoin 正在結算，暫時不收單。過幾分鐘再平一次。", "Close didn’t go through, position still open · BTCUSDT|KuCoin is settling and isn’t taking orders. Close it again in a few minutes."]), s); }
+  { const K = { exchange: "kucoin" }, R = { ...K, still_booked: "region", error: "close-all: x" }, L = { ...K, leg: "reduce", wont_clear: "region", closes: "all" }, E = { ...K, leg: "entry", entries_held: "region", exec_style: "twap", exec_filled: false }, W = "KuCoin 因地區限制不收單。", GO = "請自己到 KuCoin app 平倉，只平掉 Blave 那一份。", TILL = "Blave 每輪會再試，你平掉後就不會再送。", HB = "平倉沒成功，部位還在 · BTCUSDT|" + W;
+    const s = [show(R, HT), show(L), show(L, HT), show({ ...L, closes: "part" }), show(E), show(E, HT), show({ ...E, reminder: true }), show(E, {}, "zh", { ...lab("zh"), xw_region: "" }), show(L, {}, "en"), show(E, {}, "en"), show({ ...R, whole: true }, HT), show({ ...R, whole: true }, HT, "en"), show({ ...R, whole: "x" }, HT), show({ ...L, closes: undefined })].map((x) => x.join());
+    ok("…因地區限制不收單:平倉叫他自己到那邊平,只平 Blave 那一份;新倉講整家先不送、不寫標的", J(s.slice(0, 7)) === J([HB + GO, HB + GO + TILL, HB + GO, "減碼沒成功，部位還在 · BTCUSDT|" + W + "Blave 每輪會再試。", "新倉先不送|" + W + "Blave 會隔一陣子再試，收單就恢復。", "新倉先不送|" + W, ""]) && s[7].startsWith("下單失敗 · ")
+      && J(s.slice(8)) === J(["Close didn’t go through, position still open · BTCUSDT|KuCoin isn’t taking orders because of a region restriction. Close it yourself in the KuCoin app, Blave’s part only. Blave retries every round and stops once you’ve closed it.", "New entries are on hold|KuCoin isn’t taking orders because of a region restriction. Blave tries again from time to time and resumes once orders go through.",
+        HB + "請自己到 KuCoin app 平倉。", "Close didn’t go through, position still open · BTCUSDT|KuCoin isn’t taking orders because of a region restriction. Close it yourself in the KuCoin app.", HB + GO, HB + "Blave 每輪會再試。"]), s);
+    const err = (exchange) => trOrderErrText("BTCUSDT", "[order_reject:region_blocked] x", { exchange }); LANG = "zh"; const zh = [err("kucoin"), err("kucoin__a2")]; LANG = "en"; const en = err("kucoin"); LANG = "zh";
+    ok("…拒單那一句寫得出是哪一家", J(zh) === J(Array(2).fill("BTCUSDT 沒有下單：KuCoin 因地區限制不收單。")) && en === "BTCUSDT not placed: KuCoin isn’t taking orders because of a region restriction.", [zh, en]); }
+  { const by = ["coinw", "kucoin", "kucoin__a2"].map((exchange) => show({ ...OCC, exchange }).join()), want = ["CoinW", "KuCoin", "KuCoin"].map((v) => OB.replace("OKX", v) + "Blave 下一輪就會平。"); ok("…寫的是那一列的交易所", J(by) === J(want), by); }
   { const wc = (k, o, r, l) => show({ ...WC(k), ...o }, r, l).join("\n"), HD = "平倉沒成功，部位還在 · BTCUSDT|", MD = WHY.mode + OUT + DO.mode;   // 帳戶模式要部位平掉才換得了:怎麼處理放最後
     const want = { key: HD + WHY.key + DO.key + AGAIN + OUT, symbol: HD + WHY.symbol + AGAIN + OUT + "那裡也不能平，就等交易所恢復或結算。", reduce: HD + WHY.reduce + DO.reduce + AGAIN + OUT, mode: HD + MD, custom: HD + WHY.custom + DO.custom + OUT };
     ok("平倉送不出去:五種原因的通知", KS.every((k) => wc(k) === want[k]), KS.map((k) => wc(k)).filter((x, i) => x !== want[KS[i]]));

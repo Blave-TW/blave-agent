@@ -110,6 +110,7 @@ function winLogin() {
   const m = (o) => AS.liveMark({ live: false, paperOnly: false, halted: false, quitting: false, ...o });
   ok("真錢在下單:記 true", m({ live: true }) === true);
   ok("只有模擬帳戶在下單:記 false", m({ live: true, paperOnly: true }) === false);
+  ok("模擬在下單、真錢帳戶沒暫停卻沒在跑(看不出來):不動", m({ live: true, paperOnly: null }) === null);
   ok("已暫停(用戶按的或自動):記 false", m({ halted: true }) === false);
   ok("沒在下單、也沒暫停(剛啟動、對帳器死掉、重開機前收工):不動", m({}) === null);
   ok("結束中:不動(收工時對帳器停掉不能當成用戶停的)", m({ live: true, quitting: true }) === null && m({ halted: true, quitting: true }) === null);
@@ -125,8 +126,8 @@ function winLogin() {
 // ---- 6. 接線
 {
   const main = fs.readFileSync(path.join(SHELL, "main.js"), "utf8");
-  const i = main.indexOf('tm().track("trade_started"'), lineTS = main.slice(main.lastIndexOf("\n", i), main.indexOf("\n", i));
-  ok("trade_started 那一行(本機啟動下單成功、有連上的帳戶)叫 autostartAuto,真錢才算", /autostartAuto\(!ids\.every\(\(k\) => k === "paper"\)\)/.test(lineTS), lineTS.slice(0, 200));
+  const i = main.indexOf('tm().track("trade_started"'), next = main.slice(main.indexOf("\n", i) + 1, main.indexOf("\n", main.indexOf("\n", i) + 1));
+  ok("本機啟動下單成功那一段叫 autostartAuto,用真錢啟動才算(telemetry.startsReal;實跑在第 8 節)", /autostartAuto\(require\("\.\/telemetry"\)\.startsReal\(before, rep, args, r\.result\)\)/.test(next), next.slice(0, 200));
   ok("隱藏重開與開機啟動共用 enterHiddenBoot(改一邊不會漏另一邊)", /function bgBootCheck\(\) \{[\s\S]*?enterHiddenBoot\(\);\n\}/.test(main) && /function loginBootCheck\(\) \{[\s\S]*?enterHiddenBoot\(\);/.test(main)
     && /function enterHiddenBoot\(\) \{\s*bgBoot = true; bgHidden = true; moveChecked = true;\s*bgBootQuietUntil = Date\.now\(\) \+ BG_BOOT_QUIET_MS;[\s\S]*?if \(app\.hide\) app\.hide\(\);\n\}/.test(main));
   ok("loginBootCheck 在建視窗之前跑", main.indexOf('startStep("login boot", loginBootCheck)') > 0 && main.indexOf('startStep("login boot", loginBootCheck)') < main.indexOf("const mainWin = createWindow();"));
@@ -169,16 +170,16 @@ function winLogin() {
     const ctx = {
       app: fakeApp, process: { platform: w.win ? "win32" : "darwin", execPath: w.win ? EXE : "/Applications/Blave.app/Contents/MacOS/Blave", argv: [] }, HEADLESS: false, BG_BOOT_QUIET_MS: 5000,
       bgBoot: false, bgHidden: false, moveChecked: false, bgBootQuietUntil: 0, quitting: false, quitDone: false, restarting: null, trayLabelsIn: true,
-      tmLabels: { notifPrefixLocal: "這台電腦：", loginBootTitle: "T", loginBootBody: "B" }, TT: { notifTitle: (a, b) => a + b, paused: require("../shell/traytext.js").paused }, Notification, p1Alive: new Set(),
+      tmLabels: { notifPrefixLocal: "這台電腦：", loginBootTitle: "T", loginBootBody: "B" }, TT: { ...require("../shell/traytext.js"), notifTitle: (a, b) => a + b }, Notification, p1Alive: new Set(),
       notifWatch: (n) => n, showMain: () => { w.shown++; }, loginClickSend: () => { w.asked = (w.asked || 0) + (w.shown === 1 ? 1 : 100); }, tm: () => ({ track: (e, p) => w.tracks.push(p && p.name ? p.name : e) }),
       uiPrefsRead: () => w.prefs, uiPrefsPatch: (x) => { w.patches.push(x); Object.assign(w.prefs, x); },
-      tradeLive: () => (w.live ? { venue: "binance" } : null), tradePaperOnly: () => w.paper === true,
+      tradeLive: () => (w.live ? { venue: "binance" } : null),
       require: (m) => { if (m === "./autostart") return AS; throw new Error("unexpected require " + m); },
     };
     w.ctx = ctx; Object.assign(w, new Function("ctx", "with (ctx) { " + BODY + "\n return { enterHiddenBoot, loginBootCheck, liveMarkSync, loginNotifySync, autostartState, autostartSet, autostartAuto }; }")(ctx));
     return w;
   }
-  const ST = (halted) => ({ report: { halt: { halted: !!halted } } });
+  const OK4 = { credentials: true, pair: true, order: true, account: true }, ST = (halted, venue) => ({ report: { halt: { halted: !!halted }, venues: { [venue || "binance"]: OK4 } } });
   { const w = world({ prefs: { tradeLiveReal: false } }); w.live = true; w.liveMarkSync(ST(), { venue: "binance" });
     ok("沙盒:真錢在下單 → 寫 tradeLiveReal true;同一輪再跑不重寫", w.prefs.tradeLiveReal === true && (w.liveMarkSync(ST(), { venue: "binance" }), w.patches.length === 1), w.patches); }
   for (const [k, v] of [["quitting", true], ["quitDone", true], ["restarting", "stopping"]]) {
@@ -189,7 +190,7 @@ function winLogin() {
   { const two = (h2) => ({ report: { halt: { halted: false }, trade_accounts: [{ id: "binance", bound: true, halt: { halted: true } }, { id: "okx__a2", bound: true, halt: { halted: h2 } }] } });
     const a = world({ prefs: { tradeLiveReal: true } }), b = world({ prefs: { tradeLiveReal: true } }); a.liveMarkSync(two(true), null); b.liveMarkSync(two(false), null);
     ok("沙盒:每個帳戶都各自暫停 → 寫 false(下次開機不講下單還沒恢復);只有一個暫停 → 不動", a.prefs.tradeLiveReal === false && b.patches.length === 0, [a.patches, b.patches]); }
-  { const w = world({ prefs: { tradeLiveReal: true } }); w.paper = true; w.liveMarkSync(ST(), { venue: "paper" });
+  { const w = world({ prefs: { tradeLiveReal: true } }); w.liveMarkSync(ST(false, "paper"), { venue: "paper" });
     ok("沙盒:只有模擬在下單 → 寫 false", w.prefs.tradeLiveReal === false, w.patches); }
   { const w = world({ prefs: { tradeLiveReal: true } }); w.lock = false; w.liveMarkSync(ST(true), null);
     ok("沙盒:第二份 app 不寫旗標(稽核 P3)", w.patches.length === 0, w.patches); }
@@ -250,6 +251,47 @@ function winLogin() {
     ok("沙盒:只有模擬 → 不呼叫系統", w.applied.length === 0); }
   { const w = world(); w.ctx.app.isInApplicationsFolder = () => false; w.autostartAuto(true);
     ok("沙盒:不支援(Mac 不在應用程式) → 不呼叫系統、不記決定", w.applied.length === 0 && !("loginItem" in w.prefs)); }
+}
+
+// ---- 8. 好幾個帳戶(原本接模擬、後來加開真錢):按啟動 → 旗標 → 重開機 → 提醒,整條用 main.js 原文跑
+{
+  const main = fs.readFileSync(path.join(SHELL, "main.js"), "utf8"), TT = require("../shell/traytext.js"), TM = require("../shell/telemetry.js");
+  const cut = (head) => { const i = main.indexOf(head); if (i < 0) throw new Error("找不到 " + head); let d = 0; for (let k = main.indexOf("{", main.indexOf(")", i)); k < main.length; k++) { if (main[k] === "{") d++; else if (main[k] === "}" && --d === 0) return main.slice(i, k + 1); } throw new Error("切不出 " + head); };
+  const line = (re) => main.match(re)[0], from = main.indexOf("const rep = (_tradeHost && _tradeHost.status().report) || {};"), START = main.slice(from, main.indexOf("\n    }).catch", from));
+  const BODY = [line(/^const venueReady = [^\n]*$/m), line(/^let loginWasLiveReal = [^\n]*;$/m), line(/^const prefBool = [^\n]*;$/m), line(/^const autostartEnv = [^\n]*;$/m)]
+    .concat(["tradeLive", "tradePaperOnly", "enterHiddenBoot", "loginBootCheck", "liveMarkSync", "loginNotifySync", "autostartAuto"].map((f) => cut("function " + f + "("))).concat("function started(before, args, r, cmd, intent) { " + START + " }").join("\n");
+  const V = { credentials: true, pair: true, order: true, account: true }, RAW = { ...V, order: false, account: false }, WEB = { halted: true, source: "web" };
+  // accts:{ 帳戶: { halt, run, traded } },沒有 __a 的是原本接的;on = 對帳器有沒有在跑(剛開 app 都停著)
+  const st = (accts, on) => { const ids = Object.keys(accts), info = (i) => ({ running: on && accts[i].run !== false, wanted: on && accts[i].run !== false });
+    return { alive: on, running: true, report: { halt: { halted: false }, reconciler: { alive: on, stopped: on ? null : { reason: "machine_restart", gated: true } }, venues: Object.fromEntries(ids.map((i) => [i, /__a/.test(i) ? RAW : V])),
+      ...(ids.length > 1 || /__a/.test(ids[0]) ? { trade_accounts: ids.map((i) => ({ id: i, bound: true, halt: accts[i].halt || { halted: false } })) } : {}), close_state: Object.fromEntries(ids.filter((i) => !accts[i].traded).map((i) => [i, "nothing"])),
+      daemon: { reconciler: { running: on }, ...(ids.length > 1 || /__a/.test(ids[0]) ? { reconcilers: Object.fromEntries(ids.map((i) => [i, info(i)])) } : {}) } } }; };
+  const app = (prefs, s, login) => { const w = { notifs: [], applied: 0 };
+    const ctx = { app: { isPackaged: true, hasSingleInstanceLock: () => true, hide() {}, isInApplicationsFolder: () => true, getLoginItemSettings: () => ({ status: w.item ? "enabled" : "x", wasOpenedAtLogin: login }), setLoginItemSettings: (x) => { w.applied++; w.item = x.openAtLogin; } },
+      process: { platform: "darwin", execPath: "/x", argv: [] }, HEADLESS: false, BG_BOOT_QUIET_MS: 1, bgBoot: false, bgHidden: false, moveChecked: false, bgBootQuietUntil: 0, quitting: false, quitDone: false, restarting: null, trayLabelsIn: true, tmLabels: { notifPrefixLocal: "", loginBootTitle: "T", loginBootBody: "B" }, TT, p1Alive: new Set(),
+      notifWatch: (n) => n, showMain() {}, loginClickSend() {}, tm: () => ({ track() {} }), startStep: (_n, f) => f(), Notification: class { constructor(x) { this.x = x; } on() { return this; } show() { w.notifs.push(this.x.title); } static isSupported() { return true; } },
+      uiPrefsRead: () => prefs, uiPrefsPatch: (x) => Object.assign(prefs, x), _tradeHost: { status: () => s }, require: (m) => (m === "./autostart" ? AS : m === "./telemetry" ? TM : null) };
+    return Object.assign(w, new Function("ctx", "with (ctx) { " + BODY + "\nreturn { tradeLive, tradePaperOnly, loginBootCheck, liveMarkSync, loginNotifySync, started }; }")(ctx)); };
+  // 按啟動(result = 機器的回條)→ 5 秒那一輪記旗標 → 重開機、開機自動開啟
+  const life = (accts, o) => { const x = o || {}, prefs = { ...(x.prefs || {}) }, s = st(accts, true), a = app(prefs, s, false);
+    if (x.start !== false) a.started(x.before === undefined ? st(accts, false).report : x.before, x.args || {}, { ok: true, result: x.result || "resumed" }, "resume", "start:catch:catch");
+    a.liveMarkSync(s, a.tradeLive(s)); const mark = prefs.tradeLiveReal, s2 = st(accts, false), b = app(prefs, s2, true); b.loginBootCheck(); b.loginNotifySync(s2);
+    return { login: a.applied === 1 && prefs.loginItem === true, mark, notif: b.notifs.length, paperNote: b.tradePaperOnly(s2) }; };
+  const J = JSON.stringify, is = (x, login, mark, notif, paperNote) => J(x) === J({ login, mark, notif, paperNote }), P = "paper", B = "binance", K = "okx__a2";
+  const both = life({ [P]: {}, [K]: {} }), only = life({ [K]: {} }), sim = life({ [P]: {} }), real = life({ [B]: {} });
+  ok("原本模擬、加開真錢,兩支都在下單:開機自動開啟打開、旗標記真錢、重開機後發提醒、停住那則講交易所上的停損單", is(both, true, true, 1, false), both);
+  ok("原本那個帳戶已解除、只剩加開的真錢帳戶:同上", is(only, true, true, 1, false), only);
+  ok("只有模擬、只有一家真錢:照舊", is(sim, false, false, 0, true) && is(real, true, true, 1, false), [sim, real]);
+  const off = life({ [P]: {}, [K]: { halt: WEB } }), half = life({ [P]: {}, [K]: { run: false } }, { start: false, prefs: { tradeLiveReal: true } });
+  ok("真錢帳戶自己按了暫停、只有模擬在下單:不打開、旗標 false、不提醒;連著真錢帳戶,停住那則照樣講停損單", is(off, false, false, 0, false), off);
+  ok("真錢帳戶沒暫停、下單程式剛好不在:旗標不動(重開機後照樣提醒)", half.mark === true && half.notif === 1, half);
+  // 開機自動開啟只在用戶自己第一次用真錢啟動時打開
+  ok("用戶關過(loginItem false):再按啟動也不打開", life({ [P]: {}, [K]: {} }, { prefs: { loginItem: false } }).login === false && life({ [K]: {} }, { prefs: { loginItem: false } }).login === false);
+  ok("升級上來的(Blave 在加開的真錢帳戶下過單、沒記過決定):按啟動也不打開;沒按啟動更不會自己打開", life({ [P]: {}, [K]: { traded: true } }).login === false && life({ [K]: { traded: true } }).login === false && life({ [P]: {}, [K]: { traded: true }, okx__a3: {} }).login === false && life({ [P]: {}, [K]: {} }, { start: false }).login === false);
+  ok("只啟動模擬那個帳戶、真錢那個因為錢包留著暫停、送出前讀不到回報:都不算用真錢啟動", life({ [P]: {}, [K]: {} }, { args: { accounts: [P] }, result: "resumed accounts=paper" }).login === false && life({ [P]: {}, [K]: { halt: { halted: true } } }, { result: "resumed kept=okx__a2" }).login === false && life({ [P]: {}, [K]: {} }, { before: null }).login === false);
+  ok("真錢那個因為錢包留著暫停、送完那一刻的回報還沒寫到它的暫停:看機器的回條,不算用真錢啟動", life({ [P]: {}, [K]: {} }, { result: "resumed accounts=paper kept=okx__a2" }).login === false);
+  ok("只啟動真錢那個帳戶、整台啟動一起解掉它的暫停(回報還沒更新):算", life({ [P]: {}, [K]: { halt: { halted: true } } }, { args: { accounts: [K] }, result: "resumed accounts=okx__a2" }).login === true && life({ [P]: {}, [K]: { halt: { halted: true } } }, { result: "resumed accounts=okx__a2" }).login === true);
+  ok("跟送出同一刻記下回報(開機自動開啟要看以前下過單沒有);讀不到也擋不住啟動", /const out = tradeHost\(\)\.send\([^\n]*\n\s*const before = start \? startStep\("autostart", \(\) => _tradeHost\.status\(\)\.report\) : null;/.test(main));
 }
 
 process.exit(red ? 1 : 0);

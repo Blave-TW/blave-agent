@@ -11,8 +11,9 @@ const GATE = require("./_electron_gate");
 const tradeSrc = fs.readFileSync(path.join(SHELL, "renderer", "trade.js"), "utf8"), presFlag = tradeSrc.match(/^const PRES_LOCAL_ON = (true|false);$/m), presOn = !!presFlag && presFlag[1] === "true";
 const caplFlag = tradeSrc.match(/^const CAPL_LOCAL_ON = (true|false);$/m), caplOn = !!caplFlag && caplFlag[1] === "true";
 const spFlag = tradeSrc.match(/^const SINOPAC_LOCAL_ON = (true|false);$/m), spOn = !!spFlag && spFlag[1] === "true";
+const fbOn = /^const FUBON_LOCAL_ON = true;$/m.test(tradeSrc);
 // 磚的順序同網頁(Hyperliquid 沒開時後面往前補)
-const NAMES = { okx: "OKX", binance: "Binance", hyperliquid: "Hyperliquid", bybit: "Bybit", bingx: "BingX", gateio: "Gate.io", bitget: "Bitget", stockcoin: "StockCoin", bitunix: "Bitunix", coinw: "CoinW" };
+const NAMES = { okx: "OKX", binance: "Binance", hyperliquid: "Hyperliquid", bybit: "Bybit", bingx: "BingX", gateio: "Gate.io", bitget: "Bitget", stockcoin: "StockCoin", bitunix: "Bitunix", coinw: "CoinW", kucoin: "KuCoin" };
 const TILES = Object.keys(NAMES).filter((v) => v !== "hyperliquid" || require("../shell/cloudcmd").HYPERLIQUID_VERIFIED_MODES.length > 0);
 let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") + n); if (!c) { red++; if (got !== undefined) console.log("      實際:" + (typeof got === "string" ? got : JSON.stringify(got))); } };
 const J = JSON.stringify;
@@ -28,15 +29,15 @@ if (!process.versions.electron) (async () => {
   const CC = require(path.join(SHELL, "cloudcmd.js"));
   const K = "not-a-real-key-0001", S = "not-a-real-secret-0001", P = "not a real passphrase";
   const set = (v) => Object.fromEntries(CC.venueEnvNames(v).map((n) => [n, /PASSPHRASE$/.test(n) ? P : /SECRET/.test(n) ? S : K]));
-  ok("① trusted:OKX / BingX / Gate.io / Bybit / StockCoin / Bitget / Bitunix / CoinW 各自剛好一整組 → 收", ["okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "coinw"].every((v) => argsOk("credentials", { env: set(v) }, true) === true));
+  ok("① trusted:OKX / BingX / Gate.io / Bybit / StockCoin / Bitget / Bitunix / CoinW / KuCoin 各自剛好一整組 → 收", ["okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "coinw", "kucoin"].every((v) => argsOk("credentials", { env: set(v) }, true) === true));
   ok("① OKX 少了 PASSPHRASE(半組)→ 不收;混兩家 → 不收;多一個 BLAVE_* → 不收",
     argsOk("credentials", { env: { OKX_API_KEY: K, OKX_SECRET_KEY: S } }, true) === false
     && argsOk("credentials", { env: { OKX_API_KEY: K, BYBIT_SECRET_KEY: S } }, true) === false
     && argsOk("credentials", { env: { ...set("bybit"), BLAVE_API_KEY: K } }, true) === false);
   ok("① 值帶換行 / 空白金鑰 → 不收(passphrase 可以有空白)", argsOk("credentials", { env: { ...set("okx"), OKX_API_KEY: K + "\nX=1" } }, true) === false
     && argsOk("credentials", { env: { ...set("bingx"), BINGX_API_KEY: "has space" } }, true) === false && argsOk("credentials", { env: set("okx") }, true) === true);
-  ok("① renderer 那條路(沒有 trusted)→ 這八家一律不收", ["okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "coinw"].every((v) => argsOk("credentials", { env: set(v) }) === false && argsOk("credentials", { env: set(v) }, "true") === false));
-  ok("① 解除綁定:八家的名字(含 OKX_PASSPHRASE、BITGET_PASSPHRASE)都拿得掉", ["okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "coinw"].every((v) => argsOk("credentials_remove", { env: CC.venueEnvNames(v) }) === true));
+  ok("① renderer 那條路(沒有 trusted)→ 這九家一律不收", ["okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "coinw", "kucoin"].every((v) => argsOk("credentials", { env: set(v) }) === false && argsOk("credentials", { env: set(v) }, "true") === false));
+  ok("① 解除綁定:九家的名字(含 OKX_PASSPHRASE、BITGET_PASSPHRASE、KUCOIN_PASSPHRASE)都拿得掉", ["okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "coinw", "kucoin"].every((v) => argsOk("credentials_remove", { env: CC.venueEnvNames(v) }) === true));
   ok("① Binance 照舊:一整對才收", argsOk("credentials", { env: { BINANCE_API_KEY: "A".repeat(64), BINANCE_SECRET_KEY: "b".repeat(64) } }, true) === true
     && argsOk("credentials", { env: { BINANCE_API_KEY: "A".repeat(64) } }, true) === false);
 
@@ -71,15 +72,19 @@ if (!process.versions.electron) (async () => {
   // ── ② renderer 的名字表 ──
   const src = fs.readFileSync(path.join(SHELL, "renderer", "trade.js"), "utf8");
   const cut = (n) => { const i = src.indexOf("function " + n + "("); let d = 0; for (let k = src.indexOf("{", i); k < src.length; k++) { if (src[k] === "{") d++; else if (src[k] === "}" && --d === 0) return src.slice(i, k + 1); } throw new Error(n); };
-  const t = (k) => k;
+  const t = (k) => k, TR_BAGS = { cloud: { st: { cloud: { kucoin_open: true } } } };
   eval(src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction trEl(")).replace(/^const /gm, "var "));
   eval(cut("trEnvNames")); eval(cut("trVenueLabel"));
-  ok("② trEnvNames 與主行程 cloudcmd.venueEnvNames 同一組(解除綁定送的就是機器寫的)", ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "coinw"].every((v) => J(trEnvNames(v)) === J(CC.venueEnvNames(v)))
+  ok("② trEnvNames 與主行程 cloudcmd.venueEnvNames 同一組(解除綁定送的就是機器寫的)", ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "coinw", "kucoin"].every((v) => J(trEnvNames(v)) === J(CC.venueEnvNames(v)))
     && J(trEnvNames("paper")) === J(["PAPER_API_KEY", "PAPER_SECRET_KEY", "PAPER_BOUND_TS"]));
   ok("② 名字表 = 主行程貼金鑰那份,加上用錢包連的 Hyperliquid(不在貼金鑰那份)", J(Object.keys(CX_VENUES).sort()) === J([...Object.keys(CC.CONNECT_VENUES), "hyperliquid"].sort()) && !("hyperliquid" in CC.CONNECT_VENUES) && CX_VENUES.okx.pass === true && !CX_VENUES.bybit.pass);
+  { const S = new Function(fs.readFileSync(path.join(SHELL, "renderer", "strings.js"), "utf8") + "\nreturn STRINGS;")(), step1 = /步驟 ?1(?!\d)|step 1(?!\d)/i;
+    const said = [...new Set(Object.values(S).flatMap((l) => Object.keys(l).filter((k) => /^cx\./.test(k) && step1.test(String(l[k])))))];
+    const whose = (k) => Object.keys(CX_VENUES).filter((v) => new RegExp("^cx\\.err\\." + v + "[A-Z]").test(k));   // 句子的鍵帶那一家的名字
+    ok("② 提到「步驟 1」的錯誤句,那一家一定有 keyUrl(沒有的話框裡不編號,也沒有〔到 X 建金鑰〕)", said.length > 0 && said.every((k) => whose(k).length === 1 && /^https:\/\//.test(CX_VENUES[whose(k)[0]].keyUrl || "")), said.map((k) => [k, whose(k)])); }
   ok("② 提領不再檢查(Wei 2026-10-15):沒有任何一家帶 noWdCheck,renderer 也不再提 cx.note.wdUnchecked", Object.keys(CX_VENUES).every((v) => !("noWdCheck" in CX_VENUES[v])) && !/noWdCheck|wdUnchecked|WITHDRAW_ENABLED/.test(src));
-  ok("② 顯示名:Gate.io / OKX / BingX / StockCoin(首字大寫會寫錯)", trVenueLabel("gateio") === "Gate.io" && trVenueLabel("okx") === "OKX" && trVenueLabel("bingx") === "BingX" && trVenueLabel("stockcoin") === "StockCoin" && trVenueLabel("bitunix") === "Bitunix" && trVenueLabel("coinw") === "CoinW" && trVenueLabel("paper", true) === "cx.paperShort");
-  ok("② 兩個視角都列每一家,磚的順序同網頁(runtime 已在電腦版開放 Binance 以外這八家,寫入前讀一次帳戶;Bitget 0.1.29 經典帳戶;Bitunix 0.1.68;CoinW 0.2.12)", J(cxVenuesFor("local")) === J(TILES) && J(cxVenuesFor("cloud")) === J(cxVenuesFor("local")));
+  ok("② 顯示名:Gate.io / OKX / BingX / StockCoin(首字大寫會寫錯)", trVenueLabel("gateio") === "Gate.io" && trVenueLabel("okx") === "OKX" && trVenueLabel("bingx") === "BingX" && trVenueLabel("stockcoin") === "StockCoin" && trVenueLabel("bitunix") === "Bitunix" && trVenueLabel("coinw") === "CoinW" && trVenueLabel("kucoin") === "KuCoin" && trVenueLabel("paper", true) === "cx.paperShort");
+  ok("② 兩個視角都列每一家,磚的順序同網頁(runtime 已在電腦版開放 Binance 以外這九家,寫入前讀一次帳戶;Bitget 0.1.29 經典帳戶;Bitunix 0.1.68;CoinW 0.2.12);KuCoin 的雲端那格另看 kucoin_open", J(cxVenuesFor("local")) === J(TILES) && J(cxVenuesFor("cloud")) === J(cxVenuesFor("local")));
 
   // ── ③ 交給 Electron ──
   const bin = GATE.bin(SHELL, "③");
@@ -117,7 +122,7 @@ app.whenReady().then(async () => {
 
   // 雲端視角
   await js(`(() => { trPollSoon = () => {}; trPoll = async () => {};
-    TR_BAGS.cloud.st = { alive: true, cloud: { code: "OK", machine: { state: "running", public_ip: "203.0.113.9" }, strategies: [], config_supports_bitget: true, config_supports_bitunix: true, config_supports_coinw: true }, report: {} };
+    TR_BAGS.cloud.st = { alive: true, cloud: { code: "OK", machine: { state: "running", public_ip: "203.0.113.9" }, strategies: [], config_supports_bitget: true, config_supports_bitunix: true, config_supports_coinw: true, config_supports_kucoin: true, kucoin_open: true }, report: {} };
     if (ENV.cur !== "cloud") envSwitch("cloud"); cxModalOpen(null, null), (($m) => { if ($m && !$m.checked) { $m.checked = true; $m.dispatchEvent(new Event("change")); } })($("cx-mode-real")); })()`);
   await wait(150);
   const cloudOpts = await tiles();
@@ -129,9 +134,9 @@ app.whenReady().then(async () => {
   ok("③ 磚上是交易所的正式名字;群益" + (spOn ? "、永豐" : "") + "(字串表的名字)在自己那一組", J(labels) === J(TILES.map((v) => NAMES[v]).concat(capL[0], spOn ? [capL[2]] : []))
     && groups.length === 2 && groups[1] === capL[1] && capL[0] !== "cap.venue" && (!spOn || capL[2] !== "sp.venue"));
   const byVenue = {};
-  for (const v of ["okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "coinw"]) { await pick(v); byVenue[v] = await fields(); }
-  ok("③ OKX、Bitget 三格(API Key / Secret Key / Passphrase);BingX / Gate.io / Bybit / StockCoin / Bitunix 兩格", J(byVenue.okx) === J(["cx-api", "cx-secret", "cx-pass"])
-    && J(byVenue.bitget) === J(["cx-api", "cx-secret", "cx-pass"])
+  for (const v of ["okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "coinw", "kucoin"]) { await pick(v); byVenue[v] = await fields(); }
+  ok("③ OKX、Bitget、KuCoin 三格(API Key / Secret Key / Passphrase);BingX / Gate.io / Bybit / StockCoin / Bitunix 兩格", J(byVenue.okx) === J(["cx-api", "cx-secret", "cx-pass"])
+    && ["bitget", "kucoin"].every((v) => J(byVenue[v]) === J(["cx-api", "cx-secret", "cx-pass"]))
     && ["bingx", "gateio", "bybit", "stockcoin", "bitunix", "coinw"].every((v) => J(byVenue[v]) === J(["cx-api", "cx-secret"])));
   await pick("okx");
   const ph = await js(`(() => { const h = $("cx-pass-hint"); return h ? [h.textContent, $("cx-pass").getAttribute("aria-describedby"), h.closest("label") === $("cx-pass").closest("label")] : null; })()`);
@@ -185,7 +190,7 @@ app.whenReady().then(async () => {
   // 這台電腦
   await js(`(() => { window.__platform = "darwin"; window.__over.binanceIp = async () => "198.51.100.7"; envSwitch("local"); TR_BAGS.local.st = { alive: true, report: { venues: {} } }; cxModalOpen(null, null); })()`);
   await wait(150);
-  ok("③ 這台電腦是 Mac:每一家加密貨幣磚" + (spOn ? ",台灣期貨那組只有永豐、磚下講 cx.macTw" : ",台灣期貨那組不出磚、原位講 cx.macTw"), J(await tiles()) === J(TILES.concat(spOn ? ["sinopac"] : []))
+  ok("③ 這台電腦是 Mac:每一家加密貨幣磚" + (spOn ? ",台灣期貨那組只有永豐" + (fbOn ? "、富邦" : "") + "、磚下講 cx.macTw" : ",台灣期貨那組不出磚、原位講 cx.macTw"), J(await tiles()) === J(TILES.concat(spOn ? ["sinopac"] : [], fbOn ? ["fubon"] : []))
     && J(await js(`[...document.querySelectorAll("#cx-body .cx-grp")].map((g) => g.textContent)`)) === J(await js(`[t("cx.group.crypto"), t("cap.group.tw")]`))
     && (await js(`(() => { const n = document.querySelector("#cx-body .cx-macnote"), b = n && n.querySelector("button"), live = typeof p3Live === "function" && p3Live();
       return !!n && n.firstChild.nodeValue === t("cx.macTw") && (live ? !!b && b.textContent === t("cx.macTwGo") && n.textContent === t("cx.macTw") + t("cx.macTwGo") : !b && n.textContent === t("cx.macTw")); })()`)));
@@ -237,8 +242,8 @@ app.whenReady().then(async () => {
     await pick("okx"); ok("③ 選了交易所:那一行不在", await js(`!document.querySelector("#cx-body .cx-signup")`));
     await run(`delete window.__over.signupLinks`); await js(`(() => { cxModalClose(false); MKT.v = ${J(mkt0)}; cxModalOpen(null, null); })()`); await wait(150); }
   // 這台電腦的「台灣期貨」組(Windows):群益本機受 CAPL_LOCAL_ON 管、統一受 PRES_LOCAL_ON 管(群益在前,同 mockup);兩個都關時那一組整個不出
-  ok("③ 這台電腦(Windows):每一家的磚" + (presOn ? " + 台灣期貨有統一" : ";PRES_LOCAL_ON 關著 → 沒有統一") + (caplOn ? "、群益本機" : "(CAPL_LOCAL_ON 關著 → 沒有群益)") + (spOn ? "、永豐排最後" : "(SINOPAC_LOCAL_ON 關著 → 沒有永豐)"),
-    J(await tiles()) === J(TILES.concat(caplOn ? ["capital"] : [], presOn ? ["president"] : [], spOn ? ["sinopac"] : []))
+  ok("③ 這台電腦(Windows):每一家的磚" + (presOn ? " + 台灣期貨有統一" : ";PRES_LOCAL_ON 關著 → 沒有統一") + (caplOn ? "、群益本機" : "(CAPL_LOCAL_ON 關著 → 沒有群益)") + (spOn ? "、永豐" : "(SINOPAC_LOCAL_ON 關著 → 沒有永豐)") + (fbOn ? "、富邦排最後" : ""),
+    J(await tiles()) === J(TILES.concat(caplOn ? ["capital"] : [], presOn ? ["president"] : [], spOn ? ["sinopac"] : [], fbOn ? ["fubon"] : []))
     && !(await js(`!!document.querySelector("#cx-body .cx-macnote")`))
     && J(await js(`[...document.querySelectorAll("#cx-body .cx-grp")].map((g) => g.textContent)`)) === J(await js(presOn || caplOn || spOn ? `[t("cx.group.crypto"), t("cap.group.tw")]` : `[t("cx.group.crypto")]`)));
   if (caplOn) {

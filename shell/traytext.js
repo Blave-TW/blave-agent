@@ -71,14 +71,32 @@ function leftVenues(r) {
   });
   return [...new Set(ids.sort((a, b) => seq(a) - seq(b) || (a < b ? -1 : 1)).map((id) => id.replace(/__a[0-9]{1,3}$/, "")))];
 }
+/* 連著的真錢帳戶與它們有沒有在下單(開機提醒、更新確認框、重開停住的通知、選單列)。清單上的每一個都看,不只原本接的那個;
+   沒有帳戶清單的(單帳戶)看連好的交易所。這一輪讀不到 .env 時每一列都寫沒綁:照樣算連著 */
+function realAccts(r) {
+  if (!isObj(r)) return [];
+  const rows = Array.isArray(r.trade_accounts) ? r.trade_accounts.filter((a) => isObj(a) && (a.bound !== false || r.venues_unread === true)).map((a) => a.id) : null;
+  const vs = isObj(r.venues) ? Object.keys(r.venues).filter((k) => venueReady(r.venues[k]) || (/__a[0-9]{1,3}$/.test(k) && isObj(r.venues[k]) && r.venues[k].credentials && r.venues[k].pair)) : [];
+  return (rows || vs).filter((id) => typeof id === "string" && /^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/.test(id) && !isPaper(id));
+}
+/* true = 有真錢帳戶在下單:對帳器在跑、或當掉了正要自己再起來,而且沒暫停(同 leftVenues)。沒有各帳戶對帳器的狀態(單帳戶、舊 daemon)→ 沒暫停就算。
+   false = 沒有真錢帳戶,或每一個都暫停著。null = 看不出來:沒暫停、對帳器卻沒在跑,或讀不到回報 */
+function realTrading(r) {
+  if (!isObj(r) || r.error || !isObj(r.venues)) return null;
+  const m = recAny(r) === null ? null : r.daemon.reconcilers, rows = Array.isArray(r.trade_accounts) ? r.trade_accounts : [];
+  const free = realAccts(r).filter((id) => { const a = rows.find((x) => isObj(x) && x.id === id); return !(r.halt && r.halt.halted) && !(a && a.halt && a.halt.halted); });
+  return free.some((id) => !m || (isObj(m[id]) && (m[id].running === true || m[id].wanted === true))) ? true : free.length ? null : false;
+}
 const joinNames = (a, zh) => (zh ? a.join("、") : a.length < 3 ? a.join(" and ") : a.slice(0, -1).join(", ") + ", and " + a[a.length - 1]);   // = renderer trUbLess 的 and
 /* 給人看的交易所名(同 renderer trade.js CX_VENUES 的 label:首字大寫會把 OKX / Gate.io / BingX 寫錯)。
    選單列與結束確認框從 0.0.7 起寫交易所名、不寫「真錢」(Wei 0.0.6 實測);不在表上的 id 首字大寫 */
-const VENUE_LABELS = { binance: "Binance", okx: "OKX", bingx: "BingX", gateio: "Gate.io", bybit: "Bybit", stockcoin: "StockCoin", bitunix: "Bitunix", coinw: "CoinW" };
+const VENUE_LABELS = { binance: "Binance", okx: "OKX", bingx: "BingX", gateio: "Gate.io", bybit: "Bybit", stockcoin: "StockCoin", bitunix: "Bitunix", coinw: "CoinW", kucoin: "KuCoin" };
 function venueLabel(id) {
   if (typeof id !== "string" || !VENUE_ID.test(id)) return "";
   return Object.prototype.hasOwnProperty.call(VENUE_LABELS, id) ? VENUE_LABELS[id] : id.charAt(0).toUpperCase() + id.slice(1);
 }
+// 台灣券商的名字要翻(群益 / Capital):字由 renderer 交過來,還沒交是空的,不拿 id 首字大寫頂
+const venueWord = (v, labels) => (v === "paper" ? labels.moneyPaper : v === "capital" ? labels.venueCapital : v === "president" ? labels.venuePresident : v === "sinopac" ? labels.venueSinopac : v === "fubon" ? labels.venueFubon : venueLabel(v)) || "";
 
 /* 沒有能下的金額。判準同頁首(trade.js trNoAmounts;tests/check_shell_topbar.js 拿同一批回報比):讀不到設定不算;多帳戶看每個連著的帳戶在 allocations 的那一格,
    策略沒有那一列時算原本那個帳戶的 amounts;單帳戶有一支缺路由、或路由指到沒有金鑰的那家也算沒有。策略的標的這家下不了的不在這裡判 */
@@ -195,8 +213,17 @@ function localLine(st, lastVenue) {
    讀不到的模擬帳戶照 api 維持 P2,不掛點。line = localLine 的結果 */
 const USER_HALT_SOURCES = ["web", "user", "flatten", "close_then_unbind"];   // close_then_unbind:平倉後解除連接那一流程在原 HALT 讀不到時補寫的(runtime command_listener._restore_halt),是用戶自己按的
 const autoHalt = (h) => !!(h && h.halted && typeof h.source === "string" && h.source && h.source !== "account_added" && USER_HALT_SOURCES.indexOf(h.source) < 0);   // account_added:runtime 1.1.200 以前加開帳戶時掛的,不是出事
+/* 好幾個帳戶時上面那一行講不到的:有一個真錢帳戶自動暫停,或讀不到滿 30 分(照單帳戶那兩條;整台已經暫停就看整台的) */
+function acctAlert(st) {
+  const r = st && st.report;
+  if (!isObj(r) || r.error || recAny(r) === null || (r.halt && r.halt.halted)) return false;
+  const real = realAccts(r), m = r.daemon.reconcilers;
+  return (Array.isArray(r.trade_accounts) ? r.trade_accounts : []).some((a) => isObj(a) && real.includes(a.id)
+    && (a.halt && a.halt.halted ? autoHalt(a.halt) : st.alive === true && isObj(m[a.id]) && m[a.id].running === true && isObj(a.outage) && a.outage.long === true));
+}
 function localAlert(st, line) {
   const s = line && line.state, r = st && st.report;
+  if (acctAlert(st)) return true;
   if (s === "loginStopped" || s === "mayTrade") return true;
   if (s === "readFailing") return line.venue !== "paper";
   return s === "paused" && pausedHalts(r).some(autoHalt);
@@ -237,9 +264,7 @@ const cloudTrading = (st) => { const l = cloudLine(st); return !!(l && l.state =
 function statusLine(tpl, line, labels) {
   if (!tpl || !line || !labels) return null;
   // {money} 槽:模擬寫「模擬」記號,真的交易所寫它的名字(沒帶 venue 的舊呼叫端退回「真錢」)。沒有 money 的那幾態(還沒連接交易所…)樣板本來就不帶這一槽
-  // 台灣券商的名字要翻(群益 / Capital):字由 renderer 交過來,還沒交就整行不出,不拿 id 首字大寫頂
-  const money = !line.money ? "" : line.money === "paper" ? labels.moneyPaper : line.venue === "capital" ? labels.venueCapital
-    : line.venue === "president" ? labels.venuePresident : line.venue === "sinopac" ? labels.venueSinopac : line.venue === "fubon" ? labels.venueFubon : venueLabel(line.venue) || labels.moneyReal;
+  const money = !line.money ? "" : line.money === "paper" ? labels.moneyPaper : /^(capital|president|sinopac|fubon)$/.test(line.venue) ? venueWord(line.venue, labels) : venueLabel(line.venue) || labels.moneyReal;
   // readFailing:「沒有在下單 · 讀不到帳戶」(spec halt-silent-b §5);字還沒交就整行不出,不退回別的詞
   const state = line.state === "loginStopped" ? labels.stLoginStopped : line.state === "readFailing" ? labels.stReadFailing : line.state === "on" ? labels.stOn : line.state === "onZ" ? labels.runningZ : line.state === "paused" ? labels.stPaused
     : line.state === "mayTrade" ? labels.stMayTrade : line.state === "notStarted" ? labels.stNotStarted : line.state === "ownRun" ? labels.stOwnRun : line.state === "none" ? labels.noAccount : labels.stUnknown;
@@ -248,8 +273,10 @@ function statusLine(tpl, line, labels) {
 }
 /* 狀態行尾的當日損益與成交筆數(spec retention-p1-2026-12-04 §5;本機與雲端那一行都接,Wei 12-04)。回 "" 或「 · 當日損益 +12.34 USDT · 成交 3 筆」。
    o.today = 總覽「當日損益」同一份({ pnl },daemon equity() / 雲端 overview 的 today),o.ccy = 那一份的計價幣;拿不到 → 那一欄不出,不寫 0。
-   o.report.orders = 交易歷史同一份來源:連好的交易所的單(同 trOrdersShown;多帳戶照單上的帳戶,清單上每個帳戶的都算)、台北日今天、模擬也算;送出沒確認／確認沒成交不算;0 筆不出。
-   格式同總覽卡(trStatCell):USDT 兩位、千分位;TWD 整數;取整後是 0 不帶號;負號 U+2212。雲端回報是不可信輸入:只收認得的形狀 */
+   o.report.orders = 交易歷史同一份來源:連好的交易所的單(同 trOrdersShown;多帳戶照單上的帳戶,清單上每個帳戶的都算)、台北日今天;有真錢帳戶時只算真錢的,
+   只有模擬時才算模擬的(Wei 12-30);送出沒確認／確認沒成交不算;0 筆不出。
+   格式同總覽卡(trStatCell):USDT 兩位、千分位;TWD 整數;取整後是 0 不帶號;負號 U+2212。雲端回報是不可信輸入:只收認得的形狀。
+   o.venue = 這個數是哪個帳戶的(只有這台電腦帶);o.accts(這台電腦接了兩個以上帳戶):見 dayMany;full = 給提示用的,太長也照寫 */
 const TPE_DAY = (ms) => new Date(ms + 8 * 3600000).toISOString().slice(0, 10);
 const tsMs = (ts) => { if (typeof ts === "number" && isFinite(ts)) return ts * 1000; if (typeof ts !== "string" || !ts) return null; const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(ts) ? ts : ts + "Z"); return isNaN(d.getTime()) ? null : d.getTime(); };
 // 多帳戶(= trade.js trAllAccts):清單上的帳戶 id;不是多帳戶、只有原本那個帳戶回 null
@@ -257,22 +284,80 @@ function acctIds(r) {
   const l = (Array.isArray(r.trade_accounts) ? r.trade_accounts : []).filter((a) => a && typeof a.id === "string" && /^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/.test(a.id)).map((a) => a.id);
   return l.length > 1 || l.some((id) => /__a[0-9]{1,3}$/.test(id)) ? l : null;
 }
-// 兩個以上帳戶(= trade.js trOvAll 看的那個數):這台電腦的當日損益只記其中一個
+// 兩個以上帳戶(= trade.js trOvAll 看的那個數)
 function manyAccts(r) { return (acctIds(r || {}) || []).length > 1; }
-function dayTail(o, labels, nowMs) {
-  if (!o || !labels) return "";
-  const parts = [], td = o.today && typeof o.today === "object" ? o.today.pnl : null, ccy = typeof o.ccy === "string" && /^[A-Za-z]{2,8}$/.test(o.ccy) ? o.ccy.toUpperCase() : null;
-  if (labels.stDayPnl && ccy && typeof td === "number" && isFinite(td)) {
-    const dp = ccy === "TWD" ? 0 : 2, r = Number(Math.abs(td).toFixed(dp)), sign = r === 0 ? "" : td > 0 ? "+" : "\u2212";
-    parts.push(fmt(labels.stDayPnl, { v: sign + r.toLocaleString("en-US", { minimumFractionDigits: dp, maximumFractionDigits: dp }) + " " + ccy }));
+/* 當日損益算哪幾個帳戶:renderer/dayaccts.js(總覽全部帳戶頁同一份)。hasMoney = 這台有沒有真錢／模擬帳戶:看清單上每一個與連好的交易所;
+   讀不到、金鑰不見的真錢帳戶也算有——不會因為它讀不到就改寫模擬的。加開的帳戶在 venues 裡 order／account 是 false,有金鑰就算(這一輪沒帶清單時只剩這裡看得到) */
+const { isPaperAcct: isPaper, dayAccts } = require("./renderer/dayaccts.js");
+const hasMoney = (r, paper) => (acctIds(r) || []).concat(isObj(r.venues) ? Object.keys(r.venues).filter((k) => (VENUE_ID.test(k) && venueReady(r.venues[k])) || (/^[a-z0-9]{2,20}__a[0-9]{1,3}$/.test(k) && isObj(r.venues[k]) && r.venues[k].credentials && r.venues[k].pair)) : []).some((id) => isPaper(id) === paper);
+/* 選單列那一行寫哪一個帳戶:真錢帳戶裡有在下單的那個,名字與狀態都照它的。localLine 只認得原本接的那個——模擬在跑、真錢帳戶停著,
+   或原本那個停著、加開的在跑,都會寫錯人。都一樣時留原本那個;整台的狀態(已暫停、讀不到狀態…)照舊。
+   只給選單列的字用:手機看到的、埋點照 localLine */
+const ACCT_STATES = ["on", "readFailing", "notStarted", "paused"], ACCT_LINE = ["on", "onZ", "readFailing"];
+function trayAcct(st, line) {
+  const r = st && st.report;
+  if (!line || !line.money || !isObj(r) || (line.money === "real" && !["on", "readFailing"].includes(line.state))) return line;
+  const on = dayAccts(acctIds(r) || []).filter((id) => !isPaper(id)), recs = recAny(r) === null ? null : r.daemon.reconcilers;
+  const down = (a) => (recs ? !(isObj(recs[a.id]) && recs[a.id].running === true) : a.alive === false);   // 雲端回報沒有 daemon 那一塊:看它自己的心跳
+  const late = (a) => ("outage" in a ? isObj(a.outage) && a.outage.long === true : a.id === line.venue && line.state === "readFailing");
+  const all = (Array.isArray(r.trade_accounts) ? r.trade_accounts : []).filter((a) => a && (a.bound !== false || r.venues_unread === true) && on.includes(a.id)).map((a) => ({ id: a.id,   // 這一輪讀不到 .env:同 realAccts
+    state: a.halt && a.halt.halted ? "paused" : down(a) ? "notStarted" : late(a) ? "readFailing" : "on" }));
+  if (!all.length) return line;
+  const rank = (x) => ACCT_STATES.indexOf(x.state) * 2 + (x.id === line.venue ? 0 : 1), a = all.sort((x, y) => rank(x) - rank(y))[0];
+  if (a.id === line.venue && a.state === line.state) return line;
+  return { money: "real", venue: line.state === "loginStopped" ? line.venue : a.id.replace(/__a[0-9]{1,3}$/, ""), state: ACCT_LINE.includes(line.state) ? a.state : line.state };
+}
+// 一個當日損益:{ zero(取整後是 0), text };幣別或數字認不得 → null
+function dayAmt(td, c) {
+  const ccy = typeof c === "string" && /^[A-Za-z]{2,8}$/.test(c) ? c.toUpperCase() : null;
+  if (!ccy || typeof td !== "number" || !isFinite(td)) return null;
+  const dp = ccy === "TWD" ? 0 : 2, r = Number(Math.abs(td).toFixed(dp)), sign = r === 0 ? "" : td > 0 ? "+" : "\u2212";
+  return { zero: r === 0, text: sign + r.toLocaleString("en-US", { minimumFractionDigits: dp, maximumFractionDigits: dp }) + " " + ccy };
+}
+/* 接了兩個以上帳戶的當日損益:只算真錢帳戶,同一種幣相加、不同幣並列不換算,是 0 的幣不寫(每一種都是 0 就留第一種);算不出來的帳戶寫「不含…」。
+   accts = daemon equity().accounts。一個都算不出來、「不含…」的字還沒交、或整欄超過 DAY_MANY_MAX 個字 → null:只寫一部分會被當成全部 */
+const DAY_MANY_MAX = 80;
+function dayMany(accts, r, labels, full) {
+  const sums = [], out = [];
+  dayAccts(acctIds(r) || []).forEach((id) => {
+    const a = (Array.isArray(accts) ? accts : []).find((x) => x && x.id === id), td = a && a.today && typeof a.today === "object" ? a.today.pnl : null;
+    if (!a || !dayAmt(td, a.currency) || r.trade_accounts.some((x) => x && x.id === id && x.bound === false)) { out.push(id); return; }   // 剛解除連接、手上那份還留著它的數:不算
+    const c = a.currency.toUpperCase(), s = sums.find((x) => x.c === c); if (s) s.v += td; else sums.push({ c, v: td });
+  });
+  if (!sums.length) return null;
+  const amts = sums.map((s) => dayAmt(s.v, s.c)), live = amts.filter((x) => !x.zero);
+  let text = fmt(labels.stDayPnl, { v: (live.length ? live : amts.slice(0, 1)).map((x) => x.text).join(" · ") });
+  if (out.length) {
+    const tpl = out.length === 1 ? labels.stDayExcl : labels.stDayExclN; if (!tpl) return null;
+    const a = r.trade_accounts.find((x) => x && x.id === out[0]);
+    text += fmt(tpl, { n: out.length, name: clean(a.name, 20) || venueWord(out[0].replace(/__a[0-9]{1,3}$/, ""), labels) });
   }
-  const r = o.report && typeof o.report === "object" ? o.report : {}, ids = r.venues && typeof r.venues === "object" ? Object.keys(r.venues).filter((k) => VENUE_ID.test(k) && venueReady(r.venues[k])) : [];
+  return full || text.length <= DAY_MANY_MAX ? text : null;
+}
+function dayTail(o, labels, nowMs, full) {
+  if (!o || !labels) return "";
+  const parts = [], rep = o.report && typeof o.report === "object" ? o.report : {}, many = o.accts && labels.stDayPnl ? dayMany(o.accts, rep, labels, full) : null;
+  // 只有一個數的:它是模擬的(o.venue)、或分不出是誰的(雲端整台加總,不帶 venue)而兩種都有 → 不寫;
+  // 是模擬的,現在有任何真錢帳戶(剛換過去、手上那份還沒重讀)或這一輪讀不到回報,也不寫
+  const whose = typeof o.venue === "string" ? o.venue : null;
+  const mixed = !(whose && !isPaper(whose)) && ((!!whose && (!!rep.error || !isObj(rep.venues))) || ((!!whose || hasMoney(rep, true)) && hasMoney(rep, false)));
+  const one = o.accts || mixed ? null : dayAmt(o.today && typeof o.today === "object" ? o.today.pnl : null, o.ccy);
+  if (labels.stDayPnl && one) parts.push(fmt(labels.stDayPnl, { v: one.text }));
+  const r = rep, ids = r.venues && typeof r.venues === "object" ? Object.keys(r.venues).filter((k) => VENUE_ID.test(k) && venueReady(r.venues[k])) : [];
   const accts = acctIds(r), here = (x) => (accts ? !(x.account || x.exchange) || accts.indexOf(String(x.account || x.exchange)) >= 0 : !x.exchange || ids.indexOf(String(x.exchange)) >= 0);
-  const day = TPE_DAY(nowMs), n = (Array.isArray(r.orders) ? r.orders : []).filter((x) => x && typeof x === "object" && here(x)
+  const real = hasMoney(r, false), sim = (x) => real && (x.account || x.exchange ? isPaper(x.account || x.exchange) : hasMoney(r, true));   // 沒寫是誰的、兩種帳戶都有:分不出來,不算
+  const day = TPE_DAY(nowMs), n = (Array.isArray(r.orders) ? r.orders : []).filter((x) => x && typeof x === "object" && here(x) && !sim(x)
     && x.fill_state !== "unconfirmed" && x.fill_state !== "unfilled" && tsMs(x.ts) != null && TPE_DAY(tsMs(x.ts)) === day).length;
   if (n === 1 && labels.stFill) parts.push(labels.stFill);
   else if (n > 1 && labels.stFills) parts.push(fmt(labels.stFills, { n }));
-  return parts.map((x) => " · " + clean(x, 40)).join("");
+  return (many ? [many] : []).concat(parts.map((x) => clean(x, 40))).map((x) => " · " + x).join("");
+}
+/* 選單列那一行接的數字是兩個以上真錢帳戶的(加總的當日損益、成交筆數)→ 不寫任何一家的名字:回一份沒有 venue 的,statusLine 寫「真錢」。
+   用全文判斷:太長沒寫出來的那一行跟提示寫同一個。只講一家的那兩態(登入停了、讀不到帳戶)要看得出是哪一家,名字留著;
+   帶 venue 的當日損益只是那一個帳戶的,不算 */
+function dayLine(line, o, labels, nowMs) {
+  if (!line || line.money !== "real" || !o || line.state === "loginStopped" || line.state === "readFailing" || realAccts(o.report).length < 2) return line;
+  return dayTail(typeof o.venue === "string" ? { ...o, today: null } : o, labels, nowMs, true) ? { ...line, venue: null } : line;
 }
 const notifTitle = (prefix, title) => (prefix ? prefix + title : title);
 const quitDetail = (body, note) => (note ? body + "\n\n" + note : body);
@@ -284,4 +369,4 @@ function stayGo(platform, stay, go) {
   return { buttons: win ? [go, stay] : [stay, go], defaultId: win ? 1 : 0, cancelId: win ? 1 : 0, goIndex: win ? 0 : 1 };
 }
 
-module.exports = { loginStopped, recAny, recsOff, paused, pausedHalts, addedBound, leftVenues, joinNames, clean, fmt, cloudLine, localLine, readFailing, localAlert, autoHalt, venueTpl, venueFill, haltRead, cloudTrading, statusLine, dayTail, manyAccts, notifTitle, quitDetail, venueLabel, VENUE_LABELS, VENUE_ID, stayGo };
+module.exports = { loginStopped, recAny, recsOff, realAccts, realTrading, paused, pausedHalts, addedBound, leftVenues, joinNames, clean, fmt, cloudLine, localLine, readFailing, localAlert, autoHalt, venueTpl, venueFill, haltRead, cloudTrading, statusLine, dayTail, dayLine, trayAcct, manyAccts, hasMoney, TPE_DAY, notifTitle, quitDetail, venueLabel, VENUE_LABELS, VENUE_ID, stayGo };

@@ -1,12 +1,12 @@
 /* 資料頁(接資料批 1:手動更新＋補歷史;spec .claude/output/specs/agent-data-sources-2026-12-03.md,
    畫面 output/designer/data-sources-batch1-2026-12-03/design-additions.md + touchance-desktop-2026-12-03/mockup-batch1.html)。
-   左下選單「資料」→ 中欄清單(Blave 一列＋手動更新的資料)→ 詳情(小表、加一筆、改、修改紀錄、歷史、用它的策略、刪除)。
+   側欄「資料收集」→ 中欄清單(Blave 一列＋手動更新的資料)→ 詳情(小表、加一筆、改、修改紀錄、歷史、用它的策略、刪除)。
    「新增資料」與「補歷史」各是一個 480 的框;刪除走共用確認框(confirmBox)。
    - 這一批只在這台電腦:雲端視角按「資料」先切回這台電腦(同 rptMenuGo)。中欄互斥同報告:rptLeave 一併收這一頁,這一頁打開時收報告。
    - 寫入一律經主行程交 lib/userdata.py(window.blave.ud*);這裡只畫。名稱、欄名、策略名是用戶與 agent 寫得到的字:一律 textContent。
    - 補歷史:畫面交位元組 → 主行程用系統檔名落在 tmp/inbound/ → 開一輪 agent 寫欄位對應(另開一條對話,不插進眼前那條;
      固定句在對話裡只顯示「{名稱} · 補歷史」)→ 對應寫好後摘要由主行程從檔案＋對應重算,框只畫那份摘要(稽核 R5)。
-   - 過期警示:策略頁首(這支用到的)、自動下單頁首(下單中的策略用到的)各一句,外殼顯示的當下算;選單「資料」列尾「{n} 筆要處理」(過期或失敗)。
+   - 過期警示:策略頁首(這支用到的)、自動下單頁首(下單中的策略用到的)各一句,外殼顯示的當下算;側欄「資料收集」那一列亮紅點(過期或失敗)。
    用到 app.js 的 $ / t / LANG / trackFeature / trackEvent / srSay / trapTab / confirmBox / stratSelect / submitMessage / csStartNew、
    trade.js 的 envShowMain / envGated / envSwitchGuarded / trLeave / sideReclick / ENV、library.js 的 libLeave、reports.js 的 rptLeave、
    portfolio.js 的 poOpen、chattabs.js 的 CS / tabShow / csTurnLive / csStopOne——這支最後載,呼叫時都已在。 */
@@ -42,7 +42,7 @@ function udRejectKey(code) {
 function udNames(list, t3) { const a = (list || []).filter(Boolean); return a.length <= 2 ? a.join(t3.sep) : t3.fmt(a[0], a[1], a.length - 2); }
 /* ── 純邏輯到此 ── */
 
-// on = 主行程總開關(main.js USER_DATA_ON,經 feature-flags 拿);起手關,問到 true 才開。關著:選單沒有「資料」、兩頁不出舊資料句、資料頁打不開
+// on = 主行程總開關(main.js USER_DATA_ON,經 feature-flags 拿);起手關,問到 true 才開。關著:側欄沒有「資料收集」、兩頁不出舊資料句、資料頁打不開
 const UD = { on: false, open: false, id: null, list: null, drafts: [], failed: false, detail: null, shown: UD_SHOW, edit: null, addPub: null, staleN: 0, seq: 0, m: null, opener: null,
   staleCache: new Map(), tradeCache: null, seen: new Set() };
 const udEl = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
@@ -56,7 +56,7 @@ const udNames3 = () => ({ sep: LANG === "zh" ? "、" : ", ", fmt: (a, b, n) => t
 async function udMenuGo() {
   const gate = typeof envGated === "function" ? envGated() : null;
   if ((gate || (typeof ENV !== "undefined" && ENV.cur === "cloud")) && !envSwitchGuarded("local")) return;   // 這一批只在這台電腦:先切回來,切不了就不動
-  if (UD.open && !$("ud").hidden) { sideReclick(() => udLeave(), UD.id ? udBackToList : null); return; }
+  if (UD.open && !$("ud").hidden) { sideReclick(null, UD.id ? udBackToList : null); return; }
   brYield();
   if (await udOpen(null)) trackFeature("side_menu_data");
 }
@@ -75,12 +75,12 @@ async function udOpen(id) {
   udFocusHead();
   return true;
 }
-function udLeave() { if (!UD.open) return; UD.open = false; UD.id = null; UD.edit = null; UD.after = null; $("ud").hidden = true; }
+function udLeave() { if (!UD.open) return; UD.open = false; UD.id = null; UD.edit = null; UD.after = null; $("ud").hidden = true; udNavPaint(); }
 function udShowMain() {
   const on = UD.open && (typeof ENV === "undefined" || ENV.cur === "local");
-  if (on) { ["rp", "tr", "po", "main-empty", "lib", "rpt"].forEach((id) => { const n = $(id); if (n) n.hidden = true; }); ["tr-nav", "po-nav", "lib-nav"].forEach((id) => { const n = $(id); if (n) n.removeAttribute("aria-current"); }); }
+  if (on) { ["rp", "tr", "po", "main-empty", "lib", "ins", "rpt"].forEach((id) => { const n = $(id); if (n) n.hidden = true; }); ["tr-nav", "po-nav", "ins-nav"].forEach((id) => { const n = $(id); if (n) n.removeAttribute("aria-current"); }); }
   const was = !$("ud").hidden;
-  $("ud").hidden = !on;
+  $("ud").hidden = !on; udNavPaint();
   if (on && !was) udPaint();
 }
 function udBackToList() { UD.id = null; UD.detail = null; UD.edit = null; UD.after = null; UD.shown = UD_SHOW; udPaint(); udLoad(); udFocusHead(); }
@@ -140,16 +140,22 @@ function udFocusBack(k) {
   if (el) el.focus({ preventScroll: true }); else udFocusHead();
 }
 async function udCount() { if (!udOn()) return; try { const r = await window.blave.udList(); if (r && r.ok) udCountSet(r.sets); } catch (_) { /* 讀不到就不改 */ } }
-// 選單列尾「n 筆要處理」:過期或失敗(兩種都中算一筆);暫停不算,達錢不在 udList 裡
+// 要處理的有幾筆:過期或失敗(兩種都中算一筆);暫停不算,達錢不在 udList 裡
 const udAttn = (s) => !!s.stale || scListState(s) === "fail";
-function udCountSet(sets) { const n = sets.filter(udAttn).length; if (UD.staleN === n) return; UD.staleN = n; const m = $("side-menu"); if (m && !m.hidden && typeof amPaint === "function") amPaint(); }
+function udCountSet(sets) { const n = sets.filter(udAttn).length; if (UD.staleN === n) return; UD.staleN = n; if (typeof udNavPaint === "function") udNavPaint(); }
 // 寫入成功後:清單、計數、兩處警示的快取都作廢
 function udDirty() { UD.staleCache.clear(); UD.tradeCache = null; udCount(); if (typeof RP !== "undefined" && RP.name) udPaintRp(RP.name); udPaintTrade(true); }
 
-/* ── 選單那一列(app.js amPaint 叫):回 { tail, aria, current } ── */
-function udMenuRow() {
-  const n = UD.staleN, sep = LANG === "zh" ? "，" : ", ", tail = n > 0 ? t("ud.staleTail", { n: String(n) }) : "";
-  return { tail, aria: tail ? t("ud.nav") + sep + tail : "", current: UD.open && !$("ud").hidden };
+/* ── 側欄那一列:有資料要處理就在最右邊點一顆紅點,不寫數量;沒事時點不在 DOM 裡 ── */
+function udNavPaint() {
+  const b = $("ud-nav"); if (!b) return;
+  b.hidden = !udOn();
+  if (UD.open && !$("ud").hidden) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  let dot = b.querySelector(".nav-dot");
+  if (UD.staleN > 0) {
+    if (!dot) { dot = udEl("span", "nav-dot"); dot.setAttribute("aria-hidden", "true"); b.append(dot); }
+    b.title = t("ud.attn"); b.setAttribute("aria-label", t("ud.nav") + (LANG === "zh" ? "，" : ", ") + t("ud.attn"));
+  } else if (dot) { dot.remove(); b.removeAttribute("title"); b.removeAttribute("aria-label"); }
 }
 
 /* ── 畫:清單 ── */
@@ -1346,6 +1352,7 @@ async function scFix(D, why) {
 
 /* ── 接線 ── */
 (function udWire() {
+  $("ud-nav").addEventListener("click", udMenuGo);
   const sc = $("udm-scrim");
   // 點遮罩一律不關(新增、補歷史都一樣;canon 一般確認框 › 有動作的框點遮罩不關,設計稽核 M4):關閉只走 ✕、取消、Esc
   sc.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); if (UD.m && UD.m.delAsk) scDelClose(true); else udModalClose(); return; } trapTab(e, $("udm")); });
@@ -1358,16 +1365,15 @@ async function scFix(D, why) {
     scDelClose(false);
     if (!e.target.closest("button, input, select, textarea, a[href], [tabindex]")) setTimeout(() => { const b = $("udm-del"); if (b && UD.m) b.focus(); }, 0);
   });
-  // 先問總開關;開著才數過期、重畫選單(選單已經開著的話「資料」列這時才出現)
+  // 先問總開關;開著才出側欄那一列、數過期
   // 設定 › 資料來源:資料頁在就不出(金鑰在資料頁那一區);總開關關著或問不到才出,金鑰才有地方放
   const srcCat = (on) => { const c = document.querySelector('.set-cat[data-set-cat="src"]'); if (c) c.hidden = on; };
   Promise.resolve().then(() => window.blave.featureFlags()).then((f) => {
     UD.on = !!(f && f.userData === true);
     srcCat(UD.on);
     if (!UD.on) return;
-    udCount();
-    const m = $("side-menu"); if (m && !m.hidden && typeof amPaint === "function") amPaint();
+    udNavPaint(); udCount();
   }).catch(() => { UD.on = false; srcCat(false); });
-  setInterval(() => { udCount(); UD.tradeCache = null; }, UD_COUNT_MS);   // 跨日:列尾的過期數字與自動下單頁那一句要跟著換
+  setInterval(() => { udCount(); UD.tradeCache = null; }, UD_COUNT_MS);   // 跨日:側欄的紅點與自動下單頁那一句要跟著換
   window.addEventListener("focus", () => { udCount(); udBgReload(); });   // 手機那一輪寫的草稿:電腦版沒有回合結束可掛,回到前景時資料頁開著就重讀
 })();

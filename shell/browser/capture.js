@@ -234,7 +234,7 @@ function createCapture(d) {
     if (got.covered) return ERR("obscured", d.MSG.obscured, { tab: t.alias, ref: args.ref });
     if (!got.d || !img) return ERR("screenshot_failed", "could not capture this element right now; try again", { tab: t.alias });
     // 稽核 S3:進門時判過的是當時的網址;拍的這段時間頁面自己換了網址(pushState 進後台路徑),圖與出處就對不上
-    const now = v.wc.getURL(), a = policy.agent(now);
+    const now = v.wc.getURL(), a = (d.agentNo || policy.agent)(now, t);
     if (a) return ERR("blocked_policy", d.blockedMsg(a.reason), { tab: t.alias, reason: a.reason, host: a.host });
     if (now !== url0) return refuse("page_changed");
     const late = d.recheck(t, v); if (late) return late;

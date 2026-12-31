@@ -60,11 +60,11 @@ const brBad = (x) => !!x && !!(x.fail || x.blocked || x.relay) && !x.need;
 /* 未讀:開了、載入正常、agent 沒讀。回合結束時還在載入的頁也算(頁面沒有壞,是 agent 沒等它)。
    agent 拿來操作(點、打字、按鍵)的頁不算——那種頁本來就不是拿來讀的,摘要寫的是「用了 N 頁」。
    用戶自己開的分頁(by === "user")也不算:「未讀」講的是 agent 讀了沒有,那一頁 agent 本來就碰不到(e2e #186:送進
-   TradingView 的那一頁被標成未讀)——照一般分頁畫,狀態句是頁面標題。純函式 */
-const brUnread = (x) => !!x && x.by !== "user" && !x.search && !x.readEver && !x.used && !brBad(x) && !x.need && !brUserOp(x) && (x.ph === "open" || !!x.ended);
+   TradingView 的那一頁被標成未讀)——照一般分頁畫,狀態句是頁面標題。看過頁面結構、捲過的頁(seen)也不算:agent 看過了,句子一樣是標題。純函式 */
+const brUnread = (x) => !!x && x.by !== "user" && !x.search && !x.readEver && !x.used && !x.seen && !brBad(x) && !x.need && !brUserOp(x) && (x.ph === "open" || !!x.ended);
 function brFoot(x) {
   if (brUserOp(x)) return t("br.userOp");   // 優先於 need:搜尋驗證接手之後還寫「搜尋要過機器人驗證」,看起來像他還沒做
-  if (x.need) return t(x.need.kind === "login" ? "br.need.login" : x.need.kind === "captcha" ? "br.need.captcha" : x.need.kind === "file" ? "br.need.file" : x.need.kind === "confirm" ? "br.need.confirm" : "br.need.submit");
+  if (x.need) return t(x.need.kind === "login" ? "br.need.login" : x.need.kind === "captcha" ? "br.need.captcha" : x.need.kind === "file" ? "br.need.file" : x.need.kind === "confirm" ? "br.need.confirm" : x.need.kind === "action" ? "br.need.action" : "br.need.submit");
   if (x.blocked) return t(x.blocked.kind === "addr" ? "br.blk.addr.h" : "br.row.blocked");   // 可疑網址 / 相似網域那一列跟擋下頁同一句
   if (x.fail) return t("br.failed", { why: t("br.fail." + x.fail).replace(/[。.]$/, "") });   // 訊息槽不帶句尾句號;失敗頁說明句照留
   if (x.relay) return t("br.relay");   // 只停在中繼頁(轉址、Loading…、Cloudflare):開了但沒讀到內容
@@ -169,15 +169,15 @@ function brStat(b, withSegs) {
     // 回合結束後不再寫分數(「3/7 已讀」讓人去算剩下 4 頁怎麼了):三個數直接講完,是 0 的不出。口徑同摘要列(brPaintSum)
     const read = b.sourceCount != null ? b.sourceCount : xs.filter(brIsRead).length, used = xs.filter((x) => !brBad(x)).length;
     const sum = brEl("span", "st-sum"), item = (pre, k, post) => { const c = brEl("span"); c.append(pre, brEl("b", "", String(k)), post || ""); sum.append(c); };
-    if (read === 0 && used > 0) item(t("br.summaryUsedPre"), used, t("br.summaryPost"));
-    else { if (read) item(t("br.summaryPre"), read, t("br.summaryPost")); const un = xs.filter(brUnread).length; if (un) item(t("br.unread") + " ", un); }
+    if (read === 0 && used > 0) item(t("br.summaryUsedPre"), used, t(used === 1 ? "br.summaryPostOne" : "br.summaryPost"));
+    else { if (read) item(t("br.summaryPre"), read, t(read === 1 ? "br.summaryPostOne" : "br.summaryPost")); const un = xs.filter(brUnread).length; if (un) item(t("br.unread") + " ", un); }
     const bad = xs.filter(brBad).length; if (bad) item(t("br.cantRead") + " ", bad);
     if (sum.childNodes.length) frag.append(sum);
     return frag;
   }
   const need = all.some((x) => x.need), active = b.live && all.some((x) => ["load", "read", "act", "queued"].includes(x.ph));
   // 等你操作只換掉狀態段;已讀 / 總數、進度格、排隊數照樣在(canon 第 1 條:狀態+已讀/總數)
-  if (need) frag.append(brEl("span", "", t("br.waiting")));
+  if (need) frag.append(brEl("span", "", brWaitSay()));
   else if (b.writing && b.live) frag.append(brEl("span", "br-spin"), brEl("span", "", t("br.compiling")));   // 只在這一輪真的有報告寫入事件時
   else if (active) frag.append(brEl("span", "br-pulse"), brEl("span", "", t("br.browsing")));
   if (withSegs && (active || need) && n > 1) { const s = brEl("span", "segs"); s.setAttribute("aria-hidden", "true"); xs.forEach((x) => s.append(brEl("i", x.readEver ? "ok" : "on"))); frag.append(s); }
@@ -278,6 +278,13 @@ function brPaintHead(b) {
 function brNeedsUser() {
   const b = BR.cur; return !!(b && b.live && b.ids.some((id) => { const x = BR.tabs.get(id); return x && x.need; }));
 }
+/* 等的是哪一種:在等的頁全是同一種、用戶一頁都沒接手才說得準。"submit" 按送出(kind 是 action、按的是送出鈕的也算)、"action" 按一下;其他回 ""(照舊寫等你操作)。還要他自己填密碼的(secret)也回 "":不是只按一下 */
+function brNeedWhat() {
+  const xs = (BR.cur ? BR.cur.ids : []).map((id) => BR.tabs.get(id)).filter((x) => x && (x.need || brUserOp(x))), of = (n) => (n.kind === "action" && n.send ? "submit" : n.kind), k = xs.length && xs[0].need ? of(xs[0].need) : "";
+  return ["submit", "action"].includes(k) && xs.every((x) => x.need && of(x.need) === k && !x.need.secret && !brUserOp(x)) ? k : "";
+}
+// 分頁牆標題列與讀屏念的那一句,跟回合狀態列同字
+function brWaitSay() { const k = brNeedWhat(); return t(k ? "act.need_user_" + k : "act.need_user"); }
 /* 搜尋分頁平常不進清單;在等用戶過驗證的期間當成一列 need 攤開(不算頁數、不進圖示疊——x.search 照舊是 true),
    驗證結束(過了、逾時、按了出口)就離開清單 */
 function brVerifyRow(id, on) {
@@ -297,6 +304,7 @@ function brAddRow(b, id) {
   b.ids.push(id);
   const tile = brTile(id); tile.style.animationDelay = (Math.min(b.ids.length - 1, 7) * 70) + "ms";
   b.wall.append(tile); brPaintHead(b);
+  if (typeof insWallOpen === "function") insWallOpen(b);
 }
 /* 一輪結束:進行中的卡本來就是一行,直接換成摘要列(`<details>`,點開是這一輪的那組格子) */
 function brFinish(b) {
@@ -321,8 +329,8 @@ function brPaintSum(b) {
   // canon 第 1 條的「已讀」口徑不動:格子照樣不打勾、圖示疊照樣只疊已讀
   const used = b.ids.map((id) => BR.tabs.get(id)).filter((x) => x && !x.search && !x.blocked && !x.fail && !x.relay).length;
   const txt = brEl("span");
-  if (read === 0 && used > 0) txt.append(t("br.summaryUsedPre"), brEl("b", "", String(used)), t("br.summaryPost"));
-  else txt.append(t("br.summaryPre"), brEl("b", "", String(read)), t("br.summaryPost"));
+  if (read === 0 && used > 0) txt.append(t("br.summaryUsedPre"), brEl("b", "", String(used)), t(used === 1 ? "br.summaryPostOne" : "br.summaryPost"));
+  else txt.append(t("br.summaryPre"), brEl("b", "", String(read)), t(read === 1 ? "br.summaryPostOne" : "br.summaryPost"));
   const chev = brEl("span", "cv7"); chev.setAttribute("aria-hidden", "true");   // 跟回合狀態列同一顆(app.css .cv7)
   s.append(favs, txt, chev);
 }
@@ -451,13 +459,14 @@ async function brExpand(id, reopened) {
   brObserve();
   if (typeof tvRepaintSlots === "function") tvRepaintSlots();
 }
-function brWall(b) {
+// auto = 找靈感那一輪自動打開的(renderer/inspiration.js):找完由它收起,不算用戶按的
+function brWall(b, auto) {
   if (typeof frLayout === "function") frLayout(true);   // 同 brExpand
   brLastBounds = ""; BR.sig = null; BR.wallBlock = null;
-  trackFeature("browser_wall");
+  if (!auto) trackFeature("browser_wall");
   brOverlay().hidden = false;
   window.blave.browserCollapse();
-  BR.exp = { mode: "wall", block: b };
+  BR.exp = { mode: "wall", block: b, auto: auto === true };
   brPaintOverlay(); BR.blocks.forEach(brPaintHead); brObserve();
 }
 async function brSnap(s, block) {
@@ -760,6 +769,7 @@ function brOnEvent(ev) {
       x.act = { kind: String(ev.kind || ""), ref: ev.ref, text: ev.text, box, at: Date.now() };
       if (Number(ev.vw) > 0 && Number(ev.vh) > 0) { x.vw = Number(ev.vw); x.vh = Number(ev.vh); }
       if (["click", "type", "press"].includes(x.act.kind)) x.used = true;   // 拿來操作的頁:不標「未讀」
+      if (["snapshot", "scroll"].includes(x.act.kind)) x.seen = true;   // 看過結構、捲過的頁也不標
       if (BR_NOTE_KINDS.includes(x.act.kind)) { x.note = x.act; setTimeout(() => brPaint(id), 2600); }   // 看大綱 / 讀連結 / 讀標題與日期 / 看頁面結構 / 按鍵:訊息槽寫一下就回去
       else x.ph = x.act.kind === "scroll" ? "read" : "act";
       break;
@@ -774,11 +784,11 @@ function brOnEvent(ev) {
       else { x.blocked = { kind: ev.kind === "domain" ? "domain" : "addr", reason: ev.reason || null, like: typeof ev.like === "string" ? ev.like : null, host: String(ev.detail || ""), url: typeof ev.url === "string" ? ev.url : "" }; }
       break;
     case "page_discarded": if (ev.snapshot_id) x.snap = ev.snapshot_id; if (BR.exp && BR.exp.mode === "one" && BR.exp.id === id) brExpand(id); return;
-    case "need_user": x.need = { kind: String(ev.kind || "action"), summary: String(ev.summary || ""), url: typeof ev.url === "string" ? ev.url : "" }; if (x.need.kind === "captcha") brVerifyRow(id, true); srSay(t("br.waiting")); if (typeof actApply === "function") setTimeout(() => actApply(true), 0); break;
+    case "need_user": x.need = { kind: String(ev.kind || "action"), summary: String(ev.summary || ""), url: typeof ev.url === "string" ? ev.url : "", secret: ev.secret === true, send: ev.send === true }; if (x.need.kind === "captcha") brVerifyRow(id, true); srSay(brWaitSay()); if (typeof actApply === "function") setTimeout(() => actApply(true), 0); break;
     case "page_closed": if (!x.need) return;   // 在等用戶的那一頁被關掉:沒有東西要等了,照 need_clear 收
     // falls through
     case "need_clear": x.need = null; brVerifyRow(id, false); if (typeof actApply === "function") setTimeout(() => actApply(true), 0); break;
-    case "user_takeover": x.user = true; if (!x.tracked && !x.tvd) { x.tracked = true; trackFeature("browser_takeover"); } if (typeof tvOnEvent === "function") tvOnEvent(ev); break;
+    case "user_takeover": x.user = true; if (!x.tracked && !x.tvd) { x.tracked = true; trackFeature("browser_takeover"); } if (typeof tvOnEvent === "function") tvOnEvent(ev); if (typeof actApply === "function" && brNeedsUser()) setTimeout(() => actApply(true), 0); break;
     case "handback": x.user = false; x.need = null; brVerifyRow(id, false); if (typeof actApply === "function") setTimeout(() => actApply(true), 0); break;
     case "thumb": if (typeof ev.dataURI === "string" && /^[A-Za-z0-9+/=]+$/.test(ev.dataURI)) x.thumb = "data:image/jpeg;base64," + ev.dataURI; break;
     case "search": if (x) {   // 搜尋結果頁不進清單、不算頁數、不進圖示疊(狀態列已經說了「正在搜尋:…」)
@@ -789,6 +799,7 @@ function brOnEvent(ev) {
     case "turn_sources": {
       const b = BR.cur; BR.cur = null;
       for (const r of (ev.tabs || []).concat(ev.sources || [])) if (r) brNoteFav(r.url, r.fav, r.plate);
+      if (b && typeof insWallClose === "function") insWallClose(b);
       if (b) { b.ids.slice().forEach((id) => brVerifyRow(id, false)); b.ids.forEach((id) => { const y = BR.tabs.get(id); if (y) { y.ended = true; brPaint(id); } }); brTakeSources(b, ev.tabs, ev.sources); brFinish(b); }
       brObserve(); return;
     }

@@ -25,6 +25,7 @@
 <link rel="stylesheet" href="apikey.css">
 <link rel="stylesheet" href="rules.css">
 <link rel="stylesheet" href="library.css">
+<link rel="stylesheet" href="inspiration.css">
 <link rel="stylesheet" href="planv3.css">
 <link rel="stylesheet" href="planbanner.css">
 <link rel="stylesheet" href="report-blocks.css">
@@ -112,10 +113,12 @@
       <!-- 雲端視角、沒有主機可看(沒主機 / 未登入 / 啟動中):入口與清單不畫,原位置放這一句(中欄的開通頁負責說明) -->
       <!-- 策略組合(配置／優化)在自動下單上面、圖示 chart-pie;自動下單換 zap(同網頁 #mg_nav / #pf_nav 的順序與圖示) -->
       <nav class="side-nav" id="side-nav">
+        <!-- 靈感捕捉(inspiration.js):策略庫從這一頁進去,側欄不另放一顆 -->
+        <button class="strat-row" id="ins-nav" type="button"><svg class="side-nav-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg><span class="strat-name" data-i18n="ins.nav"></span></button>
         <button class="strat-row" id="po-nav" type="button"><svg class="side-nav-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12c.552 0 1.005-.449.95-.998a10 10 0 0 0-8.953-8.951c-.55-.055-.998.398-.998.95v8a1 1 0 0 0 1 1z"/><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/></svg><span class="strat-name" data-i18n="po.nav"></span></button>
         <button class="strat-row" id="tr-nav" type="button"><svg class="side-nav-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg><span class="strat-name" data-i18n="tr.nav"></span></button>
-        <!-- 策略庫入口(spec-desktop-library §2):同一顆 .strat-row 解剖,icon 是 lucide library-big;內容由 library.js 畫 -->
-        <button class="strat-row" id="lib-nav" type="button"><svg class="side-nav-ic" viewBox="0 0 24 24" aria-hidden="true"><rect width="8" height="18" x="3" y="3" rx="1"/><path d="M7 3v18"/><path d="M20.4 18.9c.2.5-.1 1.1-.6 1.3l-1.9.7c-.5.2-1.1-.1-1.3-.6L11.1 5.1c-.2-.5.1-1.1.6-1.3l1.9-.7c.5-.2 1.1.1 1.3.6Z"/></svg><span class="strat-name" data-i18n="lib.nav"></span></button></nav>
+        <!-- 資料收集(userdata.js udNavPaint):總開關關著不出;有資料要處理時由它加上紅點 -->
+        <button class="strat-row" id="ud-nav" type="button" hidden><svg class="side-nav-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5a9 3 0 1 0 18 0a9 3 0 1 0-18 0"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg><span class="strat-name" data-i18n="ud.nav"></span></button></nav>
       <!-- 「策略」標題旁的 ＋:新增策略 modal(spec-desktop-0.1.6 §4;照雲端 #strat_add)。兩個視角都出;雲端沒主機時跟 #strat-head 一起被 envPaint 藏掉 -->
       <div class="strat-head" id="strat-head"><span class="label" data-i18n="ws.strategies"></span><button class="strat-add" id="strat-add" type="button" aria-haspopup="dialog" data-i18n-aria="ns.title"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button></div>
       <div class="strat-list" id="strat-list"><p class="pf-state" id="strat-empty" data-i18n="ws.noStrategies"></p></div>
@@ -280,13 +283,18 @@
         <!-- 雲端那一份還在路上 / 讀不到:點下去就換頁,這裡先放「載入中…」或讀不到 +〔重新查看〕(app.js rpBodyPaint) -->
         <div class="rp-panel" id="rp-wait" role="status" hidden></div>
       </div>
+      <!-- 靈感捕捉(spec inspiration-page-2026-12-29):渠道格與歷史由 inspiration.js 畫;歷史是空的整塊不出現 -->
+      <div class="ins" id="ins" role="region" aria-labelledby="ins-h" hidden>
+        <div class="ins-head"><h5 class="main-head-name" id="ins-h" tabindex="-1" data-i18n="ins.nav"></h5><button class="btn-fill" id="ins-find" type="button" aria-haspopup="dialog" data-i18n="ins.find" hidden></button></div>
+        <div class="hub"><div class="hub-g" id="ins-chs"></div><section class="hist" id="ins-hist" hidden></section></div>
+      </div>
       <!-- 策略庫(spec-desktop-library):中欄第五個視圖,清單 → 詳情兩層都在 #lib-body 裡、由 library.js 建
            (名稱 / 說明 / 標的是 api 來的字,一律 textContent)。誰該出現由 trade.js 的 envShowMain 決定 -->
       <div class="lib" id="lib" role="region" aria-labelledby="lib-h" hidden>
         <div class="lib-head" id="lib-head">
           <div class="lib-head-list" id="lib-head-list">
-            <h5 class="main-head-name" id="lib-h" tabindex="-1" data-i18n="lib.nav"></h5>
-            <!-- 說明句由 library.js libPaintDesc 畫(找點子開著時句尾接文字鈕;不用 data-i18n,換語言時 applyStatic 才不會把鈕洗掉) -->
+            <div class="lib-top"><button class="lib-back" id="lib-hub" type="button"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><span data-i18n="ins.nav"></span></button><h5 class="main-head-name" id="lib-h" tabindex="-1" data-i18n="lib.nav"></h5></div>
+            <!-- 說明句由 library.js libPaintDesc 畫(〔找靈感〕能用時句尾接文字鈕;不用 data-i18n,換語言時 applyStatic 才不會把鈕洗掉) -->
             <p class="lib-desc" id="lib-desc"></p>
             <div class="lib-tools">
               <!-- 市場選單(同網頁 #lib_mkt):觸發器 Outlined control、面板借 .ct-menu / .ct-mi＋列尾計數(library.js libPaintMkt) -->
@@ -374,9 +382,8 @@
             <p class="wc-alert" id="wf-alert" role="status" hidden></p>
             <div class="wc-fin-acts">
               <button class="btn-fill" id="wf-po" type="button" data-i18n="po.add" hidden></button>
-              <button class="wc-chip" id="wf-idea" type="button" data-i18n="idea.chip" hidden></button>
+              <button class="wc-chip" id="wf-idea" type="button" data-i18n="ins.nav"></button>
               <button class="wc-chip" id="wf-draw" type="button" data-i18n="wf.draw" hidden></button>
-              <button class="wc-chip" id="wf-lib" type="button" data-i18n="lib.nav"></button>
               <button class="wc-chip" id="wf-ns" type="button" data-i18n="ns.chip"></button>
             </div>
             <button class="wl-fold" id="wl-fold" type="button" aria-expanded="false" aria-controls="wl"><span data-i18n="wd.title"></span><span class="mp-chev" aria-hidden="true"></span></button>
@@ -732,6 +739,7 @@
     </div>
     <div class="del-body">
       <p class="lai-lede" id="lai-lede" data-i18n="lai.lede"></p>
+      <p class="cn-wait" id="lai-wait" role="status"></p>
       <div id="lai-rows"></div>
     </div>
     <div class="modal-foot lai-foot" id="lai-foot" hidden>
@@ -807,24 +815,27 @@
     <div class="modal-foot">
       <span class="foot-msg" id="ns-msg" role="status"></span>
       <span class="del-where" id="ns-where" hidden></span>
-      <span class="ns-lib-hint"><button type="button" class="btn-quiet" id="ns-lib" data-i18n="ns.libLink"></button></span>
+      <span class="ns-lib-hint"><button type="button" class="btn-quiet" id="ns-lib" data-i18n="ins.nav"></button></span>
       <span class="modal-btns"><button type="button" class="btn-out" id="ns-cancel" data-i18n="del.cancel"></button><button type="submit" class="btn-fill" id="ns-submit" data-i18n="ns.submit" disabled></button></span>
     </div>
   </form>
 </div>
 
-<!-- 上網找點子(spec-0.1.13 §5.2;殼照 #ns-modal 搬:.scrim + form.set-modal.del-modal 440,接線在 newstrategy.js)。只在這台電腦視角開得出來,所以沒有雲端記號。
-     市場三選一 + 方向(選填)+ 即時預覽句(.cf-quote)+ 誠實句(不會下單;引擎是 Blave AI 才接費用句) -->
+<!-- 找靈感(spec inspiration-page-2026-12-29 §2.5;殼照 #ns-modal,接線在 newstrategy.js)。只在這台電腦視角開得出來,所以沒有雲端記號。
+     由上到下:在哪裡找(可複選)、帳號提醒、市場、方向、Blave AI 的費用句 -->
 <div class="scrim" id="idea-scrim" role="dialog" aria-modal="true" aria-labelledby="idea-title" hidden>
   <form class="set-modal del-modal" id="idea-modal">
     <div class="modal-head">
-      <h6 id="idea-title" data-i18n="idea.title"></h6>
+      <h6 id="idea-title" data-i18n="ins.find"></h6>
       <button type="button" class="modal-close" id="idea-close" data-i18n-aria="set.close">✕</button>
     </div>
     <div class="modal-body">
+      <!-- 渠道勾選由 newstrategy.js 照 INS_CH 畫 -->
+      <div class="fld"><span class="fld-l" id="idea-chs-l" data-i18n="ins.where"></span><div class="chs" id="idea-chs" role="group" aria-labelledby="idea-chs-l"></div></div>
+      <p class="ns-hint" id="idea-acct" data-i18n="ins.acctHint" hidden></p>
       <div class="fld"><span class="fld-l" id="idea-mkt-l" data-i18n="idea.mkt"></span>
         <div class="lib-seg idea-seg" id="idea-mkt" role="group" aria-labelledby="idea-mkt-l">
-          <button type="button" data-mkt="crypto" aria-pressed="false" data-i18n="lib.mkt.crypto"></button>
+          <button type="button" data-mkt="crypto" aria-pressed="false" data-i18n="cx.group.crypto"></button>
           <button type="button" data-mkt="tw" aria-pressed="false" data-i18n="lib.mkt.tw"></button>
           <button type="button" data-mkt="txf" aria-pressed="false" data-i18n="lib.mkt.txf"></button>
           <button type="button" data-mkt="us" aria-pressed="false" data-i18n="lib.mkt.us"></button>
@@ -832,12 +843,11 @@
         </div>
       </div>
       <label class="fld"><span class="fld-l"><span data-i18n="idea.topic"></span><span class="opt" id="idea-opt"></span></span><input class="f-input txt" id="idea-topic" name="topic" maxlength="40" autocomplete="off" data-i18n-ph="idea.topicPh"></label>
-      <div class="fld"><span class="fld-l" data-i18n="ns.previewLabel"></span><div class="cf-quote" id="idea-preview" aria-live="polite"></div></div>
       <p class="ns-hint" id="idea-hint"></p>
     </div>
     <div class="modal-foot">
       <span class="foot-msg" id="idea-msg" role="status"></span>
-      <span class="modal-btns"><button type="button" class="btn-out" id="idea-cancel" data-i18n="del.cancel"></button><button type="submit" class="btn-fill" id="idea-submit" data-i18n="ns.submit"></button></span>
+      <span class="modal-btns"><button type="button" class="btn-out" id="idea-cancel" data-i18n="del.cancel"></button><button type="submit" class="btn-fill" id="idea-submit" data-i18n="ins.go"></button></span>
     </div>
   </form>
 </div>
@@ -930,6 +940,7 @@
 <script src="report-sharelist.js"></script>
 <script src="report-pdf.js"></script>
 <script src="newstrategy.js"></script>
+<script src="dayaccts.js"></script>
 <script src="trade.js"></script>
 <script src="capital.js"></script>
 <script src="president.js"></script>
@@ -942,6 +953,7 @@
 <script src="handoff.js"></script>
 <script src="export.js"></script>
 <script src="library.js"></script>
+<script src="inspiration.js"></script>
 <script src="app.js"></script>
 <script src="suggest.js"></script>
 <script src="planv3.js"></script>

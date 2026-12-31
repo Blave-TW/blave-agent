@@ -51,7 +51,8 @@ function ansTurnEnd(ok) {
   // 用分號接:選項自己可能有頓號、逗號,用同一個符號接會聽成更多個選項(設計稽核 0.1.59 S1)
   srSay(t("ans.say", { s: said.join(LANG === "en" ? "; " : "；") }));
 }
-function ansBuild(items, def) {
+// on(第幾顆) = 別的模組借這排鈕(找靈感的結果,renderer/inspiration.js);不帶就是答案鈕,按了送出那句
+function ansBuild(items, def, on) {
   const el = document.createElement("div");
   el.className = "ans";
   el.setAttribute("role", "group");
@@ -70,7 +71,7 @@ function ansBuild(items, def) {
     const b = document.createElement("button");
     b.type = "button"; b.className = "ans-btn" + (i + 1 === def ? " is-default" : ""); b.textContent = s;
     if (mark && i + 1 === def) b.setAttribute("aria-describedby", mark.id);
-    b.addEventListener("click", () => ansSend(el, i));
+    b.addEventListener("click", () => (on ? on(i) : ansSend(el, i)));
     el.appendChild(b);
   });
   // 欄寬變了(拖分隔條、視窗縮放)重量一次;藏起來的分頁寬 0,不量
@@ -101,6 +102,7 @@ function ansSend(el, i) {
 /* 結算(同 form.js 的三段式):sendDraft 清空輸入框之前記快照,回合真的送出去才收掉並記。msg = null:別的裝置開的回合,只收不記 */
 function ansSnap(msg) { ANS.inflight = ANS.live ? { msg, pos: 0, n: ANS.items.length } : null; }
 function ansSettle(msg) {
+  if (typeof insSettle === "function") insSettle();   // 找靈感的結果鈕同一個時機收掉(renderer/inspiration.js)
   const inf = ANS.inflight, had = !!ANS.live;
   ANS.inflight = null;
   ansDrop();

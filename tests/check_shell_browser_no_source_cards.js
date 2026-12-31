@@ -62,7 +62,7 @@ ok("CSS 的 .src / .srcs 規則清掉", !/(^|[\s,])\.srcs?\b/m.test(css));
   T.set("t1", { id: "t1", url: "https://t1.example/b", ph: "done", readEver: true });
   const b = block(["t1"]);
   F.brTakeSources(b, [{ id: "t1", snapshot_id: null, status: "done" }], [{ id: "t1", url: "https://t1.example/a", snapshot_id: "SA" }]);
-  ok("讀完導覽走沒再讀:補一列 A、原格不算已讀 → 讀了 1 頁、已讀 1 列", b.ids.length === 2 && !T.get("t1").readEver && readRows(F, b) === 1 && /\[br\.summaryPre\]1\[br\.summaryPost\]/.test(sum(F, b)));
+  ok("讀完導覽走沒再讀:補一列 A、原格不算已讀 → 讀了 1 頁、已讀 1 列", b.ids.length === 2 && !T.get("t1").readEver && readRows(F, b) === 1 && /\[br\.summaryPre\]1\[br\.summaryPostOne\]/.test(sum(F, b)));
 }
 // ---- 2c. 主行程記了來源、renderer 沒收到 page_done(沒有分頁紀錄時):認那一格,不補重複的列
 {

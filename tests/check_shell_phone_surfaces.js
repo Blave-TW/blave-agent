@@ -99,7 +99,7 @@ const t = (k, v) => (v ? k + JSON.stringify(v) : TPL[k] || k);
     && s3.textContent === 'ph.syncFail{"n":12,"m":48}ph.retry' && byId(s3, "ph-retry") && s4.textContent === "ph.syncFail0ph.retry" && s5.textContent === 'ph.syncing{"n":12,"m":48}' && s7.hidden === true && s1.getAttribute("role") === "status");
   ok("同步中數字變的那幾次不念(aria-live off),開始那一次照念", s6.getAttribute("aria-live") === "off" && s5.getAttribute("aria-live") === null);
   ok("needVerify 那一句與〔重新驗證〕拿掉(打開不再過驗證碼)", !st({ needVerify: true }).textContent && !/needVerify|ph-verify|phReverify/.test(app));
-  const iso = (d, h, mi) => new Date(2026, 9, d, h, mi).toISOString();
+  const iso = (d, h, mi) => new Date(new Date().getFullYear(), 9, d, h, mi).toISOString();   // 今年的:清單不寫年份(跨年那條在上面用固定的 now 驗)
   const phones = [{ device_id: "a".repeat(32), platform: "ios", label: "iPhone 15", last_used_at: iso(30, 13, 0) }, { device_id: "b".repeat(32), platform: "android", label: "", last_used_at: null }];
   S.set({ PH: { visible: true, signedIn: true, on: true, pending: false, sync }, PH_ERR: "", PH_PHONES: { ok: true, phones } });
   const on = S.phBlock(mk), grp = byCls(on, "ph-grp")[0], rowsEl = byCls(on, "ph-row");

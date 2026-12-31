@@ -132,10 +132,7 @@ msgid "OAUTH_CANCELLED"
 msgstr "已取消。要用 Blave AI 再按一次。"
 
 msgid "OAUTH_TIMEOUT"
-msgstr "授權逾時（5 分鐘）。"
-
-msgid "OAUTH_STATE_MISMATCH"
-msgstr "回來的授權跟這次請求對不上，已擋下。"
+msgstr "授權逾時（30 分鐘）。"
 
 msgid "OAUTH_NO_CODE"
 msgstr "瀏覽器回來了，但沒有帶授權碼。"
@@ -249,6 +246,9 @@ msgstr "正在讀"
 msgid "act.web_read_many"
 msgstr "正在讀 {n} 個網頁"
 
+msgid "act.web_read_many_one"
+msgstr "正在讀 {n} 個網頁"
+
 msgid "act.web_act"
 msgstr "正在操作"
 
@@ -318,6 +318,12 @@ msgstr "正在寫程式"
 msgid "act.need_user"
 msgstr "等你操作"
 
+msgid "act.need_user_submit"
+msgstr "等你按送出"
+
+msgid "act.need_user_action"
+msgstr "等你按這一步"
+
 # 展開的步驟清單:做完的步驟用完成式(對應 act.*;出錯的那一步不換)。缺 key 時畫面退回 act.*
 msgid "step.unknown"
 msgstr "處理"
@@ -332,6 +338,9 @@ msgid "step.web_read"
 msgstr "讀"
 
 msgid "step.web_read_many"
+msgstr "讀 {n} 個網頁"
+
+msgid "step.web_read_many_one"
 msgstr "讀 {n} 個網頁"
 
 msgid "step.web_act"
@@ -1223,6 +1232,15 @@ msgstr "這一輪步驟超過上限，停在半路。上面已經執行的步驟
 msgid "kf.net"
 msgstr "連不到模型服務，這一輪沒有跑。檢查網路後再送一次。"
 
+msgid "kf.timeEnd"
+msgstr "這一輪超過 35 分鐘，先停在這裡。沒做完的，說一聲就接著做。"
+
+msgid "kf.time"
+msgstr "這一輪超過 35 分鐘，停在半路。上面的步驟已經執行，最後一步可能只做到一半。"
+
+msgid "kf.timeBare"
+msgstr "這一輪超過 35 分鐘，還沒回覆就停了。你剛才的要求可能只做完一部分。"
+
 msgid "kf.check"
 msgstr "確認做到哪"
 
@@ -1280,6 +1298,10 @@ msgstr "已改用 {name}，可以開始了。"
 # 連結本機 AI 的 modal 標題下那一行:講誰收錢,不講要不要錢(不寫免費:Claude Code 要付費方案,那是他自己的帳號)
 msgid "lai.lede"
 msgstr "走你自己的帳號，Blave 不收 AI 費用。"
+
+# 同一個框,等 Blave 登入時那一行:兩列是別家的 AI,寫明是 Blave 的登入頁
+msgid "lai.wait"
+msgstr "已在瀏覽器開啟 Blave 登入頁"
 
 # 那個 modal 裡沒裝的那一列(文字鈕):外開官方安裝頁
 msgid "lai.install"
@@ -1697,6 +1719,22 @@ msgstr "OKX 帳戶模式不支援合約。到 OKX 設定 → 帳戶模式，改�
 msgid "cx.err.coinwSplit"
 msgstr "這個 CoinW 帳戶是分倉模式，沒有儲存。到 CoinW 把倉位模式改成合倉，再連一次。"
 
+# KuCoin 連接被擋(lib/account_kucoin 的標記 → trade.js CX_KUCOIN_TEXT)
+msgid "cx.err.kucoinUta"
+msgstr "還不支援 KuCoin 統一帳戶（UTA），這把金鑰沒有儲存。請改用經典帳戶或其他交易所。"
+
+msgid "cx.err.kucoinKey"
+msgstr "這把金鑰 Blave 不能用，沒有儲存。照步驟 1 重建一把，再連一次。"
+
+msgid "cx.err.kucoinSite"
+msgstr "只收 KuCoin 國際站的金鑰，沒有儲存。"
+
+msgid "cx.err.kucoinRegion"
+msgstr "KuCoin 因地區限制拒絕這次連線，沒有儲存。"
+
+msgid "cx.note.kucoinCloud"
+msgstr "雲端主機在新加坡，KuCoin 條款不開放當地連線。KuCoin 可能不收單或限制帳戶，遇到請自己到 KuCoin app 平倉。"
+
 # Bitget 拒收沒驗過的帳戶類型(lib/account_bitget 的句子 → trade.js cxBitgetModeErr)
 msgid "cx.err.bitgetUta"
 msgstr "還不支援 Bitget 統一帳戶（UTA），這把金鑰沒有儲存。請改用經典帳戶或其他交易所。"
@@ -2014,6 +2052,9 @@ msgstr "{sym} 沒有送出：金額可能低於交易所最低"
 msgid "tr.err.symbol"
 msgstr "{sym} 沒有下單：交易所找不到這個合約，或它暫停交易。已下架的話，請 agent 換到別的合約。"
 
+msgid "tr.err.region"
+msgstr "{sym} 沒有下單：{venue} 因地區限制不收單。"
+
 # 股票等永續要先簽協議或接受聲明([order_reject:stock_agreement],三家做法不同;同 lib/order_<交易所>.py 的中文句)
 msgid "tr.err.agreeBinance"
 msgstr "{sym} 沒有下單：Binance 股票永續協議還沒簽。跟 agent 說「幫我簽 Binance 股票永續協議」。簽完約 1 小時內自動再下。"
@@ -2035,6 +2076,10 @@ msgstr "{sym} 沒有下單：還不支援 Bitget 統一帳戶（UTA）。請改�
 # 同上,下單被拒
 msgid "tr.err.bitgetCopyKey"
 msgstr "{sym} 沒有下單：這是跟單或帶單帳戶。用一般帳戶在「API 管理」建交易金鑰，勾讀取與交易、不勾提領。"
+
+# kucoin-copy-2026-12-29 2.2
+msgid "tr.err.kucoinUta"
+msgstr "{sym} 沒有下單：還不支援 KuCoin 統一帳戶（UTA）。請改綁經典帳戶或其他交易所。"
 
 msgid "tr.err.key"
 msgstr "{sym} 沒有下單：交易所拒絕這把金鑰。到「自動下單 › 設定」看帳戶狀態，有「重新測試」就按。"
@@ -2918,6 +2963,9 @@ msgstr "缺匯率"
 msgid "tr.ov.inclPaper"
 msgstr "含模擬帳戶"
 
+msgid "tr.ov.exclPaper"
+msgstr "不含模擬帳戶"
+
 msgid "tr.ov.ccyAria"
 msgstr "顯示幣別 {c}"
 
@@ -2958,12 +3006,9 @@ msgstr "全部"
 msgid "tr.ov.emptyBaseline"
 msgstr "這段期間沒有紀錄。"
 
-# 這台電腦只記一個帳戶的權益(trade.js trOvRecGo):全部帳戶那一頁「組合績效」旁的鈕與標題提示;{name} = 帳戶名
+# 總覽帳戶表的帳戶名(trade.js trAcctTbl):滑過與讀屏的字;{name} = 帳戶名
 msgid "tr.ov.recGo"
 msgstr "看「{name}」"
-
-msgid "tr.ov.recGoTip"
-msgstr "這台電腦只記錄「{name}」。"
 
 # 標題提示:紀錄還不到兩筆時,多久記一次收在這裡(本機要電腦版開著,雲端是主機自己記)
 msgid "tr.ov.recTip"
@@ -4465,28 +4510,31 @@ msgid "priv.c.feat.3"
 msgstr "從策略庫用一支策略時，記它要不要 Blave 資料"
 
 msgid "priv.c.feat.4"
-msgstr "送出找點子時，記從哪個入口送出"
+msgstr "找靈感：記入口、勾的渠道、存到幾個點子、按了哪種鈕"
 
 msgid "priv.c.feat.5"
-msgstr "換策略庫排序時，記選了哪一種"
+msgstr "找靈感：不含點子內容、網址與你填的方向"
 
 msgid "priv.c.feat.6"
-msgstr "在策略庫購買時，記走到哪一步與結果類別"
+msgstr "換策略庫排序時，記選了哪一種"
 
 msgid "priv.c.feat.7"
-msgstr "回覆好了的系統通知：有沒有跳出、有沒有被點開"
+msgstr "在策略庫購買時，記走到哪一步與結果類別"
 
 msgid "priv.c.feat.8"
-msgstr "不含對話標題與內容"
+msgstr "回覆好了的系統通知：有沒有跳出、有沒有被點開"
 
 msgid "priv.c.feat.9"
+msgstr "不含對話標題與內容"
+
+msgid "priv.c.feat.10"
 msgstr "選主要市場時，記選了哪一個"
 
 msgid "priv.c.stuck.h"
 msgstr "卡在哪一步"
 
 msgid "priv.c.stuck.1"
-msgstr "回合失敗、連不上 AI、策略庫用不了的原因類別"
+msgstr "回合失敗或到時間上限、連不上 AI、策略庫用不了的原因類別"
 
 msgid "priv.c.stuck.2"
 msgstr "綁卡／儲值提示有沒有出現與按下、回來後能不能用"
@@ -4533,6 +4581,12 @@ msgstr "開 app 時有新版待裝，記裝了沒、原因類別、上次怎麼�
 # 0.2.13 feature_used 的 hd_first_bind(連接帳戶先暫停的說明)
 msgid "priv.c.stuck.15"
 msgstr "連接帳戶先暫停的說明出現時記一次，不含帳戶、交易所、策略"
+
+msgid "priv.c.stuck.16"
+msgstr "畫面或顯示程序當掉時，另記原因類別與結束代碼"
+
+msgid "priv.c.stuck.17"
+msgstr "畫面或顯示程序當掉時，也記是不是第二份 app、有無硬體加速"
 
 msgid "priv.c.auth.h"
 msgstr "登入與金鑰"
@@ -4601,7 +4655,7 @@ msgid "priv.never.6"
 msgstr "事件紀錄不含 IP 位址"
 
 msgid "priv.fine"
-msgstr "紀錄保留 25 個月。送不出去就丟掉，不影響任何功能。"
+msgstr "紀錄保留 25 個月。送不出去也不影響任何功能。"
 
 msgid "priv.kept"
 msgstr "登入中仍會送「已關閉」和版號，用來停寄提醒信、判斷功能能不能用。之前的紀錄保留 25 個月。"
@@ -4688,6 +4742,7 @@ msgstr "{venue} 拒絕這把金鑰，沒有儲存。可能是白名單少了 IP�
 msgid "cx.chk.unknownV"
 msgstr "{venue} 回了看不懂的帳戶資料，沒有儲存。過幾分鐘再試。"
 
+# kucoin-copy-2026-12-29 2.3:KuCoin 的金鑰版本太新時用這句
 msgid "cx.chk.noCheckV"
 msgstr "這一版還不能在這台電腦檢查 {venue} 的金鑰，沒有儲存。先更新 Blave 再試。"
 
@@ -4699,10 +4754,10 @@ msgid "cx.chk.secret"
 msgstr "Secret Key 對不上 API Key，沒有儲存。重貼 Secret，找不到就重建金鑰（它只在建立時顯示一次）。"
 
 msgid "cx.chk.clock"
-msgstr "這台電腦的時間跟 Binance 差太多，沒辦法檢查，沒有儲存。到系統設定打開「自動設定時間」，再連一次。"
+msgstr "這台電腦的時間跟 {venue} 差太多，沒辦法檢查，沒有儲存。到系統設定打開「自動設定時間」，再連一次。"
 
 msgid "cx.chk.clock.win"
-msgstr "電腦時間跟 Binance 差太多，沒有儲存。到 Windows 設定 › 時間與語言 › 日期和時間，打開「自動設定時間」再連一次。"
+msgstr "電腦時間跟 {venue} 差太多，沒有儲存。到 Windows 設定 › 時間與語言 › 日期和時間，打開「自動設定時間」再連一次。"
 
 msgid "cx.chk.rate"
 msgstr "Binance 暫時限制了這個 IP 的請求，沒辦法檢查，沒有儲存。請等幾分鐘再試。連續重試會讓限制變長。"
@@ -5979,6 +6034,9 @@ msgstr "雲端主機沒有更新，什麼都沒動。再按一次「更新雲端
 
 msgid "up.done.failedPartial"
 msgstr "雲端主機沒更新完成。再按一次「更新雲端主機」就會接著做。"
+
+msgid "up.done.kucoinSelf"
+msgstr "雲端主機沒有更新，什麼都沒動。更新會停掉你自己接的 KuCoin，請聯絡客服。"
 
 msgid "up.err.noGit"
 msgstr "雲端主機少了更新要用的元件，請聯繫我們。"
@@ -7535,9 +7593,6 @@ msgstr "將送出到對話的訊息"
 msgid "ns.previewEmpty"
 msgstr "—"
 
-msgid "ns.libLink"
-msgstr "看策略庫的現成策略"
-
 # 新增策略框的範例列(newstrategy.js NS_EX):三組名稱與邏輯四個市場共用,標的與週期在 NS_EX_SYM;字同 rpt.new.examples
 msgid "ns.ex"
 msgstr "範例："
@@ -7637,22 +7692,75 @@ msgstr "這一小時付不出資料費，儲值後馬上恢復。"
 msgid "lib.why.unknown"
 msgstr "現在查不到帳號的資料狀態。"
 
-# ── 上網找點子(spec-0.1.13 §5、§7;只在這台電腦視角)。idea.mkt.any 是空字串:.po 的空 msgstr 等於沒翻,所以不進表,由 newstrategy.js 代空字串 ──
-msgid "idea.chip"
-msgstr "上網找點子"
+# ── 靈感捕捉(spec inspiration-page-2026-12-29 §10)。叫「找靈感」的一律開框,叫「靈感捕捉」的一律開那一頁 ──
+msgid "ins.nav"
+msgstr "靈感捕捉"
+
+msgid "ins.find"
+msgstr "找靈感"
+
+msgid "ins.web"
+msgstr "網頁"
+
+msgid "ins.where"
+msgstr "在哪裡找"
+
+msgid "ins.go"
+msgstr "開始找"
+
+# 找靈感框送出的那句。en 的 {mkt} 尾端帶一個空白、{topic} 前面帶一個空白(句子本身不留空白)
+msgid "ins.msg"
+msgstr "在{ch}找 {n} 個{mkt}可以回測的策略點子{topic}"
+
+# 只勾策略庫、那個市場 0 支時的框底句;{mkt} 用 idea.mkt.* 去掉括號
+msgid "ins.none"
+msgstr "策略庫沒有{mkt}的策略。"
+
+# 只勾策略庫時的費用句(不開網頁,少後半句);其餘用 idea.cost
+msgid "ins.costLib"
+msgstr "這一輪按 Blave AI 的用量從餘額扣。"
+
+msgid "ins.acctHint"
+msgstr "agent 會用你的帳號翻頁找內容。有些網站不允許，帳號可能被停用。"
+
+msgid "ins.hasPlan"
+msgstr "有方案"
+
+msgid "ins.noPlan"
+msgstr "沒方案"
+
+msgid "ins.h.idea"
+msgstr "點子"
+
+msgid "ins.h.src"
+msgstr "來源"
+
+msgid "ins.h.date"
+msgstr "日期"
+
+msgid "ins.gone"
+msgstr "原文已不在"
+
+msgid "ins.deleted"
+msgstr "已刪除"
+
+msgid "ins.undo"
+msgstr "復原"
+
+msgid "ins.histErr"
+msgstr "歷史這次讀不到。"
+
+# 結果下面的鈕,按了送出這句;name 是主行程存下來的短名
+msgid "ins.bt"
+msgstr "回測 {name}"
+
+# 名字接動作或結果:「刪除：…」「TradingView：畫線回測」「DOGE 急跌反彈：下載不到…」
+msgid "ins.pair"
+msgstr "{a}：{b}"
 
 # 首頁籤:打開用戶自己的 TradingView 圖表(welcome.js)
 msgid "wf.draw"
 msgstr "畫線回測"
-
-msgid "idea.descLead"
-msgstr "沒有合適的，"
-
-msgid "idea.link"
-msgstr "請 agent 上網找點子"
-
-msgid "idea.title"
-msgstr "上網找策略點子"
 
 msgid "idea.mkt"
 msgstr "市場"
@@ -7670,12 +7778,8 @@ msgid "idea.topicPh"
 msgstr "例如：資金費率、開盤區間突破、外資連買"
 
 msgid "idea.cost"
-msgstr "這一輪按 Blave AI 的用量從餘額扣，讀的網頁越多用量越大。"
+msgstr "這一輪按 Blave AI 的用量從餘額扣，讀的頁越多用量越大。"
 
-msgid "idea.msg"
-msgstr "上網幫我找 3 個{mkt}可以回測的策略點子{topic}。每個用一兩句講邏輯，標出會影響我挑選的提醒，並附來源網址；所有點子共通的事開頭講一次就好。進出場細節等我挑了再給。最後推薦一個，讓我挑一個開始回測。先不要寫程式，也不要給今天的多空判斷。"
-
-# en 的 {mkt} 尾端帶一個空白、{topic} 前面帶一個空白(句子本身不留空白)
 msgid "idea.mkt.crypto"
 msgstr "加密貨幣"
 
@@ -7704,10 +7808,7 @@ msgid "br.unread"
 msgstr "未讀"
 
 msgid "br.unread.stat"
-msgstr "載入正常，agent 沒讀這一頁"
-
-msgid "br.waiting"
-msgstr "等你操作"
+msgstr "agent 開過這一頁，沒有細讀"
 
 msgid "br.queued"
 msgstr "排隊 {n}"
@@ -7725,6 +7826,9 @@ msgid "br.summaryUsedPre"
 msgstr "用了 "
 
 msgid "br.summaryPost"
+msgstr " 頁"
+
+msgid "br.summaryPostOne"
 msgstr " 頁"
 
 msgid "br.loading"
@@ -7768,6 +7872,9 @@ msgstr "要登入"
 
 msgid "br.need.submit"
 msgstr "要送出"
+
+msgid "br.need.action"
+msgstr "要按一下"
 
 msgid "br.need.captcha"
 msgstr "搜尋要過機器人驗證"
@@ -11337,6 +11444,9 @@ msgstr "勾讀取和合約交易，不勾提領。"
 msgid "cx.perm.coinw"
 msgstr "建好後編輯權限，勾合約交易，不勾提領。"
 
+msgid "cx.perm.kucoin"
+msgstr "選 API 交易，勾一般和合約，不勾提領。"
+
 msgid "cx.perm"
 msgstr "勾讀取和交易，不勾提領。"
 
@@ -12202,6 +12312,13 @@ msgstr "還是查不到結果，這個標的仍暫停開倉，這筆也不重送
 msgid "tm.evUnconfirmedNote"
 msgstr "這筆單可能已經成交，不要手動補單。查到結果前，這個標的暫停開倉，這筆也不重送。"
 
+# 富邦的單過了等的時間還是查不到(trOverdueKey);標題用 tr.ov.evUnconfirmedStuck
+msgid "tr.err.overdueClose"
+msgstr "一直查不到這筆平倉有沒有成交，新倉和平倉先停。到富邦 app 看過委託，要平就在那裡平。"
+
+msgid "tr.err.overdueEntry"
+msgstr "一直查不到這筆新倉有沒有成交，新倉和平倉先停。到富邦 app 看過委託，要平就在那裡平。"
+
 # 台灣券商的平倉結果不明(trCloseWaitsSay):第一句 + 後半句。部位列、事件列、通知同一句;Halted = 下單停著,不講會再送
 msgid "tr.err.closeMayFilled"
 msgstr "這筆平倉可能已經成交。"
@@ -12574,6 +12691,9 @@ msgstr "部位可能已經沒有停損，能掛時 Blave 會自動補。價格�
 msgid "tr.ov.evProtectRejectedPastNote"
 msgstr "價格已越過觸發價，Blave 現在不會補掛。要平倉請到交易所平，要留著請 agent 換價位重掛。"
 
+msgid "tr.ov.evProtectMissingRegionNote"
+msgstr "{venue} 因地區限制不收停損單。"
+
 msgid "tr.ov.evProtectRejectedReplacedNote"
 msgstr "部位還在，已照可平的數量補掛。補掛的單可能再被拒，要確認請 agent 查。"
 
@@ -12691,17 +12811,30 @@ msgstr "在交易所改的 {user_price} 已改回 {price}。要換價格，跟 a
 msgid "tr.ov.evProtectPutBackBareNote"
 msgstr "價格在交易所被改過。要換價格，跟 agent 說。"
 
-msgid "tr.ov.evProtectEnlarged"
-msgstr "CoinW 停損比 Blave 的部位大"
-
 msgid "tr.ov.evProtectEnlargedNote"
 msgstr "{price} 那張先前被改成 {n}，觸發時可能平到你自己的部位。到交易所 app 改成 {to}。"
 
-msgid "tr.ov.evProtectLargerPaused"
-msgstr "CoinW {stop}比 Blave 的部位大"
-
 msgid "tr.ov.evProtectLargerPausedNote"
 msgstr "{price} 那張還是 {n}，可能平到你自己的部位。到交易所 app 把它改成 {to}，別撤掉或另外掛。"
+
+msgid "tr.ov.evProtectManyNote"
+msgstr "{price} 的 {count} 筆合計還是 {n}，可能平到你自己的部位。到交易所 app 撤到合計不超過 {to}，別另外掛。"
+
+msgid "tr.ov.evProtectManyWasNote"
+msgstr "{price} 的 {count} 筆掛的時候合計 {n}，可能平到你自己的部位。到交易所 app 看，超過 {to} 就撤到不超過，別另外掛。"
+
+msgid "tr.ov.evProtectOneNote"
+msgstr "{price} 那筆還是 {n}，可能平到你自己的部位。到交易所 app 撤掉、別另外掛，撤掉後沒有停損。"
+
+msgid "tr.ov.evProtectOneWasNote"
+msgstr "{price} 那筆掛的時候是 {n}，可能平到你自己的部位。到交易所 app 撤掉、別另外掛，撤掉後沒有停損。"
+
+# 事件列與系統通知:Blave 平倉或停損觸發後,KuCoin 把用戶自己掛的平倉單撤掉或改小(trade.js trEventText、main.js p1Sync close_order_cut);改小的只進事件列
+msgid "tr.ov.evCloseCut"
+msgstr "KuCoin 撤掉或改小了你掛的平倉單"
+
+msgid "tr.ov.evCloseCutNote"
+msgstr "到 KuCoin app 看還剩多少。要補的話，只掛你自己的數量。"
 
 msgid "tr.ov.evProtectNotPlaced"
 msgstr "{stop}可能沒掛上"
@@ -12729,6 +12862,15 @@ msgstr "部位有一部分沒有停損"
 
 msgid "tr.ov.evProtectShortFiredNote"
 msgstr "{price} 那張只平掉 {n}，還剩 {qty}。到交易所 app 掛停損或平掉。"
+
+msgid "tr.ov.evProtectClosed"
+msgstr "停損沒平掉，Blave 已補平"
+
+msgid "tr.ov.evProtectClosedNote"
+msgstr "{price} 那張停損沒有平完，Blave 已用市價平掉 {qty}。價格可能跟停損不同。"
+
+msgid "tr.ov.evProtectUnfilledNote"
+msgstr "{price} 那張{stop}觸發了，但沒有平完。"
 
 msgid "tr.ov.evProtectLeftSize"
 msgstr "{stop}數量要你自己改"
@@ -12868,6 +13010,12 @@ msgstr "Blave 會繼續補，補上會通知你。"
 msgid "tm.evProtectMissingPaused"
 msgstr "下單暫停中，按「啟動下單」之後 Blave 才會補掛。"
 
+msgid "tm.evProtectMissingPast"
+msgstr "價格已越過觸發價，Blave 現在不會補掛。"
+
+msgid "tm.evProtectMissingRegion"
+msgstr "{venue} 因地區限制不收停損單。請自己到 {venue} app 平倉，只平掉 Blave 那一份。"
+
 msgid "tm.evProtectMissingFix"
 msgstr "要馬上處理，到 {venue} 平倉。"
 
@@ -12975,6 +13123,15 @@ msgstr "平掉 {n}，Blave 的部位還剩 {qty}，沒有停損。"
 
 msgid "tm.evProtectShortFiredFix"
 msgstr "Blave 不會補掛，請到 {venue} app 自己掛停損，或把這 {qty} 平掉。"
+
+msgid "tm.evProtectUnfilled"
+msgstr "{venue} 上 {symbol} {side}，{price} 那張{stop}觸發了，但沒有平完。"
+
+msgid "tm.evProtectUnfilledLeft"
+msgstr "Blave 的部位還剩 {qty}，沒有停損。"
+
+msgid "tm.evProtectUnfilledFix"
+msgstr "急著出場，就到 {venue} app 只平掉 Blave 那一份。"
 
 msgid "tm.evProtectShortBare"
 msgstr "{venue} 上 {symbol} {side}有一部分沒有停損。"
@@ -13096,11 +13253,77 @@ msgstr "{price} 那張{stop}先前被改成 {n}，Blave 的部位只剩 {qty}，
 msgid "tm.evProtectEnlargedFix"
 msgstr "Blave 不會改。只要停損 Blave 那份，就到 {venue} app 改成 {qty}。"
 
+msgid "tm.evProtectClosed"
+msgstr "{venue} 上 {symbol} {side}，{price} 那張{stop}沒有平完，Blave 已用市價平掉 {qty}。"
+
+msgid "tm.evProtectClosedPrice"
+msgstr "價格可能跟停損不同。"
+
+msgid "tm.evProtectNoTpTitle"
+msgstr "{venue} 沒有掛停利"
+
+msgid "tm.evProtectNoTp"
+msgstr "Blave 在 {venue} 只掛停損。要停利，請 agent 改成策略自己判斷。"
+
 msgid "tm.evProtectLargerPausedTitle"
 msgstr "{venue} {stop}比 Blave 的部位大"
 
 msgid "tm.evProtectLargerPausedNo"
 msgstr "下單暫停中，Blave 不會去改。"
+
+msgid "tm.evProtectManyShrank"
+msgstr "{venue} 上 {symbol} {side}變小了，停損還沒改小，Blave 每輪會再試。"
+
+msgid "tm.evProtectManyFrozen"
+msgstr "{venue} 上 {symbol} {side}變小了，下單暫停中，Blave 不會改停損。"
+
+msgid "tm.evProtectManyUnread"
+msgstr "{venue} 上 {symbol} {side}變小了，但 Blave 讀不到停損單，每輪會再試。"
+
+msgid "tm.evProtectMany"
+msgstr "{price} 的 {count} 筆停損合計 {n}，Blave 的部位只剩 {qty}，觸發時可能平到你自己的部位。"
+
+msgid "tm.evProtectManyWas"
+msgstr "{price} 的 {count} 筆停損掛的時候合計 {n}，Blave 的部位只剩 {qty}，觸發時可能平到你自己的部位。"
+
+msgid "tm.evProtectManyFix"
+msgstr "要馬上處理，到 {venue} app 把這 {count} 筆撤到合計不超過 {qty}。"
+
+msgid "tm.evProtectManyUnreadFix"
+msgstr "要馬上處理，到 {venue} app 看，合計超過 {qty} 就撤到不超過。"
+
+msgid "tm.evProtectManyRest"
+msgstr "別另外掛，少的部分會沒有停損。"
+
+msgid "tm.evProtectManyAllFix"
+msgstr "要馬上處理，到 {venue} app 把這 {count} 筆都撤掉。"
+
+msgid "tm.evProtectManyUnreadAllFix"
+msgstr "要馬上處理，到 {venue} app 看，還在的都撤掉。"
+
+msgid "tm.evProtectManyNone"
+msgstr "別另外掛，撤掉後 Blave 的部位沒有停損。"
+
+msgid "tm.evProtectOneShrank"
+msgstr "{venue} 上 {symbol} {side}變小了，停損還沒改小，Blave 每輪會再試。"
+
+msgid "tm.evProtectOneFrozen"
+msgstr "{venue} 上 {symbol} {side}變小了，下單暫停中，Blave 不會改停損。"
+
+msgid "tm.evProtectOneUnread"
+msgstr "{venue} 上 {symbol} {side}變小了，但 Blave 讀不到停損單，每輪會再試。"
+
+msgid "tm.evProtectOne"
+msgstr "{price} 那筆停損還是 {n}，Blave 的部位只剩 {qty}，觸發時可能平到你自己的部位。"
+
+msgid "tm.evProtectOneWas"
+msgstr "{price} 那筆停損掛的時候是 {n}，Blave 的部位只剩 {qty}，觸發時可能平到你自己的部位。"
+
+msgid "tm.evProtectOneFix"
+msgstr "要馬上處理，到 {venue} app 把那筆撤掉。"
+
+msgid "tm.evProtectOneUnreadFix"
+msgstr "要馬上處理，到 {venue} app 看，還在就撤掉。"
 
 msgid "tm.evProtectNotPlaced"
 msgstr "{venue} 上 {symbol} {side}，Blave 連續掛了 3 次{stop}，都查不到有沒有掛上，先不再掛。"
@@ -13215,7 +13438,7 @@ msgid "tm.evCloseLag"
 msgstr "部位這次沒平倉"
 
 msgid "tm.evCloseLagNote"
-msgstr "還沒讀到最新的部位。到券商 app 看過委託再平。"
+msgstr "還沒讀到最新的部位。到{broker} app 看過委託再平。"
 
 # 整家沒平成的系統通知(不是交易所拒單)
 msgid "tm.evCloseAllFail"
@@ -14556,22 +14779,22 @@ msgstr "綁卡就付第一期 {p} TWD，之後每 {pd} 天續扣。"
 msgid "pv.f.noTrial.v3NoNum"
 msgstr "綁卡就付第一期 {p} TWD，之後按期續扣。"
 
-msgid "priv.c.feat.10"
+msgid "priv.c.feat.11"
 msgstr "開方案或主機的框時，記從哪開、選了哪一階、週期與結果類別"
 
-msgid "priv.c.feat.11"
+msgid "priv.c.feat.12"
 msgstr "自動調整策略時，記額度類別、為何停下與輪數，不含績效"
 
 # 0.1.59 答案鈕(answer_shown／answer_sent／answer_missed／answer_undo):只記幾顆、第幾顆
-msgid "priv.c.feat.12"
+msgid "priv.c.feat.13"
 msgstr "答案鈕出現幾顆、按了第幾顆或改自己打，不含選項文字"
 
 # 0.1.59 海外(lib_mkt／lib_use_mkt／wd_mkt):只記市場代號,不記策略 id 或名稱。隱私政策附錄那句由 Wei 定稿
-msgid "priv.c.feat.13"
+msgid "priv.c.feat.14"
 msgstr "策略庫與資料清單切到哪個市場、裝的策略屬哪個市場"
 
 # 0.1.66 回測資料來源(bt_flagged):只記 no_source／nomatch,不記策略、標的與程式碼。隱私政策附錄那句由 Wei 定稿
-msgid "priv.c.feat.14"
+msgid "priv.c.feat.15"
 msgstr "回測時，記價格是不是用 Blave 的資料函式取得，不含策略與標的"
 
 msgid "p3.f.trialConvert"
@@ -14779,8 +15002,8 @@ msgid "sp.acct.readFail"
 msgstr "讀不到永豐期貨帳戶，稍後會自動再讀。"
 
 # 自動下單 › 部位表底:永豐剛送單、部位還在等券商回報(SnapshotLag,ORDER_SETTLE_S 內),帳上與差額寫「—」;不是串接失敗
-msgid "sp.posPending"
-msgstr "等永豐回報中…"
+msgid "tr.posPending"
+msgstr "等{venue}回報中…"
 
 msgid "sp.err.notSigned"
 msgstr "永豐說帳戶還沒簽署或在審核中。"
@@ -14904,8 +15127,26 @@ msgstr "勾期權帳號、行情、期貨業務、期貨下單。白名單和有
 msgid "fb.net"
 msgstr "國外網路或 VPN 連不上。"
 
+msgid "fb.stops"
+msgstr "策略的停損不會掛在富邦。電腦睡眠、結束 Blave 或暫停下單時不會執行，部位會留著。"
+
+msgid "fb.prod.txf"
+msgstr "大台"
+
+msgid "fb.prod.mxf"
+msgstr "小台"
+
+msgid "fb.prod.tmf"
+msgstr "微台"
+
 msgid "fb.pfxHint"
-msgstr "同一頁按「匯出」下載的 .pfx。"
+msgstr "同一頁按「匯出」下載的 .pfx 或 .p12。"
+
+msgid "fb.pfxPicked"
+msgstr "已選憑證檔"
+
+msgid "fb.err.pfxFile"
+msgstr "這不是憑證檔。選 .pfx 或 .p12 結尾的那個。"
 
 msgid "fb.err.pfxExp"
 msgstr "這張憑證已在 {date} 到期。到富邦重新申請再匯出。"
@@ -14985,9 +15226,6 @@ msgstr "沒有讀到富邦帳戶。再試一次。"
 msgid "fb.s.workerRetry"
 msgstr "連不到富邦，{time} 自動再試。"
 
-msgid "fb.posPending"
-msgstr "等富邦回報中…"
-
 msgid "fb.done.lead"
 msgstr "已連接富邦期貨"
 
@@ -15026,13 +15264,13 @@ msgid "fb.ev.stopped"
 msgstr "富邦登入已停止"
 
 msgid "fb.ev.unreachMin"
-msgstr "富邦已經 {n} 分鐘連不上"
+msgstr "富邦帳戶已經 {n} 分鐘讀不到"
 
 msgid "fb.ev.unreachHour"
-msgstr "富邦已經 {n} 小時連不上"
+msgstr "富邦帳戶已經 {n} 小時讀不到"
 
 msgid "fb.ev.unreachNote"
-msgstr "這段時間富邦策略不下單，也不平倉。Blave 會一直重試。"
+msgstr "要處理部位，請到富邦 app。Blave 先不下單，平倉和停損也不執行。"
 
 msgid "fb.ev.recovered"
 msgstr "富邦登入已恢復"
@@ -15069,6 +15307,10 @@ msgstr "正在算訊號…"
 msgid "tr.opt.catchAfter"
 msgstr "按下啟動後才算"
 
+# 啟動框〔補齊部位〕停用:還沒有帳本可比,帳戶上又有同方向部位(同網頁 workspace_pf_opt_catch_no_book)
+msgid "tr.opt.catchNoBook"
+msgstr "帳戶已有同方向部位，算不出要補多少。"
+
 # 選補齊、金額先存好(帶著等新訊號的閘),等真的訊號出來再核對一次:單變了、等了 1 分鐘還沒出來。{why} = tr.opt.catchChanged／tr.opt.catchLate
 msgid "tr.start.heldWait"
 msgstr "金額已存，補齊的單沒有送出，有新訊號才下單。{why}"
@@ -15087,7 +15329,7 @@ msgstr "等了 1 分鐘還沒算出訊號。"
 msgid "tr.opt.catchRetry"
 msgstr "重新整理"
 
-# 啟動框〔補齊部位〕送單後等交易所回報部位(永豐 SnapshotLag)等了 1 分鐘:後面接〔重新整理〕。等的時候沿用 sp.posPending(spec 0162 a-start-catch §2)
+# 啟動框〔補齊部位〕送單後等交易所回報部位(永豐 SnapshotLag)等了 1 分鐘:後面接〔重新整理〕。等的時候沿用 tr.posPending(spec 0162 a-start-catch §2)
 msgid "tr.opt.catchPosLate"
 msgstr "等了 1 分鐘，{venue}還沒回報部位。"
 
@@ -15430,16 +15672,16 @@ msgid "pbn.btn.view"
 msgstr "看方案"
 
 # 方案狀態橫幅的 pbn_shown／pbn_click／pbn_close:只記狀態類別、門檻、級別與鈕的種類,不帶金額與時刻。隱私政策附錄那句由 Wei 定稿
-msgid "priv.c.feat.15"
+msgid "priv.c.feat.16"
 msgstr "方案提示：有沒有出現、按下或關閉，只記狀態類別，不含金額"
 
-# 接資料批 1(spec agent-data-sources-2026-12-03;設計 data-sources-batch1-2026-12-03):左下選單「報告」下面那一列、資料頁標題、返回鈕
+# 接資料批 1(spec agent-data-sources-2026-12-03;設計 data-sources-batch1-2026-12-03):側欄最下面那一列、頁標題、返回鈕
 msgid "ud.nav"
-msgstr "資料"
+msgstr "資料收集"
 
-# 選單「資料」列尾的灰字(資料頁清單上過期或失敗的筆數,兩種都中算一筆;暫停不算;做法同「帳號與方案」列尾;設計 avatar-menu-count-0171)
-msgid "ud.staleTail"
-msgstr "{n} 筆要處理"
+# 側欄「資料收集」亮紅點時,滑過與讀屏念的字(清單上有過期或失敗的;暫停不算;不寫數量)
+msgid "ud.attn"
+msgstr "有資料要處理"
 
 # 資料頁右上描邊鈕,也是新增框的標題(文案密度 #1:框標題同按下去的鈕)
 msgid "ud.add"
@@ -15853,12 +16095,12 @@ msgstr "補了 {start}–{end}，共 {n} 筆。"
 msgid "ud.rc.fillForced"
 msgstr "照樣補了 {start}–{end}，共 {n} 筆，不同的日期留原本的。"
 
-# 設定 › 隱私「用了哪些功能」第 16 行(接資料批 1 的 ud_* 與 ud_stale_shown;canon 登記表語意欄寫這個行號)
-msgid "priv.c.feat.16"
-msgstr "資料頁：新增、補歷史、加金鑰與提示，不含名稱、數值與金鑰"
-
-# 設定 › 隱私「用了哪些功能」第 17 行(agent 改這台電腦側欄資料夾的 sfolder_agent;canon 登記表語意欄寫這個行號)
+# 設定 › 隱私「用了哪些功能」第 17 行(接資料批 1 的 ud_* 與 ud_stale_shown;canon 登記表語意欄寫這個行號)
 msgid "priv.c.feat.17"
+msgstr "資料收集頁：新增、補歷史、加金鑰與提示，不含名稱、數值與金鑰"
+
+# 設定 › 隱私「用了哪些功能」第 18 行(agent 改這台電腦側欄資料夾的 sfolder_agent;canon 登記表語意欄寫這個行號)
+msgid "priv.c.feat.18"
 msgstr "側欄資料夾：AI 幫你分資料夾時，記結果類別，不含名稱"
 
 # 補歷史框第二步起標題列左側的圖示鈕(aria-label 與 title;設計補件「上一步」是全站框的新慣例,canon 提案 2)
@@ -16244,39 +16486,39 @@ msgstr "錯誤紀錄"
 msgid "sc.msgFix.gate"
 msgstr "資料「{name}」（{id}）的收集腳本過不了新的檢查，請用 lib.collect log {id} 看錯誤、修好、試跑。"
 # 0.1.70 達錢行情(tc_check、tc_connected、tc_disconnect、tc_fail_*、tc_match_*):只記檢查結果類別與連上、解除,不記價格。
-# 16、17 是 0.1.69 的(資料頁、側欄資料夾);接上 0.1.69 時 app.js PRIV_COLLECT 的 feat 句數改 18。隱私政策附錄那句由 Wei 定稿
-msgid "priv.c.feat.18"
+# 17、18 是 0.1.69 的(資料頁、側欄資料夾)。隱私政策附錄那句由 Wei 定稿
+msgid "priv.c.feat.19"
 msgstr "達錢行情：連接檢查的結果類別、連上與解除，不含報價"
 
 # 0.2.0 團隊主機的埋點(team_action／team_join_confirmed／team_member_removed／team_ai_payer_empty);開關 TEAM_ON 關著時不列(app.js privPaint)
-msgid "priv.c.feat.19"
+msgid "priv.c.feat.20"
 msgstr "團隊：建立、同意、移除等操作類別，不含人名與金額"
 
 # feature_used chat_sent 的 src(值與送出點見 api openclaw/desktop_telemetry_registry.json 的 chat_sent);只記類別,不含句子
-msgid "priv.c.feat.20"
+msgid "priv.c.feat.21"
 msgstr "送出訊息時，記怎麼送出的類別，例如打字、按鈕或自動"
 
 # 0.2.3 選擇策略的自動重跑回測(api desktop_telemetry pick_auto_block／pick_auto_retry 的 code、feature_used 的 pick_auto_wait／pick_fix_ask);只記原因類別,不含策略名
-msgid "priv.c.feat.21"
+msgid "priv.c.feat.22"
 msgstr "選擇策略：自動更新回測被擋的原因類別、按了再跑一次，不含策略名"
 
-msgid "priv.c.feat.22"
+msgid "priv.c.feat.23"
 msgstr "自動下單總覽：展開更多指標、登入與去設定、調整出入金的動作類別，不含金額與日期"
 
-msgid "priv.c.feat.25"
+msgid "priv.c.feat.26"
 msgstr "填答表單：記題數、有沒有改建議或自己打、出錯的類別，不含題目與答案"
 
 # 用戶自己的 TradingView 圖表(renderer/tv-draw.js);字照設計稿 privacy-lines-and-bad-key-copy-2026-12-24 §4.2。26 是富邦那條分支的
-msgid "priv.c.feat.27"
+msgid "priv.c.feat.28"
 msgstr "TradingView：記打開圖表與貼上畫線送出，不含內容與標的"
 
-msgid "priv.c.feat.28"
+msgid "priv.c.feat.29"
 msgstr "Blave 缺畫線要的資料時，記市場、週期與缺哪種，不含標的"
 
-msgid "priv.c.feat.29"
+msgid "priv.c.feat.30"
 msgstr "你開著的網頁：記 AI 做了哪類動作、是不是 TradingView，不含網址與內容"
 
-msgid "priv.c.feat.30"
+msgid "priv.c.feat.31"
 msgstr "自動下單的系統通知：跳了哪一種、大約幾則，不含內容、標的、帳戶、交易所"
 
 # 0.1.70 達錢 TOUCHANCE 的資料頁(renderer/touchance.js;spec touchance-live-tail §5、§6);字照設計定稿 touchance-copy-2026-12-03
@@ -17324,6 +17566,10 @@ msgstr "什麼單都不下，平倉與停損也不執行。處理好後按「啟
 msgid "macct.rej.unavailableC"
 msgstr "雲端主機現在不能新增帳戶。"
 
+# 雲端視角新增帳戶、主機的程式真的太舊時才用(trade.js trAcctRefuseText)
+msgid "macct.rej.oldC"
+msgstr "先更新主機程式，才能新增帳戶。"
+
 msgid "macct.rej.limitC"
 msgstr "雲端主機最多 {n} 個帳戶。"
 
@@ -17499,19 +17745,19 @@ msgstr "下單程式有問題，更新 Blave 後再試。"
 msgid "macct.rej.rejected"
 msgstr "交易所沒有接受這把金鑰，沒有存進去。檢查金鑰設定後再試。"
 
-# 隱私 › 會收 › 用了哪些功能 第 23 條:多帳戶六個事件 macct_*(0.2.5;設計師 12-19 定稿,隱私權政策同步由主 session 安排)
-msgid "priv.c.feat.23"
+# 隱私 › 會收 › 用了哪些功能 第 24 條:多帳戶六個事件 macct_*(0.2.5;設計師 12-19 定稿,隱私權政策同步由主 session 安排)
+msgid "priv.c.feat.24"
 msgstr "多帳戶：增刪、啟停、確認、換金鑰、切換、存金額、被拒，不含名稱、金額"
 
 # 搬 MultiCharts 策略(mc_import／mc_data):只記讀到、部分、沒讀到
-msgid "priv.c.feat.24"
+msgid "priv.c.feat.25"
 msgstr "搬 MultiCharts 策略時，記原始碼與歷史資料有沒有讀到，不含名稱"
 
-# 隱私 › 會收 › 用了哪些功能 第 26 條:四家期貨商的連接步驟(pres_*／capl_*／sinf_*／fubf_*)。字句不點名。
+# 隱私 › 會收 › 用了哪些功能 第 27 條:四家期貨商的連接步驟(pres_*／capl_*／sinf_*／fubf_*)。字句不點名。
 # 富邦開放那天(FUBON_LOCAL_ON 翻開)換成這句,tests/check_shell_fubon_local.js 的旗標那格會要求:
 #   連接期貨商時，記哪一家、走到哪一步、沒過的原因類別，不含帳號、密碼與憑證
-msgid "priv.c.feat.26"
-msgstr "連接期貨商時，記哪一家、走到哪一步，不含帳號、密碼與憑證"
+msgid "priv.c.feat.27"
+msgstr "連接期貨商時，記哪一家、走到哪一步、沒過的原因類別，不含帳號、密碼與憑證"
 
 # 多帳戶 F 第三刀(設計師 12-19 定稿):暫停這個帳戶框(沿用 trAskStop)拆兩段的第一段(= 網頁 workspace_acct_stop_all_self)
 msgid "macct.stopLead"
@@ -17779,10 +18025,34 @@ msgid "xw.occupied"
 msgstr "你掛的平倉單佔住了張數。"
 
 msgid "xw.occupiedDo"
-msgstr "到 CoinW app 撤掉，Blave 下一輪就會平。"
+msgstr "到 {venue} app 撤掉，Blave 下一輪就會平。"
 
 msgid "xw.occupiedOff"
-msgstr "到 CoinW app 撤掉，但 Blave 不會接著平。"
+msgstr "到 {venue} app 撤掉，但 Blave 不會接著平。"
+
+msgid "xw.settling"
+msgstr "{venue} 正在結算，暫時不收單。"
+
+msgid "xw.settlingDo"
+msgstr "過幾分鐘再平一次。"
+
+msgid "xw.region"
+msgstr "{venue} 因地區限制不收單。"
+
+msgid "xw.regionOut"
+msgstr "請自己到 {venue} app 平倉，只平掉 Blave 那一份。"
+
+msgid "xw.regionOutAll"
+msgstr "請自己到 {venue} app 平倉。"
+
+msgid "xw.regionAgain"
+msgstr "Blave 每輪會再試，你平掉後就不會再送。"
+
+msgid "xw.held"
+msgstr "新倉先不送"
+
+msgid "xw.heldWhy"
+msgstr "Blave 會隔一陣子再試，收單就恢復。"
 
 # 平倉送不出去而且不會自己好(order_errors[] 的 wont_clear):字照同一份 §7。帳戶模式(xw.wcMode、wcOkxDo、wcBitgetDo)還沒定稿,只換這幾句
 msgid "xw.reduced"

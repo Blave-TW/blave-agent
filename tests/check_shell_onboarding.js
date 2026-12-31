@@ -42,10 +42,10 @@ const noCmt = (x) => x.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
 { const html = read(path.join(R, "index.html")), css = read(path.join(R, "welcome.css"));
   const wf = html.slice(html.indexOf('id="wf"'), html.indexOf("</section>", html.indexOf('id="wf"')));
   const S0 = new Function(read(path.join(R, "strings.js")) + "\nreturn STRINGS;")();
-  ok("② #main-empty 裡只有 #wf(預設 hidden):記號 → .fin-grp(停機那一行 → 籤列:實心〔加到策略組合〕#wf-po(po.add、預設 hidden)、找點子、畫線回測、策略庫、新增策略 → 資料摺疊 #wl-fold → #wl)",
+  ok("② #main-empty 裡只有 #wf(預設 hidden):記號 → .fin-grp(停機那一行 → 籤列:實心〔加到策略組合〕#wf-po(po.add、預設 hidden)、找靈感、畫線回測、新增策略 → 資料摺疊 #wl-fold → #wl)",
     /<div class="main-empty" id="main-empty">\s*(<!--[^]*?-->\s*)?<div class="wc-fin" id="wf" hidden>/.test(html)
     && /<button class="btn-fill" id="wf-po" type="button" data-i18n="po\.add" hidden><\/button>/.test(wf)
-    && ['class="wc-fin-mark"', 'class="fin-grp"', 'id="wf-alert"', 'id="wf-po"', 'id="wf-idea"', 'id="wf-draw"', 'id="wf-lib"', 'id="wf-ns"', 'id="wl-fold"', 'id="wl"', 'id="wl-seg"', 'id="wl-all"'].every((x, i, a) => wf.includes(x) && (i === 0 || wf.indexOf(a[i - 1]) < wf.indexOf(x)))
+    && ['class="wc-fin-mark"', 'class="fin-grp"', 'id="wf-alert"', 'id="wf-po"', 'id="wf-idea"', 'id="wf-draw"', 'id="wf-ns"', 'id="wl-fold"', 'id="wl"', 'id="wl-seg"', 'id="wl-all"'].every((x, i, a) => wf.includes(x) && (i === 0 || wf.indexOf(a[i - 1]) < wf.indexOf(x)))
     && wf.indexOf('class="wc-fin-acts"') < wf.indexOf('id="wf-po"') && wf.indexOf('id="wl"') < wf.lastIndexOf("</div>"));
   ok("② 「都設好了」那一行整個拿掉(Wei):畫面節點、畫面碼、樣式、兩語字串都沒有", !html.includes("onb-fin") && !/onb-fin|V\.fin|"fin"/.test(src) && !/onb-fin/.test(css) && !("onb.fin" in S0.zh) && !("onb.fin" in S0.en));
   ok("② .fin-grp 置中(間距 8);資料摺疊鈕跟籤同一條中線、展開的清單寬照中欄、最寬 760(cqw = .main-empty 內容寬)",
@@ -211,7 +211,7 @@ let signupLate = null;
   // 純邏輯:期貨磚、建金鑰網址、權限句、被拒時帶 IP
   { const C = { CAPITAL: "capital", BINANCE: "binance", PRES_LOCAL_ON: true, CAPL_LOCAL_ON: true, SINOPAC_LOCAL_ON: false, CXF: { venue: null } };   // 永豐旗標關(0.1.58 隨附、旗標關著)
     vm.createContext(C);
-    vm.runInContext([/const CX_VENUES = \{[\s\S]*?\};\n/.exec(trade)[0].replace("const CX_VENUES", "var CX_VENUES"), "var BITGET_VERIFIED_MODES = [];", /const BITUNIX_VERIFIED_MODES = [^\n]*\n/.exec(trade)[0].replace("const ", "var "), /const COINW_VERIFIED_MODES = [^\n]*\n/.exec(trade)[0].replace("const ", "var "),
+    vm.runInContext([/const CX_VENUES = \{[\s\S]*?\};\n/.exec(trade)[0].replace("const CX_VENUES", "var CX_VENUES"), "var BITGET_VERIFIED_MODES = [];", /const BITUNIX_VERIFIED_MODES = [^\n]*\n/.exec(trade)[0].replace("const ", "var "), /const COINW_VERIFIED_MODES = [^\n]*\n/.exec(trade)[0].replace("const ", "var "), /const KUCOIN_VERIFIED_MODES = [^\n]*\n/.exec(trade)[0].replace("const ", "var "),
       /const cxPresListed = [^\n]*\n/.exec(trade)[0].replace("const ", "var "), /const cxCaplListed = [^\n]*\n/.exec(trade)[0].replace("const ", "var "),
       /const cxPermKey = [^\n]*\n/.exec(trade)[0].replace("const ", "var "), /const CX_IPADD_SKIP = [^\n]*\n/.exec(trade)[0].replace("const ", "var "),
       ...["cxTwTiles", "cxKeyUrl", "cxIpAddFor", "trHlTag", "trErrToken"].map((n) => cutFn(trade, n))].join("\n"), C);
@@ -220,12 +220,12 @@ let signupLate = null;
       C.cxTwTiles("local", "darwin") === null && C.cxTwTiles("local", "linux") === null && J(C.cxTwTiles("local", "win32")) === J([["capital", "cap.venue"], ["president", "pres.venue"]])
       && J(C.cxTwTiles("cloud", "darwin")) === J([["capital", "cap.venue"]]), J([C.cxTwTiles("local", "win32"), C.cxTwTiles("cloud", "darwin")]));
     const order = JSON.parse(/^const CX_TILE_ORDER = (\[[^\]]*\]);/m.exec(trade)[1]);
-    ok("③ 磚的順序 = OKX、Binance、Hyperliquid、Bybit、BingX、Gate.io、Bitget、StockCoin、Bitunix、CoinW(同網頁);表上每一家都排到、沒有多的",
-      J(order) === J(["okx", "binance", "hyperliquid", "bybit", "bingx", "gateio", "bitget", "stockcoin", "bitunix", "coinw"]) && J([...order].sort()) === J(Object.keys(C.CX_VENUES).concat("hyperliquid").sort()));
-    ok("③ 建金鑰網址:Binance、BingX、OKX、Gate.io、Bybit、Bitunix、CoinW 有不帶語系段的 https keyUrl;Bitget(待 Wei 定)、StockCoin 沒有(不出鈕)",
-      J(Object.keys(C.CX_VENUES).filter((id) => C.cxKeyUrl(id))) === J(["binance", "bingx", "okx", "gateio", "bybit", "bitunix", "coinw"])
+    ok("③ 磚的順序 = OKX、Binance、Hyperliquid、Bybit、BingX、Gate.io、Bitget、StockCoin、Bitunix、CoinW、KuCoin(同網頁);表上每一家都排到、沒有多的",
+      J(order) === J(["okx", "binance", "hyperliquid", "bybit", "bingx", "gateio", "bitget", "stockcoin", "bitunix", "coinw", "kucoin"]) && J([...order].sort()) === J(Object.keys(C.CX_VENUES).concat("hyperliquid").sort()));
+    ok("③ 建金鑰網址:Binance、BingX、OKX、Gate.io、Bybit、Bitunix、CoinW、KuCoin 有不帶語系段的 https keyUrl;Bitget(待 Wei 定)、StockCoin 沒有(不出鈕)",
+      J(Object.keys(C.CX_VENUES).filter((id) => C.cxKeyUrl(id))) === J(["binance", "bingx", "okx", "gateio", "bybit", "bitunix", "coinw", "kucoin"])
       && Object.keys(C.CX_VENUES).every((id) => !C.cxKeyUrl(id) || (/^https:\/\//.test(C.cxKeyUrl(id)) && !/\/(zh|en)[-_/]/i.test(C.cxKeyUrl(id)))) && C.cxKeyUrl("nope") === null);
-    ok("③ 權限句:Binance、Gate.io 講合約交易,CoinW 講建好後再編輯,其他講交易", C.cxPermKey("binance") === "cx.perm.futures" && C.cxPermKey("gateio") === "cx.perm.futures" && C.cxPermKey("coinw") === "cx.perm.coinw" && ["okx", "bingx", "bybit", "bitget", "stockcoin", "bitunix"].every((v) => C.cxPermKey(v) === "cx.perm"));
+    ok("③ 權限句:Binance、Gate.io 講合約交易,CoinW 講建好後再編輯,KuCoin 講選 API 交易,其他講交易", C.cxPermKey("binance") === "cx.perm.futures" && C.cxPermKey("gateio") === "cx.perm.futures" && C.cxPermKey("coinw") === "cx.perm.coinw" && C.cxPermKey("kucoin") === "cx.perm.kucoin" && ["okx", "bingx", "bybit", "bitget", "stockcoin", "bitunix"].every((v) => C.cxPermKey(v) === "cx.perm"));
     { // 第 1 步(designer connect-step1):有事可以做才留。每個節點簡化成 class 與字
       const el = (tag, cls, txt) => ({ tag, cls: cls || "", txt: txt || "", kids: [], attr: {}, setAttribute(k, v) { this.attr[k] = v; }, appendChild(x) { this.kids.push(x); return x; }, append(...x) { this.kids.push(...x); }, get lastChild() { return this.kids[this.kids.length - 1]; } });
       const D = { t: (k) => k, trEl: el, BINANCE: "binance", cxPermKey: C.cxPermKey, cxKeyUrl: (v) => (v === "coinw" ? "https://example.test/api" : C.cxKeyUrl(v)), cxKeyPageBtn: (v) => el("button", "KEY:" + v), cxIpSlot: () => el("div", "IP"), cxJoin: (a, b) => a + "+" + b };
@@ -238,11 +238,11 @@ let signupLate = null;
       const paint = cutFn(trade, "cxModalPaint");
       ok("③ 權限句接到 API Key 欄位(aria-describedby 指到它),只有這一格用較深的字色", /fld\("cx-api", t\("cx\.apiKey"\), "apiKey", ks\.perm, true\);/.test(paint) && /h\.id = id \+ "-hint"; i\.setAttribute\("aria-describedby", h\.id\);/.test(paint) && (paint.match(/, true\); fld\(/g) || []).length === 1); }
     const r = (code, reason) => ({ code, detail: { reason } });
-    ok("③ 被拒時帶 IP(只有這台電腦):Binance 一律不帶(IP 在步驟 1);其他家 IP_OR_KEY／TRADING_DISABLED／REJECTED 帶,REJECTED 已講真原因的三種不帶;雲端每一家都不帶(IP 常駐步驟 1);其他錯不帶",
+    ok("③ 被拒時帶 IP(只有這台電腦):Binance 一律不帶(IP 在步驟 1);其他家 IP_OR_KEY／TRADING_DISABLED／REJECTED 帶,REJECTED 已講真原因的不帶;雲端每一家都不帶(IP 常駐步驟 1);其他錯不帶",
       ["IP_OR_KEY", "REJECTED", "TRADING_DISABLED"].every((c) => !C.cxIpAddFor(r(c, "x"), "binance", false))
       && C.cxIpAddFor(r("IP_OR_KEY"), "okx", false) && C.cxIpAddFor(r("TRADING_DISABLED"), "bybit", false) && C.cxIpAddFor(r("REJECTED", "Invalid API-key, IP"), "gateio", false)
       && ["IP_OR_KEY", "TRADING_DISABLED"].every((c) => ["okx", "bybit", "stockcoin", "binance"].every((v) => !C.cxIpAddFor(r(c), v, true)))
-      && ["[okx_account_mode] x", "[bitget_account_mode:uta] x", "[bitget_copy_trading_key] x"].every((x) => !C.cxIpAddFor(r("REJECTED", x), "okx", false))
+      && ["[okx_account_mode] x", "[bitget_account_mode:uta] x", "[bitget_copy_trading_key] x", "KuCoin [kucoin_account_mode:unified] x", ...["site", "third_party", "expired", "no_futures", "old", "newer"].map((k) => `KuCoin [kucoin_key_${k}] x`)].every((x) => !C.cxIpAddFor(r("REJECTED", x), "okx", false))
       && !C.cxIpAddFor(r("REJECTED", "x"), "okx", true) && !C.cxIpAddFor(r("NETWORK"), "okx", false) && !C.cxIpAddFor(r("IP_OR_KEY"), "paper", false) && !C.cxIpAddFor(null, "okx", false)); }
   // 磚那一態接假 DOM 跑:已綁模擬那一句、兩組磚、Mac 那一句、點磚記 cx_venue_pick
   { const mk = (tag) => { const n = { tag, className: "", id: "", textContent: "", children: [], attrs: {}, on: {}, disabled: false,

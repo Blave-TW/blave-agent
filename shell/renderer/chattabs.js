@@ -27,6 +27,7 @@ const TAB_KEYS = [
   ["engineSeq", () => engineSeq, (v) => { engineSeq = v; }, () => 0],
   ["lastUserTyped", () => lastUserTyped, (v) => { lastUserTyped = v; }, () => false],
   ["lastUserNote", () => lastUserNote, (v) => { lastUserNote = v; }, () => null],
+  ["lastUserFind", () => lastUserFind, (v) => { lastUserFind = v; }, () => null],
   ["lastUserText", () => lastUserText, (v) => { lastUserText = v; }, () => ""],
   ["lastUserAttachments", () => lastUserAttachments, (v) => { lastUserAttachments = v; }, () => []],
   ["taPrefill", () => taPrefill, (v) => { taPrefill = v; }, () => null],   // 預填記號跟著那個分頁的輸入框草稿走
@@ -55,6 +56,9 @@ const TAB_KEYS = [
   ["turnViewCloud", () => turnViewCloud, (v) => { turnViewCloud = v; }, () => false],
   ["turnDone", () => turnDone, (v) => { turnDone = v; }, () => false],
   ["turnRaw", () => turnRaw, (v) => { turnRaw = v; }, () => ""],
+  ["turnTimeUp", () => turnTimeUp, (v) => { turnTimeUp = v; }, () => false],
+  ["turnReason", () => turnReason, (v) => { turnReason = v; }, () => null],
+  ["turnDetail", () => turnDetail, (v) => { turnDetail = v; }, () => ""],
   ["turnAsk", () => turnAsk, (v) => { turnAsk = v; }, () => false],
   ["turnOwn", () => turnOwn, (v) => { turnOwn = v; }, () => null],
   ["turnEnv", () => turnEnv, (v) => { turnEnv = v; }, () => "local"],
@@ -224,7 +228,7 @@ function tabsOnEvent(c) {
     withTab(T, () => { if (!running) { running = true; turnSeq++; turnSeqMine = turnSeq; turnFresh(null); lastUserTyped = false; lastUserText = ""; lastUserAttachments = []; turnViewCloud = true; } busyStart(); });
     tabsPaint(); return;
   }
-  if (c.type === "browser_wait") { withTab(T, () => { busySet(t("tabs.brWait"), "", "wait"); if (ACT) ACT.shown = "browser_wait|"; }); return; }
+  if (c.type === "browser_wait") { withTab(T, () => { ACT.brWait = c.on === true; actApply(true); }); return; }   // 等別的對話用完瀏覽器:開始等、等完了
   if (c.type === "done") T.awaiting = c.awaiting === true;
   withTab(T, () => turnEventIn(c));
 }

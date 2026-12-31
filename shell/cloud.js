@@ -136,6 +136,9 @@ function interpret(res) {
     config_supports_bitunix: b.config_supports_bitunix === true,
     config_supports_coinw: b.config_supports_coinw === true,
     config_supports_hyperliquid: b.config_supports_hyperliquid === true,
+    // KuCoin 在雲端主機開放了沒(條款與主機所在地,不是主機版本):只認 true,其餘雲端視角不列這塊磚(renderer cxCloudOpen)
+    kucoin_open: b.kucoin_open === true,
+    config_supports_kucoin: b.config_supports_kucoin === true,
     hyperliquid_open: typeof b.hyperliquid_open === "boolean" ? b.hyperliquid_open : null,   // 對這個人開放了沒;null = 舊 api
     // 主機的 runtime 收不收 stats_refresh 的 exec_test:true 才帶參數送(成交測試鈕);其餘送不帶參數的,舊 runtime／舊 lib 照算
     can_exec_test: b.can_exec_test === true,
@@ -292,7 +295,7 @@ function interpretOverview(res, currency) {
   const curve = o.curve.filter((p) => p && typeof p === "object" && num(p.ts) != null && num(p.equity_usdt) != null)
     .map((p) => ({ ts: p.ts, equity: p.equity_usdt, basis: "equity" }));
   const td = o.today && typeof o.today === "object" ? o.today : null;
-  const today = td && num(td.pnl) != null && num(td.start_equity) != null ? { pnl: td.pnl, start_equity: td.start_equity } : null;
+  const today = td && num(td.pnl) != null && num(td.start_equity) != null ? { pnl: td.pnl, start_equity: td.start_equity, ...(td.excl_paper === true ? { excl_paper: true } : {}) } : null;   // excl_paper:有模擬帳戶、這個數沒算它;舊 api 沒帶
   // total(起算點之後的總筆數)、now(現在的權益):舊 api 沒有 total 就不帶這一欄,畫面照舊畫;不可以補 0,會讓整塊績效消失
   const nw = o.now && typeof o.now === "object" && num(o.now.ts) != null && num(o.now.equity_usdt) != null ? { ts: o.now.ts, equity: o.now.equity_usdt, basis: "equity" } : null;
   return { code: "OK", curve: { curve, currency: ccy || "USDT", baseline_ts: num(o.baseline_ts), today, now: nw,
@@ -572,7 +575,7 @@ function createCloudHost(opts) {
   const summaryKey = (s) => [s.code, s.transient, s.machine && s.machine.state, s.alive, s.stale,
     s.report && s.report.halt && s.report.halt.halted, s.report && s.report.reconciler && s.report.reconciler.alive, (s.strategies || []).length,
     // 版本也要推:看這台電腦時畫面 60 秒才問一次,「關於」那一行要跟上主機回報的版本
-    s.config_version, s.latest_config_version, s.config_supports_wf, s.config_supports_exec_test, s.can_exec_test, s.config_supports_bitget, s.config_supports_bitunix, s.config_supports_coinw, s.config_supports_hyperliquid, s.hyperliquid_open,
+    s.config_version, s.latest_config_version, s.config_supports_wf, s.config_supports_exec_test, s.can_exec_test, s.config_supports_bitget, s.config_supports_bitunix, s.config_supports_coinw, s.config_supports_hyperliquid, s.hyperliquid_open, s.kucoin_open, s.config_supports_kucoin,
     // 側欄偏好改了(在網頁拖過 / 掛了旗標)也要推,不然要等別的欄位變
     // 換了主機要馬上推:畫面拿它收掉上一台的草稿與確認框
     s.team_host && s.team_host.role === "member" ? s.team_host.owner_uid || "?" : null,

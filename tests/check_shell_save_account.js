@@ -317,5 +317,48 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
     if (how === "又改過") p.S.edits.tw = 5; if (how === "結果不明") { p.w.held[0].go(UNK); await p.w.tick(); }
     const kept = p.w.run("trUnsavedAny()"); p.w.run("trSetScope")("binance"); const asked = !!p.box() && /switchTitle/.test(p.box().title);
     ok(env + ":正在存時換帳戶," + how + " → " + (how === "沒再改" ? "不問、直接換;關視窗照舊問" : "照舊問"), asked === (how !== "沒再改") && kept === true && (asked || p.S.poAcct === "binance"), [asked, kept, p.S.poAcct]); }
+  // ── 存金額框列的單照要存的那個帳戶算(帳上、對帳快照、路由),不是整機回報頂層原本那個帳戶的;每個帳戶排第一、排第二都試 ──
+  { const FUT = { TXF: 1, MXF: 2, TMF: 3 }, CV = { TXF: 200, MXF: 50, TMF: 10 }, HOLD = { paper: { BTCUSDT: 3000 }, kucoin: { BTCUSDT: 2000 }, fubon: FUT }, SET = { paper: { btc: 3000 }, kucoin: { btc: 2000 }, fubon: { txf: 1, mxf: 2, tmf: 3 } }, CON = { txf: "TXF", mxf: "MXF", tmf: "TMF" };
+    // order = 交易所的順序:第一個是原本那個帳戶(id 就是交易所),其餘是加開的
+    const desk = (env, order, at, over) => {
+      const p = page(env), r = p.w.report, id = (v) => (order[0] === v ? v : v + "__a" + (order.indexOf(v) + 1)), A = order.map(id), names = ["btc", "txf", "mxf", "tmf"], ts = T0 / 1000 - 30;
+      const snap = (v) => ({ ts, target: {}, actual: {}, gates: {}, caps: [], ledger: Object.fromEntries(Object.entries(HOLD[v]).map(([k, n]) => [k, { side: "long", size: n, qty: n, asset_spec: CV[k] ? { type: "futures_contracts", contract_value: CV[k], currency: "TWD", lot_size: 1 } : null }])) });
+      const live = (v) => ({ ok: true, equity: 9000, currency: v === "fubon" ? "TWD" : "USDT", positions: Object.fromEntries(Object.entries(HOLD[v]).map(([k, n]) => [k, { side: "long", size: n, mark_price: k === "BTCUSDT" ? 100000 : 23000 }])) });
+      const kept = p.w.raw("binance"); r.trade_accounts = order.map((v) => Object.assign({}, kept, { id: id(v), name: id(v), venue: v, last_reconcile: snap(v) }));
+      r.self_ledger = true; r.last_reconcile = r.trade_accounts[0].last_reconcile; r.account = { read_at: ts, venues: Object.fromEntries(order.map((v) => [id(v), live(v)])) };
+      r.venues = Object.fromEntries(A.map((a, i) => [a, { credentials: true, pair: true, order: i === 0, account: i === 0 }]));
+      r.config = { amounts: {}, exchanges: Object.fromEntries(names.map((n) => [n, id(n === "btc" ? order.find((v) => v !== "fubon") : "fubon")])), contracts: CON, allocations: Object.fromEntries(names.map((n) => [n, Object.fromEntries(order.filter((v) => SET[v][n]).map((v) => [id(v), SET[v][n]]))])) };
+      r.save_routing = { bound: A.slice(), default: "", routes: Object.assign({}, r.config.exchanges) };
+      r.quote_ccy = { btc: "USDT" }; r.states = { btc: { symbol: "BTCUSDT", position: 1, market: "swap" } }; ["txf", "mxf", "tmf"].forEach((n) => { r.states[n] = { symbol: "TXF", position: 1, market: "swap" }; });
+      r.daemon.reconcilers = Object.fromEntries(A.map((a) => [a, { wanted: true, running: true }]));
+      p.S.list = names.map((n) => ({ name: n, displayName: n, hasBacktest: true, symbol: n === "btc" ? "BTCUSDT" : "TXF", market: "swap", universe: [] })); p.S.poAcct = id(at); p.S.poSeen = null; p.S.picked = new Set(names);
+      if (over) over(r, id); p.S.sig = {}; p.paint(); p.id = id; return p; };
+    const see = (p, edit) => { Object.keys(edit).forEach((n) => { p.type(edit[n], n); p.w.$("po-cfg").contains = () => false; p.w.run("() => { document.activeElement = null; }")(); }); p.save().click(); const b = p.w.$("del-body").all();
+      return { title: /"title":"([^"]+)"/.exec(p.w.$("del-title").textContent)[1], cap: (b.find((x) => x.cls.has("cf-sub")) || { textContent: "" }).textContent, rows: b.filter((x) => x.cls.has("cf-row")).map((x) => x.textContent) }; };
+    for (const env of ["cloud", "local"]) for (const order of [["paper", "kucoin", "fubon"], ["kucoin", "fubon", "paper"], ["fubon", "paper", "kucoin"]]) {
+      const who = env + " [" + order.join(" ") + "] ";
+      for (const v of ["kucoin", "paper"]) { const got = see(desk(env, order, v), { btc: String(SET[v].btc + 500) });
+        ok(who + v + ":加 500 → 只列買進這 500,不拿別的帳戶的帳算", got.title === "tr.cf.titleFire" && got.rows.length === 1 && /^tr\.cf\.buyBTCUSDT0\.005 /.test(got.rows[0]), got); }
+      { const got = see(desk(env, order, "kucoin"), { btc: "1500" }); ok(who + "kucoin:減 500 → 只列賣出這 500", got.rows.length === 1 && /^tr\.cf\.sellBTCUSDT0\.005 /.test(got.rows[0]), got); }
+      { const got = see(desk(env, order, "fubon"), { txf: "2" }); ok(who + "fubon:大台 1 口改 2 口 → 只列買進大台 1 口", got.title === "tr.cf.titleFire" && J(got.rows) === J(["tr.cf.buytr.txfProd.txf1 tr.lotUnit"]), got); }
+      { const p = desk(env, order, "fubon"), tag = p.w.$("po-cfg").all().filter((x) => x.cls.has("no-auto")).length, got = see(p, { btc: "1000" });
+        ok(who + "fubon:填這家下不了的 BTC → 表上掛「不能自動下單」,框是儲存金額、不列別的帳戶的單", tag === 1 && got.title === "tr.cf.title" && got.rows.length === 1 && !/tr\.cf\.(buy|sell)/.test(got.rows[0]), [tag, got]); }
+      { // 等新訊號只擋它自己那個帳戶
+        const hold = (on) => (r, id) => { r.trade_accounts.find((a) => a.id === id(on)).last_reconcile.target = { BTCUSDT: { side: "long", size: 0, gated: true, market: "swap", contributors: [{ strategy: "btc", gated: true, contribution: 0, position: 1 }] } }; };
+        const mine = see(desk(env, order, "kucoin", hold("kucoin")), { btc: "2500" }), other = see(desk(env, order, "kucoin", hold("paper")), { btc: "2500" });
+        ok(who + "kucoin:自己在等新訊號 → 不列單;在等的是別的帳戶 → 照列", mine.rows.every((x) => !/tr\.cf\.buy/.test(x)) && other.rows.length === 1 && /tr\.cf\.buy/.test(other.rows[0]), [mine, other]); }
+      { // 移出:帳上有沒有部位看它自己的
+        const p = desk(env, order, "kucoin", (r, id) => { r.trade_accounts.find((a) => a.id === id("kucoin")).last_reconcile.ledger = {}; r.account.venues[id("kucoin")].positions = {}; }), held = desk(env, order, "kucoin");
+        ok(who + "kucoin:這支帳上有沒有部位看它自己的帳", p.w.run("trStratHeld")("btc") === false && held.w.run("trStratHeld")("btc") === true, [p.w.run("trStratHeld")("btc"), held.w.run("trStratHeld")("btc")]); }
+      { const p = desk(env, order, "kucoin", (r) => { r.trade_accounts.forEach((a) => { a.last_reconcile.gates = { BTCUSDT: { usd: a.venue === "kucoin" ? 77 : 11 } }; }); }); ok(who + "kucoin:下單門檻看它自己的", p.w.run("trPoLast()").gates.BTCUSDT.usd === 77, p.w.run("trPoLast()")); }
+      { // 同標的有兩支、歸 0 的那支現在空手:標的正在等新訊號就不動,不講「可能會平倉」;在等的是別的帳戶照講
+        const two = (on) => { const p = desk(env, order, "kucoin", (r, id) => { r.states.btc2 = { symbol: "BTCUSDT", position: 0, market: "swap" }; r.quote_ccy.btc2 = "USDT"; r.config.allocations.btc2 = { [id("kucoin")]: 500 }; r.config.exchanges.btc2 = id("kucoin");
+          r.trade_accounts.find((a) => a.id === id(on)).last_reconcile.target = { BTCUSDT: { side: "long", size: 0, gated: true, market: "swap", contributors: [{ strategy: "btc", gated: true, contribution: 0, position: 1 }] } }; });
+          p.S.list.push(Object.assign({}, p.S.list[0], { name: "btc2", displayName: "btc2" })); p.S.picked.add("btc2"); p.S.sig = {}; p.paint(); see(p, { btc2: "0" }); return p.w.$("del-body").textContent.includes("tr.cf.closeMaybe"); };
+        ok(who + "kucoin:歸 0 那支的標的在不在等新訊號,看它自己的", two("kucoin") === false && two("paper") === true, [two("kucoin"), two("paper")]); }
+      { const ct = (own) => { const p = desk(env, order, "fubon", (r, id) => { if (!own) r.trade_accounts.find((a) => a.id === id("fubon")).last_reconcile.ledger = {}; }); p.S.ct.edits = { mxf: "TMF" }; return p.w.run("trCtCloseTag")("mxf", { txf: 1, mxf: 10, tmf: 3 }, { txf: 1, mxf: 2, tmf: 3 }); };
+        ok(who + "fubon:換合約要不要標舊合約平倉,看它自己的帳", /ct\.tagClose/.test(ct(true) || "") && ct(false) === null, [ct(true), ct(false)]); }
+      { const p = desk(env, order, "kucoin"); p.S.poAcct = p.S.poNew = "okx__a9"; p.S.poSeen = null; p.S.sig = {}; p.paint(); const got = see(p, { btc: "500" }); ok(who + "剛新增、回報還沒帶到的帳戶 → 不列別的帳戶的單", !got.rows.some((x) => /tr\.cf\.(buy|sell)/.test(x)), got); }
+    } }
   done = true; console.log(red ? red + " FAIL" : "ALL PASS"); process.exit(red ? 1 : 0);
 })().catch((e) => { console.log("FAIL  " + (e && e.stack)); process.exit(1); });

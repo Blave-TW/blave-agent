@@ -780,6 +780,15 @@ const row = (id, role, content, sec) => ({ id, role, content, created_at: sec ||
     const cs = await turn(kind, [T(text), ERR], END);
     ok("11 " + kind + " 「" + text.slice(0, 22) + "」:不帶 fault code,字照送", texts(cs) === text && code(cs) === "not_started", cs);
   }
+  { const cs = await turn("claude", [T("Half."), { type: "engine_error", text: "x" }, { type: "done", awaiting: false, stopped: "time" }], { code: 0, errTail: "" });
+    ok("11 電腦版自己用的 engine_error 與 done.stopped 不到手機,回覆與 done 照送", texts(cs) === "Half." && types(cs).endsWith("done") && !/engine_error|stopped/.test(JSON.stringify(cs)), cs); }
+  // runtime 的 error 多帶 reason、detail(引擎原文,沒遮過):只留在這台電腦
+  { const RAW = "You’ve hit your usage limit. Try again at 8:06 PM. /Users/someone/x", E2 = (code, reason) => ({ type: "error", message: "turn failed", code, reason, detail: RAW }), out = [];
+    for (const [kind, evs, want] of [["codex", [E2("not_started", "limit")], "usage_limit"], ["claude", [E2("not_started_upstream", "limit")], "usage_limit"],
+      ["codex", [{ type: "tool", tool: "Bash", status: "running" }, E2("partial", "limit")], "partial"], ["codex", [E2("not_started", "credit")], "not_started"], ["blave", [E2("not_started", "limit")], "not_started"]]) {
+      const cs = await turn(kind, evs, END);
+      out.push([kind, want, code(cs) === want && !/reason|detail|someone|usage limit/.test(JSON.stringify(cs)) && cs.filter((c) => c.type === "error").length === 1, cs]); }
+    ok("11 用量到上限:沒動工具送 usage_limit、動過送 partial;detail、reason 一律不到手機", out.every((x) => x[2]), out.filter((x) => !x[2])); }
   { const cs = await turn("codex", [{ type: "error", message: "login", code: "needs_login" }], END);
     ok("11 Codex 401(runtime needs_login):engine_signed_out", code(cs) === "engine_signed_out", cs); }
   for (const c of ["MISSING", "DOWNLOADING"]) {
@@ -829,7 +838,7 @@ const row = (id, role, content, sec) => ({ id, role, content, created_at: sec ||
     const wasOn = R2.isOn();
     // 原文那一段:relay() 換成這一個、loadToken 是 A 的;跑完才換成 B 的 token(= saveToken)
     const settles = [];
-    const phoneOff = !/const phoneOff/.test(seg) ? null : await new Function("relay", "loadToken", "rotator", "return (async () => {\n" + seg + "\nreturn phoneOff;\n})();")(() => R2, () => { settles.push("read"); return creds.token; }, () => ({ settle: async () => { settles.push("settle"); } }));
+    const phoneOff = !/const phoneOff/.test(seg) ? null : await new Function("relay", "loadToken", "rotator", "const epoch = 0, signOutEpoch = 0; return (async () => {\n" + seg + "\nreturn phoneOff;\n})();")(() => R2, () => { settles.push("read"); return creds.token; }, () => ({ settle: async () => { settles.push("settle"); } }));
     creds = { token: "tok-account-B", appSecret: "sec-B" };
     const n = calls.length;
     await R2.tick(); await wait(50);
@@ -857,7 +866,7 @@ const row = (id, role, content, sec) => ({ id, role, content, created_at: sec ||
     const hidden = R3.state().visible === false && R3.isOn() === true && typeof R3.authLost === "function" && R3.authLost() === true;
     const n3 = calls3.length; await R3.tick(); await wait(20);
     ok("12 token 被撤:/relay/enabled 401 → 設定區收起、不再輪詢、不卡(下一輪 tick 照樣跑完)", hidden && calls3.slice(n3).every((ep) => ep === RL.EP.enabled), calls3.slice(n3));
-    let off3 = null; try { off3 = await new Function("relay", "loadToken", "rotator", "return (async () => {\n" + seg + "\nreturn phoneOff;\n})();")(() => R3, () => "tok-account-A", () => ({ settle: async () => {} })); } catch (_) { off3 = null; }
+    let off3 = null; try { off3 = await new Function("relay", "loadToken", "rotator", "const epoch = 0, signOutEpoch = 0; return (async () => {\n" + seg + "\nreturn phoneOff;\n})();")(() => R3, () => "tok-account-A", () => ({ settle: async () => {} })); } catch (_) { off3 = null; }
     ok("12 token 被撤後重新登入:phoneOff 照講(那一區是 401 收起來的,不是平台關了);本機開關關、不留待刪", off3 === true && R3.isOn() === false && R3.state().pending === false && typeof R3.authLost === "function" && R3.authLost() === false, [off3, R3.state()]);
     await R3.quit(); }
   { const app2 = fs.readFileSync(path.join(SHELL, "renderer", "app.js"), "utf8");
@@ -867,7 +876,7 @@ const row = (id, role, content, sec) => ({ id, role, content, created_at: sec ||
   // 登入完成那一刻不知道新帳號有沒有方案(PH 還沒讀到、沒登入、沒帶 plan,或讀到的是上一個帳號的):不管哪一種都不叫人去打開
   { const app3 = fs.readFileSync(path.join(SHELL, "renderer", "app.js"), "utf8"), i = app3.indexOf("async function oauthStart("), fn = app3.slice(i, app3.indexOf("\n}\n", i) + 2);
     const S = new Function(fs.readFileSync(path.join(SHELL, "renderer", "strings.js"), "utf8") + "\nreturn STRINGS;")();
-    const said = async (lang, PH, phoneOff) => { const hints = [], r = await new Function("window", "PH", "t", "setHint", "phNoPlan", fn + "\nreturn oauthStart('zh');")(
+    const said = async (lang, PH, phoneOff) => { const hints = [], r = await new Function("window", "PH", "t", "setHint", "phNoPlan", "let cur = null, oauthFrom = null;\n" + fn + "\nreturn oauthStart('zh');")(
       { blave: { startOAuth: async () => ({ ok: true, phoneOff }) } }, PH, (k) => S[lang][k] || k, (h) => hints.push(h.text), () => !!PH && PH.signedIn === true && PH.plan === false); return [hints.join("|"), r.phoneOff ? S[lang][r.phoneOff] : ""]; };
     const PHS = [null, { signedIn: false }, { signedIn: true }, { signedIn: true, plan: true }, { signedIn: true, plan: false }], got = [];
     for (const [lang, bad] of [["zh", /重新打開|請到/], ["en", /[Tt]urn it (back )?on/]]) for (const p of PHS) { const [hint, card] = await said(lang, p, true); got.push(!!hint && hint === card && !bad.test(hint) && /設定 › 連接|Settings › Connections/.test(hint)); }

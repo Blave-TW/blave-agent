@@ -238,7 +238,8 @@ t("方案閘:plan true、沒帶(舊主行程)都照出", X.slotPhPlan({ ...OK, p
     t("§3.1 重新登入(revoked)同上", eq(await click("revoked"), ["signin", "login_side"]));
     t("§6.1 等待中再按:重開授權頁、記 login_side_again,不取消、不重來", eq(await click("out", { busy: true, pending: true, reopen: true }), ["reopen", "login_side_again"]));
     t("§6.1 等待中再按、主行程說沒在等(剛好逾時、還沒收到結果):不另起一次", eq(await click("out", { busy: true, pending: true, reopen: false }), ["reopen", ""]));
-    t("§6.1 別處在登入(oauthPending、不是這條):不做事", eq(await click("out", { pending: true }), ["", ""]));
+    t("別處在登入(oauthPending、不是這條):也是重開同一頁(spec desktop-login-timeout §2.3)", eq(await click("out", { pending: true, reopen: true }), ["reopen", "login_side_again"]));
+    t("…主行程說沒在等、結果還沒到:不另起一次", eq(await click("out", { pending: true, reopen: false }), ["reopen", ""]));
     t("§3.1 免費試用:bindGo(\"bind_side\")、設旗標", eq(await click("offer"), ["bind:bind_side", ""]) && F.gone() === true);
     t("§3.1 升級:planOpen、記 plan_side", eq(await click("plan"), ["open", "plan_side"]));
     t("§3.1 已停機:planOpen、記 stopped_side", eq(await click("stopped"), ["open", "stopped_side"]));
@@ -261,7 +262,7 @@ t("方案閘:plan true、沒帶(舊主行程)都照出", X.slotPhPlan({ ...OK, p
     t("§6.1 沒在等(pendingOAuth 清掉)或還沒有網址 → 回 false、不開", JSON.stringify(run(null)) === JSON.stringify([false, []]) && JSON.stringify(run({ url: null })) === JSON.stringify([false, []]));
     t("§6.1 IPC 不收參數、不收畫面傳來的字串;preload 也不傳", /handle\("reopen-oauth", \(\) => reopenOAuth\(\), false\);/.test(main) && /reopenOAuth: \(\) => ipcRenderer\.invoke\("reopen-oauth"\),/.test(pre));
     t("§6.1 網址是 startOAuth 自己組的那一個,存在這次的 pendingOAuth 上", /const mine = pendingOAuth = \{\n\s*url: null,/.test(main) && /mine\.url = authUrl;\n\s*shell\.openExternal\(authUrl\);/.test(main));
-    t("§6.1 5 分鐘逾時也清掉 pendingOAuth(只清這一次的),逾時後再按是重新開始", /setTimeout\(\(\) => \{ if \(pendingOAuth === mine\) pendingOAuth = null; server\.close\(\); reject\(new Error\("OAUTH_TIMEOUT"\)\); \}, 300000\)/.test(main)); }
+    t("§6.1 逾時(31 分鐘,spec desktop-login-timeout §3.1)也清掉 pendingOAuth(只清這一次的),逾時後再按是重新開始", /setTimeout\(\(\) => \{ if \(pendingOAuth === mine\) pendingOAuth = null; server\.close\(\); reject\(new Error\("OAUTH_TIMEOUT"\)\); \}, OAUTH_WAIT_MS\)/.test(main) && /const OAUTH_WAIT_MS = 31 \* 60 \* 1000, OAUTH_PAGE_S = 30 \* 60;/.test(main)); }
 
   // ── §6.4 更新原因句出在列上方 ──
   t("§6.4 原因句錨點 #foot-why 在列前面:busySlot 插在它後面 = 列的上方,列本身不動", /const anchor = \$\("foot-why"\);/.test(cut(app, "function upPillBusy(")) && /<div id="foot-why" hidden><\/div>\n\s*<div class="foot-row" id="foot-row">/.test(html));

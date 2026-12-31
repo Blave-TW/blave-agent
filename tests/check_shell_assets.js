@@ -115,6 +115,9 @@ ok("模擬帳戶:淨值 = equity,沒有錢包分佈、沒有持倉表", !paintEr
     "合約 0、現貨 100": key("coinw", { accounts: { futures: 0, spot: 100 } }), "交易所上有部位": key("coinw", { positions: { BTCUSDT: { side: "long", size: 6 } } }), "部位沒讀到": key("coinw", { positions: null }),
     "帳本上有部位": key("coinw", null, { last_reconcile: { ledger: { BTCUSDT: { side: "long", size: 6 } } } }), "模擬帳戶": key("paper"), "台灣券商": key("president"), Hyperliquid: key("hyperliquid"), "Gate.io(分不出 0 和沒讀到)": key("gateio", { accounts: { futures: 0 } }), "還沒讀過": trEmptyKey({}, "coinw", null) };
   ok("空帳戶:其他情況都不出", Object.values(none).every((v) => v === null), J(none));
+  const kc = (over) => key("kucoin", { accounts: { futures: 0, main: 500 }, ...over });
+  ok("KuCoin:合約是 0 就出,錢在別的錢包、別的錢包沒讀到都一樣;合約有錢、有部位、沒讀到合約不出", kc() === "tr.acctEmpty.futures" && kc({ accounts: { futures: 0 }, accounts_partial: true }) === "tr.acctEmpty.futures"
+    && [kc({ equity: 5, accounts: { futures: 5, main: 0 } }), kc({ accounts: { main: 500 } }), kc({ equity: null }), kc({ positions: { BTCUSDT: { side: "long", size: 6 } } }), kc({ ok: false })].every((v) => v === null));
   ok("帳本上的部位已經是 0:照出", key("coinw", null, { last_reconcile: { ledger: { BTCUSDT: { side: "long", size: 0, qty: 0 } } } }) === "tr.acctEmpty.futures");
   const V = { credentials: true, pair: true, order: true, account: true }, say = () => BOX.all("is-ink2").map((n) => n.textContent), sigs = [];
   const real = trShould; trShould = (k, b, d) => { sigs.push(J(d)); return true; };

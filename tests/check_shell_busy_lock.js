@@ -36,6 +36,7 @@ const QUIET = [
   ["trade.js", "return running ? \"ct.errUpdate\"", "trCtErrKey 的參數叫 running(下單程式在跑),跟回合無關"],
   ["portfolio.js", "if (!running && !mgBacktest()", "畫面組字(running 是本地變數)"],
   ["busy.js", "", "鎖本身"],
+  ["app.js", "return cur !== oauthFrom || !!MDL.connecting", "blaveMoved 述詞:瀏覽器那邊按完〔允許〕回來才問,不是點擊守門;有回合在跑就只留登入、不換 AI(spec desktop-login-timeout §2.2)"],
   ["market.js", "(typeof csTitle !== \"undefined\" && csTitle) || (typeof busyOn === \"function\" && busyOn())) return;", "首開 B2 替用戶送第一句之前:有回合在跑就不送,不是用戶點的路(他自己的那一輪就是回饋)"],
   ["stratrename.js", "if (typeof busyOn === \"function\" && busyOn()) return \"strat.renameLockTurn\";", "srnLockKey 述詞:回傳原因 key,選單項 aria-disabled + title／aria-describedby 講原因(Wei 11-06;刪策略的 ✕ 仍不講)"],
   ["chattabs.js", "", "對話分頁核心(0.1.37):每個分頁自己的 running 與「任何回合」的述詞,不是點擊守門"],
@@ -67,7 +68,7 @@ ok("② 換 AI / 登出:回合中走確認框、先停再做(busyCut / busyStopT
   /if \(busyOn\(\)\) \{ busyCut\(null, \(\) => connectNow\(kind, info\)\); return; \}/.test(fnSrc(appSrc, "connect")) && /busyCut\(b, \(\) => blaveGoNow\(b\)\)/.test(fnSrc(appSrc, "blaveGo"))
   && !/busyOn\(\)/.test(fnSrc(appSrc, "connectNow")) && !/busyOn\(\)/.test(fnSrc(appSrc, "blaveGoNow"))
   && /onOk: \(\) => \{ trackFeature\("acct_out"\); busyStopThen\(acctSignOut\); \}/.test(fnSrc(appSrc, "acctOutAsk")) && /busyOn\(\) \? \[t\("acct\.out\.busy"\)\]/.test(fnSrc(appSrc, "acctOutAsk"))
-  && /if \(!hasToken \|\| oauthPending \|\| planLoginBusy \|\| acctOutBusy\) return;\n  acctOutBusy = true;\n  const r = await window\.blave\.signOutBlave\(\)\.finally\(\(\) => \{ acctOutBusy = false; \}\);/.test(fnSrc(appSrc, "acctSignOut")));
+  && /if \(!hasToken \|\| acctOutBusy\) return;[^\n]*\n  acctOutBusy = true;\n  const r = await window\.blave\.signOutBlave\(\)\.finally\(\(\) => \{ acctOutBusy = false; \}\);/.test(fnSrc(appSrc, "acctSignOut")));
 { const ak = read(path.join(R, "apikey.js")), ask = fnSrc(ak, "akRemoveAsk");
   ok("② 回合中移除正在用的自帶金鑰:確認框先講會停、按下走 busyStopThen(akRemove)", /const cut = cur === "apikey" && busyOn\(\);/.test(ask) && /cut \? \[t\("busy\.cut\.out"\)\] : \[\]/.test(ask) && /onOk: cut \? \(\) => busyStopThen\(akRemove\) : akRemove/.test(ask)); }
 const natives = [];

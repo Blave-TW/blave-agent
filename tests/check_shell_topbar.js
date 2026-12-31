@@ -610,6 +610,21 @@ for (const env of ALL) {
     const many = [own("hyperliquid__a2"), own("binance"), all("gone"), all("ok")]; ok(env + " 事件列、多帳戶:錢包壞掉的那個帳戶、整台的暫停換句;別的帳戶自己的暫停照舊", J(many) === J([GONE, KEEP, GONE, KEEP]), many);
     if (env === "local") { const w = one(HL_W("ok"), { halt: HLT }, null); w.st.hlLost = ["hyperliquid"]; ok("事件列:這台電腦找不到私鑰也換句", see(w, [ev()]) === "tr.hl.haltLost", see(w, [ev()])); } }
 }
+// ── 下單設定讀回來了:事件那一列改成「讀不到下單設定 — 已恢復」、一般字;四個條件少一個就照舊寫機器那句(兩種 kind、兩個表面同一套) ──
+for (const env of ALL) {
+  const rows = (rep, o) => { const w = o && o.many ? TWM(env, "binance", rep) : mk(env, "binance", rep); if (o && o.scope) w.S.scope = o.scope; w.S.ov = { ...(w.S.ov || {}), days: 3650, ui: [], uiErr: false };
+    return w.run("(r, a) => trOvEvents(a ? trAcctLens(r, a) : r)")(w.report, o && o.scope).all().filter((n) => n.cls.has("ev-row")).map((n) => n.all().find((k) => k.cls.has("body"))).filter((b) => /下單設定|cfgRead/.test(b.textContent)).map((b) => b.textContent + (b.kids[0].cls.has("err") ? "|紅" : "")); };
+  const DONE = "tr.head.cfgRead — tr.ov.evRecovered", REL = { released: true, released_at: "2026-12-29T02:00:00" }, past = (l) => l.length > 0 && l.every((x) => x === DONE), says = (l) => l.length > 0 && l.every((x) => /讀不到下單設定，/.test(x));
+  for (const k of ["settings_unread", "settings_unread_all"]) {
+    const other = k === "settings_unread" ? "settings_unread_all" : "settings_unread", c = [rows({ order_errors: [CFG(k, REL)] }), rows({ order_errors: [CFG(k)] }), rows({ order_errors: [CFG(k, { ...REL, account_removed: true })] }), rows({ config: null, order_errors: [CFG(k, REL)] })];
+    ok(env + " " + k + ":讀回來了 → 已恢復、一般字;沒解除、帳戶拿掉了、設定現在還讀不到 → 照舊", past(c[0]) && c.slice(1).every(says) && /\|紅$/.test(c[1][0]) === (k === "settings_unread_all"), c);
+    const again = [k, other].map((x) => rows({ order_errors: [CFG(k, REL), CFG(x, { ts: "2026-12-29T03:00:00" })] })); ok(env + " " + k + ":同一個帳戶還有沒解除的(同一種、另一種)→ 兩列都照舊", again.every((l) => l.length === 2 && says(l)), again);
+    const E = (a, x) => CFG(k, { exchange: a.split("__")[0], account: a, ...x }), rep = { order_errors: [E("binance", REL), E("okx")] }, all = rows(rep, { many: true }), own = ["binance", "okx"].map((scope) => rows(rep, { many: true, scope }));
+    ok(env + " " + k + ":多帳戶各看各的,別的帳戶沒好不影響", all.length === 2 && all.filter((x) => x === DONE).length === 1 && past(own[0]) && own[0].length === 1 && says(own[1]) && own[1].length === 1, [all, own]);
+    const old = rows({ order_errors: [CFG(k, { ...REL, account: undefined }), CFG(k, { account: "binance", ts: "2026-12-29T03:00:00" })] }); ok(env + " " + k + ":沒寫帳戶的舊列認交易所", old.length === 2 && says(old), old); }
+  { const w = mk(env, "binance", { order_errors: [CFG("settings_unread", REL)] }), sigs = []; w.S.ov = { ...(w.S.ov || {}), days: 3650, ui: [], uiErr: false, curve: {}, at: Date.now() }; w.S.over = true; w.run("(f) => { trShould = f; }")((k, b, d) => { if (k === "over") sigs.push(JSON.stringify(d)); return false; });
+    w.run("trPaintOver")(); w.report.config = null; w.run("trPaintOver")(); ok(env + " 只有設定讀不讀得到變了:總覽也會重畫", sigs.length === 2 && sigs[0] !== sigs[1], sigs.length); }
+}
 // 通道斷線、看著全部帳戶,整台早就停了:跟通道正常時同一句、同一顆鈕(停用),不能什麼都不寫
 for (const env of ALL) for (const [n, x, down] of [...(env === "cloud" ? [["主機重開後停住", STOP(true), false]] : []), ["整台自己按了暫停", H("web"), false], ["每個帳戶的下單程式都沒在跑", DIED, true]]) {
   const go = (alive) => { const w = goBtn(TWM(env, "binance", x)); w.report.command_listener = { alive }; if (down) { w.report.trade_accounts.forEach((a) => Object.assign(a, { alive: false, heartbeat_at: NOW - 900 })); if (env === "local") Object.values(w.report.daemon.reconcilers).forEach((i) => { i.running = false; }); } const p = paint(w, env); return [p.desc, btnsOf(w)]; }, up = go(true), dn = go(false);

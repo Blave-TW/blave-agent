@@ -76,7 +76,7 @@ async function main() {
   ok("記錄檔只有開發版寫", /tvLog: app\.isPackaged \? null : path\.join\(BASE, "state", "tv-drawing-dev\.log"\)/.test(mn));
   ok("agent 讀出的端點也只有開發版記", /\.\.\.\(tvDrawOn\(\) && !app\.isPackaged \? \{ BLAVE_TV_READ_LOG: path\.join\(BASE, "state", "tv-drawing-read\.log"\) \} : \{\}\),/.test(mn));
   ok("剪貼簿只有編輯器貼上會讀", fs.readdirSync(path.join(SHELL, "browser")).filter((f) => /clipboard\s*\.\s*read|\.read\(\)\) \|\| \[\]|\.readHTML\(/.test(fs.readFileSync(path.join(SHELL, "browser", f), "utf8"))).join() === "cdp.js");
-  ok("登入只看那顆 cookie 在不在,不讀值", (ix.match(/cookies\.get\(/g) || []).length === 1 && /signed: async \(\) => \(await session\(\)\.cookies\.get\(\{ url: TV_CHART, name: TV_LOGIN \}\)\)\.length > 0,/.test(ix) && !/\bc\.value\b/.test(ix));
+  ok("登入只看那顆 cookie 在不在,不讀值", (ix.match(/cookies\.get\(/g) || []).length === 1 && /const tvSignedIn = async \(\) => \(await session\(\)\.cookies\.get\(\{ url: TV_CHART, name: TV_LOGIN \}\)\)\.length > 0;/.test(ix) && /signed: tvSignedIn,/.test(ix) && !/\bc\.value\b/.test(ix));
   const bin = GATE.bin(SHELL, "②"); if (!bin) return;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tv-"));
   const run = require("child_process").spawnSync(bin, [__filename, "--use-mock-keychain"], { stdio: "inherit", env: { ...process.env, ELECTRON_ENABLE_LOGGING: "", BLAVE_TEST_USERDATA: tmp } });

@@ -24,6 +24,19 @@ ok("認不出來 → null:agent 的回覆裡提到 limit(不在開頭)、別的�
 ok("只認現在連的那個引擎的樣式:Codex / Blave AI 連著時這一句不算(照舊走通用句)", L.limitMatch(REAL, "codex") === null && L.limitMatch(REAL, "blave") === null && L.limitMatch(REAL, null) === null);
 ok("判別是一張表(一列一種引擎訊息),每一列都錨在開頭", Array.isArray(L.LIMIT_RULES) && L.LIMIT_RULES.length >= 1 && L.LIMIT_RULES.every((r) => typeof r.engine === "string" && r.re instanceof RegExp && r.re.source[0] === "^"));
 
+// Codex 的上限句(0.166.0 protocol/src/error.rs;沒打過真的上限)
+const HIT = "You’ve hit your usage limit";
+const CX = [
+  [HIT + ". Upgrade to Plus to continue using Codex (https://chatgpt.com/explore/plus), or try again at 8:06 PM.", "8:06 PM"],
+  [HIT + ". Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 31st, 2026 3:04 PM.", "Dec 31st, 2026 3:04 PM"],
+  [HIT.replace("’", "'") + ". Try again later.", ""],
+  [HIT + " for GPT-5.5. Switch to another model now, or try again at 1:02 AM.", "1:02 AM"],
+  [HIT + ". Try again at 8:06 PM. Rate limit exceeded? Visit https://chatgpt.com/x.", "8:06 PM"],
+  [HIT + ". Try again at 8:06 PM. (request id: abc)", "8:06 PM"],
+];
+ok("Codex 上限句:彎直引號、當天、跨日、沒有時間、指名型號、句尾接促銷或括號都認得", CX.every(([s, w]) => { const x = L.limitMatch(s, "codex"); return !!x && x.when === w; }), CX.map(([s]) => L.limitMatch(s, "codex")));
+ok("Codex:回覆裡提到用量上限、別的錯誤都不算;連著 Claude 時不認", ["你剛才問的 " + CX[0][0], "You've hit your usage limit when the bar is full.", "Quota exceeded. Check your plan and billing details."].every((s) => L.limitMatch(s, "codex") === null) && CX.every(([s]) => L.limitMatch(s, "claude") === null));
+
 // ---- 2. 時間
 const NOW = Date.parse("2026-09-28T05:38:18Z");   // 台北 13:38
 ok("用戶在台北:13:50,兩語同一套(canon:24 小時制,en 不寫 1:50 PM)", L.limitWhen("1:50pm", "Asia/Taipei", NOW, "zh", "Asia/Taipei") === "13:50" && L.limitWhen("1:50pm", "Asia/Taipei", NOW, "en", "Asia/Taipei") === "13:50",
@@ -34,6 +47,8 @@ ok("今天這個時刻已經過了 → 明天,帶日期", L.limitWhen("9am", "As
   [L.limitWhen("9am", "Asia/Taipei", NOW, "zh", "Asia/Taipei"), L.limitWhen("9am", "Asia/Taipei", NOW, "en", "Asia/Taipei")]);
 ok("引擎給了月日(週額度):照那一天", L.limitWhen("Oct 3, 9am", "Asia/Taipei", NOW, "zh", "Asia/Taipei") === "10/03 09:00" && L.limitWhen("Oct 3 at 9:30am", "Asia/Taipei", NOW, "en", "Asia/Taipei") === "10/03 09:30",
   [L.limitWhen("Oct 3, 9am", "Asia/Taipei", NOW, "zh", "Asia/Taipei"), L.limitWhen("Oct 3 at 9:30am", "Asia/Taipei", NOW, "en", "Asia/Taipei")]);
+ok("Codex 跨日那種(帶年份與序數)讀得懂;年份寫明又已經過了就不寫時間", ["zh", "en"].every((l) => L.limitWhen("Dec 31st, 2026 3:04 PM", "Asia/Taipei", NOW, l, "Asia/Taipei") === "12/31 15:04") && L.limitWhen("Jan 2nd, 2027 12:05 AM", "Asia/Taipei", NOW, "zh", "Asia/Taipei") === "01/02 00:05"
+  && L.limitWhen("Oct 3rd, 2025 9:00 AM", "Asia/Taipei", NOW, "zh", "Asia/Taipei") === "", [L.limitWhen("Dec 31st, 2026 3:04 PM", "Asia/Taipei", NOW, "zh", "Asia/Taipei"), L.limitWhen("Oct 3rd, 2025 9:00 AM", "Asia/Taipei", NOW, "zh", "Asia/Taipei")]);
 ok("12am / 12pm", L.limitWhen("12am", "Asia/Taipei", NOW, "zh", "Asia/Taipei") === "09/29 00:00" && L.limitWhen("12pm", "Asia/Taipei", Date.parse("2026-09-28T01:00:00Z"), "zh", "Asia/Taipei") === "12:00",
   [L.limitWhen("12am", "Asia/Taipei", NOW, "zh", "Asia/Taipei"), L.limitWhen("12pm", "Asia/Taipei", Date.parse("2026-09-28T01:00:00Z"), "zh", "Asia/Taipei")]);
 ok("寫法只有兩種:HH:mm 與 MM/DD HH:mm(補零);沒有 AM / PM、沒有月份名", ["1:50pm", "9am", "Oct 3, 9am", "12am", "Dec 31 at 11:59pm"].every((w) => ["zh", "en"].every((l) => /^(\d{2}\/\d{2} )?\d{2}:\d{2}$/.test(L.limitWhen(w, "Asia/Taipei", NOW, l, "Asia/Taipei")))));
@@ -52,6 +67,27 @@ ok("classifyFault 先認用量上限;卡上的鈕開「設定 › 模型接入�
 ok("畫了上限卡就記下(turnLimit);會改東西的步驟在工具開跑時記(turnChanged);回合開始兩個都歸零", /turnLimit = !!f\.limit; \{ const model = turnModel; addFault\(f, \(\) => classifyFault\(text, \{ again: true, model \}\)\); \}/.test(src)
   && /if \(c\.status !== "done" && LIMIT_READONLY\.indexOf\(actKindOf\(c\)\.kind\) < 0\) turnChanged = true;/.test(src) && /faultShown = false; turnLimit = false; turnChanged = false; pendingErr = \[\];/.test(src));
 ok("error chunk:上限卡之後的通用句照 limitSwallow 吞", /if \(turnLimit && limitSwallow\(c\.code, turnChanged\)\) return;/.test(src));
+// error chunk 帶 reason 的那一輪(Codex 沒有回覆文字,只有這條路)
+{ const vm = require("vm"), one = (re) => src.match(re)[0];
+  const E = { draft: "", turnAiBubbles: [], t: (k, v) => k + JSON.stringify(v || {}), draftPromote() {}, sugCollapse() {}, localAuthFault: (k) => ({ flow: "local", kind: k }), scrollChat() {}, draftShow() {}, setOpen() {}, setCat() {}, LANG: "zh" };
+  E.addFault = (f, again) => { E.cards.push(f); E.again = again; E.turnOwn = "card"; };
+  vm.createContext(E);
+  vm.runInContext([cut("const LIMIT_RULES = [", "function classifyFault("), "function collectDraft" + cut("function collectDraft", "\n}").slice(21) + "\n}", one(/^const DATA_CARD_CODES = [^\n]*$/m), cut("function turnEventIn(", "\n}\n") + "\n}"].join("\n"), E);
+  const run = (o, ev) => { Object.assign(E, { cards: [], again: null, pendingErr: [], turnOwn: null, faultShown: false, turnFaulted: false, turnFail: null, turnErrored: false, turnLimit: false, turnChanged: false, turnReason: null, turnDetail: "", sessionId: "s", cur: "codex" }, o); E.turnEventIn({ type: "error", message: "m", ...ev }); return E; };
+  let e = run({}, { code: "not_started", reason: "limit", detail: CX[0][0] });
+  ok("Codex 到上限、沒動工具:只出上限卡(帶時間、鈕是切換 AI、沒有再送一次),通用句吞掉", e.cards.length === 1 && e.cards[0].limit === true && /^fault\.limit\{/.test(e.cards[0].text) && /"name":"Codex"/.test(e.cards[0].text) && e.cards[0].label === "fault.limitBtn{}" && !e.cards[0].resend && e.turnLimit && e.turnFaulted && e.pendingErr.length === 0, [e.cards, e.pendingErr]);
+  ok("…換語言時重畫得出同一張(之後換了 AI 名字也不變)", (() => { E.cur = "claude"; return e.again().text === e.cards[0].text; })());
+  e = run({}, { code: "not_started", reason: "limit", detail: "You’ve hit your usage limit in a shape we do not know" });
+  ok("…讀不到重置時間也要出卡(不寫時間的那句)", e.cards.length === 1 && /^fault\.limitNoTime/.test(e.cards[0].text), e.cards);
+  e = run({ turnChanged: true }, { code: "partial", reason: "limit", detail: CX[0][0] });
+  ok("…做過會改東西的步驟:上限卡照出,「中途斷了」留給回合結束", e.cards.length === 1 && e.pendingErr.length === 1 && e.pendingErr[0].code === "partial", e.pendingErr);
+  e = run({ turnChanged: false }, { code: "partial", reason: "limit", detail: CX[0][0] });
+  ok("…只跑過唯讀步驟:只有上限卡", e.cards.length === 1 && e.pendingErr.length === 0);
+  e = run({ cur: "claude", turnFaulted: true, turnLimit: true }, { code: "not_started", reason: "limit", detail: REAL });
+  ok("Claude 那句已經從回覆文字畫過卡:不畫第二張", e.cards.length === 0);
+  e = run({ cur: "blave" }, { code: "not_started", reason: "limit", detail: REAL }); const viaBlave = e.cards.length;
+  e = run({}, { code: "not_started", reason: "credit", detail: "Quota exceeded." });
+  ok("不是自己的訂閱、不是上限:不出上限卡,原因與原文留給回合結束", viaBlave === 0 && e.cards.length === 0 && e.turnReason === "credit" && e.turnDetail === "Quota exceeded." && e.pendingErr.length === 1); }
 const keys = ["fault.limit", "fault.limitNoTime", "fault.limitBtn"];
 ok("字串 zh / en 都在;帶引擎名與重置時間的位置;講出口(設定 › 模型接入)", keys.every((k) => STR.zh[k] && STR.en[k]) && /\{name\}/.test(STR.zh["fault.limit"]) && /\{when\}/.test(STR.zh["fault.limit"]) && /\{when\}/.test(STR.en["fault.limit"])
   && !/\{when\}/.test(STR.zh["fault.limitNoTime"]) && keys.slice(0, 2).every((k) => STR.zh[k].includes("› " + STR.zh["set.cat.model"] + "」") && STR.en[k].includes("› " + STR.en["set.cat.model"])));

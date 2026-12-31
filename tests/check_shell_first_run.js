@@ -165,7 +165,7 @@ t("第一次對話框:等卡定案時不彈(introDecide first_run)", /if \(o\.fr
   t("introDecide:frHold 擋、放掉照現行彈", dec({ ...ok, frHold: true }) === "first_run" && dec(ok) === ""); }
 const rpts = read(path.join(R, "reports.js"));
 t("版面判斷只在一處:envShowMain 兩個分支都以 rptShowMain 收尾、它最後叫 frLayout;網頁層開(先排版)與收都叫", /rptPaint\(\); if \(was\) rptLoad\(libEnv\(\), false\); \}[^\n]*\n  if \(typeof frLayout === "function"\) frLayout\(\);[^\n]*\n\}/.test(rpts) && !/frLayout/.test(trade)
-  && ["async function brExpand(id, reopened) {\n  if (typeof frLayout === \"function\") frLayout(true);", "function brWall(b) {\n  if (typeof frLayout === \"function\") frLayout(true);", "async function brSnap(s, block) {\n  if (typeof frLayout === \"function\") frLayout(true);"].every((x) => br.includes(x))
+  && ["async function brExpand(id, reopened) {\n  if (typeof frLayout === \"function\") frLayout(true);", "function brWall(b, auto) {\n  if (typeof frLayout === \"function\") frLayout(true);", "async function brSnap(s, block) {\n  if (typeof frLayout === \"function\") frLayout(true);"].every((x) => br.includes(x))
   && /tvRepaintSlots\(\);\n  if \(!keepLayout && typeof frLayout === "function"\) frLayout\(\);[^\n]*\n\}\n\/\* Esc = 收回展開層/.test(br) && (rsrc.match(/document\.documentElement\.classList\.toggle\("fr-solo"/g) || []).length === 1);
 /* 首開置中、圖表蓋著時從側欄開東西(browser.js brYield):收圖到新頁出來之間不准先跳回置中再跳開。真的 brYield／brCollapse／frLayout,只記 fr-solo 換了幾次 */
 let laidRan = 0;

@@ -1,7 +1,7 @@
 // shell/tools/release.js 的不變量:yml 之前的失敗不影響線上、帶版號的檔不覆寫、yml 之後的失敗不報成發版失敗、不自動動 git。
 // 跑法:node tests/check_shell_release.js
 const fs = require("fs"), path = require("path");
-const { uploadPlan, publish, newer, semver, mayRelease, resolveTrack, lockDecision } = require("../shell/tools/release.js");
+const { uploadPlan, publish, newer, semver, mayRelease, resolveTrack, lockDecision, stepper } = require("../shell/tools/release.js");
 let red = 0; const t = (n, ok) => { console.log((ok ? "PASS  " : "FAIL  ") + n); if (!ok) red++; };
 (async () => {
   const plan = uploadPlan("0.4.0", "universal"), keys = plan.map((p) => p.key), iLive = plan.findIndex((p) => p.goLive);
@@ -73,10 +73,18 @@ let red = 0; const t = (n, ok) => { console.log((ok ? "PASS  " : "FAIL  ") + n);
   t("線上讀不到 yml 就停,只有 --first-release 放行", /--first-release/.test(src) && /讀不到線上的 latest-mac\.yml/.test(src));
   t("驗 zip 解出來的那一份 app、dmg 的 staple、包裡的更新網址", /ditto/.test(src) && /stapler", "validate"/.test(src) && /asarPkg\.blaveUpdateUrl !== URL_BASE/.test(src));
   t("不寫死任何金鑰;憑證檔權限太寬會拒絕", !/AKIA[0-9A-Z]{16}/.test(src) && /mode & 0o077/.test(src));
-  // 測試預設不起 Electron(tests/_electron_gate.js):發版的閘門測試要完整跑,開關只給它自己起的子行程
+  // 測試預設不起 Electron(tests/_electron_gate.js):發版的閘門測試跑就完整跑,開關只給它自己起的子行程。
+  // 唯一不跑的路是正式軌認得測試軌的紀錄(那條路與「不符就全跑」在 check_shell_release_gate_reuse.js)
   { const g = (src.match(/step\("閘門測試"\);[\s\S]*?\n\n/) || [""])[0];
     t("閘門測試帶 BLAVE_TEST_WINDOW=1 與 ELECTRON_ENABLE_STACK_DUMPING=1(不寫進 process.env)、守門檢查也在清單裡、有一段被 SKIP 就不放行",
       /env: \{ \.\.\.process\.env, BLAVE_TEST_WINDOW: "1", ELECTRON_ENABLE_STACK_DUMPING: "1" \}/.test(g) && !/process\.env\.BLAVE_TEST_WINDOW\s*=/.test(src)
-      && /\|check_tests_window_guard\)/.test(g) && /if \(\/SKIP \\\(set BLAVE_TEST_WINDOW=1\/\.test\(out\)\) die\(/.test(g)); }
+      && /\|check_tests_window_guard\)/.test(g) && /if \(\/SKIP \\\(set BLAVE_TEST_WINDOW=1\/\.test\(out\)\) die\(/.test(g));
+    t("兩段只有一個開關:reuse.record;測試軌拿不到它,其他路都走進整套重跑", (g.match(/reuse\.record\b/g) || []).length === 2 && /const reuse = track\.test \? \{\} : /.test(g)
+      && /if \(reuse\.record\) \{[^{}]*\} else \{/.test(g) && g.indexOf("for (const t of jsTests)") > g.indexOf("} else {") && g.indexOf("pythonGate(REPO, process.env)") > g.indexOf("for (const t of jsTests)")); }
+  // 每一步印起訖:原本「▸」那一行的字不變、步驟的字不印第二次(發版腳本認 log 裡的字)
+  { const out = []; let now = Date.parse("2030-03-04T23:59:00+08:00"); const { step, end } = stepper((m) => out.push(m), () => now);
+    step("甲"); now += 125000; step("乙 latest-mac.yml 已換"); now += 1000; end(); end();
+    t("每一步印起、迄與用時(台北時間),原本那一行一個字都沒變", out.join("\n") === "\n▸ 甲\n  起 23:59:00\n  迄 00:01:05(2 分 5 秒)\n\n▸ 乙 latest-mac.yml 已換\n  起 00:01:05\n  迄 00:01:06(0 分 1 秒)");
+    t("接線:main 的每一步都用它,停在半路也印得出迄", /const \{ step, end \} = stepper\(console\.log, Date\.now\);\n\s*process\.on\("exit", end\);/.test(src) && !/^const step\b/m.test(src)); }
   console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0);
 })();

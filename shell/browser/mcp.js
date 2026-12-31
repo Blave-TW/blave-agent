@@ -62,7 +62,8 @@ function createMcpServer(opts) {
       let gone = false, timer = null;
       res.on("close", () => { if (!res.writableEnded) gone = true; });
       // 瀏覽器只有一個:別一輪在用就在這裡等(回 null = 拿到了;回一個結果 = 等不到或這一輪已經結束,原樣交回)
-      if (opts.acquire) {
+      // noLease:這支工具這一輪不碰瀏覽器(存點子、沒勾的渠道),不排隊
+      if (opts.acquire && !(opts.noLease && opts.noLease(tool.name, myTurn))) {
         let deny = null;
         try { deny = await opts.acquire(myTurn, { connected: () => !gone, live: () => turnLive(myTurn) }); }
         catch (e) { deny = { content: [{ type: "text", text: JSON.stringify({ ok: false, error: "internal", message: String((e && e.message) || e).slice(0, 200) }) }], isError: true }; }

@@ -75,13 +75,16 @@ window.blave = new Proxy({}, { get: (_, k) => typeof k !== "string" ? undefined
 
     // ── §4 ──
     const libS = `(() => ({ open: libBag().open, detail: libBag().detail, lib: !$("lib").hidden, main: !$("main-empty").hidden, focus: document.activeElement && document.activeElement.dataset.id }))()`;
-    v = await js(`(async () => { const leave = window.__l = []; envCanSwitch = () => true; envShowMain(); const B = libBag(); B.open = true; B.detail = "7"; B.row = "7"; libPaint = () => leave.push("paint"); const nav = $("lib-nav"); nav.click(); const a = { detail: B.detail, open: B.open, paint: leave.length }; let left = 0; const keepLeave = libLeave; libLeave = () => { left++; keepLeave(); }; nav.click(); libLeave = keepLeave; const b = { open: B.open, detail: B.detail, paint: leave.length, left }; B.detail = "7"; await libOpen(); const c = { detail: B.detail, open: B.open }; B.detail = "7"; B.open = false; await libOpen({ silent: true }); const d = { detail: B.detail }; libLeave(); return { a, b, c, d }; })()`);
-    // 0.1.60 改(sidebar-reclick-0160 R5-11):已在列表再點什麼都不做(回首頁改走 #tr-home,check_shell_side_reclick 驗)
-    ok("§4 策略庫:詳情點側欄 = 回列表、還開著;列表再點 = 不動(不收、不重畫、不回歡迎頁);再進來落列表;歡迎頁卡(silent)照舊留詳情", v.a.detail === null && v.a.open === true && v.a.paint === 1
-      && v.b.open === true && v.b.detail === null && v.b.paint === 1 && v.b.left === 0 && v.c.detail === null && v.c.open === true && v.d.detail === "7", J(v));
+    v = await js(`(async () => { envCanSwitch = () => true; libPaint = () => {}; libLoad = async () => {}; libIdeaSync = async () => {}; const B = libBag(), I = insBag(), nav = $("ins-nav"), tick = () => new Promise((r) => setTimeout(r, 30));
+      B.open = true; B.detail = "7"; envShowMain(); const cur = nav.getAttribute("aria-current"); nav.click(); await tick(); const a = { lib: B.open, hub: I.open, on: !$("ins").hidden && $("lib").hidden, cur: nav.getAttribute("aria-current") };
+      let left = 0; const keep = insLeave; insLeave = (e) => { left++; keep(e); }; nav.click(); await tick(); insLeave = keep; const b = { hub: I.open, on: !$("ins").hidden, left };
+      B.detail = "7"; await libOpen(); const c = { detail: B.detail, open: B.open, hub: I.open, on: !$("lib").hidden && $("ins").hidden }; B.detail = "7"; B.open = false; await libOpen({ silent: true }); const d = { detail: B.detail }; libLeave(); return { cur, a, b, c, d }; })()`);
+    // 0.1.60 改(sidebar-reclick-0160 R5-11):已在那一頁再點什麼都不做(回首頁改走 #tr-home,check_shell_side_reclick 驗)
+    ok("§4 靈感捕捉與策略庫:在策略庫詳情點側欄 = 回靈感捕捉(側欄一直亮著);再點 = 不動;進策略庫落列表、靈感捕捉收掉;從卡片進來(silent)照舊留詳情", v.cur === "page" && v.a.lib === false && v.a.hub && v.a.on && v.a.cur === "page"
+      && v.b.hub && v.b.on && v.b.left === 0 && v.c.detail === null && v.c.open === true && v.c.hub === false && v.c.on && v.d.detail === "7", J(v));
     v = await js(`(async () => { const B = rptBag(); B.open = true; B.reading = "r1"; B.row = "r1"; RPT.data.local = [{ id: "r1", title: "A", created_at: 1 }]; rptFetch = async () => {}; const nav = { click: () => rptMenuGo() }; nav.click(); const a = { reading: B.reading, open: B.open }; nav.click(); const b = { open: B.open }; B.reading = "r1"; await rptOpen(); const c = { reading: B.reading, open: B.open }; rptLeave(); return { a, b, c }; })()`);
     ok("§4 報告:閱讀層點側欄 = 回清單;清單再點 = 回歡迎頁;再進來落清單", v.a.reading === null && v.a.open === true && v.b.open === false && v.c.reading === null && v.c.open === true, J(v));
-    v = await js(`(() => { const B = libBag(); B.open = true; B.detail = "7"; const keep = BR.exp, kb = BR.bw; let col = 0; brCollapse = () => col++; BR.exp = { mode: "one" }; BR.bw = { hidden: false }; $("lib-nav").click(); const o = { col, detail: B.detail, open: B.open }; BR.exp = keep; BR.bw = kb; B.detail = null; libLeave(); return o; })()`);
+    v = await js(`(() => { const B = libBag(); B.open = true; B.detail = "7"; envShowMain(); const keep = BR.exp, kb = BR.bw; let col = 0; brCollapse = () => col++; BR.exp = { mode: "one" }; BR.bw = { hidden: false }; $("ins-nav").click(); const o = { col, detail: B.detail, open: B.open }; BR.exp = keep; BR.bw = kb; B.detail = null; libLeave(); return o; })()`);
     ok("§4 展開層蓋著:只收展開層,詳情不動", v.col === 1 && v.detail === "7" && v.open === true, J(v));
 
     console.log(red ? red + " 紅(Electron 段)" : "Electron 段全綠");

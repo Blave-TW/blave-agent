@@ -395,7 +395,7 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
   ok("③ 開始連線的三個入口叫 mktStart(Blave OAuth、連結畫面那一列的登入、Codex 從連結畫面下載)",
     has('waitChanged();\n  if (' + G("mktStart") + ') mktStart();') && has('paintRows(lastDetect); if (' + G("mktStart") + ') mktStart(); }') && has('if (from === "agent-rows" && ' + G("mktStart") + ') mktStart();'));
   ok("③ 失敗／取消回第一步:OAuth 失敗、連結畫面那一列登入沒成、存連線失敗、Codex 下載失敗與沒接上登入",
-    has('"blave_oauth" });\n    // 從第二步取消等待') && has('if (' + G("mktBack") + ' && mktBack() && code === "OAUTH_CANCELLED") setHint(null);')
+    has('    // 從第二步取消等待') && has('if (cur === oauthFrom && ' + G("mktBack") + ' && mktBack() && code === "OAUTH_CANCELLED") setHint(null);')
     && has('catch (e) { if (' + G("mktBack") + ') mktBack(); throw e; }') && has('if (PKG.done && PKG.auto === "agent-rows" && ' + G("mktBack") + ') mktBack(); return; }')
     && has('else if (box && box.id === "agent-rows" && ' + G("mktBack") + ') mktBack();') && has('if (inRow && ' + G("mktBack") + ') mktBack();') && has('if (saved === false) {\n    if (' + G("mktBack") + ') mktBack();')
     && has('if (PKG.auto === "agent-rows" && ' + G("mktBack") + ') mktBack();') && has('box.id === "agent-rows" && ' + G("mktBack") + ') mktBack(); return; }')
@@ -414,8 +414,8 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
   ok("③ 設定 › 一般:主要市場接在語言後面,選項順序 不指定、加密、台股、台指期、美股",
     html.indexOf('id="set-lang"') > 0 && html.indexOf('id="set-mkt"') > html.indexOf('id="set-lang"') && html.indexOf('class="set-rn"') > 0 && html.indexOf('id="set-mkt"') < html.indexOf('class="set-rn"')
     && /<option value="all" data-i18n="set\.mkt\.all"><\/option>\s*<option value="crypto" data-i18n="lib\.mkt\.crypto"><\/option>\s*<option value="twstock" data-i18n="lib\.mkt\.tw"><\/option>\s*<option value="txf" data-i18n="lib\.mkt\.txf"><\/option>\s*<option value="usstock" data-i18n="lib\.mkt\.us"><\/option>/.test(html));
-  ok("③ 首頁:資料清單手動切過就記住;找點子從首頁開帶主要市場(0.2.4 入門步驟①那顆拿掉,只剩 #wf-idea)",
-    /MKT\.wdUser = true; wdPaint\(\);/.test(wel) && /ideaOpen\(\$\("wf-idea"\), "welcome", libIdeaMkt\(mktLibOf\(MKT\.v\)\)\)/.test(wel) && !/"chat-idea"/.test(lsrc + wel));
+  ok("③ 首頁:資料清單手動切過就記住;〔找靈感〕從首頁開帶主要市場(0.2.4 入門步驟①那顆拿掉,只剩 #wf-idea)",
+    /MKT\.wdUser = true; wdPaint\(\);/.test(wel) && /ideaGo\(\$\("wf-idea"\), "welcome"\)/.test(wel) && /ideaOpen\(opener, from, mkt \|\| libIdeaMkt\(mktLibOf\(MKT\.v\)\)\)/.test(read(path.join(R, "newstrategy.js"))) && !/"chat-idea"/.test(lsrc + wel));
   ok("③ 策略庫:手動切過的袋記 mktUser,mktApply 不蓋", /function libMktPick\(mkt\) \{\s*libMktClose\(true\);\s*if \(mkt === libBag\(\)\.mkt\) return;\s*libBag\(\)\.mktUser = true;[^\n]*\n  libBag\(\)\.mkt = mkt; LIB\.gone = false; libTrack\("lib_mkt_pick"\); libPaint\(\);\n  \/\/ [^\n]*\n  if \(typeof trackEvent === "function"\) trackEvent\("lib_mkt", \{ v: mkt === "all" \|\| LIB_MARKETS\.includes\(mkt\) \? mkt : "all" \}\);\s*\}/.test(lsrc) && /if \(!B\.mktUser\) B\.mkt = mktLibOf\(MKT\.v\)/.test(msrc));
   // 0.1.53 連接框改成交易所磚(cxTiles):txf 時台灣期貨那組磚排在加密那組前面,其餘照舊加密在前
   ok("③ 連接帳戶框:txf 時台灣期貨那組磚排在加密那組前面", /const twFirst = typeof MKT !== "undefined" && mktTwFirst\(MKT\.v\);[^\n]*\n  if \(twFirst\) twGroup\(\);\n  group\("crypto", "cx\.group\.crypto", [^\n]*\n  if \(!twFirst\) twGroup\(\);\n  return w;/.test(tr));

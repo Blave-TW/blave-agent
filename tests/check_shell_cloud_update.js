@@ -8,6 +8,7 @@ const cut = (s, name) => { const i = s.indexOf("function " + name + "("); if (i 
 const fnOr = (name, async) => (async ? "async " : "") + (cut(src, name) || "function " + name + "() {}");
 let red = 0; const ok = (n, c) => { console.log((c ? "PASS  " : "FAIL  ") + n); if (!c) red++; };
 
+const LANG = "zh";
 const t = (k, v) => (v ? k + JSON.stringify(v) : k);
 var ENV = { cloudDirty: false };
 const TR_BAGS = { cloud: { st: null } };
@@ -23,7 +24,7 @@ let tracked = []; const trackFeature = (n) => { tracked.push(n); };
 const envCloudKind = (st) => (st && st.kind) || "loading";
 // 下單狀態用 trade.js 的真 trExecState(稽核 P1:mock 成 st.exec 時看不到「過期回報」那條路)
 const cutLine = (s, name) => { const i = s.indexOf("function " + name + "("), e = s.indexOf("\n", i), l = s.slice(i, e); return /\}\s*(\/\/.*)?$/.test(l) && !/\{\s*$/.test(l) ? l : cut(s, name); };   // 一行寫完的函式不能切到下一個 "\n}"
-eval(["trHasAccount", "trPresWip", "trCaplWip", "trSetupOnly", "trRecInfos", "trRecRunning", "trMulti", "trAllAcctsPaused", "trRestartStopped", "trRestartUnconfirmed", "trRestartKind", "trExecState"].map((n) => cutLine(trsrc, n)).join("\n"));
+eval(["trHasAccount", "trPresWip", "trCaplWip", "trSetupOnly", "trRecInfos", "trRecRunning", "trMulti", "trAllAcctsPaused", "trRestartStopped", "trRestartUnconfirmed", "trRestartKind", "trExecState", "trAcctList"].map((n) => cutLine(trsrc, n)).join("\n"));
 const trVenueIds = (r) => (r && r.venue ? [r.venue] : []), trVenueLabel = (id) => id || "", envMoney = (st) => (st && st.report && st.report.venue === "paper" ? "paper" : "real");
 const envMoneyText = (m) => (m === "paper" ? "模擬" : "真錢"), trWhereTidy = (s) => s;
 const paneSt = { chat: { off: false } }, paneToggle = () => {}, upPaint = () => {}, upRefresh = () => Promise.resolve(), $ = (id) => ({ id });
@@ -39,7 +40,7 @@ eval("var UPD = " + src.match(/var UPD = (\{[^\n]*\});/)[1]);
 eval(["UP_SESSION_IDLE_MS", "UP_DIRECT_MAX_MS", "UP_RETRY_MS", "UP_WU_STATES", "UP_WU_DIR_RE"].map((k) => src.match(new RegExp("^const " + k + " = [^\\n]*;", "m"))[0].replace(/^const /, "var ")).join("\n"));
 var UP_CHECKING = false, UP_CLOUD_BUSY = false;
 eval(require("./_tabs_stub").SRC);   // csSendAway／csAnyTurn 的單分頁版本(對話分頁核心不在這個切片裡)
-eval(["upObserve", "upMachineGone", "upWu", "upPlan", "upLocalTurn", "upCloudTurn", "upNow", "upDirect", "upCloudAnchor", "upCloudSay", "upTurnEnded", "upCloudWhere", "upRich"].map((n) => fnOr(n)).join("\n"));
+eval(["upObserve", "upMachineGone", "upWu", "upPlan", "upLocalTurn", "upCloudTurn", "upExec", "upNow", "upDirect", "upCloudAnchor", "upCloudSay", "upTurnEnded", "upCloudWhere", "upRich"].map((n) => fnOr(n)).join("\n"));
 // 鈕內等待 helper(app.js 原文;const 換 var 才留得在這個作用域)與更新鈕的環(UPC／upcRing*)
 eval(src.slice(src.indexOf("const RP_WAIT_DELAY_MS"), src.indexOf("/* ── 鈕內等待到此 ── */")).replace(/^const /gm, "var "));
 var UPC = { fk: null, btn: null }, btnBusy = () => {};
