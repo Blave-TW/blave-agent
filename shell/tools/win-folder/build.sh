@@ -29,6 +29,15 @@ echo "== bundled Python and pip"
 sh "$T/agent/shell/tools/fetch-python.sh" win-x64
 find "$T/agent/shell/vendor/python-win-x64" -name '*.pdb' -delete
 
+# the same Python for the machine that builds: wheels.py, pack.py, and unpacking (Git Bash may have no unzip)
+if [ "$(uname -s)" = Darwin ]; then
+  M="$(uname -m | sed 's/x86_64/x64/')"
+  sh "$T/agent/shell/tools/fetch-python.sh" "$M"
+  mv "$T/agent/shell/vendor/python-$M" "$WORK/python"; PY="$WORK/python/bin/python3"
+else
+  cp -R "$T/agent/shell/vendor/python-win-x64" "$WORK/python"; PY="$WORK/python/python.exe"
+fi
+
 echo "== JavaScript packages, from the lock file"
 (cd "$T/agent/shell" && npm ci --omit=dev --ignore-scripts --no-bin-links --no-audit --no-fund --silent)
 [ -z "$(find "$T/agent/shell/node_modules" -name '*.node' -print -quit)" ] || die "a native module: it would be this Mac's"
@@ -43,16 +52,9 @@ node -e 'const c=require("crypto"),fs=require("fs"),l=require(process.argv[1]).p
 WANT="$(node -p 'require(process.argv[1])[process.argv[2]]' "$WORK/package/checksums.json" "$Z")"
 curl -fsSL --retry 3 -C - -o "$WORK/$Z" "$U/$Z"
 [ "$(shasum -a 256 "$WORK/$Z" | cut -d' ' -f1)" = "$WANT" ] || die "$Z: SHA256"
-unzip -q "$WORK/$Z" -d "$T/electron"
+"$PY" -X utf8 -I -m zipfile -e "$WORK/$Z" "$T/electron"
 
 echo "== Python packages for Windows"
-if [ "$(uname -s)" = Darwin ]; then
-  M="$(uname -m | sed 's/x86_64/x64/')"
-  sh "$T/agent/shell/tools/fetch-python.sh" "$M"
-  mv "$T/agent/shell/vendor/python-$M" "$WORK/python"; PY="$WORK/python/bin/python3"
-else
-  cp -R "$T/agent/shell/vendor/python-win-x64" "$WORK/python"; PY="$WORK/python/python.exe"
-fi
 "$PY" -X utf8 -I "$HERE/wheels.py" "$T/agent" "$T/wheels" "$T/agent/shell/vendor/pip-wheel"
 
 rm -rf "$T/agent/shell/tools"
