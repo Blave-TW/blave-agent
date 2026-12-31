@@ -14,6 +14,10 @@ mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"; [ -z "$(ls -A "$OUT")" ] || die "$OU
 [ "$(df -m "$OUT" | awk 'END{print $4}')" -gt 4500 ] || die "less than 4.5 GB free"
 WORK="$OUT/work"; T="$OUT/BlaveDev"; mkdir -p "$WORK" "$T/agent" "$T/electron" "$T/wheels"
 
+command -v shasum >/dev/null || {   # Git Bash has sha256sum only; every call here and in fetch-python.sh is `shasum -a 256 <file>`
+  mkdir "$WORK/bin"; printf '#!/bin/sh\nshift 2\nexec sha256sum "$@"\n' > "$WORK/bin/shasum"; chmod +x "$WORK/bin/shasum"; PATH="$WORK/bin:$PATH"
+}
+
 echo "== app $SHA"
 git -C "$REPO" archive "$SHA" lib manager references examples runtime allocators strategies/TEMPLATE_A.py strategies/TEMPLATE_C.py \
   AGENTS.md CLAUDE.md VERSION shell | tar -x -C "$T/agent"
