@@ -1,0 +1,48 @@
+# tests/_fubon_install_and_exit.py on a real Windows: the bundled Python, pinned packages, a home folder with Chinese and
+# spaces, no process left once the app is gone. Checks only: no secrets, nothing built, uploaded or published.
+name: fubon-windows
+
+on:
+  push:
+    branches: [ci/fubon-windows]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fubon-windows
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  install-and-exit:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      # before the checkout: Windows runners turn LF into CRLF, and the sed below anchors on the end of the line
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # same file, same SHA256 as the app's build (desktop-win.yml), both read from shell/tools/fetch-python.sh
+      - name: Fetch the bundled Python
+        run: |
+          fp=shell/tools/fetch-python.sh
+          tag="$(sed -n 's/^PBS_TAG="\(.*\)"$/\1/p' "$fp")"
+          pyv="$(sed -n 's/^PY_VERSION="\(.*\)"$/\1/p' "$fp")"
+          sha="$(sed -n 's/^fetch win-x64 *x86_64-pc-windows-msvc *\([0-9a-f]\{64\}\)$/\1/p' "$fp")"
+          [ -n "$tag" ] && [ -n "$pyv" ] && [ -n "$sha" ] || { echo "::error::version or SHA256 not found in $fp"; exit 1; }
+          file="cpython-${pyv}+${tag}-x86_64-pc-windows-msvc-install_only.tar.gz"
+          mkdir -p "$RUNNER_TEMP/py"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/py/$file" \
+            "https://github.com/astral-sh/python-build-standalone/releases/download/${tag}/${file/+/%2B}"
+          cd "$RUNNER_TEMP/py"
+          echo "$sha  $file" | sha256sum -c -
+          tar -xzf "$file" --force-local
+          python/python.exe -I -c "import sys; print(sys.version)"
+      - name: Install, connect, close
+        run: '"$RUNNER_TEMP/py/python/python.exe" -X utf8 -u tests/_fubon_install_and_exit.py'
