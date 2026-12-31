@@ -46,3 +46,22 @@ jobs:
           python/python.exe -I -c "import sys; print(sys.version)"
       - name: Install, connect, close
         run: '"$RUNNER_TEMP/py/python/python.exe" -X utf8 -u tests/_fubon_install_and_exit.py'
+
+  folder:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # this branch's own code, already public
+      - name: Build the folder
+        run: bash shell/tools/win-folder/build.sh HEAD "$RUNNER_TEMP/out" --draft
+      - name: Open, measure, close
+        shell: powershell
+        run: '& tests\_win_folder.ps1 "$env:RUNNER_TEMP\out\BlaveDev.zip"'
