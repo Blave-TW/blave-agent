@@ -58,7 +58,8 @@ def ok(data):
 class Api:
     def __init__(self):
         import fubon_neo
-        dlls = [p for p in loaded() if "vcruntime" in p.lower() or "msvcp" in p.lower()]
+        # the Visual C++ runtime (vcruntime140, msvcp140, …); msvcp_win.dll is Windows' own
+        dlls = [p for p in loaded() if re.match(r"(vcruntime|msvcp|concrt)\\d", os.path.basename(p).lower())]
         note("made", sdk=os.path.abspath(fubon_neo.__file__), dlls=dlls)
         self.futopt_accounting = NS(query_single_position=lambda a: ok([]), query_margin_equity=lambda a: ok([
             NS(currency="TWD", today_equity=500000.0, available_margin=400000.0, initial_margin=0.0, maintenance_margin=0.0)]))
@@ -78,7 +79,7 @@ class Api:
 
     def logout(self):
         note("logout")
-'''.replace("import ctypes, json", "import ctypes, ctypes.wintypes, json")
+'''.replace("import ctypes, json", "import ctypes, ctypes.wintypes, json, re")
 fails = 0
 
 
@@ -263,7 +264,7 @@ def inner(base):
                 root = os.environ["SystemRoot"].lower()
                 print("     C runtime:", *made["dlls"], sep="\n       ")
                 check(made["dlls"] and not [p for p in made["dlls"] if p.lower().startswith(root)],
-                      "the C runtime is the bundled Python's: no system component needed", made["dlls"])
+                      "the Visual C++ runtime is the bundled Python's: nothing to install first", made["dlls"])
         up = workers()
         if not check(up, "the worker is running", up):
             return 1   # nothing to close; `finally` prints the logs
