@@ -17,7 +17,7 @@ Usa Claude Code, Codex o la IA integrada, con paper trading y órdenes reales li
 
 > Traducido del [README en inglés](README.md). Si algo no coincide, prevalece el original en inglés.
 
-<!-- translated from README.md: (intro) ad8184569910; What You Get b8e914d0016f; Quick Start 52e4fe602900; Safety 26d44877e9c9; Code Signing Policy 21609385cfbe; License a472d07d6144 -->
+<!-- translated from README.md: (intro) ad8184569910; What You Get a361a2e2fade; Quick Start 52e4fe602900; Safety 26d44877e9c9; Code Signing Policy 21609385cfbe; License a472d07d6144 -->
 
 https://github.com/user-attachments/assets/7b33edb7-9c65-4e19-854a-40295c6e8b74
 
@@ -28,7 +28,7 @@ https://github.com/user-attachments/assets/7b33edb7-9c65-4e19-854a-40295c6e8b74
 - **Todas tus estrategias en una sola app.** Backtest, operaciones, barrido de parámetros y versiones de cada una.
 - **Cada estrategia nueva, revisada igual.** Control de look-ahead, p-valor MCPT (un solo activo), meseta de parámetros y walk-forward.
 - **Comisiones reales por defecto.** Una comisión de 0 genera un aviso.
-- **Trading automático ya conectado.** Binance, OKX, Bybit, BingX, Gate.io, Bitget, StockCoin, Bitunix, CoinW, KuCoin, Hyperliquid y futuros sobre índices de Taiwán: SinoPac Futures en Mac y Windows; Capital Futures y President Futures en Windows.
+- **Trading automático ya conectado.** Binance, OKX, Bybit, BingX, Gate.io, Bitget, StockCoin, Bitunix, CoinW, KuCoin, Hyperliquid y futuros sobre índices de Taiwán: SinoPac Futures y Fubon Futures en Mac y Windows; Capital Futures y President Futures en Windows.
 - **Paper trading.** Sin claves.
 - **Ideas de la web.** El agente lee unos pocos sitios y trae tres que puedes probar.
 - **Elige tu IA.** Claude Code, Codex, una clave de DeepSeek o Blave AI.
