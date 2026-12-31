@@ -364,6 +364,31 @@ for want, held in (({}, []), ({}, [("L6", 0)]), (None, [("L6", 1)]), ({}, [("J6"
 for want, held in (({}, []), ({}, [("buy", 0.0)]), (None, [("buy", 2.0), ("sell", 2.0)])):
     got = tw_total(account_capital, "capital", [{"symbol": "TX2611", "side": x, "lots": n} for x, n in held])
     check(got == want, f"capital: {held} → {want} ({got})")
+# …and it says which: `positions_left_out`
+def tw_left(mod, vid, rows, split=True):
+    was = mod._read_snapshot
+    mod._read_snapshot = lambda: {"positions": rows, "listed": {"TXF": ["TXFK6", "TXFL6"], "MXF": ["MXFK6", "MXFL6"]}, "query_started_at": 9e9}
+    MONTHS.bot_rows = lambda held, listed=None, now=None, months=None, **kw: _bot_rows(held, listed, NOV, months, **kw)
+    try:
+        return total_of(mod.get_positions({}), "TWD", vid=vid, _read_snapshot=mod._read_snapshot,
+                        **({"split_position_rows": mod.split_position_rows} if split else {}))[1].get("positions_left_out", "absent")
+    finally:
+        mod._read_snapshot, MONTHS.bot_rows = was, _bot_rows
+
+
+for want, held in (([], []), ([], [("TXF", "K6", 1)]), (["TXF"], [("TXF", "L6", 1)]), (["TXF"], [("TXF", "K6", 1), ("TXF", "L6", -1)]),
+                   (["TXF"], [("MXF", "K6", 2), ("TXF", "L6", 1)]), ([], [("TXF", "J6", 1), ("TXF", "L6", 0)])):
+    held = [{"root": x, "productid": x + m, "net": n} for x, m, n in held]
+    for mod, vid in ((account_sinopac, "sinopac"), (account_president, "president")):
+        got = tw_left(mod, vid, held)
+        check(got == want, f"{vid}: {[(r['productid'], r['net']) for r in held]} leaves out {want} ({got})")
+check(tw_left(account_president, "president", [{"root": "TXF", "productid": "TXFL6", "net": 1}], split=False) is None,
+      "a lib that does not say which months it left out: None, not []")
+for want, held in (([], []), ([], [("buy", 2.0)]), (["TX2611"], [("buy", 2.0), ("sell", 2.0)]), ([], [("buy", 0.0)])):
+    got = tw_left(account_capital, "capital", [{"symbol": "TX2611", "side": x, "lots": n} for x, n in held], split=False)
+    check(got == want, f"capital: {held} leaves out {want} ({got})")
+check(total_of({}, "TWD", vid="president", _read_snapshot=lambda: 1 / 0)[1]["positions_left_out"] is None, "the snapshot gone meanwhile: None")
+check("positions_left_out" not in total_of([])[1], "not a TW broker: no such field")
 check(total_of({}, "TWD", vid="president", _read_snapshot=lambda: 1 / 0)[0] is None, "the snapshot gone meanwhile: None, not {}")
 old_held, account_reader._no_data_held = account_reader._no_data_held, lambda vid: True
 try:

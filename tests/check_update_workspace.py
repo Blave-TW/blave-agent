@@ -1149,6 +1149,46 @@ try:
           and st14["outcome"] == "updated" and released,
           f"a lock released 0.5 s later is waited out (P3-2): applying → done as before, and the lock is released when it ends ({r.get('outcome')})")
 
+    # 12k. a KuCoin integration written on this machine, with a key: nothing is updated
+    unit("inactive")
+
+    def kucoin_case(files, env, *extra, mode="apply"):
+        repo_k, v1_k, _ = make_official()
+        write(os.path.join(repo_k, "lib/order_kucoin.py"), "official v1\n")
+        g(repo_k, "add", "-A")
+        g(repo_k, "commit", "-qm", "v3")
+        write(os.path.join(repo_k, "lib/order_kucoin.py"), "official v2\n")
+        write(os.path.join(repo_k, "lib/account_kucoin.py"), "official a\n")
+        g(repo_k, "add", "-A")
+        g(repo_k, "commit", "-qm", "v4")
+        ws_k = make_workspace(repo_k, v1_k)
+        for rel, text in files.items():
+            write(os.path.join(ws_k, rel), text)
+        if env is not None:
+            write(os.path.join(ws_k, ".env"), env)
+        was = snapshot(ws_k)
+        out = run(repo_k, ws_k, mode, g(repo_k, "rev-parse", "HEAD"), *extra)
+        return out, snapshot(ws_k) == was
+
+    OWN, KEY = {"lib/order_kucoin.py": "mine\n"}, "OKX_API_KEY=x\nKUCOIN_API_KEY=not-a-key\n"
+    for name, files, env, extra, mode in (
+            ("plan", OWN, KEY, (), "plan"),
+            ("apply", OWN, KEY, (), "apply"),
+            ("apply --allow", OWN, KEY, ("--allow", "AGENTS.md,lib/order_kucoin.py"), "apply"),
+            ("only its account lib is its own", {"lib/account_kucoin.py": "mine\n"}, KEY, (), "apply"),
+            ("an added account's key", OWN, "KUCOIN__A2_API_KEY='not-a-key'\n", (), "apply")):
+        r, untouched = kucoin_case(files, env, *extra, mode=mode)
+        check(r["outcome"] == "stopped" and r.get("reason") == "kucoin_self_wired" and untouched and "not-a-key" not in json.dumps(r),
+              f"its own KuCoin integration with a key ({name}): stopped, no file written, the key not printed ({r.get('outcome')}, {r.get('reason')})")
+    for name, files, env, allow in (
+            ("no key", OWN, "OKX_API_KEY=x\n", "AGENTS.md,lib/order_kucoin.py"),
+            ("an empty key", OWN, "KUCOIN_API_KEY=\nOKX_API_KEY=x\n", "AGENTS.md,lib/order_kucoin.py"),
+            ("no .env", OWN, None, "AGENTS.md,lib/order_kucoin.py"),
+            ("a key and no lib", {}, KEY, "AGENTS.md"),
+            ("a key and an older official lib", {"lib/order_kucoin.py": "official v1\n"}, KEY, "AGENTS.md")):
+        r, _ = kucoin_case(files, env, "--allow", allow)
+        check(r["outcome"] == "updated", f"KuCoin, {name}: updated as ever ({r.get('outcome')}, {r.get('reason')})")
+
     # 13. the string probes of production code, against the real files — a
     #     rename turns the whole fleet's behaviour over with every test green
     check("RESTART_STOP_PATH" in read(os.path.join(ROOT, "manager", "reconciler.py")),

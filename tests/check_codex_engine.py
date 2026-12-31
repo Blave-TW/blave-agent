@@ -923,4 +923,102 @@ if os.name != "nt":
         assert e.needs_login and e.api_error_status == 401, e
     assert closed == ["i1:0"] and time.monotonic() - t0 >= 1, ("open tool must finish before Codex is stopped", closed)
 
+# ── A command that never ran keeps its reason in a local file, nowhere else ──
+#    Items 1 and 2 captured verbatim from 0.166.0 against a local fake server: exit 3, then a working
+#    folder that is not there (exit_code is -1, not null). The refusals follow core/src/exec_policy.rs and
+#    core/src/tools/events.rs of that version: "`<the whole command>` rejected: <reason>".
+def cmd(i, status, code, output):
+    item = {"id": f"item_{i}", "type": "command_execution", "command": "/bin/zsh -lc 'echo hi'"}
+    return [{"type": "item.started", "item": {**item, "aggregated_output": "", "exit_code": None, "status": "in_progress"}},
+            {"type": "item.completed", "item": {**item, "aggregated_output": output, "exit_code": code, "status": status}}]
+
+
+def not_run_turn(events, block=None):
+    """The lines the log gained, the tool chunks, and everything else the turn printed."""
+    log = os.path.join(os.environ["BLAVE_AGENT_STATE"], at.NOT_RUN_LOG)
+    had = len(open(log, encoding="utf-8").read().splitlines()) if os.path.exists(log) else 0
+    sink, out, err = at.LocalSink("desktop-abcd"), io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        if block is None:
+            tr = codex_engine.CodexTranslator(sink)
+            for e in events:
+                tr.feed(e)
+        else:
+            sink.on_tool(types.SimpleNamespace(id="t1", name=block[0], input={"command": "echo hi"}))
+            sink.on_tool_result(types.SimpleNamespace(tool_use_id="t1", is_error=block[1], content=block[2]))
+    lines = open(log, encoding="utf-8").read().splitlines()[had:] if os.path.exists(log) else []
+    return [json.loads(x) for x in lines], out.getvalue(), err.getvalue()
+
+
+NO_DIR = "Failed to create unified exec process: No such file or directory (os error 2)"
+os.makedirs(os.environ["BLAVE_AGENT_STATE"], exist_ok=True)
+got, out, err = not_run_turn(cmd(1, "failed", 3, "ran\n") + cmd(2, "failed", -1, NO_DIR) + cmd(3, "declined", -1, "`echo hi` rejected: blocked by policy"))
+assert [(r["status"], r["msg"]) for r in got] == [("failed", NO_DIR), ("declined", "blocked by policy")], got
+assert got[0]["sid"] == "desktop-abcd" and got[0]["ts"], got
+assert out.count('"error": true') == 3, "the receipt still shows all three as failed"
+assert "os error" not in out + err and "policy" not in out + err, "the reason goes to the file only"
+if os.name != "nt":
+    assert os.stat(os.path.join(os.environ["BLAVE_AGENT_STATE"], at.NOT_RUN_LOG)).st_mode & 0o777 == 0o600
+got, _, _ = not_run_turn(cmd(4, "failed", None, "execution error: " + "x" * 900))
+assert len(got) == 1 and len(got[0]["msg"]) == 200, "an older build's null counts too; 200 characters at most"
+
+# The command and its output never reach the file: only the reason after it, and only from sentences we know
+LONG = "python3 -c 'SECRET_RULE = 1\nprint(`x` rejected: SECRET_RULE)\n" + "SECRET_RULE += 1\n" * 200 + "'"
+RM = "rm -f style commands are not permitted. Use a safer approach"
+for status, text, want in (
+    ("declined", f"`{LONG}` rejected: {RM}", RM),
+    ("declined", RM, RM),
+    ("declined", f"`{LONG}` rejected: policy forbids commands starting with `python3 -c SECRET_RULE`", "policy forbids commands starting with"),
+    ("declined", "exec command rejected by user", "exec command rejected by user"),
+    ("declined", f"`{LONG}` rejected: a rule's own words, SECRET_RULE", ""),
+    ("declined", f"`{LONG}` requires approval by policy", ""),
+    ("declined", "SECRET_RULE in a sentence nobody has seen", ""),
+    ("failed", "SECRET_RULE half of the output\nUnified exec process failed: lost", ""),
+    ("failed", "SECRET_RULE", ""),
+    ("failed", f"Failed to create unified exec process: Rejected(\"`{LONG}` rejected: {RM}\")".replace("\n", "\\n"), ""),
+    ("failed", "execution error: SECRET\nSECRET_RULE", ""),
+    ("failed", "Failed to create unified exec process: CreateProcessAsUserW failed: 5 (Access is denied.) | cwd=C:\\x | cmd=SECRET_RULE",
+     "Failed to create unified exec process: CreateProcessAsUserW failed: 5 (Access is denied.)"),
+):
+    got, _, _ = not_run_turn(cmd(9, status, -1, text))
+    assert [(r["status"], r["msg"]) for r in got] == [(status, want)], (text[:80], got)
+
+env_file = os.path.join(at.WORKSPACE, ".env")
+with open(env_file, "w") as f:
+    f.write('FAKE_API_KEY="fakeValue+1/2=="\nOTHER = plainFake9\n')
+home = os.path.expanduser("~")
+got, _, _ = not_run_turn(cmd(5, "failed", -1, f"execution error: open {home}/Blave/x fakeValue+1/2== fakeValue%2B1%2F2%3D%3D plainFake9 C:\\Users\\Some One\\y /Users/someone/z"))
+msg = got[0]["msg"]
+assert "fakeValue" not in msg and "plainFake9" not in msg and home not in msg and "someone" not in msg, msg
+assert msg.startswith("execution error: open ~/Blave/x ***"), msg
+got, _, _ = not_run_turn(cmd(6, "failed", -1, "execution error: " + "y" * 178 + "fakeValue+1/2=="))
+assert "fakeV" not in got[0]["msg"], "masked before it is cut, so half a value is never left"
+os.unlink(env_file)
+os.mkdir(env_file)   # there, but not readable as a file
+got, _, _ = not_run_turn(cmd(7, "failed", -1, "execution error: anything"))
+assert got[0]["status"] == "failed" and "anything" not in got[0]["msg"], got
+os.rmdir(env_file)
+
+# Claude: a command that ran and failed starts with "Exit code N"; anything else never ran
+for text, want in ((f"Permission to use Bash with command {LONG} has been denied.", "Permission to use Bash has been denied"),
+                   ("<tool_use_error>Permission to use Bash has been denied because SECRET_RULE", "Permission to use Bash has been denied"),
+                   ("SECRET_RULE in a sentence nobody has seen", "")):
+    got, out, _ = not_run_turn(None, ("Bash", True, text))
+    assert [(r["status"], r["msg"]) for r in got] == [("error", want)], got
+    assert "denied" not in out
+for block in (("Bash", True, "Exit code 1\nTraceback"), ("Bash", False, "fine"), ("Edit", True, "String to replace not found")):
+    assert not_run_turn(None, block)[0] == [], block
+
+log = os.path.join(os.environ["BLAVE_AGENT_STATE"], at.NOT_RUN_LOG)
+with open(log, "a") as f:
+    f.write("z" * at.NOT_RUN_LOG_MAX + "\n")
+not_run_turn(cmd(8, "failed", -1, "after"))
+assert os.path.getsize(log) < 1000 and os.path.exists(log + ".old"), "one older file at most, never growing without end"
+state = os.environ.pop("BLAVE_AGENT_STATE")
+sink = at.LocalSink("s")
+with contextlib.redirect_stdout(io.StringIO()):
+    sink.on_tool(types.SimpleNamespace(id="t1", name="Bash", input={"command": "x"}))
+    sink.on_tool_result(types.SimpleNamespace(tool_use_id="t1", is_error=True, content="no"))
+os.environ["BLAVE_AGENT_STATE"] = state
+
 print("OK check_codex_engine")

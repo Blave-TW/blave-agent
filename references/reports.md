@@ -513,7 +513,8 @@ answered in chat, the change said first. Nobody asked for a report, so none was 
 - **Always `python3 -m lib.iterate pin <name>` before the first backtest**, a style with no rule in it included: a yes
   or no answered with a version picked over several rounds is an answer picked too.
 - Looking the method up, the checks and the rounds are as for any new strategy (`references/strategy-ideas.md` ›
-  *Looking up a method before building*, AGENTS.md › *Iteration Brakes*).
+  *Looking up a method before building*, AGENTS.md › *Iteration Brakes*). Picking Taiwan stocks: one backtest, then ask
+  (`references/strategy-code.md` › *Taiwan stock picking: first version*).
 - **The first sentence is the answer**, against the benchmark; it lost to holding → say so. Say 「輸給 0050」, never that
   the factor does not work: a few heavyweights carry 0050.
 - The user wants the groups compared one by one → that is a report they ask for (「做一份本益比分組的研究報告」).

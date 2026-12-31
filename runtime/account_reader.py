@@ -724,6 +724,18 @@ def _rows_left_out(mod):
     return bool(rows)
 
 
+def _positions_left_out(mod, raw):
+    """What a TW broker's account holds and its get_positions does not tell: the roots of the months the bot does not
+    trade (統一, 永豐, 富邦), a symbol held in equal lots both ways (群益). By the worker's snapshot, nothing asked of
+    the broker. None = it cannot be told."""
+    rows, told = mod._read_snapshot().get("positions") or [], {str(k).upper() for k in raw or {}}
+    if hasattr(mod, "split_position_rows"):
+        return sorted({str(r["root"]).upper() for r in mod.split_position_rows()[2] if r.get("net")})
+    if any("root" in r for r in rows):   # a lib that does not say which months it left out
+        return None
+    return sorted({str(r["symbol"]).upper() for r in rows if r.get("lots")} - told)
+
+
 def _norm_holdings(raw):
     """[{'asset','amount','usdt_value','wallet'}, ...] — display-only coin
     holdings. Scrub non-finite numbers, drop rowless dicts, cap at 50 rows
@@ -763,7 +775,8 @@ def read_venue(vid, env, flow_state=None, key=None):
     """One venue → {ok, equity, currency, accounts, positions, unrealized_total,
     holdings, flows, error}. Never raises. `unrealized_total` (_unrealized_total) is on
     every entry, None = not readable: the platform knows an older machine by its absence. `flows` absent when the lib has no get_flows
-    (older lib) — the platform reads that as "no flows shipped" and falls back.
+    (older lib) — the platform reads that as "no flows shipped" and falls back. `positions_left_out`
+    (_positions_left_out) is on the TW brokers' alone: symbols held there that `positions` does not have.
     `key` = the account id its flow cursor is kept under (default: the venue's).
     ok with equity None and a get_equity error: the lib says only the money of this account cannot be read
     (`positions_in` on what get_equity raised, Hyperliquid's Portfolio Margin); the positions are the account's."""
@@ -835,6 +848,11 @@ def _read_with(mod, vid, env, entry, flow_state, key):
         entry["unrealized_total"] = total
     except Exception:   # a figure for the page: it never fails the read
         pass
+    if venue_traits.has(venue_traits.venue_of(vid), "hand_wired"):
+        try:
+            entry["positions_left_out"] = _positions_left_out(mod, raw)
+        except Exception:   # the pages take a list that is not there as not known
+            entry["positions_left_out"] = None
     if not entry["positions"] and _from_no_data(mod):
         # 統一 answered 查無資料 (the worker takes it as flat only with no margin in use)
         entry["positions_no_data"] = True

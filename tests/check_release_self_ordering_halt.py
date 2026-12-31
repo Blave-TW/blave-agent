@@ -689,6 +689,9 @@ SITES = {   # (file, source, reason expression, keyword fields) → (class, samp
     # whose quantity is not a number, in a half-updated workspace
     ("lib/portfolio.py", "'reconciler'", "_BAD_LINE_REASON[_machine_lang()]", ()):
         (TEXT, ["成交紀錄有一行讀不懂", "One line of the fill log can't be read"]),
+    # book_account_confirm: the answer found another account (an added account's pause leaves no bind_reset: its words refuse)
+    ("lib/portfolio.py", "'reconciler'", "account_changed_reason(venue)", ()):
+        (TEXT, ["another binance account is bound — Blave's binance book was reset"]),
     ("lib/portfolio.py", "'reconciler'", "_unplaced_reason(unplaced)", ()): (TEXT, ["策略 x 的 state.json 讀不懂", "Strategy x: its"]),
     ("lib/portfolio.py", "'reconciler'", "f'{msg} — check the position, tell the agent what filled'[:200]", ()):
         (TEXT, ["the fill's executed_qty is not a number"]),
@@ -756,6 +759,8 @@ for lang in ("zh", "en"):
     rec._en = (lambda lang=lang: lang == "en")
     real += [rec._unverified_words(venue_traits.SINOPAC, "TXF"),
              rec._halt_words("群益", "群益 app ", "TXF", 1, 3, "0 口", "1 口")]
+from lib import portfolio as _lib_pf  # noqa: E402
+real.append(_lib_pf.account_changed_reason("fubon"))
 for text in real:
     check(halt_release._pause_refusal({"ts": "t", "source": "reconciler", "reason": text}) is not None,
           f"S3 the reconciler's own outcome-unknown words are refused ({text[:50]!r})")

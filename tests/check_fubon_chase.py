@@ -245,7 +245,7 @@ tw_clock.session_kind = lambda now=None: "day"
 for mod in (osj, w):
     mod.ORDERS_DIR, mod.REFRESH_FLAG = os.path.join(STATE, "fubon_orders"), os.path.join(STATE, "fubon_refresh")
 w.WORKSPACE, w.STATE = TMP, STATE
-for name in ("OUT_PATH", "TAGS_PATH", "SALT_PATH", "RESTING_PATH"):
+for name in ("OUT_PATH", "TAGS_PATH", "SALT_PATH", "RESTING_PATH", "SENT_PATH"):
     setattr(w, name, os.path.join(STATE, os.path.basename(getattr(w, name))))
 w.HEARTBEAT_PATH = osj.WORKER_HEARTBEAT = os.path.join(STATE, "heartbeat", "fubon_worker")
 for name in ("LAST_ORDER_PATH", "LOGIN_STOPPED_PATH"):
@@ -329,7 +329,7 @@ def fresh(net=None, chase=True, kind="chase"):
     R._limits_seen.clear()
     R._behind_since[0] = None
     ex._inflight.clear()
-    w._LAST.clear()
+    w._LAST.clear(), w._BOUGHT.clear()
     w._UNTRADABLE.clear()
     w._CLOSED.clear()
     w._SENT["at"] = vault._last_order_mem = 0.0
@@ -397,7 +397,7 @@ for kind in ("market", "chase"):
     osj.place_futures_market_order.__defaults__ = _confirm
     row = parks()["TMF"]
     seen[kind] = ({k: v for k, v in full.items() if k != "orderno"}, {k: v for k, v in short.items() if k not in ("orderno",)}, REQS,
-                  sorted(parks()), sorted(row), {k: v for k, v in row["legs"][0].items() if k not in ("at", "orderno")},
+                  sorted(parks()), sorted(row), {k: v for k, v in row["legs"][0].items() if k not in ("at", "orderno", "req")},
                   [(e[0], e[3].get("kind")) for e in ERRS], limits(), markets(), sorted(os.listdir(STATE)), ex.list_inflight(),
                   [t.name for t in threading.enumerate() if t.name.startswith("exec-")], len(X.stream.subs))
 osj._write_request = _write

@@ -92,7 +92,8 @@ t("en:逗號分隔、句首大寫", n.startswith("Stopped. The ") and ", the " i
 
 # ③ 列舉:狀態列的 act.* 扣掉不是工具的那幾個
 po = open(os.path.join(ROOT, "shell", "i18n", "en.po"), encoding="utf-8").read()
-kinds = set(re.findall(r'^msgid "act\.([a-z_]+)"$', po, re.M)) - {"thinking", "reply", "unknown", "need_user", "code_prep"}
+kinds = set(re.findall(r'^msgid "act\.([a-z_]+)"$', po, re.M)) - {"thinking", "reply", "unknown", "need_user", "need_user_submit", "need_user_action", "code_prep",
+    "web_read_many_one"}  # 等用戶的三種句子;web_read_many 的單數
 missing = sorted(kinds - set(at._STOP_STEP_TEXT))
 t(f"狀態列的 {len(kinds)} 種工具 kind 都有一句", len(kinds) > 20 and not missing, missing)
 t("en 步驟一律動名詞(不混名詞)", all(v[2].split()[0].endswith("ing") for v in at._STOP_STEP_TEXT.values()),

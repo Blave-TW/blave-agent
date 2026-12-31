@@ -442,7 +442,7 @@ _FREEZE_BLOCKS = frozenset(("entry", "reduce", "protective"))
 
 # ── kept stop: the one protective order that passes HALT ───────────────────
 # A stop of the bot's own that stood when a close began and that the close took off or made smaller; the close took none, or a part, for certain: what is
-# left would have no stop, or one for less, and nothing places it later while trading is paused (Wei 2026-12-28). This thread only, and only the request it names:
+# left would have no stop, or one for less, and nothing places it later while trading is paused (Wei 2026-12-28). So does a stop that is brought down to what is left of Blave's part while trading is paused (Wei 2026-12-30). This thread only, and only the request it names:
 # the same prices, for no more than the stop covered (or was to). The restart stop and an account hold still refuse it.
 _kept = threading.local()
 

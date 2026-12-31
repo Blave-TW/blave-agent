@@ -649,8 +649,24 @@ check(account_president.get_positions({}) == {"TXF": {"side": "long", "size": 1.
                                               "TMF": {"side": "short", "size": 1.0, "productid": "TMFK6",
                                                       **_NO_DETAIL}},
       "positions: canonical keys, lots, productid", account_president.get_positions({}))
-snapshot([], account_fp="abc123")
+_env_was = open(president_vault.ENV_PATH, encoding="utf-8").read()
+envfile(dict(BASE, president_account="A100000003"))
+MINE, OTHER = account_president.account_tag("a100000003 "), account_president.account_tag("A100000002")
+check(MINE != OTHER and MINE == account_president.account_tag("A100000003") and account_president.account_tag("") is None,
+      "account_tag: one per account, however it is typed", (MINE, OTHER))
+snapshot([], account_fp="abc123", key_fp=MINE)
 check(account_president.get_account_id({}) == "president:abc123", "account id is the snapshot fingerprint")
+snapshot([], account_fp="abc123")
+check(raises(RuntimeError, lambda: account_president.get_account_id({})) is not None and account_president.get_positions({}) == {},
+      "a snapshot that does not say whose it is: no account id, positions read as before")
+snapshot([], account_fp="abc123", key_fp=OTHER)
+e = raises(RuntimeError, lambda: account_president.get_account_id({}))
+check(e is not None and account_president.classify(e) is None, "another account's snapshot: no account id, and not as a passing outage", e)
+for fn in (account_president.get_positions, account_president.get_equity):
+    e = raises(account_president.SnapshotUnavailable, lambda: fn({}))
+    check(e is not None and account_president.classify(e) == "transient", f"another account's snapshot: {fn.__name__} does not read it", e)
+with open(president_vault.ENV_PATH, "w", encoding="utf-8") as f:
+    f.write(_env_was)
 snapshot([])
 check(raises(RuntimeError, lambda: account_president.get_account_id({})) is not None,
       "no fingerprint → raises, never None")
@@ -1116,6 +1132,19 @@ LOGIN_SCRIPT[:] = [Resp(ok=True, error="")]
 api2 = president_vault.login(president_vault.resolve(), president_worker.SDK_LOG_DIR, explicit=True)
 check(FakeUnitrade.logins == n + 2 and not os.path.exists(STOP), "a confirmed login that passes clears the stop")
 api2.logout()
+
+# the worker says whose snapshot it writes: the account it logged in with, not the password
+_tags, _accts = [], FakeUnitrade.get_accounts
+FakeUnitrade.get_accounts = lambda self: ["7000001"]
+_mk = account_president.account_tag
+for account, pw_ in (("A", "P2"), ("A", "P3"), ("B", "P3")):
+    envfile(dict(BASE, president_account=account, president_password=pw_))
+    LOGIN_SCRIPT[:] = [Resp(ok=True, error="")]
+    president_worker._login()[0].logout()
+    _tags.append(president_worker.read_account(nd(ZERO_M), "7000001").get("key_fp"))
+check(_tags == [_mk("A"), _mk("A"), _mk("B")], "the snapshot carries the tag of the login it was read with, as the reader makes it", _tags)
+FakeUnitrade.get_accounts = _accts
+envfile(dict(BASE, president_password="P2"))
 
 # the daemon: a login that passes on an ID with no futures account backs off twice and stops on the
 # third within an hour (counted across restarts in the backoff file; one empty list can be an SDK hiccup,
@@ -2130,6 +2159,9 @@ UNREACHED = {
         "unseen_stops", "unseen_state", "note_unseen_told", "note_gave_up_told", "alike_stops", "alike_state", "note_alike_told", "left_stops", "left_state", "note_left_told", "changed_stops", "changed_state", "note_changed_told", "gone_stops", "larger_stops", "larger_state", "note_larger_told", "stuck_stops", "stuck_state", "note_stuck_told",
         "unread_stops", "unread_lists", "note_unread", "forget_unread", "note_unread_told", "over_part", "unread_over", "note_over_told",
         "book_is_flat", "ending", "taken_by_hand", "closed_by_hand", "fires_unwritten", "unanswered", "went_over", "in_doubt", "doubt_from", "not_fired", "gone_ids", "took_theirs")},
+    # KuCoin's own
+    "shrink_paused": "auto-wire, stops_follow_book only (venue_wiring._tell_larger, hasattr)",
+    "note_shrink": "auto-wire, stops_follow_book only (venue_wiring.tell_missing_stops, hasattr)",
     "fired_qty": "auto-wire (optional, hasattr — venue_wiring.book_stop_qty)",
     "entry_hold_until": "auto-wire, stops_follow_book only here (lib/execute.entry_hold_until)",
     "entries_unread": "auto-wire, stops_follow_book only (venue_wiring._tell_entries_unread)",
@@ -2144,6 +2176,7 @@ UNREACHED = {
     # manager/close_symbol.py refuses perp False venues before any of these
     "cancel_all_orders": "close_symbol", "cancel_algo_order": "close_symbol", "own_stop_ids": "close_symbol (optional, hasattr)",
     "get_open_algo_orders": "close_symbol", "cancel_protective_orders": "close_symbol",
+    "may_close_more": "flatten / close_symbol, venue_traits close_in_parts only",
     # flatten: only rows with unit == "contracts" (account_president sets none)
     "place_contract_market_order": "flatten lots_row (paper)",
     # lib/runner.py record/replay of a strategy's own order module; dict .get

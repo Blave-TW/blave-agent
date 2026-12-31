@@ -816,15 +816,22 @@ def close_waits_over(how):
     return c.out, c.ws
 
 
-def missing_plain():
-    """An order lib that says no more of what it owes than it always did: they are told as before."""
-    c = with_stop("missing-plain", 10, 8)
+def missing_plain(other=False):
+    """An order lib that says no more of what it owes than it always did: they are told as before. other: also while another venue whose stops
+    follow the book, not bound here, has an order lib that does not load."""
+    c = with_stop(f"missing-plain{'-other' * other}", 10, 8)
     tells(c)
     passes(c, 1)
     c.order.stopped_out(c.env, SYM, "long", 0, closing=True)
     c.guard.trip_halt("t", "test")
     owed = c.order.owed_stops
     c.order.owed_stops = lambda *a, **k: [{k: v for k, v in r.items() if k not in ("closing", "looked")} for r in owed(*a, **k)]
+    if other:
+        from lib import venue_traits
+        venue_traits.TRAITS["othervenue"] = {"stops_follow_book": True}
+        open("lib/account_othervenue.py", "w").close()
+        with open("lib/order_othervenue.py", "w") as f:
+            f.write("raise ImportError('half of an update')\n")
     for _ in range(8):
         c.off += 20
         c.vw.tell_missing_stops()
@@ -9708,7 +9715,7 @@ def out_and_blind(user, ends="read"):
     want = [("failed", True, {"price": "50,000", "kind": "sl", "stop_qty": "0.008 BTC"})] if user else []
     c.check([s[:3] for s in said] == want, "told which one, once", said)
     if user:
-        c.check(sent == [("protect_not_resized", {"venue": "coinw", "symbol": SYM, "side": "long", "reason": "failed", "unsure": True,
+        c.check(sent == [("protect_not_resized", {"venue": "coinw", "symbol": SYM, "side": "long", "reason": "failed", "unsure": True, "stops_follow_book": True,
                                                   "price": "50,000", "stop_qty": "0.008 BTC", "stop_kind": "sl"})], "  as the platform gets it", sent)
         c.check(said[0][3] == "⚠️ CoinW 上 BTCUSDT 多單，Blave 的部位已經平完，但讀不到 50,000 那張停損還在不在。還在的話，觸發時會平到你自己的部位。"
                 "請到 CoinW app 看，還在就撤掉。讀到之前，這個標的先不開新倉。", "  in words", said[0][3])
@@ -11571,7 +11578,7 @@ def scenarios():
                          **{f"asked_unprompted_{k}": lambda k=k: asked_unprompted(k) for k in ("listed", "answered")},
                          **{f"exit_beside_rest_{k}": lambda k=k: exit_beside_rest(k) for k in ("signal", "unread", "unlisted", "all")},
                          **{f"listed_entry_{k}": lambda k=k: gone_entry(k, listed=True) for k in ("none", "restart", "buys", "sells", "leaves", "lost", "crossing")},
-                         **{f"chase_settles_{k}": lambda k=k: chase_settles(k) for k in ("rests", "part", "part_late", "inside", "inside_part", "inside_late", "unread", "moved")}, **{f"settle_waits_{w}": lambda w=w: settle_waits(w) for w in ("never", "owed", "exit", "flip", "paused", "refused")}, **{f"settle_unread_{w}": lambda w=w: settle_unread(w) for w in ("stops", "round", "after")}, **{f"unlisted_{n}": lambda n=n: gone_listed(SCENARIOS[n]) for n in ("chase", "chase_unsaid", "behind", "limit_lost", "limit_lost_part", "parked")}}
+                         **{f"chase_settles_{k}": lambda k=k: chase_settles(k) for k in ("rests", "part", "part_late", "inside", "inside_part", "inside_late", "unread", "moved")}, **{f"settle_waits_{w}": lambda w=w: settle_waits(w) for w in ("never", "owed", "exit", "flip", "paused", "refused")}, **{f"settle_unread_{w}": lambda w=w: settle_unread(w) for w in ("stops", "round", "after")}, **{f"unlisted_{n}": lambda n=n: gone_listed(SCENARIOS[n]) for n in ("chase", "chase_unsaid", "behind", "limit_lost", "limit_lost_part", "parked")}, "missing_plain_other_venue": lambda: missing_plain(True)}
 
 
 PARTS = 4

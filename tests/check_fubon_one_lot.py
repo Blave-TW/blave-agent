@@ -3,7 +3,7 @@ one shown, nothing after Ctrl-C, and never "flat" while a lot is there, may stil
 
   python tests/check_fubon_one_lot.py
 """
-import builtins, os, shutil, signal, subprocess, sys, tempfile
+import builtins, os, shutil, signal, subprocess, sys, tempfile, time
 from types import SimpleNamespace as NS
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -103,7 +103,8 @@ class Api:
     def row(self, order, status, lots, error=None):
         r = NS(seq_no=f"{len(self.sent):011d}", order_no=f"C{len(self.sent)}", symbol="FITM", expiry_date=f"{Y}{M:02d}",
                buy_sell=order.buy_sell, lot=1, after_lot=1, filled_lot=lots, filled_money=23000.0 * lots, status=status,
-               user_def=order.user_def, error_message=error, is_pre_order=False)
+               user_def=order.user_def, error_message=error, is_pre_order=False,
+               last_time=time.strftime("%H:%M:%S", time.gmtime(w.tw_clock.corrected() + 8 * 3600 - 60 * (order.buy_sell == K.BSAction.Buy))))   # a person sits between the two
         self.rows.append(r)
         return r
 
@@ -125,7 +126,7 @@ def play(api, *answers):
         p = os.path.join(STATE, f)
         os.remove(p) if os.path.isfile(p) else shutil.rmtree(p)
     vault._last_order_mem, w._order = 0.0, _real_order
-    w._LAST.clear()
+    w._LAST.clear(), w._BOUGHT.clear()
     w._UNTRADABLE.clear()
     w._MODULES = (NS(FubonSDK=lambda *a: api, FutOptOrder=lambda **k: NS(**k)), K)
     queue, lines = list(answers), []

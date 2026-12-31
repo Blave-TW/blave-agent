@@ -109,7 +109,7 @@ _LOCK_HELD = (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES, errno.EDEADLK)   # 
 CLOSE_LOCK_WAIT_S = 20.0   # the longest wait for another close of the same symbol
 STALE_LEG_S = 300.0   # the marker of one market order (`#market`) older than this was left by a process that ended
 
-# What the agent tells the user, (zh, en). Everything it says comes from here.
+# What the agent tells the user, (zh, en) or (zh, en, cn). Everything it says comes from here.
 _SAY = {
     "more": ("{coin} {side_zh}共 {have}，其中 {mine} 是 Blave 開的。只平 Blave 的 {mine}，還是 {have} 全部平掉？",
              "Your {coin} {side} is {have}, and Blave opened {mine} of it. Close only Blave’s {mine}, or all {have}?"),
@@ -121,6 +121,9 @@ _SAY = {
                 "The last close hasn’t been confirmed yet, so I didn’t send another."),
     "busy": ("Blave 正在平 {coin}，這次沒有再送。過 1 分鐘再跟我說一次。",
              "Blave is already closing {coin}, so I didn’t send another order. Ask me again in 1 minute."),
+    "lock_unread": ("確認不了有沒有另一筆平倉在跑，這次沒有平。急的話請到交易所平。",
+                    "I couldn’t check whether another close is running, so nothing was closed. If it’s urgent, close it on the exchange.",
+                    "确认不了有没有另一笔平仓在跑，这次没有平。急的话请到交易所平。"),
     "position_unread": ("讀不到你的部位，這次沒有平。急的話請到交易所平。",
                         "I couldn’t read your position, so nothing was closed. If it’s urgent, close it on the exchange."),
     "position_old": ("讀不到最新的部位，這次沒有平。急的話請到交易所平。",
@@ -145,6 +148,12 @@ _SAY = {
     "held_by_orders_none": ("你的平倉委託占住了數量，Blave 的 {mine} 沒有平。先到交易所撤掉那些委託，再跟我說一次。",
                             "Your own closing orders hold the position, so none of Blave’s {mine} was closed. "
                             "Cancel those orders on the exchange, then ask me again."),
+    "settling": ("{venue} 正在結算，暫時不收單。過幾分鐘再平一次。",   # designer kucoin-copy-2026-12-29 3.2, sentence 6
+                 "{venue} is settling and isn’t taking orders. Close it again in a few minutes."),
+    "region": ("{venue} 因地區限制不收單，部位還在。請自己到 {venue} app 平倉，只平掉 Blave 那一份。",   # = flatten._REGION_SAY
+               "{venue} isn’t taking orders because of a region restriction, so the position is still open. Close it yourself in the {venue} app, Blave’s part only."),
+    "region_whole": ("{venue} 因地區限制不收單，部位還在。請自己到 {venue} app 平倉。",
+                     "{venue} isn’t taking orders because of a region restriction, so the position is still open. Close it yourself in the {venue} app."),
     "started": ("你按了啟動下單，剩下的 {rest} 沒有平。", "You started trading again, so the remaining {rest} was not closed."),
 }
 
@@ -162,7 +171,7 @@ _BELOW_MIN_RE = re.compile(r"\[order_reject:below_min_size\]")   # lib/reject_to
 _CONDITIONAL_IN_REGULAR = {"order_bingx"}
 # libs whose cancel_all_orders clears regular AND conditional orders
 _CANCEL_ALL_COVERS_CONDITIONAL = {"order_bingx", "order_binance", "order_gateio", "order_bybit", "order_stockcoin", "order_bitget",
-                                  "order_bitunix", "order_coinw"}
+                                  "order_bitunix", "order_coinw", "order_kucoin"}
 # code and config only — data dumps (.csv) and logs mention every symbol ever traded
 _SCAN_EXT = (".py", ".json", ".yaml", ".yml", ".toml", ".txt", ".env", ".ini", ".cfg", ".conf")
 _MAX_SCAN_BYTES = 2_000_000
@@ -173,12 +182,14 @@ class Refused(Exception):
 
 
 def _say(what, sym, side, **n):
-    zh, en = _SAY[what]
+    zh, en, *cn = _SAY[what]
     coin = next((sym[:-len(q)] for q in _QUOTES if sym.endswith(q) and len(sym) > len(q)), sym)
     n = {k: f"{v:.10g}" if isinstance(v, float) else v for k, v in n.items()}
     n.update(coin=coin, side=side, side_zh="多單" if side == "long" else "空單")
     print(f"SAY zh: {zh.format(**n)}")
     print(f"SAY en: {en.format(**n)}")
+    for text in cn:
+        print(f"SAY cn: {text.format(**n)}")
 
 
 def _heads(venue):
@@ -1014,9 +1025,14 @@ def _asked():
     return rows if ok else None
 
 
+def _turn():
+    """The agent turn this runs in, None outside one. A Telegram turn has no BLAVE_TURN_PID; every turn has the id."""
+    return os.environ.get("BLAVE_TURN_PID") or os.environ.get("BLAVE_TURN_ID")
+
+
 def _note_asked(ctx):
     """Kept for the agent turn this runs in; outside one there is none to keep."""
-    turn = os.environ.get("BLAVE_TURN_PID")
+    turn = _turn()
     if not turn:
         return
     import lib.portfolio as pf
@@ -1043,7 +1059,7 @@ def _note_asked(ctx):
 def check_answered(ctx, share):
     """The answer to a question comes in the user's next message: `--share all` in the turn that asked is the agent's own.
     A record that cannot be read may hold that question: refused for the rest of this turn, written anew for the next."""
-    turn = os.environ.get("BLAVE_TURN_PID")
+    turn = _turn()
     if share != "all" or not turn:
         return
     rows = _asked()
@@ -1157,6 +1173,12 @@ def _stops_follow(ctx, st):
         and venue_traits.has(venue_of(ctx.venue), "stops_follow_book")
 
 
+def _less_fired(st, fired):
+    """What the bot's stops closed since the last look is no part of what is still to close of its own."""
+    if st.mine is not None and st.fired is not None:
+        st.mine, st.fired = max(0.0, st.mine - max(0.0, fired - st.fired)), max(st.fired, fired)
+
+
 def _stops_back(ctx, st):
     if _stops_follow(ctx, st):
         ctx.order.put_back_unclosed(ctx.env, ctx.sym, ctx.side)   # never raises; only what the close did not take
@@ -1213,7 +1235,11 @@ def _send(ctx, st, size, note, look=None):
             _unmark()
             print(f"close failed: {type(e).__name__}: {e}")
             print(note)
-            _record_order_error(sym, ctx.venue, f"close_symbol: {e}")
+            settling = getattr(flatten, "settling_row", lambda *_, **__: None)(ctx.venue, e, whole=getattr(ctx, "share", None) == "all")
+            if settling:
+                _say(settling[1]["still_booked"] + ("_whole" if settling[1].get("whole") else ""), sym, side, venue=venue_traits.get(venue_of(ctx.venue), "label") or ctx.venue)
+            say, extra = settling or (e, None)
+            _record_order_error(sym, ctx.venue, f"close_symbol: {say}", extra)
             return "failed", e
         return _not_known(ctx, st, size, u, f"outcome unknown: {e}", "close outcome unknown — it may have filled")
     if result is False:
@@ -1322,6 +1348,96 @@ def _book(ctx, st, size, r, price):
     return True
 
 
+class _Ends(Exception):
+    """No further order of this close leaves (_close_parts): what became of the last one as _send says it, and the lib's answer."""
+
+    def __init__(self, how, r=None, why=None):
+        super().__init__(why or how)
+        self.how, self.r, self.why = how, r, why
+
+
+def _close_parts(ctx, st, size, note, price, paused, act, look=None):
+    """_send and _book: (what became of it as _send says, the lib's answer or error, what filled, of how much, is it in the
+    book). Where one market order may fill less than was asked (venue_traits: close_in_parts) order after order, each in the
+    book before the next leaves (manager/flatten.close_in_parts); 'stopped' = more was to go, and it is not sent."""
+    import flatten
+    in_parts = venue_traits.has(venue_of(ctx.venue), "close_in_parts")
+    last, share, unbooked = None, st.mine, False
+
+    def send(qty, n):
+        nonlocal last, unbooked
+        try:
+            how, last = _send(ctx, st, qty, note, look)
+        except getattr(flatten, "NotSent", ()) as e:
+            if not n:
+                raise
+            if e.why == "started":
+                _say("started", ctx.sym, ctx.side, rest=qty)
+            raise _Ends("stopped", why=f"not sent: {e.why}") from e
+        if how == "nothing" and n:
+            return None
+        if how != "closed":
+            raise _Ends(how, last)
+        got = _filled(qty, last)
+        if ctx.generic:
+            if act == "all" and _in_flight(ctx):
+                _drain(ctx)   # the reconciler's fill goes into the book first: what it took is no part of this one
+            if not _book(ctx, st, qty, last, price):
+                unbooked = True
+                if in_parts and got + max(1e-12, qty * 1e-9) < qty:
+                    raise _Ends("stopped", why="what filled is not in the book")
+        return got
+
+    def left(done):
+        rest = size - done
+        if _started(paused):
+            _say("started", ctx.sym, ctx.side, rest=rest)
+            raise _Ends("stopped", why="trading was started meanwhile")
+        if not ctx.order.may_close_more():
+            raise _Ends("stopped", why="the time for it is up")
+        try:
+            if _stops_follow(ctx, st):
+                fired, unknown = ctx.order.stopped_out(ctx.env, ctx.sym, ctx.side, st.since, wait=True, closing=max(0.0, st.qty - done) if st.qty else True,
+                                                       **_user_close(ctx.order.stopped_out))
+                if unknown and act != "all":
+                    raise _Ends("stopped", why="what Blave's stops closed is not known")
+                _less_fired(st, fired)
+        except _Ends:
+            raise
+        except Exception as e:
+            if act != "all":
+                raise _Ends("stopped", why=f"what Blave's stops closed is not known ({type(e).__name__}: {e})") from e
+            print(f"Blave's stops not read again: {type(e).__name__}: {e}")
+        try:
+            if act != "all" and st.kind != "whole":   # never more than is still Blave's of it
+                st.row = _own_book(ctx).get(ctx.sym) or {}
+                rest -= max(0.0, share - done - _still_mine(st, st.row, 0.0))
+            rest = float(f"{max(0.0, rest):.12g}")
+            rows = ctx.acct.get_positions(ctx.env)
+            if rest:
+                rows = ctx.acct.positions_for_close(ctx.env, rows, {(ctx.sym, ctx.side): rest})
+            rest = min(rest, _size_on(_rows(rows, ctx.sym), ctx.side))
+        except Exception as e:
+            raise _Ends("stopped", why=f"the position or Blave's book was not read ({type(e).__name__}: {e})") from e
+        small = rest and _too_small(ctx, rest)
+        if small == "refused":
+            raise _Ends("failed")
+        return 0.0 if small else rest
+
+    how, got, why = "closed", 0.0, None
+    try:
+        if in_parts:
+            got, over = flatten.close_in_parts(size, send, left)
+            size = got if over else size
+        else:
+            got = send(size, 0)
+    except _Ends as e:
+        how, last, got, why = e.how, e.r, getattr(e, "closed", 0.0), e.why
+    if why:
+        print(f"no more of {ctx.side} {ctx.sym} is sent: {why}")
+    return how, last, got, size, ctx.generic and not unbooked
+
+
 def _confirm(ctx, most):
     """Read the side until it shows no more than `most`: the last read, None = not read."""
     now = None
@@ -1392,14 +1508,20 @@ def _too_small(ctx, size):
     return None
 
 
-def _partial(ctx, size, r):
-    """Did less than `size` fill? Said."""
+def _row_says_why(ctx, e):
+    """The exchange took no order: the close's own row has the words (flatten.settling_row)."""
+    import flatten
+    return getattr(flatten, "settling_row", lambda *_: None)(ctx.venue, e) is not None
+
+
+def _partial(ctx, size, got, row=True):
+    """Did less than `size` fill? Said. row False: why is in the row there is."""
     from lib.portfolio import _record_order_error
-    got = _filled(size, r)
     if got + max(1e-12, size * 1e-9) >= size:
         return False
     print(f"close filled {got}/{size} — {ctx.sym} 未平完; the rest is still open")
-    _record_order_error(ctx.sym, ctx.venue, f"close_symbol: {ctx.sym} 未平完(成交 {got:g} / {size:g})")
+    if row:
+        _record_order_error(ctx.sym, ctx.venue, f"close_symbol: {ctx.sym} 未平完(成交 {got:g} / {size:g})")
     return True
 
 
@@ -1441,8 +1563,8 @@ def _only_close(ctx):
                 _say("busy", ctx.sym, ctx.side)
                 raise Refused(f"another close of {ctx.sym} is going on — nothing closed")
             if ctx.share != "all":
-                raise Refused(f"whether another close of {ctx.sym} is going on could not be checked ({type(why).__name__}: {why}) — nothing "
-                              f"closed. If the user is in a hurry, they can close it on the exchange")
+                _say("lock_unread", ctx.sym, ctx.side)
+                raise Refused(f"whether another close of {ctx.sym} is going on could not be checked ({type(why).__name__}: {why}) — nothing closed")
             logging.warning(f"close_symbol {ctx.sym}: goes on without its lock ({type(why).__name__}: {why})")
         yield
 
@@ -1496,13 +1618,13 @@ def _run_close(ctx, dry_run, share, paused):
     price = next((_number(p.get("mark_price")) for p in rows if p.get("side") == side), None) or 0.0
     try:
         if act == "all":
-            return _close_all(ctx, st, regular, algo, price)
+            return _close_all(ctx, st, regular, algo, price, paused)
         return _close_own(ctx, st, act, share, regular, price, paused)
     finally:
         _stops_back(ctx, st)
 
 
-def _close_all(ctx, st, regular, algo, price):
+def _close_all(ctx, st, regular, algo, price, paused):
     """The user said all of it: the symbol's orders come off, then the whole side. From the first cancel on it goes through,
     whatever else is on its way beside it: it only reduces, and nothing protects the position any more."""
     from lib.portfolio import _record_order_error
@@ -1517,8 +1639,7 @@ def _close_all(ctx, st, regular, algo, price):
         if _stops_follow(ctx, st):   # cancel_all_orders would drop the record they are put back by, should this not close
             ok = _cancel_regular(ctx, regular)[1] and ok
             fired, _ = order.stopped_out(env, sym, side, st.since, wait=True, closing=st.qty or True, **_user_close(order.stopped_out))
-            if st.mine is not None and st.fired is not None:
-                st.mine = max(0.0, st.mine - max(0.0, fired - st.fired))
+            _less_fired(st, fired)
         elif not _cancel(order, env, sym, regular, algo):
             print("WARNING: this venue lib cannot cancel conditional orders")
             ok = False
@@ -1541,21 +1662,19 @@ def _close_all(ctx, st, regular, algo, price):
     small = _too_small(ctx, size)
     if small:
         return _after(ctx, ok and small == "dust", note=unprotected, dust=small == "dust")
-    how, r = _send(ctx, st, size, unprotected)
+    how, r, got, size, booked = _close_parts(ctx, st, size, unprotected, price, paused, "all")
     if how != "closed":
+        if got:
+            _partial(ctx, size, got, not _row_says_why(ctx, r))
         return _after(ctx, False, how == "unknown", unprotected)
-    if ctx.generic:
-        if _in_flight(ctx):
-            _drain(ctx)   # the reconciler's fill goes into the book first: what it took is no part of this one
-        booked = _book(ctx, st, size, r, price)
-        ok = ok and booked
-    if _partial(ctx, size, r):
+    ok = ok and (booked or not ctx.generic)
+    if _partial(ctx, size, got):
         return _after(ctx, False, note=unprotected)
     if _confirm(ctx, 0.0) != 0:
         return _after(ctx, False, note=unprotected)
     if ctx.generic and booked:   # a fill still to be booked would turn a zeroed book round
         ok = _zero(ctx, st) and ok
-    _say("closed", sym, side, got=_filled(size, r))
+    _say("closed", sym, side, got=got)
     return _after(ctx, ok)
 
 
@@ -1616,8 +1735,8 @@ def _close_own(ctx, st, act, share, regular, price, paused):
             if small:   # Blave's part alone is never made larger
                 return _after(ctx, ok and small == "dust", dust=small == "dust") if act == "direct" else FAILED
             try:
-                how, r = _send(ctx, st, size, f"the {side} {sym} position is still open, its stops as they were",
-                               look if hasattr(flatten, "NotSent") else None)
+                how, r, got, size, booked = _close_parts(ctx, st, size, f"the {side} {sym} position is still open, its stops as they were",
+                                                         price, paused, act, look if hasattr(flatten, "NotSent") else None)
                 break
             except getattr(flatten, "NotSent", ()) as e:
                 if e.why == "busy" or _is_held(e):
@@ -1642,12 +1761,15 @@ def _close_own(ctx, st, act, share, regular, price, paused):
 
     if how != "closed":
         if getattr(r, "occupied", None) is True:   # by the lib alone: a refusal, or nothing sent, may have another cause
-            _say("held_by_orders_none", sym, side, mine=size)
+            if got:
+                _say("held_by_orders", sym, side, mine=size, got=got)
+            else:
+                _say("held_by_orders_none", sym, side, mine=size)
+        if got:
+            _partial(ctx, size, got, not _row_says_why(ctx, r))
         return _after(ctx, False, how == "unknown")
-    got = _filled(size, r)
-    booked = ctx.generic and _book(ctx, st, size, r, price)
     ok = ok and (booked or not ctx.generic)
-    if _partial(ctx, size, r):
+    if _partial(ctx, size, got):
         closing = "sell" if side == "long" else "buy"
         if got and act == "blave" and any(not _is_stop(ctx, o) and (o.get("reduce_only") or str(o.get("side") or "").lower() == closing) for o in regular):
             _say("held_by_orders", sym, side, mine=size, got=got)

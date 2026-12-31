@@ -100,7 +100,7 @@ const { argsOk } = require(path.join(shellDir, "daemon.js"));
 let src = fs.readFileSync(path.join(shellDir, "renderer", "trade.js"), "utf8");
 if (opened) src = src.replace(/^const BITGET_VERIFIED_MODES = \[[^\]\n]*\];$/m, 'const BITGET_VERIFIED_MODES = ["classic"];');
 const cut = (n) => { const i = src.indexOf("function " + n + "("); let d = 0; for (let k = src.indexOf("{", i); k < src.length; k++) { if (src[k] === "{") d++; else if (src[k] === "}" && --d === 0) return src.slice(i, k + 1); } throw new Error(n); };
-const t = (k) => k;
+const t = (k) => k, TR_BAGS = { cloud: { st: null } };
 eval(src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction trEl(")).replace(/^const /gm, "var "));
 eval(cut("trEnvNames"));
 eval(cut("trHlTag"));

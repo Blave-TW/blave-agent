@@ -543,7 +543,8 @@ EXEMPT = {
     "_creds_fp": "venue lib prefix (venue_of): the env view's standard names",
     "_read_account_id": "imports lib.account_<venue_of>", "_contract_month_fn": "venue trait / lib (venue_of)",
     "_venue_quantize": "venue lib lookup (venue_of)", "side_still_open": "venue lib lookup (venue_of)", "account_changed_reason": "message text",
-    "_book_account_decide": "only from book_account_check, which resolves",
+    **{n: "only from book_account_check and book_account_confirm, which resolve, or from one of these" for n in (
+        "_book_account_decide", "_bound_with", "_holds_book_of", "_book_hold_over", "_take_changed_account")},
     "_venue_book_open": "ledger_positions resolves", "_sent_before_reset": "_venue_reset_at resolves",
     "_bound_venues": "venue names for official_venues, plus the resolved one it is given",
     "_reset_order_rows": "only from _finish_venue_reset, which resolves",
@@ -576,6 +577,7 @@ EXEMPT = {
         "_account_shows", "_settle_unplaced", "_own_unplaced_row", "_open_unplaced_rows", "_tell_stops_unread", "_own_beside")},
     "_agreed_row": "only from agreed_own and lost_at_close, which resolve",
     "_entry_over": "the route the order was sent with, against the routes of the settings: no book is read",
+    "note_settling": "no book is read or written: a count in this process, one account's; the venue only goes on to _follow_again (read=False: not used there)",
     "_whose_unnamed": "only from _ledger_walk, which resolves", "unplaced_symbols": "_ledger_walk resolves",
 }
 psrc = open(os.path.join(ROOT, "lib", "portfolio.py"), encoding="utf-8").read()

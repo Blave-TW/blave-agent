@@ -10,6 +10,7 @@ tests/fixtures/flatten_tw_parked_book.json: a new check goes there too, or that 
 import ast
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -73,15 +74,16 @@ def world(vid, book, account):
     with open(os.path.join(ws, ".env"), "w") as f:
         f.write("blave_api_key=x\n" + env)
     put(ws, "state/sinopac_futures_enabled.json", {"at": 1})
-    if vid == "fubon":   # shipped locked
+    if vid == "fubon":   # open here, whichever way it ships
         put(ws, "state/fubon_futures_enabled.json", {"at": 1})
         with open(os.path.join(ws, "lib", "order_fubon.py"), "a") as f:
             f.write("def max_lots(now=None):\n    return 10\n")
         with open(os.path.join(ws, "lib", "venue_traits.py"), encoding="utf-8") as f:
             t = f.read()
-        assert t.count("\n_FUBON_READ = False\n_FUBON_MODES = ()\n") == 1
+        t, n = re.subn(r"\n_FUBON_READ = (?:True|False)\n_FUBON_MODES = \((?:\"futures\",)?\)\n", "\n_FUBON_READ = True\n_FUBON_MODES = (\"futures\",)\n", t)
+        assert n == 1
         with open(os.path.join(ws, "lib", "venue_traits.py"), "w", encoding="utf-8") as f:
-            f.write(t.replace("\n_FUBON_READ = False\n_FUBON_MODES = ()\n", "\n_FUBON_READ = True\n_FUBON_MODES = (\"futures\",)\n"))
+            f.write(t)
     put(ws, "manager/portfolio_config.json", {"self_ledger": True, "exchanges": {}})
     put(ws, "manager/ledger_seed.json", {"seeded_at": "2026-11-01T00:00:00", "own_only_basis": 1, "symbols": {
         f"{vid}|TMF": {"size": float(book), "qty": float(book), "venue": vid, "symbol": "TMF", "ts": "2026-11-01T00:00:00"}}})
@@ -289,7 +291,7 @@ O = importlib.import_module("lib.order_" + vid)
 rec._queued_until = lambda: None   # in session
 O.max_lots = lambda now=None: 10
 O.ROOTS = O.FUT_ROOTS = ("TXF", "MXF", "TMF"); O.snapshot_caught_up = lambda: (True, T[0], 0)
-for n in ("SessionClosed", "EntryDeferred", "SnapshotNotSettled", "OrderNotConfirmed"): setattr(O, n, type(n, (Exception,), {}))
+for n in ("SessionClosed", "EntryDeferred", "SnapshotNotSettled", "OrderNotConfirmed", "CloseRefused"): setattr(O, n, type(n, (Exception,), {}))
 plan = []   # what the next sends do: (lots really filled, reported?)
 def send(env, s, action, lots, intent, book_months=None):
     sign = 1 if action == "buy" else -1
@@ -519,6 +521,12 @@ def said(): return [e["error"] for e in json.load(open("manager/order_errors.jso
 import os
 p.aggregate_portfolio = lambda *a, **k: {"TMF": {"side": "long" if target[0] > 0 else "short", "size": float(abs(target[0])), "asset_spec": {"type": "futures_contracts"}, "exchange": name, "contributors": []}} if target[0] else {}
 '''
+ONE_CLOCK = '''
+class _D(p.datetime):   # the book's own stamps by the time the orders are sent at
+    @classmethod
+    def utcnow(cls): return cls.utcfromtimestamp(T[0])
+p.datetime = _D
+'''
 for vid in MINE:
     lots = 10 if vid in ("president", "fubon") else 5   # these hold the next close only with the user's own lots there: the broker refuses the rest
     left = float(lots - 5)
@@ -537,6 +545,14 @@ for vid in MINE:
 for vid in [v for v in ("capital", "sinopac", "fubon") if v in MINE]:
     _, got = play(vid, BAD + "rounds(1); bad(); target[0] = 0; plan.append((0, False)); rounds(4); move(-5); rounds(20)\nprint(json.dumps([sent, acct(), held(), low[0]]))", 5)
     check(got == [[-5], 0.0, 0.0, 0.0], f"{vid}:…晚幾分鐘才成交:不再送,不會變成反向", got)
+    for first, when in (("bad(); target[0] = 0; plan.append((0, False)); rounds(4)", "送的那一刻就讀不到"),
+                        ("target[0] = 0; plan.append((0, False)); rounds(1); bad(); rounds(3)", "停放後才讀不到")):
+        got = []
+        for after, goal in ((1, 0), (2, 0), (20, 0), (20, 5)):   # rounds until the file reads again; the signal by then
+            _, g = play(vid, BAD + ONE_CLOCK + f"rounds(1); {first}; move(-5); rounds({after}); good(); target[0] = {goal}; went = []\n"
+                        "for _ in range(5): rounds(1); went.append([held(), acct()])\nprint(json.dumps([sent, went]))", 5)
+            got.append(g == [[-5, *([goal] if goal else [])], [[float(goal)] * 2] * 5] or [after, goal, g])
+        check(got == [True] * 4, f"{vid}:…紀錄{when},之後又讀得到:只扣一次,帳本每一輪都跟帳戶一樣", got)
     _, got = play(vid, BAD + "rounds(1); bad(); target[0] = 0; plan.append((0, False)); rounds(2)\nrows = json.load(open('manager/order_errors.json'))\n"
                   "print(json.dumps([said(), [r.get('close_waits') for r in rows if r['kind'] == 'order_unconfirmed']]))", 5)
     check(sum("，Blave 現在查不到結果。TMF 新倉先停。查到結果前（盤中最多 16 分鐘）不要自己買賣這個標的。急著平，先看委託。" in e for e in got[0]) == 1 and got[1] == [True],

@@ -1449,8 +1449,17 @@ def _settings_gone(reduce_only):
     return state() in ("last", "none")
 
 
+def _note_settling(symbol, error, reduce_only, venue):
+    """lib.portfolio.note_settling; files reach a machine one at a time."""
+    from lib import portfolio
+    getattr(portfolio, "note_settling", lambda *a: None)(symbol, error, reduce_only, venue)
+
+
 def _settings_unread(error):
-    """It, or what it was raised from, is portfolio_config.json not reading: nothing was sent and nothing refused."""
+    """It, or what it was raised from, is portfolio_config.json not reading; or it is the exchange taking no order until its settlement is
+    over (`settling` on it, not on what it was raised from: an order of unknown outcome is that). Nothing was sent and nothing refused."""
+    if getattr(error, "settling", None) is True:
+        return True
     seen = []
     while error is not None and error not in seen:
         if getattr(error, "settings_unread", False):
@@ -1551,6 +1560,7 @@ def _place_or_park(symbol, signed, asset_spec, reduce_only, exchange, contributo
         except ImportError:
             raise e
         if not isinstance(e, OrderOutcomeUnknown):
+            _note_settling(symbol, e, reduce_only, exchange)
             if why is not None and _called_small(e, reduce_only):
                 why["small"] = e
             raise
@@ -1590,6 +1600,14 @@ def _add_leg_fields(venue_seen, placed):
         got[k] = None if v is None or so_far is None else round(so_far + float(v), 10)
 
 
+def _region_blocked(error):
+    try:
+        from lib.portfolio import _reject_kind
+        return _reject_kind(error) == "region_blocked"
+    except Exception:
+        return False
+
+
 def _make_slice_fn(symbol, asset_spec, reduce_only, exchange, side, stop, venue_seen,
                    why=None, contributors=None):
     """USD-denominated market slice via the venue wiring. fill_qty is returned
@@ -1622,6 +1640,8 @@ def _make_slice_fn(symbol, asset_spec, reduce_only, exchange, side, stop, venue_
                 why["unread"] = True   # tried again with the next slice; the file is what the user is told of, if it stays
             elif why is not None and not why.get("stop") and not isinstance(e, _Stopped):
                 why["error"] = e   # nothing fills at all: the row says this, the venue's own words (_finish)
+            if reduce_only and _region_blocked(e):
+                e.no_backoff = False   # a close goes on with the next slice; three in a row still end it (run_twap)
             raise
         if isinstance(placed, dict) and placed.get("writeoff"):
             venue_seen["writeoff"] = placed["writeoff"]
@@ -2028,6 +2048,7 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
     unsure_told = False     # …and the user is told of that order
     waited = False          # a venue took long to say what a cancelled order filled
     settling = False        # ended for the venue's funding settlement
+    not_taken = False       # ended as the venue takes no order while it settles: a round at once would meet the same
 
     def _known(st):
         """Both the order's end and its fill are certain. A fill with no price is not (nothing
@@ -2226,6 +2247,12 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                     reason, aborted = _NONE_THERE, True
                     stop.set()
                     break
+                _note_settling(symbol, e, reduce_only, tools.get("venue") or exchange)
+                if getattr(e, "settling", None) is True:   # a later round takes it up again
+                    reason, aborted, not_taken = _HELD_STOP, True, True
+                    stop.set()
+                    logging.info(f"[execute] {key} chase: not posted ({e})")
+                    break
                 if not _is_outcome_unknown(e):
                     raise
                 _park_post(e, remaining)
@@ -2354,9 +2381,9 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                     # parked by _place_or_park: its row is the P1, not a crash
                     reason, aborted, cancel_uncertain = _UNKNOWN_STOP, True, True
                 elif _settings_unread(e):
-                    reason, aborted = _HELD_STOP, True
+                    reason, aborted, not_taken = _HELD_STOP, True, getattr(e, "settling", None) is True
                     stop.set()
-                    logging.info(f"[execute] {key} chase: remainder not sent (portfolio_config.json does not read)")
+                    logging.info(f"[execute] {key} chase: remainder not sent ({e})")
                 else:
                     raise
             if placed is False and _none_there(symbol, reduce_only):
@@ -2462,7 +2489,7 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
         if settling:
             _settle_ended[key] = time.time()
         if settling or not cancel_uncertain and (sum(f["fill_qty"] for f in fills) > 0
-                                                 or stop.is_set() and reason != _RUN_OVER):
+                                                 or stop.is_set() and reason != _RUN_OVER and not not_taken):
             _touch_kick()
 
 

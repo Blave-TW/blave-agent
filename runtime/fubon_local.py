@@ -310,7 +310,7 @@ def _refinish_job():
 # ── credentials: the app's encrypted store → this process's memory → the worker's stdin ──
 # The app seals {api_key, person_id, ca_password[, src]} with a key derived from the daemon's HMAC secret (its own info
 # string, so another broker's payload never opens here) and sends it in `fubon_local`:
-#   bind        {sealed + src}: the .pfx the user chose, opened here, copied to credentials/fubon.pfx, .env gets the
+#   bind        {sealed + src}: the .pfx / .p12 the user chose, opened here, copied to credentials/fubon.pfx, .env gets the
 #               stand-ins — no login. A key change on a computer whose connect flow had finished then logs in and restarts
 #               the worker itself (_resume_after_rebind)
 #   secrets     {sealed}: re-sent after every daemon start; refused unless .env was bound with it
@@ -371,7 +371,7 @@ def _bundle(d, need_src=False):
     out = {"api_key": key, "person_id": pid, "ca_password": ca}
     if need_src and "src" in d:  # absent: a key change keeps the certificate already stored (_bind)
         src = d.get("src")
-        if not (isinstance(src, str) and os.path.isabs(src) and src.lower().endswith(".pfx")
+        if not (isinstance(src, str) and os.path.isabs(src) and src.lower().endswith((".pfx", ".p12"))
                 and "\0" not in src and len(src) <= 1024):
             raise Refused("BAD_ARGS", "certificate file")
         out["src"] = src
@@ -432,7 +432,7 @@ def _bind(b, push=None, account=None):
             data = f.read(fubon_connect.cc.PFX_MAX_BYTES + 1)
     except OSError:
         if "src" not in b:
-            raise Refused("NO_CERT", "no certificate stored on this computer — choose the .pfx file")
+            raise Refused("NO_CERT", "no certificate stored on this computer — choose the certificate file")
         raise Refused("READ_FAILED", "the certificate file could not be read")
     try:
         fubon_connect.open_pfx(data, b)  # before the worker is stopped: a wrong password changes nothing

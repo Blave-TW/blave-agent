@@ -313,6 +313,8 @@ STUBS = {  # what each place_limit_order reads before it sends
               "_position_rows": lambda env, s: [], "_position_idx": lambda rows_, d: 0, "_linear": lambda env, s: s},
     "stockcoin": {"venue_symbol": lambda s: s, "get_contract_rules": lambda env, s: {"contract_value": "0.01"}, "_side": lambda *a: "BUY_OPEN"},
     "coinw": {"get_contract_rules": lambda env, s: {"up": 0, "down": 0}, "get_mark_price": lambda env, s: 100.0},
+    "kucoin": {"_ready": lambda *a: ("XBTUSDTM", 1, {"marginMode": "CROSS", "hedge": False}, 0), "_coin": lambda v, n: 0.001,
+               "_look": lambda env, cid: None},
     "hyperliquid": {"_mode_gate": lambda env, ro: None, "_asset": lambda s: (0, "BTC", 3), "_sized": lambda *a: ("1", False)},
 }
 SEND = {"hyperliquid": "_submit", "coinw": "_open"}
@@ -334,6 +336,8 @@ for path in sorted(glob.glob(os.path.join(ROOT, "lib", "order_*.py"))):
     def lost(*a, _m=m, _v=v, **k):
         if _v == "coinw":
             raise _m.OrderNotConfirmed("sent, no answer", "BTCUSDT", client_order_id=CID)
+        if _v == "kucoin":
+            raise _m._SendUnknown("no answer")
         raise _m.OrderNotConfirmed("sent, no answer", venue=_v, venue_symbol="BTCUSDT", client_order_id=CID)
 
     setattr(m, SEND.get(v, "_request"), lost)

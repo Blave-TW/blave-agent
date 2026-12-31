@@ -386,6 +386,8 @@ def read_account(api, actno):
     snap["data_at"] = int(time.time())
     # which account, without writing the account number down
     snap["account_fp"] = hashlib.sha256(f"president-account-v1\0{actno}".encode()).hexdigest()[:16]
+    if _KEY_FP:
+        snap["key_fp"] = _KEY_FP
     return snap
 
 
@@ -473,9 +475,22 @@ def _no_account(err, before, first_at=None):
     _backoff_and_exit(err, no_account=before + 1, first_at=first_at)
 
 
+_KEY_FP = None   # account_tag of the login this process holds
+
+
+def account_tag(account):
+    """Which login a snapshot is of (its `key_fp`): lib/account_president.account_tag, the same line (that one is not
+    importable from this script). The password is left out: a changed one is the same account, and the cloud worker keeps
+    its login across it."""
+    account = str(account or "").strip().upper()
+    return hashlib.sha256(f"president-login-v1\0{account}".encode()).hexdigest()[:4] if account else None
+
+
 def _login(explicit=False):
+    global _KEY_FP
     creds = president_vault.resolve()
     api = president_vault.login(creds, SDK_LOG_DIR, explicit=explicit)
+    _KEY_FP = account_tag(creds["account"])
     accounts = api.get_accounts() or []
     if not accounts:
         api.logout()

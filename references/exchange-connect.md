@@ -48,6 +48,9 @@ do not assume casing or invent names.
    this venue), CoinW
    (`lib/account_coinw.py` + `lib/order_coinw.py` — USDT-M perps, cross and isolated margin, merged position
    layout only; market, limit / chase / TWAP and SL/TP layers, exits always at market; no spot),
+   KuCoin (`lib/account_kucoin.py` + `lib/order_kucoin.py` — classic accounts only; USDT-M perps, one-way and hedge
+   accounts, cross and isolated margin; market and limit, a stop-loss but no exchange-side take-profit; no spot; chase /
+   TWAP not yet run on this venue),
    Hyperliquid (`lib/account_hyperliquid.py` + `lib/order_hyperliquid.py` — main-dex
    USDC perps, standard account mode only, one-way; market and limit; no exchange-side stop-loss / take-profit, no
    spot; connected with a wallet, never with a pasted key; see "Hyperliquid" below), Paper trading

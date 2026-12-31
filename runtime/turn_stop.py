@@ -19,7 +19,7 @@ free — its Bash tools write to a file, not to the CLI, so they outlive the CLI
 Codex the tools write into pipes Codex reads; killing Codex would make the script's
 next print raise BrokenPipeError. So under Codex the engine is held (not killed, its
 stdout still drained by codex_engine) until the money process has exited, for at most
-HOLD_MAX_S.
+HOLD_MAX_S, or CLOSE_HOLD_MAX_S while one of them is a close.
 """
 import asyncio
 import os
@@ -46,7 +46,7 @@ MONEY_ARGV = re.compile(
     r"close_symbol|stop_strategy|manager[./\\]flatten|close_all|update_workspace|seed_ledger|reconciler\.py"
     r"|capital_worker|president_worker|lib[./\\](?:order_|execute|venue|portfolio)"
     r"|from\s+lib\s+import\s[^;\n]*\b(?:order_\w+|execute|venue|portfolio)\b"
-    r"|\border_(?:binance|bingx|bybit|okx|gateio|paper|capital|sinopac|president|fubon|stockcoin|bitget|bitunix|coinw|hyperliquid)\b",
+    r"|\border_(?:binance|bingx|bybit|okx|gateio|paper|capital|sinopac|president|fubon|stockcoin|bitget|bitunix|coinw|kucoin|hyperliquid)\b",
     re.I)  # Windows: PowerShell paths use \, and the file system ignores case
 # Hand-written scripts (`python tmp/close.py`) don't show it in argv: every lib/order_*
 # marks its process here at import (lib/guard.mark_money_process), until it exits.
@@ -58,6 +58,10 @@ MONEY_PID_DIR = os.path.join(WORKSPACE, "state", "execution", "money_pids")
 # on would leave the desktop at "stopping" forever: Codex is killed and the reply says
 # the script may not have finished.
 HOLD_MAX_S = 120
+# A close ends by itself, but may wait for another conversation's orders and for a funding settlement first: as long as
+# agent_turn's parallel_rule lets the longest of them run (manager/flatten.py).
+CLOSE_HOLD_MAX_S = 480
+_CLOSE_LABEL = re.compile(r"close_symbol|stop_strategy|flatten|close_all")
 
 _NT = os.name == "nt"
 
@@ -580,6 +584,10 @@ def kill_tree(root=None, hold_engine=False):
         return [], ([UNSEEN] if hold_engine else [])
 
 
+def _hold_max(labels):
+    return CLOSE_HOLD_MAX_S if any(_CLOSE_LABEL.search(x) for x in labels) else HOLD_MAX_S
+
+
 def requested(path):
     return bool(path) and os.path.exists(path)
 
@@ -607,10 +615,10 @@ async def _watch(sink, task, path, hold_engine):
     # two sweeps (or a CLI that was still spawning when Stop landed) is caught next tick.
     held_labels, gave_up = [], False
     while True:
-        if held_since is not None and not gave_up and time.monotonic() - held_since >= HOLD_MAX_S:
+        if held_since is not None and not gave_up and time.monotonic() - held_since >= _hold_max(held_labels):
             gave_up = True
             sink.stop_gave_up = sorted(held_labels)
-            print(f"[turn_stop] {held_labels} still running after {HOLD_MAX_S}s — no longer "
+            print(f"[turn_stop] {held_labels} still running after {time.monotonic() - held_since:.0f}s — no longer "
                   "holding the engine", file=sys.stderr)
         hold = hold_engine and not gave_up
         sweep = loop.run_in_executor(None, kill_tree, None, hold)

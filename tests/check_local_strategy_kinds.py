@@ -191,6 +191,9 @@ try:
     check('doc["strategy_kinds"] = strategy_kinds(\n                    os.path.join(self.ws, "strategies"), doc.get("config"), self._kinds_cache)' in src
           and 'doc["strategy_kinds"] = None' in src,
           "write_status adds strategy_kinds from the report's config; an exception writes None")
+    ws = src[src.index("    def write_status(self):"):src.index("    def _status_loop(self):")]
+    check(0 < ws.find("began = time.time()") < ws.find("build_report()") and 'doc["strategy_kinds_at"] = int(began)' in ws,
+          "strategy_kinds_at is when the round started: before the config and the folders are read")
     check('doc["txf_daily_late"] = txf_daily_late(self._kinds_cache, self.cl._data_access_flags())' in src,
           "write_status adds txf_daily_late, by the data-access file a live tick reads")
 finally:

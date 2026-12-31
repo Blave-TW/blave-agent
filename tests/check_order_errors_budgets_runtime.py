@@ -124,6 +124,8 @@ check([names([dict(fail(0), kind="close_quota_out", ts=ago(s))] + manual)[0] for
 why = lambda n, s=1, **k: {"ts": ago(s), "symbol": n, "exchange": "coinw", "error": "[order_reject:reduce_only_rejected] x", **k}  # noqa: E731
 Q = [why(f"Q{i}", still_booked="occupied") for i in range(3)]
 check(names(Q + manual) == ["Q0", "Q1", "Q2"] + M, "a close-all's failure that a closing order of the user's is behind: said once, not pushed out while it is new")
+check(names([dict(q, still_booked="settling") for q in Q] + manual) == ["Q0", "Q1", "Q2"] + M, "…one that the exchange took no order of while it settled too")
+check(names([dict(q, still_booked="region") for q in Q] + manual) == ["Q0", "Q1", "Q2"] + M, "…or for the region")
 check(names([dict(q, ts=ago(400)) for q in Q] + manual) == M, "…over 5 minutes old: it goes first")
 check(names([why("Q0")] + manual) == M, "…any other of a close-all's without a kind makes way: state/last_flatten.json lists it")
 check(names([park("U", park_id=None)] + [fail(i) for i in range(9)]) == C, "a row nothing will release (no id) is not waited for")

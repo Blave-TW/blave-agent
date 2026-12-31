@@ -1269,6 +1269,162 @@ check(named("nm_pin", "a2" * 8, 1, do_pin=True) == (True, "多空", ["多空"], 
 check(named("nm_keep", "a3" * 8, 1) == (True, "只做多", ["只做多"], 2), "finish keeps r1: r1's name")
 check(named("nm_user", "a4" * 8, 0, user="我的") == (True, "我的", ["我的"], 2), "the user renamed it meanwhile: their name stays on the version put back")
 
+# ── fault: a finished run had a bug, the corrected one stays however the turn ends ──
+def cli(*argv):
+    b = io.StringIO()
+    with contextlib.redirect_stdout(b):
+        try:
+            it._main(list(argv))
+        except SystemExit as e:
+            return str(e), b.getvalue()
+    return None, b.getvalue()
+
+
+def tc_printed(name, code, scale=1.0):
+    """tc_backtest, returning after_backtest's own Iteration line."""
+    got, real = [], it.after_backtest
+
+    def spy(*a, **k):
+        b = io.StringIO()
+        with contextlib.redirect_stdout(b):
+            real(*a, **k)
+        got.append(b.getvalue())
+    it.after_backtest = spy
+    try:
+        tc_backtest(name, code, scale)
+    finally:
+        it.after_backtest = real
+    return "".join(got)
+
+
+def file_of(name):
+    return (WS / "strategies" / name / "strategy.py").read_text()
+
+
+set_bench(5000.0)
+for tag, tid, mark in (("ft_no", "d1" * 8, False), ("ft_yes", "d2" * 8, True)):
+    ledger(tid, "full", 10, deadline=time.time() + 600)
+    tc_backtest(tag, "# r0 cost missing\n")
+    wrong = cur_of(tag)
+    said = tc_printed(tag, "# r1 cost added\n", scale=0.5)   # the correction lowers the result
+    check(f"; only if this run fixed a bug in the one before: python3 -m lib.iterate fault {tag}" in said and "this run only fixed" not in said,
+          "the second run's line names fault as a condition, not as what happened", said)
+    fixed, reruns[:] = cur_of(tag), []
+    if mark:
+        err, o = cli("fault", tag)
+        op = pst(tag)["open"]
+        check(err is None and [r["n"] for r in op["rounds"]] == [fixed] and op["best"] == fixed and op["max_rounds"] == 9
+              and pst(tag)["faulty"] == [wrong], "fault: the corrected version is round 0, the wrong run still counts toward the limit", (err, o, op))
+    out, _ = closed(tid, "done")
+    if mark:
+        check(cur_of(tag) == fixed and file_of(tag).startswith("# r1") and reruns == [] and out == [],
+              "cost missing → corrected → no finish → the turn ends: the corrected version is current", (cur_of(tag), out))
+        check("marked as wrong" in (cli("revert", tag, str(wrong))[0] or "") and cur_of(tag) == fixed, "a version marked wrong is never put back")
+    else:
+        check(cur_of(tag) == wrong, "without the mark the turn's end puts the first run back (why the mark is needed)", cur_of(tag))
+
+ledger("d3" * 8, "full", 10, deadline=time.time() + 600)
+tc_backtest("ft_mid", "# r0\n")
+m0 = cur_of("ft_mid")
+check("corrected" in (cli("fault", "ft_mid")[0] or "") and len(pst("ft_mid")["open"]["rounds"]) == 1, "nothing corrected yet: refused, nothing changed")
+tc_backtest("ft_mid", "# r1 wrong\n", scale=0.9)
+m1 = cur_of("ft_mid")
+set_best("ft_mid", m1)
+tc_backtest("ft_mid", "# r2 corrected\n", scale=0.5)
+m2 = cur_of("ft_mid")
+err, o = cli("fault", "ft_mid", str(m1))
+op = pst("ft_mid")["open"]
+check(err is None and [r["n"] for r in op["rounds"]] == [m0, m2] and op["best"] == m0 and op["rounds"][-1]["floor"] is False,
+      "fault with a version: the runs before it stay and the corrected one is compared with them again", (err, o, op))
+finish_out("ft_mid")
+check(cur_of("ft_mid") == m0, "…finish then puts the best of what is left back", cur_of("ft_mid"))
+
+# ── base: going on from the version the user has; a worse change never replaces it, whatever ends the turn ──
+def going_on(name, tid_first, tid, tier="full", rounds=10):
+    """A first version in one turn, then `base` and one worse change in the next. Returns (first, changed)."""
+    ledger(tid_first, "full", 10, deadline=time.time() + 600)
+    tc_backtest(name, "# first\n")
+    closed(tid_first, "done")
+    ledger(tid, tier, rounds, deadline=time.time() + 600 if tier == "full" else None)
+    err, o = cli("base", name)
+    op = pst(name)["open"]
+    check(err is None and op["based"] is True and op["best"] == cur_of(name) and len(op["rounds"]) == 1 and op["max_rounds"] == rounds
+          and op["exposure0"] == 1.0, f"{name}: base opens the session with the version they have", (err, o, op))
+    first = cur_of(name)
+    tc_backtest(name, "# worse\n", scale=0.5)
+    return first, cur_of(name)
+
+
+for how, a_, b_ in (("finish", "d4", "d5"), ("user", "d6", "d7"), ("time", "d8", "d9"), ("credit", "da", "db")):
+    name_ = f"bs_{how}"
+    first, worse = going_on(name_, a_ * 8, b_ * 8)
+    reruns.clear()
+    if how == "finish":
+        o = finish_out(name_)
+        check(f"No change beat v{first}" in o, "finish says that no change beat it", o)
+    else:
+        out, _ = closed(b_ * 8, how)
+        check(out[0]["stop"] == how and (how != "user" or reruns == [] and out[0].get("restored") == first), f"closed with {how}; Stop reruns nothing", (out, reruns))
+    check(worse != first and cur_of(name_) == first and file_of(name_).startswith("# first") and pst(name_)["open"] is None,
+          f"going on, then {how}: the worse change does not replace the first version", (first, worse, cur_of(name_)))
+ev_ = [e for e in events() if e["name"] == "bs_user"][-1]
+check(ev_["kind"] == "iterate_pin_restore" and ev_["based"] is True, "the Stop's event says it is not the user's rules", ev_)
+
+first, worse = going_on("bs_basic", "dc" * 8, "dd" * 8, tier="basic", rounds=1)
+finish_out("bs_basic")
+check(cur_of("bs_basic") == first, "basic tier too")
+first, better = going_on("bs_better", "de" * 8, "df" * 8)
+set_best("bs_better", better)
+closed("df" * 8, "user")
+check(cur_of("bs_better") == better, "a change that beat it stays on Stop")
+ledger("ca" * 8, "full", 10, deadline=time.time() + 600)
+cli("base", "bs_better")
+(WS / "strategies" / "bs_better" / "strategy.py").write_text("# edited, never run\n", encoding="utf-8")
+closed("ca" * 8, "user")
+check(cur_of("bs_better") == better and file_of("bs_better").startswith("# worse"), "Stop during the first change: the edit nobody backtested is put aside")
+ledger("cb" * 8, "full", 10, deadline=time.time() + 600)
+tc_backtest("bs_better", "# changed first\n", scale=0.7)
+check("too late" in (cli("base", "bs_better")[0] or ""), "base after a change of this turn: refused")
+
+# ── fault without a number, base on a version once marked wrong, a based restore that fails, plan's go_on ──
+ledger("cc" * 8, "full", 10, deadline=time.time() + 600)
+for k_, scale_ in enumerate((1.0, 0.9, 0.5)):
+    tc_backtest("ft_many", f"# r{k_}\n", scale=scale_)
+ns_ = [r["n"] for r in pst("ft_many")["open"]["rounds"]]
+before_ = pst("ft_many")
+msg = cli("fault", "ft_many")[0] or ""
+check(f"v{ns_[0]}, v{ns_[1]}" in msg and "fault ft_many <n>" in msg and pst("ft_many") == before_, "two runs before it, no number: refused, listed, nothing changed", msg)
+check(cli("fault", "ft_many", str(ns_[0]))[0] is None and pst("ft_many")["faulty"] == ns_[:2] and [r["n"] for r in pst("ft_many")["open"]["rounds"]] == [ns_[2]],
+      "…with the number both are marked", pst("ft_many"))
+closed("cc" * 8, "done")
+
+os.environ.pop("BLAVE_TURN_ID", None)
+strategy.restore("ft_many", ns_[0])   # the version menu
+tc_backtest("ft_many", "# r0\n")      # its background rerun
+ledger("cd" * 8, "full", 10, deadline=time.time() + 600)
+p_ = it.plan("ft_many")
+check(p_.get("go_on") == f"v{ns_[0]} is from an earlier turn. Only if the user just asked to keep improving it (「繼續改」, 「幫我優化」): "
+      "python3 -m lib.iterate base ft_many before the scan or any change. Values, a change or an Adopt they asked for: no base.",
+      "plan: a version from an earlier turn → base, as a condition, never as what the user said", p_)
+err, o = cli("base", "ft_many")
+check(err is None and pst("ft_many")["faulty"] == [ns_[1]] and "go_on" not in it.plan("ft_many"), "base on it takes the mark off that version only; plan stops saying so", (err, pst("ft_many")))
+tc_backtest("ft_many", "# worse\n", scale=0.4)
+finish_out("ft_many")
+check(cur_of("ft_many") == ns_[0], "…so finish can put it back", cur_of("ft_many"))
+check("go_on" not in it.plan("ft_many"), "plan after this turn's finish: no go_on")
+
+first, worse = going_on("bs_stuck", "ce" * 8, "cf" * 8)
+n_missed = sum(e.get("kind") == "iterate_pin_missed" for e in events())
+_real_restore, strategy.restore = strategy.restore, lambda *a, **k: (_ for _ in ()).throw(RuntimeError("restore failed"))
+try:
+    closed("cf" * 8, "time")
+finally:
+    strategy.restore = _real_restore
+last = pst("bs_stuck")["last"]
+check(pst("bs_stuck")["open"] is None and last["stop"] == "fault" and last["pin_missed"] is False and cur_of("bs_stuck") == worse
+      and sum(e.get("kind") == "iterate_pin_missed" for e in events()) == n_missed,
+      "a based session that cannot be put back is not reported as the user's rules", last)
+
 print()
 print("ALL PASS" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

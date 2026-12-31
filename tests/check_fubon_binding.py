@@ -30,16 +30,18 @@ WS = os.path.realpath(os.path.join(BASE, "workspace"))
 for d in ("manager", "state", "strategies", "lib"):
     os.makedirs(os.path.join(WS, d))
 READ = "--read" in sys.argv   # part D, likewise: open for reading alone
-SHUT = "\n_FUBON_READ = False\n_FUBON_MODES = ()\n"
-LIT = '\n_FUBON_READ = True\n_FUBON_MODES = ' + ('("futures",)\n' if OPEN else "()\n")
+# whichever way it ships, each part runs on a copy switched to what it is about
+SWITCHES = re.compile(r"\n_FUBON_READ = (?:True|False)\n_FUBON_MODES = \((?:\"futures\",)?\)\n")
+WANT = f"\n_FUBON_READ = {OPEN or READ}\n_FUBON_MODES = " + ('("futures",)\n' if OPEN else "()\n")
 
 
 def traits(rel, dst):
     with open(os.path.join(ROOT, rel, "venue_traits.py"), encoding="utf-8") as f:
         s = f.read()
-    assert s.count(SHUT) == 1, rel
+    s, n = SWITCHES.subn(WANT, s)
+    assert n == 1, rel
     with open(dst, "w", encoding="utf-8") as f:
-        f.write(s.replace(SHUT, LIT) if OPEN or READ else s)
+        f.write(s)
 
 
 for n in os.listdir(os.path.join(ROOT, "lib")):

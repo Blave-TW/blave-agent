@@ -72,6 +72,8 @@ ALLOWED = {
     ("manager/close_symbol.py", "_CANCEL_ALL_COVERS_CONDITIONAL", "order_bitget"): 1,
     ("manager/close_symbol.py", "_CANCEL_ALL_COVERS_CONDITIONAL", "order_bitunix"): 1,
     ("manager/close_symbol.py", "_CANCEL_ALL_COVERS_CONDITIONAL", "order_coinw"): 1,
+    # its cancel_all_orders takes off Blave's stops and every resting order of the symbol, the user's too; a stop of the user's stays
+    ("manager/close_symbol.py", "_CANCEL_ALL_COVERS_CONDITIONAL", "order_kucoin"): 1,
     ("manager/close_symbol.py", "_algo_rows", "order_okx"): 1,
     ("manager/close_symbol.py", "_cancel", "order_okx"): 1,
 }

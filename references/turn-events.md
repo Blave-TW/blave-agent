@@ -31,7 +31,7 @@ own copy off the code; `message` stays the redacted engine text.
 | `no_credit` | Blave AI turn, the engine reported `API Error: 402` |
 | `auth_invalid` | Blave AI turn, the engine reported `API Error: 401` or `403` |
 | `engine_signed_out` | The user's own Claude Code or Codex reported `401` / `403`, or Claude Code's `Not logged in`, `Login expired`, `OAuth token revoked`, `Invalid API key · Please run /login`, `Please run /login` (Codex: runtime code `needs_login`) |
-| `usage_limit` | Claude Code's `You've hit your … limit · resets …` |
+| `usage_limit` | Claude Code's `You've hit your … limit · resets …`, or Codex's `You've hit your usage limit …` (the runtime's `error` carries `reason: "limit"`) |
 | `engine_missing` | The turn ended with `AGENT_BIN_MISSING` or `AGENT_BIN_DOWNLOADING` in its stderr tail |
 
 - These failures arrive from the engine as `text` followed by `error` (`not_started` / `partial`).
@@ -45,6 +45,13 @@ own copy off the code; `message` stays the redacted engine text.
 - These codes apply only to a turn that has not started a tool. Once a `tool` has started, the turn
   may already have changed something (an order placed), so the `error` carries `partial` instead and
   no reason code: `partial` wins over all five. The matched text is still not sent.
+- On the desktop the runtime's `error` may also carry `reason` (`limit`, `credit`, `plan`, `model`,
+  `network`, `http4xx`, `wall_clock`) and `detail` (the engine's own message, up to 2,000 characters, not redacted).
+  Both stay on this computer: the shell removes them before anything is relayed.
+- Desktop only, never relayed: `engine_error` (`text`) follows a `text` that is the engine's own error
+  message rather than a reply, and `done` carries `stopped: "time"` when the turn hit the 35-minute limit
+  after it had already said something. A turn that hit it without a word ends with `error`, `code` `partial`,
+  `reason` `wall_clock`.
 - A bring-your-own API key turn (`apikey`) carries no code: its 401 / 402 are the provider's, not
   Blave's balance.
 - `message_failed` is separate: that message never ran.

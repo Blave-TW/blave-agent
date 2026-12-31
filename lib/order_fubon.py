@@ -4,8 +4,8 @@ the machine's one login: this module never logs in and never sees a credential. 
 lib/venue_traits has no "futures" mode every order is refused before anything is written.
 
 Quantities are 口 (lots); symbols are the canonical roots, the worker picks the month contract among the months the
-caller's book holds (book_months), never a month the user holds on their own, and refuses a reduce the live position
-does not cover and an entry against a month whose net on the account is the other way.
+caller's book holds (book_months), never a month the user holds on their own, cuts a reduce to what can be closed of the
+live position (CloseRefused: nothing), and refuses an entry against a month whose net on the account is the other way.
 
 A request is taken by exactly one side: the worker renames .req → .taken before sending, this side renames
 .req → .cancelled when it gives up. A request that timed out after the worker took it may have been sent —
@@ -175,9 +175,46 @@ def _market_shut():
         return False
 
 
+# the worker's own refusals of a close (= lib/fubon_worker.CloseRefused): nothing was sent
+NOT_HELD, TURNED, NOT_CLOSABLE = "not_held", "turned", "not_closable"
+_CLOSE_WORDS = {
+    NOT_HELD: {"zh": "{p}已經沒有 Blave 的部位，這次沒有平倉。", "cn": "{p}已经没有 Blave 的仓位，这次没有平仓。",
+               "en": "Blave has no {p} position left, so nothing was closed."},
+    TURNED: {"zh": "{p}的部位方向已經相反，平倉會變加碼，沒有送出。", "cn": "{p}的仓位方向已经相反，平仓会变加仓，没有送出。",
+             "en": "The {p} position is now on the opposite side. Closing would add to it, so nothing was sent."},
+    NOT_CLOSABLE: {"zh": "{p}的停損、平倉送不出去。請到富邦 app 看看，有掛著的平倉單就撤掉。",
+                   "cn": "{p}的止损、平仓送不出去。请到富邦 app 看看，有挂着的平仓单就撤掉。",
+                   "en": "Stops and closes of {p} can’t go out. Check the Fubon app and cancel any closing order left there."}}
+
+
+# = lib/fubon_worker.LotsDiffer.code: the read right before the send makes no lot count
+LOTS_DIFFER = "lots_differ"
+_LOTS_DIFFER_WORDS = {"zh": "富邦的{p}口數對不上，先不送，對上再照訊號送。", "cn": "富邦的{p}口数对不上，先不送，对上再照信号送。",
+                      "en": "Fubon’s {p} lot counts don’t match. Orders wait until they do."}
+
+
+class CloseRefused(FubonError):
+    """A close Blave did not send: `code` is one of _CLOSE_WORDS, its words are the user's."""
+
+
+def refused_close(code, symbol):
+    from lib.portfolio import _machine_lang
+    lang = _machine_lang()
+    e = CloseRefused(_CLOSE_WORDS[code][lang].format(p=fubon_vault.product(symbol, lang)), code=code)
+    if code == NOT_CLOSABLE:
+        e.wont_clear = "reduce"   # lib/portfolio._wont_clear: told the second time in a row, a minute later
+    return e
+
+
 def _refused(resp, fields):
     """The exception for a 'rejected' answer."""
     msg, code = str(resp.get("error") or "rejected"), resp.get("code")
+    if code in _CLOSE_WORDS and not resp.get("from_broker"):
+        return refused_close(code, fields["symbol"])
+    if code == LOTS_DIFFER:
+        from lib.portfolio import _machine_lang
+        lang = _machine_lang()
+        return FubonError(_LOTS_DIFFER_WORDS[lang].format(p=fubon_vault.product(fields["symbol"], lang)))
     if code == RUN_OVER:
         return RunOver(msg, code=code)
     if not resp.get("from_broker"):   # the worker's own check (nothing held, request expired, tag already sent…)
@@ -233,7 +270,11 @@ def _submit_futures(fields, client_tag, timeout, book_months=None, run_id=None):
     guard.audit("order_attempt", **fields)
     _write_request(req)
     # past the worker's own deadline: a call of its may run CALL_TIMEOUT_S over it before it answers
-    resp = _await_response(req["id"], timeout + 45)
+    try:
+        resp = _await_response(req["id"], timeout + 45)
+    except OrderNotConfirmed as e:
+        e.req = req["id"]
+        raise
     if resp is None:
         guard.audit("order_error", error="worker did not take the request", **fields)
         raise WorkerUnavailable(f"富邦 worker did not take the {fields['symbol']} order within "
@@ -247,7 +288,7 @@ def _submit_futures(fields, client_tag, timeout, book_months=None, run_id=None):
     if resp.get("status") == "unknown":
         e = OrderNotConfirmed(f"富邦 did not say how the order ended ({resp.get('error')}) — it MAY "
                               f"have been sent; check positions before resending")
-        e.contract = resp.get("symbol")
+        e.contract, e.req, e.lots = resp.get("symbol"), req["id"], resp.get("lots")
         raise e
     return resp
 
@@ -257,13 +298,13 @@ def place_futures_market_order(env, symbol, action, lots, intent, client_tag=Non
     """One market IOC order for TXF / MXF / TMF, relayed to the worker.
 
     action 'buy'|'sell'; lots int, 1 … max_lots(); intent 'entry'|'reduce' (required — 'reduce' is close-only and
-    refused when the held position does not cover it); client_tag ≤6 alphanumeric chars, refused by the worker when
+    cut to what can be closed when it goes, CloseRefused when that is nothing); client_tag ≤6 alphanumeric chars, refused by the worker when
     already sent today. book_months: the contract months ('2026-12') the caller's book holds for this root — the
     worker trades only those, and an empty set means none. None (no book): the TAIFEX calendar decides, as
     lib/president_contracts.bot_rows. run_id: the LimitRun this entry is the rest of (RunOver when the worker has ended it).
 
-    Returns {'status': 'filled'|'sent', 'symbol' (month contract), 'fill_qty', 'avg_fill_price', 'broker_status',
-    'seqno', 'ordno'}. 'sent' = taken with no fill (broker_status 'Cancelled': over, the market did not take it;
+    Returns {'status': 'filled'|'sent', 'symbol' (month contract), 'lots' (what went out: a close is cut to what can be closed
+    right before it goes), 'fill_qty', 'avg_fill_price', 'broker_status', 'seqno', 'ordno', 'req' (the worker's record of it)}. 'sent' = taken with no fill (broker_status 'Cancelled': over, the market did not take it;
     a number, 'unknown': 富邦 had not said how it ended) — never resubmit on it. 'filled' with broker_status 'unknown' or a number:
     fill_qty lots are in and the rest may still be: treat the rest as unknown, never as not filled. avg_fill_price None on
     a fill: 富邦 gave no price. Raises FubonError on refusal,
@@ -425,7 +466,7 @@ def close_position_partial(env: dict, symbol: str, direction: str, qty: float,
     except OrderNotConfirmed as e:
         logging.error(f"fubon close {symbol} {lots} lots: outcome unknown — {e}")
         result = {"status": "unknown", "fill_qty": 0.0, "symbol": getattr(e, "contract", None),
-                  "error": str(e)}
+                  "error": str(e), "req": getattr(e, "req", None), "lots": getattr(e, "lots", None)}
     return {"avg_price": result.get("avg_fill_price") or 0.0,
             "executed_qty": result.get("fill_qty") or 0.0,
             "exchange": "fubon",
@@ -433,7 +474,9 @@ def close_position_partial(env: dict, symbol: str, direction: str, qty: float,
             "status": result.get("status"),
             "broker_status": result.get("broker_status"),
             "seqno": result.get("seqno"),
-            "ordno": result.get("ordno")}
+            "ordno": result.get("ordno"),
+            "req": result.get("req"),
+            "sent_qty": int(result.get("lots") or lots)}   # under `qty` where fewer could be closed
 
 
 # ── not verified — deliberately unimplemented ────────────────────────────────

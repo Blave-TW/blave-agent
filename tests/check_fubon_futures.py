@@ -43,6 +43,17 @@ def raises(exc, fn):
     return None
 
 
+# whichever way the switches ship, this file starts from them shut and opens what it is about
+SWITCHES = re.compile(r"\n_FUBON_READ = (True|False)\n_FUBON_MODES = (\((?:\"futures\",)?\))\n")
+SHUT = "\n_FUBON_READ = False\n_FUBON_MODES = ()\n"
+with open(os.path.join(ROOT, "lib", "venue_traits.py"), encoding="utf-8") as _f:
+    _vt_src = _f.read()
+SHIPPED = SWITCHES.findall(_vt_src)
+_vt_src = SWITCHES.sub(SHUT, _vt_src)
+import lib  # noqa: E402
+lib.venue_traits = sys.modules["lib.venue_traits"] = types.ModuleType("lib.venue_traits")
+lib.venue_traits.__file__ = os.path.join(ROOT, "lib", "venue_traits.py")
+exec(compile(_vt_src, lib.venue_traits.__file__, "exec"), lib.venue_traits.__dict__)  # noqa: S102
 from lib import account_fubon as acc, events, fubon_vault as vault, fubon_worker as w, guard, order_fubon as osj  # noqa: E402
 from lib import president_contracts as pc, reject_token, tw_clock, venue_errors, venue_traits  # noqa: E402
 
@@ -57,10 +68,7 @@ check(_got == ["day"] * 3 + ["night"] * 4 + ["day", "night", "day"], "session_ki
 # ── 0. locked ────────────────────────────────────────────────────────────────
 check(venue_traits.TRAITS["fubon"]["verified_modes"] == () and venue_traits.venues("hand_wired").isdisjoint({"fubon"})
       and not venue_traits.has("fubon", "native_units") and "fubon" in venue_traits.unverified()
-      and not venue_traits.has("fubon", "auto_wire"), "the shipped row: locked, wired nowhere")
-SHUT = "\n_FUBON_READ = False\n_FUBON_MODES = ()\n"
-_vt_src = open(os.path.join(ROOT, "lib", "venue_traits.py"), encoding="utf-8").read()
-check(_vt_src.count(SHUT) == 1, "the two switches, each alone on its line and shut: the runtime reads the workspace's copy as text")
+      and not venue_traits.has("fubon", "auto_wire"), "the row with both shut: locked, wired nowhere")
 check(not (w.VERIFIED or w.TRADES or osj.FUTURES_VERIFIED or acc.VERIFIED), "all three libs read the locked row")
 
 
@@ -81,9 +89,13 @@ _got = [switched(*x) for x in ((False, "()"), (False, '("futures",)'), (True, "(
 check(_got[0] == _shut and _got[1] == _shut, "opened for orders and not for reading: shut, as with both shut", _got[:2])
 check(_got[2] == (True, (), True, True, False, True, True), "opened for reading: read where it is bound, asleep for everything that sends", _got[2])
 check(_got[3] == (True, ("futures",), False, True, False, False, True), "both: read and traded", _got[3])
+# the three ways a version may ship; orders without reading is not one of them
+check(SHIPPED in ([("False", "()")], [("True", "()")], [("True", '("futures",)')]),
+      "the two switches, each alone on its line: both shut, orders alone shut, both open; the runtime reads the workspace's copy as text", SHIPPED)
 e = raises(osj.FubonError, lambda: osj.place_futures_market_order({}, "TMF", "buy", 1, "entry"))
 check(e is not None and e.code == "unverified", "locked: the order lib refuses", e)
 check(raises(RuntimeError, lambda: acc.get_positions({})) and acc.waiting() is None, "locked: no account read")
+osj.FUTURES_VERIFIED = acc.VERIFIED = True
 
 importers = []
 for top in ("lib", "manager", "runtime", "shell", "allocators", "strategies", "examples"):
@@ -262,7 +274,7 @@ for mod in (osj, w):
     mod.ORDERS_DIR, mod.REFRESH_FLAG = os.path.join(STATE, "fubon_orders"), os.path.join(STATE, "fubon_refresh")
 w.WORKSPACE, w.STATE = TMP, STATE
 for name in ("OUT_PATH", "PROBE_PATH", "STOP_PATH", "TAGS_PATH", "RETRY_PATH", "LOGIN_OK_PATH", "RECOVERED_PATH", "ENABLED_PATH",
-             "WANTED_PATH", "SALT_PATH"):
+             "WANTED_PATH", "SALT_PATH", "SENT_PATH"):
     setattr(w, name, os.path.join(STATE, os.path.basename(getattr(w, name))))
 w.HEARTBEAT_PATH = osj.WORKER_HEARTBEAT = os.path.join(STATE, "heartbeat", "fubon_worker")
 w.SDK_LOG_PATH = os.path.join(TMP, "log")
@@ -278,7 +290,7 @@ def reset():
               guard.HALT_PATH):
         if os.path.exists(p):
             os.remove(p)
-    w._LAST.clear()
+    w._LAST.clear(), w._BOUGHT.clear()
     w._UNTRADABLE.clear()
     w._SENT["at"] = 0.0
     w._PUB.update(snap=None, at=0.0)
@@ -354,8 +366,14 @@ w.load_json = _load
 
 e = raises(w.BothSides, lambda: w.read_positions(session(Api([pos(NEAR["TMF"], "Buy", 2), pos(NEAR["TMF"], "Sell", 1)]))))
 check(e and NEAR["TMF"] in str(e) and "富邦 app" in str(e), "long and short in one month: the whole read fails, in its own words", e)
-check(raises(w.LotsDiffer, lambda: w.read_positions(session(Api([pos(NEAR["TMF"], "Buy", 6, tradable=1)])))),
-      "the two lot columns differ: no positions this round")
+check(raises(w.LotsDiffer, lambda: w.read_positions(session(Api([pos(NEAR["TMF"], "Buy", 1, tradable=6)])))),
+      "more lots tradable than held: no positions this round")
+out = w.read_positions(session(Api([pos(NEAR["TMF"], "Buy", 4, tradable=1), pos(NEAR["TMF"], "Buy", 2), pos(NEAR["MXF"], "Sell", 3)])))["positions"]
+check([(r["productid"], r["net"], r.get("closable")) for r in out] == [(NEAR["MXF"], -3, None), (NEAR["TMF"], 6, 3)],
+      "fewer tradable than held: both counts, summed; none where they agree", out)
+two = w.read_positions(session(Api([pos(NEAR["TMF"], "Buy", 4, tradable=1), pos(NEAR["TMF"], "Buy", 2)])))
+check([(r["side"], r["orig_lots"], r["tradable_lot"]) for r in two["lots_read"]] == [("Buy", 4, 1), ("Buy", 2, 2)]
+      and all(set(r) == {"symbol", "month", "side", "orig_lots", "tradable_lot"} for r in two["lots_read"]), "富邦's two counts kept as listed, a row each, no account number", two["lots_read"])
 old = pc.prod_id("MXF", 2026, 11)
 check(w.read_positions(session(Api([pos(old, "Buy", 6, tradable=1), pos(old, "Sell", 2)])))["positions"] == [],
       "…a settled month's leftover rows stop nothing")
@@ -381,7 +399,21 @@ check(raises(w.ReadFailed, lambda: w.read_positions(s)), "…and again on the ne
 api.margin = None
 check(raises(w.ReadFailed, lambda: w.read_positions(s)), "…the margin in use left blank: not a flat account either")
 api.margin = 0.0
-check(w.read_positions(s)["positions"] == [], "margin released: flat, on the margin read taken there and then")
+check(raises(w.NoneListed, lambda: w.read_positions(s)), "margin released, and nothing that closed them: not flat yet")
+done = pos(NEAR["TMF"], "Buy", 1)
+kw = dict(seq_no="99999990001", order_no="99001", symbol="FITM", expiry_date=done.expiry_date, lot=1, after_lot=1, filled_money=23000.0, user_def="", error_message=None)
+stamp = lambda ago: time.strftime("%H:%M:%S", time.gmtime(time.time() + 8 * 3600 - ago))  # noqa: E731
+for what, over in (("the other way", dict(buy_sell="Buy", filled_lot=1, status=50, last_time=stamp(0))), ("unfilled", dict(buy_sell="Sell", filled_lot=0, status=30, last_time=stamp(0))),
+                   ("filled an hour ago", dict(buy_sell="Sell", filled_lot=1, status=50, last_time=stamp(3600))), ("no time", dict(buy_sell="Sell", filled_lot=1, status=50, last_time=None))):
+    api.orders = [NS(**{**kw, **over})]
+    check(raises(w.NoneListed, lambda: w.read_positions(s)), f"…an order {what} does not say so either")
+api.orders = [NS(**kw, buy_sell="Sell", filled_lot=1, status=50, last_time=stamp(0))]
+kept = dict(w._LAST)
+check(w.read_positions(s)["positions"] == [], "…closed by hand since: flat, on the margin and the list read there and then")
+w._LAST.clear(), w._LAST.update(kept)
+api.orders = []
+w._LAST["empty_since"] = time.time() - w.EMPTY_HOLD_S - 1
+check(w.read_positions(s)["positions"] == [], "…or empty for as long as the user was told the account does not read")
 api.gone = True
 check(raises(w.SessionGone, lambda: w.read_positions(s)) and s.gone == "dropped", "帳號類別錯誤 = the login is gone, not an empty account")
 api = Api()
@@ -412,8 +444,12 @@ def pick(rows, intent, action, lots=1, months=None, listed=LISTED):
 near, far = NEAR["TMF"], FAR["TMF"]
 check(pick([], "entry", "buy") == near and pick([row(near, 2)], "entry", "buy", months=[ymkey(near)]) == near, "entry: the near month, or the one held")
 check(pick([row(near, 2)], "reduce", "sell", 2, [ymkey(near)]) == near, "close: the month held")
-check(isinstance(pick([row(near, 2)], "reduce", "buy", 1), ValueError) and isinstance(pick([row(near, 2)], "reduce", "sell", 3), ValueError)
-      and isinstance(pick([], "reduce", "sell"), ValueError), "a close that would add, reverse, or has nothing to close: refused")
+check(isinstance(pick([row(near, 2)], "reduce", "buy", 1), ValueError) and isinstance(pick([], "reduce", "sell"), ValueError)
+      and pick([dict(row(near, 2), closable=0)], "reduce", "sell").code == w.NOT_CLOSABLE, "a close that would add, or has nothing to close: refused")
+for n, can, asked, went in ((2, None, 3, 2), (3, 1, 3, 1), (3, 2, 1, 1)):
+    api = Api([pos(near, "Buy", n, tradable=n if can is None else can)])
+    r, _ = run(api, req(action="sell", intent="reduce", lots=asked, months=[ymkey(near)]))
+    check([o.lot for o in api.sent] == [went] == [r["lots"]] and r["status"] == "filled", f"a close of {asked}, {n} held and {n if can is None else can} tradable: {went} goes, and the answer says so", r)
 check(isinstance(pick([row(near, 1)], "reduce", "sell", 1, []), ValueError), "a month the book does not hold is the user's: never closed")
 check(isinstance(pick([row(near, 1)], "entry", "buy", 1, []), w.UserRefusal), "…nor opened into")
 check(isinstance(pick([], "entry", "buy", listed=None), ValueError), "contract list unread: no entry")
@@ -1064,11 +1100,13 @@ os.path.exists(p) and os.remove(p)
 out, seen, _ = loop(Api([pos(near, "Buy", 1)]), 1.0, LOGIN_CONFIRM_S=0.3)
 check(out == [0] and seen[0]["waiting"] == "login" and seen[-1]["ok"] and seen[-1]["positions"][0]["net"] == 1
       and seen[-1]["queries"]["positions"] == 2 and seen[-1]["poll_s"] == w.POS_S, "published once two reads agree; the queries counted", seen[-1:])
+check([(r["orig_lots"], r["tradable_lot"]) for r in seen[-1]["lots_read"]] == [(1, 1)], "the two counts are in the published account", seen[-1].get("lots_read"))
 check(os.path.isfile(p) and seen[-1]["sdk_log"], "`log` gone while it runs: put back")
 
 
 def changes(api, s):
     time.sleep(0.15)
+    api.orders = [NS(**{**kw, "buy_sell": "Sell", "filled_lot": 1, "status": 50, "last_time": stamp(0)})]
     api.positions = []
     api.margin = 0.0
 
@@ -1124,9 +1162,12 @@ api = Api([pos(near, "Buy", 1), pos(near, "Sell", 1)])
 out, seen, _ = loop(api, 0.3)
 check(seen[-1]["ok"] is False and not seen[-1].get("waiting") and seen[-1]["reason"] == "BOTH_SIDES", "both sides: a failed read the reconciler counts", seen[-1])
 
-out, seen, _ = loop(Api([pos(near, "Buy", 6, tradable=1)]), 0.3)
-check(seen[-1]["ok"] is False and seen[-1]["waiting"] == "session", "two lot columns that differ: the round is skipped, not counted as a failure",
+out, seen, _ = loop(Api([pos(near, "Buy", 1, tradable=6)]), 0.3)
+check(seen[-1]["ok"] is False and seen[-1]["waiting"] == "session", "two lot columns that make no count: the round is skipped, not counted as a failure",
       seen[-1])
+with open(w.guard.AUDIT_PATH, encoding="utf-8") as f:
+    listed = [r for r in map(json.loads, f) if r["event"] == "positions_listed"]
+check([(r["orig_lots"], r["tradable_lot"]) for r in listed[-1]["rows"]] == [(1, 6)], "…and its two counts are in the audit file", listed[-1:])
 out, seen, _ = loop(Api([NS(**{**vars(pos(near, "Buy", 1)), "expiry_date": ""})]), 0.3)
 check(seen[-1]["ok"] is False and not seen[-1].get("waiting"), "a row that cannot be read is a failure", seen[-1])
 
@@ -1217,6 +1258,12 @@ if os.path.exists(osj.WORKER_HEARTBEAT):
     os.remove(osj.WORKER_HEARTBEAT)
 check(raises(osj.WorkerUnavailable, lambda: osj.place_futures_market_order({}, "TMF", "buy", 1, "entry"))
       and not os.listdir(osj.ORDERS_DIR), "no worker: refused, no request left behind")
+_alive, _write, wrote = osj._worker_alive, osj._write_request, []
+osj._worker_alive, osj._write_request = (lambda: None), (lambda r_: wrote.append((r_["intent"], r_["qty"])) or 1 / 0)
+check(raises(ZeroDivisionError, lambda: osj.place_futures_market_order({}, "TMF", "sell", 2, "reduce")) 
+      and raises(ZeroDivisionError, lambda: osj.place_futures_market_order({}, "TMF", "buy", 2, "entry"))
+      and wrote == [("reduce", 2), ("entry", 2)], "two lots, out or in, reach the request file", wrote)
+osj._worker_alive, osj._write_request = _alive, _write
 
 
 # the queue
@@ -1465,11 +1512,12 @@ def start(*args):
     return p_.returncode, (p_.stdout + p_.stderr).decode("utf-8", "replace")
 
 
+tp = os.path.join(ws, "lib", "venue_traits.py")
+open(tp, "w", encoding="utf-8").write(_vt_src)
 for args in ((), ("--once",)):
     rc, text = start(*args)
     check(rc == w.UNVERIFIED_EXIT and not os.path.exists(flag), f"locked: {' '.join(args) or 'the daemon'} exits {w.UNVERIFIED_EXIT}, the SDK not loaded", (rc, text))
-tp = os.path.join(ws, "lib", "venue_traits.py")
-src = open(tp, encoding="utf-8").read()
+src = _vt_src
 open(tp, "w", encoding="utf-8").write(src.replace("_FUBON_MODES = ()", '_FUBON_MODES = ("futures",)'))
 rc, text = start("--once")
 check(rc == w.UNVERIFIED_EXIT and not os.path.exists(flag), "opened for orders and not for reading (a copy): no login", (rc, text))

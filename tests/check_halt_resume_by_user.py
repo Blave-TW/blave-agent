@@ -65,8 +65,8 @@ for rel, calls in raising.items():
 n_resume = sum(c.count(RESUME) for calls in raising.values() for c in calls)
 n_exception = sum(c.count(EXCEPTION) for calls in raising.values() for c in calls)
 n_account = sum(c.count(ACCOUNT) for calls in raising.values() for c in calls)
-check(n_resume == 17 and n_exception == 16 and n_account == 1,
-      f"17 refusal texts say only the user resumes: 16 machine-level ones name the exception, the account-level "
+check(n_resume == 18 and n_exception == 17 and n_account == 1,
+      f"18 refusal texts say only the user resumes: 17 machine-level ones name the exception, the account-level "
       f"one says the tool does not lift it ({n_resume}, {n_exception}, {n_account})")
 for p in sorted(glob.glob(os.path.join(ROOT, "lib", "*.py"))):
     rel = os.path.relpath(p, ROOT)

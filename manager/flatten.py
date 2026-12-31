@@ -833,8 +833,13 @@ _NOT_READ_YET = {
     "cn": "{symbols} 还没读到最新的仓位，这次没有平仓。先到 {venue} app 核对仓位。Blave 的还在，就过 1 分钟再跟 AI 说「全部平仓」。",
     "en": "Not closed: {symbols}. Blave hasn’t read the latest positions yet. Check {venue}’s app first. "
           "If Blave’s part is still open, tell the AI “close all positions” again after 1 minute."}
-_NOT_READ_YET_TW = ("還沒讀到最新的部位，這次沒有平倉。到券商 app 看過委託再平。 / "   # as the row where the snapshot lags
+_NOT_READ_YET_TW = ("還沒讀到最新的部位，這次沒有平倉。到{broker} app 看過委託再平。 / "
                     "not closed: the latest positions have not been read yet. Check orders in the broker app before closing there.")
+
+
+def _lag_text(vid):
+    broker = _broker(vid) if venue_traits.has(venue_of(vid), "hand_wired") else "券商"
+    return "close-all: " + _NOT_READ_YET_TW.replace("{broker}", broker)
 
 
 def _read_at(acct):
@@ -956,8 +961,9 @@ def _not_read_yet(pf, later, unclosed_by, own_by, resumed=False):
             continue
         logging.error(f"[{vid}] {','.join(keys)}: the account shows less than the bot and the user are known to hold — not closed")
         label = venue_traits.get(venue_of(vid), "label") or vid
-        text = _NOT_READ_YET_TW if venue_traits.has(venue_of(vid), "hand_wired") else _NOT_READ_YET[pf._machine_lang()]
-        _record_order_error(",".join(keys), vid, "close-all: " + text.replace("{symbols}", (", " if text is _NOT_READ_YET["en"] else "、").join(keys)).replace("{venue}", label),
+        text = _NOT_READ_YET[pf._machine_lang()]
+        _record_order_error(",".join(keys), vid, _lag_text(vid) if venue_traits.has(venue_of(vid), "hand_wired") else
+                            "close-all: " + text.replace("{symbols}", (", " if text is _NOT_READ_YET["en"] else "、").join(keys)).replace("{venue}", label),
                             {"kind": "manual_close_required", "symbols": ",".join(keys), "reason": "snapshot_lag"})
         bad += 1
     return bad
@@ -1350,7 +1356,8 @@ class _PartFailed(RuntimeError):
 def _close_in_parts(size, cap, send, book):
     """富邦 takes `cap` lots in one order: `send(lots, n)` one after another, each filled whole before the next goes, and
     booked with `book(lots, result)`. Returns (closed before, the last order's lots, its result): the caller books that one.
-    Stops at the first that did not fill whole; the rest is never sent, so never parked."""
+    Stops at the first that did not fill whole; the rest is never sent, so never parked. An order's lots are those that went out
+    (`sent_qty`): fewer than asked when no more could be closed."""
     done, n = 0.0, 0
     while True:
         lots = min(size - done, cap())
@@ -1360,12 +1367,61 @@ def _close_in_parts(size, cap, send, book):
             if not done:
                 raise
             raise _PartFailed(e, done, size - done) from e
+        lots = min(lots, float((result.get("sent_qty") if isinstance(result, dict) else None) or lots))
         filled = isinstance(result, dict) and result.get("status") == "filled" \
             and float(result.get("executed_qty") or 0) + 1e-9 >= lots
         if not filled or done + lots + 1e-9 >= size:
             return done, lots, result
         book(lots, result)
         done, n = done + lots, n + 1
+
+
+def close_in_parts(size, send, left):
+    """A close the user asked for on a venue whose one market order may fill less than was asked (venue_traits:
+    close_in_parts): order after order until `size` is gone, each one in the book before the next leaves. manager/close_symbol too.
+    send(qty, n): one order, booked → what it filled; None = the lib sent nothing. left(done): what is still to go now, 0 =
+    nothing is left of it. What either raises ends it, with what had filled before on it as `closed`.
+    → (what filled, is nothing left to go)."""
+    done, n, qty = 0.0, 0, size
+    try:
+        while True:
+            got = send(qty, n)
+            if not got:
+                return done, False
+            done = float(f"{done + got:.12g}")
+            if got + max(1e-12, qty * 1e-9) >= qty:
+                return done, True
+            qty, n = left(done), n + 1
+            if qty <= 0:
+                return done, True
+    except Exception as e:
+        e.closed = done
+        raise
+
+
+class _NotBooked(RuntimeError):
+    """An order filled and the book could not be written: its mark stays on file, the next round books it by that."""
+
+
+class _NoMore(RuntimeError):
+    """No further order of this close leaves; `said`: its row is written."""
+
+    def __init__(self, why, said=False):
+        super().__init__(why)
+        self.said = said
+
+
+def _leave_mark():
+    """The order's mark stays on file: the next close must not take it for one of its own that never left."""
+    global _MARK
+    guard.on_order_attempt(None)
+    _MARK = None
+
+
+def _share_left(ledger, asked, key):
+    """The bot's part of `key` that its stops did not close, nor may have (_what_stops_closed)."""
+    a = asked.get(key)
+    return max(0.0, a["left"] - a["qty"]) if a else float((ledger.get(key) or {}).get("qty") or 0)
 
 
 def _part_words(key, closed, left, out, soon=False):
@@ -1517,6 +1573,32 @@ _BUSY_SAY = {"zh": "群益這筆平倉沒有成交，部位還在。到群益 ap
              "en": "The close on Capital didn’t fill, so the position is still open. Close it in Capital’s app."}
 
 
+# designer kucoin-copy-2026-12-29 3.2, sentence 6
+_SETTLING_SAY = {"zh": "{venue} 正在結算，暫時不收單。過幾分鐘再平一次。",
+                 "cn": "{venue} 正在结算，暂时不收单。过几分钟再平一次。",
+                 "en": "{venue} is settling and isn’t taking orders. Close it again in a few minutes."}
+
+# designer kucoin-region-copy-2026-12-30, sentence 6
+_REGION_SAY = {"zh": "{venue} 因地區限制不收單，部位還在。請自己到 {venue} app 平倉{part}。",
+               "cn": "{venue} 因地区限制不收单，仓位还在。请自己到 {venue} app 平仓{part}。",
+               "en": "{venue} isn’t taking orders because of a region restriction, so the position is still open. Close it yourself in the {venue} app{part}."}
+_REGION_PART = {"zh": "，只平掉 Blave 那一份", "cn": "，只平掉 Blave 那一份", "en": ", Blave’s part only"}
+
+
+def settling_row(vid, e, whole=False):
+    """(the words, the row's fields) of a close the exchange took no order of: until the wait for its settlement was up, or for the
+    region it was sent from. None = `e` is not that. whole: the user said to close all of it, not Blave's part alone
+    (manager/close_symbol)."""
+    import lib.portfolio as _pf
+    how = "settling" if getattr(e, "settling", None) is True else "region" if _pf._reject_kind(e) == "region_blocked" else None
+    if how is None:
+        return None
+    lang, whole = _pf._machine_lang(), whole and how == "region"
+    say = {"settling": _SETTLING_SAY, "region": _REGION_SAY}[how][lang].format(
+        venue=venue_traits.get(venue_of(vid), "label") or vid, part="" if whole else _REGION_PART[lang])
+    return say, {"still_booked": how, **({"whole": True} if whole else {})}
+
+
 def _record_not_closed(key, vid, e, text):
     """The row of a close, or a venue, given up on `e`."""
     if isinstance(e, _Resumed):
@@ -1527,6 +1609,9 @@ def _record_not_closed(key, vid, e, text):
         text = "close-all: " + _BUSY_SAY[_pf._machine_lang()]
         # which position is not known for the whole broker ("*") or a row with no symbol ("?"): the plain row
         return _record_order_error(key, vid, text, None if key in ("*", "?") else _still_open_row(key))
+    if settling_row(vid, e) and key not in ("*", "?"):
+        say, extra = settling_row(vid, e)
+        return _record_order_error(key, vid, "close-all: " + say, extra)
     return _record_order_error(key, vid, text, {"still_booked": "occupied"} if getattr(e, "occupied", None) is True else None)
 
 
@@ -2355,9 +2440,9 @@ def _leg_fields(vid, result):
     return fields({**result, "exchange": vid}) if fields and isinstance(result, dict) else {}
 
 
-def _log_close(vid, key, side, size, result, price, lots_row):
+def _log_close(vid, key, side, size, result, price, lots_row, strict=False):
     """The reconciler-log row (the book) of a close of `size` that was sent. Returns (what filled, None = the venue did not
-    say; is the book in lots)."""
+    say; is the book in lots). strict: raises when it cannot be written."""
     # what the venue actually filled: a canceled-with-fill close (OKX
     # _confirm returns those) is a partial close, and its remainder is
     # still the bot's
@@ -2395,7 +2480,7 @@ def _log_close(vid, key, side, size, result, price, lots_row):
         "contributors": [],
         "legs": [leg],
         **_marked(leg),
-    })
+    }, **({"strict": True} if strict else {}))
     return got, tw_lots
 
 
@@ -2801,8 +2886,8 @@ def _flatten():
         if isinstance(e, dict) and e.get("key") and e.get("reduce_only"):
             k = (e.get("venue"), e["key"])
             parked_held[k] = parked_held.get(k, 0.0) + abs(float(e.get("signed_diff") or 0))
-    unsettled = {e["key"] for e in rows if isinstance(e, dict) and e.get("key")
-                 and not str(e.get("client_order_id") or "").startswith("cwstop.")}
+    is_stop = getattr(getattr(_pf, "_unconfirmed", None), "stop_lib", None) or (lambda cid: str(cid or "").startswith("cwstop."))
+    unsettled = {e["key"] for e in rows if isinstance(e, dict) and e.get("key") and not is_stop(e.get("client_order_id"))}
     for k, v in parked_before.items():
         if v == float("inf"):  # a park a full disk refused: all of it held
             parked_held[(None, k)] = v
@@ -2955,10 +3040,7 @@ def _flatten():
                 unclosed |= set(ledger)
                 for k in ledger:
                     _note(vid, k, "snapshot_lag")
-            _record_order_error(keys or "*", vid,
-                                "close-all: 還沒讀到最新的部位，這次沒有平倉。到券商 app 看過委託再平。 / "
-                                "not closed: the latest positions have not been read yet. Check orders in the broker app "
-                                "before closing there.",
+            _record_order_error(keys or "*", vid, _lag_text(vid),
                                 {"kind": "manual_close_required", "symbols": keys, "reason": "snapshot_lag"})
             errors += 1
             sweep_ok = False
@@ -3088,6 +3170,7 @@ def _flatten():
             cid = None
             lots_row = False
             before = 0.0   # 富邦: lots of this close that filled in earlier orders of it (_close_in_parts)
+            in_parts, parted = venue_traits.has(venue_of(vid), "close_in_parts"), None   # parted: what filled over all its orders (close_in_parts)
             try:
                 sym = (p.get("symbol") or "").replace("-", "").upper()
                 key = _book_key(vid, sym)
@@ -3288,12 +3371,82 @@ def _flatten():
                             _drop_mark()
                         before, size, result = _close_in_parts(whole, order.max_lots, send_part, book_part)
                         fub_base = _fubon_base(key)
+                    elif in_parts:
+                        total, unit, name, tries = size, cost / size, cid, []
+                        share = _share_left(ledger, asked, key) if book_lots else None
+                        shows = [float(p.get("size") or 0)]   # what is to be on that side once the orders so far show
+
+                        def look():   # also before one the lib sends again: not once trading was started since the first
+                            _RATE_LIMIT["waited"] = _RATE_LIMIT["waited"] or bool(tries)
+                            tries.append(1)
+                            if _resumed():
+                                raise NotSent("started")
+
+                        def send_part(qty, n):
+                            nonlocal size, cid
+                            size, cid = qty, f"{name}-{n}"   # what the branches below take for the order that is out
+                            _arm_mark(vid, order, key, sym, -1 if side == "long" else 1, unit * qty, look=look)
+                            try:
+                                res = _past_rate_limit(vid, lambda: order.close_position_partial(env, sym, side, qty, client_order_id=cid, **kw))
+                            except NotSent as e:
+                                raise _Resumed(RESUMED) if e.why == "started" else e
+                            if res is False:
+                                _drop_mark()
+                                return None
+                            _raise_if_fill_unknown(res)
+                            try:
+                                got = _log_close(vid, key, side, qty, res, price, False, strict=_MARK is not None)[0]
+                            except Exception as e:
+                                _leave_mark()
+                                raise _NotBooked(f"{type(e).__name__}: {e}") from e
+                            _drop_mark()
+                            got = qty if got is None else got
+                            shows[0] = max(0.0, shows[0] - got)
+                            return got
+
+                        def left(done):
+                            nonlocal errors
+                            _RATE_LIMIT["waited"] = True
+                            _still_paused()
+                            if not order.may_close_more():
+                                raise _NoMore("the time for it is up")
+                            rest = total - done
+                            if share is not None:   # what its stops closed since comes off once: from the row less what is booked of it
+                                whole, asks = whole_rows[key], {}
+                                had = float(whole["qty"])
+                                row = {key: {**whole, "qty": had - done, "size": float(whole["size"]) * (had - done) / had}}
+                                bad = _what_stops_closed(_pf, vid, env, row, unclosed, asks)
+                                errors += bad
+                                if bad and not asks:
+                                    raise _NoMore("what its stops closed is not known", said=True)
+                                if asks:
+                                    asked.update(asks)
+                                    own_by.get(vid, {}).pop(key, None)
+                                rest -= max(0.0, share - done - _share_left(row, asks, key))
+                            rest = float(f"{max(0.0, rest):.12g}")
+                            rows = acct.positions_for_close(env, _rows_of(vid, acct, env, months_by_key), {(key, side): rest}) if rest else []
+                            shows[0] = min(shows[0], _held_by_side(vid, rows).get((key, side), 0.0))
+                            return min(rest, shows[0])
+                        over = False
+                        try:
+                            parted, over = close_in_parts(size, send_part, left)
+                        finally:
+                            if not over:   # what is left has its stop again now, not a round later
+                                _stops_back(vid, order, env, key, side)
+                        size, result = parted if over else total, False if not parted else {"executed_qty": parted}
                     else:
                         _arm_mark(vid, order, key, sym, -1 if side == "long" else 1, cost)
                         result = _past_rate_limit(
                             vid, lambda: order.close_position_partial(env, sym, side, size, client_order_id=cid, **kw))
                 _raise_if_fill_unknown(result)
             except Exception as e:
+                if isinstance(e, _NotBooked):   # its mark is said with the other orders left out, once this run is over
+                    logging.error(f"[{vid}] {key}: closed, and the book could not be written ({e}) — no more of it is sent")
+                    own_by.get(vid, {}).pop(key, None)
+                    _note(vid, key, "unconfirmed")
+                    unclosed.add(key)
+                    errors += 1
+                    return
                 part, e = (e, e.cause) if isinstance(e, _PartFailed) else (None, e)
                 if part and not isinstance(e, _Resumed):
                     _drop_mark()
@@ -3308,6 +3461,8 @@ def _flatten():
                 if u is not None:
                     # the close may have filled: parked, its key keeps its book until it is known
                     led = ledger.get(_book_key(vid, sym)) if ledger is not None else None
+                    if in_parts and getattr(e, "sent_qty", None):
+                        size = min(size, float(e.sent_qty))   # the one order: what went before it is booked, what was to follow never left
                     cost = _book_cost(led, size, float(size) * float(p.get("mark_price", 0) or 0))
                     _pf.park_or_halt(_book_key(vid, sym), vid, u,
                                      (-1.0 if side == "long" else 1.0) * cost,
@@ -3323,6 +3478,16 @@ def _flatten():
                     errors += 1
                     return
                 logging.error(f"[{vid}] close {p.get('symbol')} failed: {e}")
+                done = getattr(e, "closed", 0.0) if in_parts else 0.0
+                if done and not isinstance(e, _Resumed) and not settling_row(vid, e):
+                    if not isinstance(e, _NoMore):
+                        _note_reply(vid, key, e)
+                    _note(vid, key, "partial")
+                    if not getattr(e, "said", False):
+                        _record_order_error(key, vid, f"close-all: {sym} 未平完(成交 {done:g} / {total:g}),剩下的仍是 Blave 的部位")
+                        errors += 1
+                    unclosed.add(key)
+                    return
                 if sym:
                     _note_reply(vid, _book_key(vid, sym), e)
                 _record_not_closed(_book_key(vid, sym) if sym else "?", vid, e, f"close-all: {e}")
@@ -3352,7 +3517,7 @@ def _flatten():
                 unclosed.add(key)
                 _note(vid, key, "no_fill")
                 return
-            got, tw_lots = _log_close(vid, key, side, size, result, price, lots_row)
+            got, tw_lots = _log_close(vid, key, side, size, result, price, lots_row) if parted is None else (parted, False)
             park = None
             if venue_of(vid) == venue_traits.CAPITAL and isinstance(result, dict) and not lots_row:
                 park = _capital_park_close(key, side, int(round(float(size))), result, cap_base)
@@ -3423,7 +3588,7 @@ def _flatten():
             closed_symbols.add(key)
             logging.info(f"[{vid}] closed {side} {sym} ({size})")
             if book_lots and not venue_traits.has(venue_of(vid), "hand_wired") and size < float(book_lots) - max(1e-9, 1e-6 * float(book_lots)):
-                stays = max(0.0, float(p.get("size") or 0) - size)   # on that side, once this close shows
+                stays = max(0.0, float(p.get("size") or 0) - size) if parted is None else shows[0]   # on that side, once this close shows
                 part_closed[(vid, key)] = (side, size, float(book_lots), stays, acct,
                                            _pf.agreed_own(vid, key, ledger[key]) if hasattr(_pf, "agreed_own") else None)   # not in an older lib
         for p in positions:

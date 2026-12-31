@@ -64,6 +64,14 @@ cl.broker_account_ok = lambda a: a == "new"
 cl.broker_add_precheck = lambda venue: None
 sys.modules["command_listener"] = cl
 
+# whichever way the switches ship, this file starts from them shut
+SWITCHES = re.compile(r"\n_FUBON_READ = (True|False)\n_FUBON_MODES = (\((?:\"futures\",)?\))\n")
+SHUT = "\n_FUBON_READ = False\n_FUBON_MODES = ()\n"
+_vt = sys.modules["venue_traits"] = types.ModuleType("venue_traits")
+_vt.__file__ = os.path.join(ROOT, "runtime", "venue_traits.py")
+with open(_vt.__file__, encoding="utf-8") as f:
+    exec(compile(SWITCHES.sub(SHUT, f.read()), _vt.__file__, "exec"), _vt.__dict__)  # noqa: S102
+
 import fubon_connect as fc  # noqa: E402
 import fubon_local as fl  # noqa: E402
 import fubon_service as svc  # noqa: E402
@@ -116,9 +124,9 @@ def tree():
 
 # ── 1. shipped shut ──
 real_modes = svc.venue_traits.verified_modes
-SHUT = "\n_FUBON_READ = False\n_FUBON_MODES = ()\n"
-check(src("lib", "venue_traits.py").count(SHUT) == 1 and src("runtime", "venue_traits.py").count(SHUT) == 1 and real_modes("fubon") == (),
-      "1 both venue_traits copies ship 富邦 shut")
+shipped = [SWITCHES.findall(src(d, "venue_traits.py")) for d in ("lib", "runtime")]
+check(shipped[0] == shipped[1] and shipped[0] in ([("False", "()")], [("True", "()")], [("True", '("futures",)')]) and real_modes("fubon") == (),
+      "1 both venue_traits copies ship 富邦 the same way: shut, orders alone shut, or open", shipped)
 before = tree()
 got = {o: code_of(lambda o=o: op(o, **({"expect": "x"} if o in fl._LOGIN_OPS else {"sealed": "x"} if o in ("bind", "secrets") else {})))
        for o in fl.LOCAL_OPS}
@@ -137,10 +145,10 @@ svc.sweep_unbound(WS)
 check(not any(os.path.exists(f_) for f_ in theirs), "1 open, 富邦 not bound: the sweep takes them")
 check(code_of(op, "setup") == "WORKSPACE_OLD", "1 this runtime open, the workspace's lib without 富邦: WORKSPACE_OLD")
 with open(os.path.join(WS, "lib", "venue_traits.py"), "w", encoding="utf-8") as f:
-    f.write(src("lib", "venue_traits.py").replace(SHUT, '\n_FUBON_READ = False\n_FUBON_MODES = ("futures",)\n'))
+    f.write(SWITCHES.sub('\n_FUBON_READ = False\n_FUBON_MODES = ("futures",)\n', src("lib", "venue_traits.py")))
 check(code_of(op, "setup") == "WORKSPACE_OLD", "1 …the workspace's opened for orders and not for reading: still WORKSPACE_OLD")
 with open(os.path.join(WS, "lib", "venue_traits.py"), "w", encoding="utf-8") as f:   # for reading alone: enough to connect
-    f.write(src("lib", "venue_traits.py").replace(SHUT, '\n_FUBON_READ = True\n_FUBON_MODES = ()\n'))
+    f.write(SWITCHES.sub('\n_FUBON_READ = True\n_FUBON_MODES = ()\n', src("lib", "venue_traits.py")))
 os.environ.pop("BLAVE_AGENT_LOCAL")
 check(code_of(op, "setup") == "NOT_LOCAL", "1 never on a cloud host")
 os.environ["BLAVE_AGENT_LOCAL"] = "1"
@@ -478,6 +486,15 @@ check(code_of(lambda: op("bind", sealed=seal(dict(B, src=OTHER)))) == "PFX_PASSW
       and not os.path.exists(PFX), "6 the national id does not open the certificate: PFX_PASSWORD, the page asks for its password", status())
 check(code_of(lambda: op("bind", sealed=seal(dict(B, src=OLD)))) == "PFX_EXPIRED" and status("cert").get("not_after"),
       "6 an expired certificate: PFX_EXPIRED with its date")
+for ext in (".p12", ".P12", ".PFX"):
+    named = os.path.join(BASE, "mac" + ext)
+    shutil.copy(OTHER, named)
+    got = code_of(lambda: op("bind", sealed=seal(dict(B, src=named, ca_password="cert-pw"))))
+    with open(OTHER, "rb") as want:
+        check(got is None and status("cert").get("status") == "ok" and open(PFX, "rb").read() == want.read(),
+              f"6 a certificate saved as {ext}: bound like any other", (got, status()))
+check(code_of(lambda: op("bind", sealed=seal(dict(B, src=OTHER + ".txt", ca_password="cert-pw")))) == "BAD_ARGS",
+      "6 another kind of file: refused by its name")
 out = op("bind", sealed=seal(dict(B, src=OTHER, ca_password="cert-pw")))
 check(status("cert").get("status") == "ok" and out["cert"]["not_after"] == status("cert").get("not_after") and not fc._busy.locked()
       and status("probe").get("status") == "idle", "6 bound: the certificate's end date in the status; no login yet", status())

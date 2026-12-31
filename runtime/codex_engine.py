@@ -664,9 +664,12 @@ class CodexTranslator:
         on_result = getattr(self.sink, "on_tool_result", None)
         # 指令輸出交給 sink 認資料權限錯誤(agent_turn.data_access_hit,同 Claude 那條);內容不外送
         output = item.get("aggregated_output") if kind == "command_execution" else None
+        # Refused or never started: 0.166.0 sends exit_code -1 (core/src/tools/events.rs), not null. The sink
+        # keeps the reason in a local file; a command that ran and exited non-zero is not this.
+        not_run = item.get("status") if failed and kind == "command_execution" and item.get("exit_code") in (None, -1) else None
         for use_id in self._open.pop(item_id):
             if on_result:
-                on_result(SimpleNamespace(tool_use_id=use_id, is_error=failed, content=output))
+                on_result(SimpleNamespace(tool_use_id=use_id, is_error=failed, content=output, not_run=not_run))
         if self.on_tool_done:
             self.on_tool_done()
 

@@ -106,14 +106,14 @@ check(refused({"BINANCE_API_KEY": KEY}) is not None and not os.path.exists(ENV_P
       "half a pair is never a bind: refused")
 
 # 3. a venue with no checker cannot ride along when someone widens the switch
-cl.LOCAL_OPEN_VENUES = frozenset(cl.LOCAL_OPEN_VENUES | {"KUCOIN"})
-msg = refused({"KUCOIN_API_KEY": "not-a-real-kucoin-key", "KUCOIN_SECRET_KEY": "not-a-real-kucoin-secret"})
+cl.LOCAL_OPEN_VENUES = frozenset(cl.LOCAL_OPEN_VENUES | {"MEXC"})
+msg = refused({"MEXC_API_KEY": "not-a-real-mexc-key", "MEXC_SECRET_KEY": "not-a-real-mexc-secret"})
 check(bool(msg) and "no permission check" in msg and not os.path.exists(ENV_PATH),
       "a widened switch without a checker still writes nothing")
-check(sorted(cl._LOCAL_KEY_CHECKS) == ["BINGX", "BITGET", "BITUNIX", "BYBIT", "COINW", "GATEIO", "OKX", "STOCKCOIN"],
-      "the venues with a desktop checker are exactly OKX, BingX, Gate.io, Bybit, StockCoin, Bitget, Bitunix, CoinW (a new one is "
-      "a decision; Bitget's, Bitunix's and CoinW's are reachable only once local_daemon opens them — "
-      "tests/check_bitget_surfaces.py, tests/check_bitunix_lib.py, tests/check_coinw_surfaces.py)")
+check(sorted(cl._LOCAL_KEY_CHECKS) == ["BINGX", "BITGET", "BITUNIX", "BYBIT", "COINW", "GATEIO", "KUCOIN", "OKX", "STOCKCOIN"],
+      "the venues with a desktop checker are exactly OKX, BingX, Gate.io, Bybit, StockCoin, Bitget, Bitunix, CoinW, KuCoin (a new one is "
+      "a decision; the last four are reachable only once local_daemon opens them — "
+      "tests/check_bitget_surfaces.py, tests/check_bitunix_lib.py, tests/check_coinw_surfaces.py, tests/check_kucoin_surfaces.py)")
 check(not hasattr(cl, "_WITHDRAW_CHECKED") and not hasattr(cl, "_withdraw_gate"),
       "no venue's key is refused for withdrawal permission (Wei 2026-10-15)")
 

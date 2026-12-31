@@ -117,6 +117,44 @@ for old, new, name in ((PAPER, OKX, "paper → okx"), (OKX, BINGX, "okx → bing
     check(os.path.isfile(HALT) and has(body, new) and lacks(body, old),
           f"{name}: bound to the new venue, HALT on disk")
 
+# ── the last reconcile snapshot names no venue: the report leaves out the one of the exchange left, the reconciler's own
+# guard still finds it (tests/check_stale_route_guard.py swap_*) ────
+import portfolio_reporter as pr  # noqa: E402
+SNAP = os.path.join(WS, "manager", "last_reconcile.json")
+
+
+def snap(ts=1):
+    with open(SNAP, "w") as f:
+        f.write('{"ts": %s, "ledger": {"BTCUSDT": {"side": "long", "size": 500}}}' % ts)
+
+
+for old, new, name in ((PAPER, OKX, "paper → okx"), (OKX, BINGX, "okx → bingx")):
+    fresh(old)
+    snap()
+    kept = read(SNAP)
+    bind(new)
+    check(has(read(ENV), new) and pr.last_reconcile() is None and pr.build_report()["last_reconcile"] is None,
+          f"{name}: the report has no snapshot of the old exchange")
+    check(read(SNAP) == kept, f"{name}: …the file is left as it was for the reconciler")
+    snap(2)
+    check((pr.last_reconcile() or {}).get("ts") == 2, f"{name}: …the next round's is reported")
+fresh({})
+snap(3)
+bind(OKX)
+check(has(read(ENV), OKX) and pr.last_reconcile() is not None, "a bind that evicts nothing leaves the snapshot")
+fresh(OKX)
+bind({**OKX, "OKX_API_KEY": "not-a-real-okx-key-2"})
+check(pr.last_reconcile() is not None, "the same exchange under a new key, account not known to differ: the snapshot stays")
+fresh(PAPER)
+guard.trip_halt = lambda *a, **k: (_ for _ in ()).throw(OSError("disk full"))
+try:
+    bind(OKX)
+except RuntimeError:
+    pass
+check(pr.last_reconcile() is not None and has(read(ENV), PAPER), "a refused bind leaves it")
+os.remove(SNAP)
+guard.trip_halt = REAL_TRIP
+
 # a bind that evicts nothing does not halt
 fresh({})
 guard.trip_halt = lambda *a, **k: check(False, "first bind: trip_halt not called")

@@ -9,24 +9,32 @@
 # margin, positions, unliquidated, combine, net — nothing else), so the
 # platform falls back to flagging equity jumps as 資金異動, as it does for 群益.
 # See references/president-broker.md.
+import hashlib
 import json
 import logging
 import os
 import time
 try:
     if __package__ == "lib":  # never a same-named file elsewhere on sys.path
-        from lib.winreplace import load_json
+        from lib.winreplace import load_json, read_retry
     else:  # run as a script: lib/ is sys.path[0]
-        from winreplace import load_json
-except ImportError:  # half-updated workspace (lib/winreplace.py without load_json): no read retry
+        from winreplace import load_json, read_retry
+except ImportError:  # half-updated workspace (an older lib/winreplace.py): no read retry
     def load_json(path, **open_kw):
         with open(path, **open_kw) as f:
             return json.load(f)
+
+    def read_retry(read):
+        return read()
 
 try:
     from lib import president_contracts as _contracts
 except ImportError:  # loaded with lib/ itself on sys.path
     import president_contracts as _contracts
+try:
+    from lib import president_vault as _vault   # its .env parser: this module never logs in
+except ImportError:
+    import president_vault as _vault
 try:
     from lib import venue_errors
 except ImportError:
@@ -42,6 +50,10 @@ ROOTS = ("TXF", "MXF", "TMF")
 class SnapshotUnavailable(RuntimeError):
     """No snapshot, or none newer than _STALE_S: the worker is down or backing off (its backoff
     reaches 5 min). classify() → TRANSIENT."""
+
+
+class OtherAccount(SnapshotUnavailable):
+    """The snapshot is of the account bound before this one: its worker still writes."""
 
 
 class WorkerError(RuntimeError):
@@ -64,7 +76,29 @@ def _read_snapshot():
         raise SnapshotUnavailable(f"president snapshot stale ({int(age)}s old) — 統一期貨 worker down?")
     if not snap.get("ok"):
         raise WorkerError(f"president worker error: {snap.get('error')}", snap.get("error_class"))
+    # a snapshot without key_fp (a worker older than this lib) is read as before: only the account id waits for one
+    # (get_account_id), never a close
+    if snap.get("key_fp") and _bound_tag() not in (None, snap["key_fp"]):
+        raise OtherAccount("president snapshot is of the account bound before — waiting for the worker's first read "
+                           "of this one")
     return snap
+
+
+def account_tag(account):
+    """Which login a worker snapshot is of (its `key_fp`; lib/president_worker.account_tag is the same line), against
+    .env's president_account: enough to tell two accounts apart, too short to get the id back from. None = no account."""
+    account = str(account or "").strip().upper()
+    return hashlib.sha256(f"president-login-v1\0{account}".encode()).hexdigest()[:4] if account else None
+
+
+def _bound_tag():
+    """account_tag of .env's account; None = none bound."""
+    try:
+        return account_tag(read_retry(_vault.read_env).get("president_account"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        raise SnapshotUnavailable(f"president: .env unreadable ({type(e).__name__}) — not read")
 
 
 def get_equity(env: dict) -> dict:
@@ -199,10 +233,16 @@ def get_positions(env: dict, book_months=None) -> dict:
 def get_account_id(env: dict) -> str:
     """A fingerprint of the account the worker is logged in to (the account
     number itself is never written to the snapshot) — lets the book notice a
-    rebind to another account. Raises when absent, never a silent None."""
-    fp = _read_snapshot().get("account_fp")
-    if not fp:
-        raise RuntimeError("president snapshot has no account fingerprint — worker too old?")
+    rebind to another account. Raises when absent, or when the snapshot does not say it is of the
+    account bound now; never a silent None."""
+    try:
+        snap = _read_snapshot()
+    except OtherAccount as e:
+        raise RuntimeError(str(e)) from e   # not TRANSIENT: the bind holds the venue at once
+    fp = snap.get("account_fp")
+    if not fp or not snap.get("key_fp") or snap["key_fp"] != _bound_tag():
+        raise RuntimeError("president snapshot does not say it is of the account bound now — a worker older than "
+                           "this lib says it from its next login on")
     return f"president:{fp}"
 
 

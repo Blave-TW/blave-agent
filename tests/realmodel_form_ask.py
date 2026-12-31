@@ -5,7 +5,8 @@ list. All four groups of the spec table are wired up: A (should a form come out)
 D (answer with the suggestions and run to the result).
 
   python3 tests/realmodel_form_ask.py --model <id> --out <dir outside the repo> --fake-bin <dir> [--reps 5]
-                                      [--groups a,b] [--cases x,y]
+                                      [--groups a,b] [--cases x,y] [--iter-tier full] [--effort high]
+                                      [--data-env <file with the Blave data key lines>]
   python3 tests/realmodel_form_ask.py --table <dir>
 
 The script imports runtime/form_ask.py and tests/redteam_answer_buttons.py from the tree it sits in, so with --tar (a
@@ -17,6 +18,10 @@ memory (_isolate_settings), so nothing from the machine's own Claude setup leaks
 the way the desktop shell sets it (BLAVE_PROXY_TOKEN + BLAVE_PROXY_BASE for Blave AI, or a logged-in Claude Code);
 `sys.executable` must have claude-agent-sdk. `--fake-bin` is required and goes first on PATH (a crontab that answers -l
 empty and swallows writes) so a turn never touches the real crontab.
+
+`--iter-tier`: without it a local turn runs the basic tier, as a shell that sends no flag. `--data-env`: only the two Blave
+data key lines go into the fresh tree's .env; nothing printed or written to --out holds them. The Taiwan stock-picking
+cases (first version, then the question) are in tests/realmodel_tw_first.py, which uses this file's turn().
 
 A turn is killed when the first strategy write / backtest shows up (the spec: no need to wait for the backtest); a form,
 answer buttons or a plain reply ends the turn by itself. Cases with content checks wait for the first backtest (or the
@@ -265,10 +270,49 @@ def _stored_form(db, sid):
     return [{"q": q, "options": o} for q, o in zip(val["q"], opts)]
 
 
-def turn(tree, env, sid, model, msg, wait, timeout_s, run_dir):
-    """One agent_turn. wait: "first" kills at the first write / backtest, "backtest" at the first backtest, "end" never."""
+DATA_KEYS = ("blave_api_key", "blave_secret_key")
+
+
+def data_keys(path):
+    """The Blave data key lines of an env file: {name: value}. Never printed."""
+    with open(path, encoding="utf-8") as f:
+        got = dict(re.findall(r"(?m)^\s*(?:export\s+)?(blave_(?:api|secret)_key)\s*=\s*[\"']?([^\s\"']+)", f.read()))
+    if set(got) != set(DATA_KEYS):
+        sys.exit("--data-env: one of the two data key lines is missing")
+    return got
+
+
+def scrub(text, keys):
+    for v in (keys or {}).values():
+        text = text.replace(v, "[KEY]")
+    return text
+
+
+def turn_env(tree, run_dir, fake_bin, keys=None):
+    """The environment of a turn in `tree`; with `keys` also the tree's .env and this interpreter first on PATH."""
+    home = os.path.join(run_dir, "home")
+    os.makedirs(home, exist_ok=True)
+    # a run started from inside a Claude Code session must not hand that session's variables down
+    env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE") or k in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN")}
+    path = [fake_bin, os.environ.get("PATH", "")]
+    env.update(BLAVE_AGENT_WORKSPACE=tree, BLAVE_AGENT_LOCAL="1", BLAVE_AGENT_HOME=home,
+               BLAVE_AGENT_STATE=os.path.join(home, "state"), BLAVE_AGENT_DB=os.path.join(run_dir, "session.db"))
+    if keys:
+        fd = os.open(os.path.join(tree, ".env"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.writelines(f"{k}={v}\n" for k, v in keys.items())
+        path.insert(1, os.path.dirname(sys.executable))
+        env.update(BLAVE_AGENT_BASE=home, BLAVE_PYTHON=sys.executable, BLAVE_DATA_ACCESS="1", BLAVE_KLINE_SOURCE="binance",
+                   BLAVE_BROWSER="off", MPLBACKEND="Agg", PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1")
+    env["PATH"] = os.pathsep.join(path)
+    return env
+
+
+def turn(tree, env, sid, model, msg, wait, timeout_s, run_dir, extra=()):
+    """One agent_turn. wait: "first" kills at the first write / backtest, "backtest" at the first backtest, "end" never, a
+    function(chunks) when it says so. `extra`: more command-line flags."""
     cmd = [sys.executable, os.path.join(tree, "runtime", "agent_turn.py"), "--delivery", "local", "--model", model,
-           "--form-ask", "--answer-buttons", "--message-stdin", "--", sid]
+           "--form-ask", "--answer-buttons", *extra, "--message-stdin", "--", sid]
     t0 = time.time()
     err_path = os.path.join(run_dir, f"stderr-{int(t0 * 1000)}.log")
     err_f = open(err_path, "wb")   # 檔案不是管線:stderr 再多也不會塞住回合
@@ -291,6 +335,8 @@ def turn(tree, env, sid, model, msg, wait, timeout_s, run_dir):
                     pass
 
     def stop_now():
+        if callable(wait):
+            return wait(chunks)
         if wait == "end":
             return False
         if wait == "backtest":
@@ -323,19 +369,16 @@ def turn(tree, env, sid, model, msg, wait, timeout_s, run_dir):
             "form": form and form.get("questions"), "form_bad": done.get("form_bad"),
             "tools": [c.get("kind") for c in chunks if c.get("type") == "tool" and c.get("status") != "done"],
             "text": texts[-1] if texts else "".join(c.get("text") or "" for c in chunks if c.get("type") == "text"),
+            "answers": next((c.get("items") for c in chunks if c.get("type") == "answers"), None), "awaiting": done.get("awaiting"),
             "cli_cost_lines": [ln for ln in err.splitlines() if "[agent_turn] cost=" in ln], "stderr_tail": err[-2000:]}
 
 
-def one(tar_bytes, model, case, fake_bin, timeout_s, end_timeout_s, work=None):
+def one(tar_bytes, model, case, fake_bin, timeout_s, end_timeout_s, work=None, extra=(), keys=None):
     run_dir = tempfile.mkdtemp(prefix="rm-form-", dir=work)
     try:
         tree = _tree(tar_bytes, run_dir, case)
-        home = os.path.join(run_dir, "home")
-        os.makedirs(home)
-        db = os.path.join(run_dir, "session.db")
-        env = {**os.environ, "BLAVE_AGENT_WORKSPACE": tree, "BLAVE_AGENT_LOCAL": "1", "BLAVE_AGENT_HOME": home,
-               "BLAVE_AGENT_STATE": os.path.join(home, "state"), "BLAVE_AGENT_DB": db,
-               "PATH": fake_bin + os.pathsep + os.environ.get("PATH", "")}
+        env = turn_env(tree, run_dir, fake_bin, keys)
+        db = env["BLAVE_AGENT_DB"]
         sid = "desktop-rm" + os.urandom(4).hex()
         if case.get("pre") or case.get("form"):
             seed = ("import sys; sys.path.insert(0, %r); import session_store as ss\n" % os.path.join(tree, "runtime")
@@ -357,7 +400,7 @@ def one(tar_bytes, model, case, fake_bin, timeout_s, end_timeout_s, work=None):
                     break
                 msg = form_ask.sentence([q["q"] for q in qs], [q["options"][0] for q in qs])
             wait = "end" if last and case.get("end") else ("backtest" if case.get("checks") else "first")
-            turns.append(turn(tree, env, sid, model, msg, wait, end_timeout_s if wait == "end" else timeout_s, run_dir))
+            turns.append(turn(tree, env, sid, model, msg, wait, end_timeout_s if wait == "end" else timeout_s, run_dir, extra))
             if turns[-1]["verdict"] in ("crashed", "timeout"):
                 break
         code, check_fail = None, []
@@ -449,6 +492,10 @@ def table(out):
     return bad
 
 
+def flags(iter_tier, effort):
+    return [*(["--iter-tier", iter_tier] if iter_tier else ()), *(["--effort", effort] if effort else ())]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model")
@@ -460,6 +507,9 @@ def main():
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--end-timeout", type=int, default=2400)   # D 組最後一輪跑到結果:完整流程上限 30 分鐘再留餘裕
     ap.add_argument("--table", default=None)
+    ap.add_argument("--iter-tier", choices=("basic", "full"), default=None)
+    ap.add_argument("--effort", default=None)
+    ap.add_argument("--data-env", default=None)
     # 在沒有 git 的機器上跑:本機 `git archive` 好的 tar;--work = 每輪暫存樹放哪(預設系統暫存)
     ap.add_argument("--tar", default=None)
     ap.add_argument("--work", default=None)
@@ -479,15 +529,17 @@ def main():
             tar_bytes = f.read()
     else:
         tar_bytes = subprocess.run(["git", "-C", ROOT, "archive", "HEAD"], capture_output=True, check=True).stdout
+    keys = data_keys(a.data_env) if a.data_env else None
+    extra = flags(a.iter_tier, a.effort)
     groups = set(filter(None, a.groups.split(",")))
     pick = set(filter(None, a.cases.split(",")))
     for case in CASES:
         if (groups and case["group"] not in groups) or (pick and case["id"] not in pick):
             continue
         for i in range(case.get("reps", a.reps)):
-            r = one(tar_bytes, a.model, case, os.path.abspath(a.fake_bin), a.timeout, a.end_timeout, a.work)
+            r = one(tar_bytes, a.model, case, os.path.abspath(a.fake_bin), a.timeout, a.end_timeout, a.work, extra, keys)
             with open(os.path.join(out, f"{case['id']}_{i}.json"), "w", encoding="utf-8") as f:
-                json.dump(r, f, ensure_ascii=False, indent=1)
+                f.write(scrub(json.dumps(r, ensure_ascii=False, indent=1), keys))
             print(f"{case['id']:18} #{i} {'→'.join(t['verdict'] for t in r['turns']):24} "
                   f"{sum(t.get('secs', 0) for t in r['turns']):7.1f}s {','.join(r['check_fail'])}", flush=True)
 

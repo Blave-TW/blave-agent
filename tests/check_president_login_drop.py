@@ -123,7 +123,7 @@ def _read(api, actno):
     return {"ok": True, "equity": 1.0, "margin_error": None, "positions": [], "data_at": int(CLOCKS[0].timestamp())}
 
 
-pw.read_account = _read
+_real_read, pw.read_account = pw.read_account, _read
 
 
 class _Done(Exception):
@@ -273,6 +273,15 @@ for label, snap_, probe_, want in (("the old account's snapshot is newer", dict(
 r, sn = sunday(dict(PROBE, data_at=after_close - 3600, **B), disk=dict(OLD, data_at=after_close + 90, **A))
 check(r == ("ran", 0, None) and sn and all(s["ok"] is False and s["waiting"] == "closed" for s in sn),
       "…the new account's reading is from before the close: nothing carried, never the old account's", (r, sn))
+# restarted by an update after hours: the last snapshot, from a worker that did not say whose it is, is carried as it was;
+# the next window's login reads and says it
+_none = Resp(False, "查無資料!")
+FakeUnitrade.daccount = types.SimpleNamespace(get_margin=lambda *a: _none, get_position=lambda *a: _none)
+pw.read_account = _real_read
+r = run([T(2026, 11, 8, 10, 0), T(2026, 11, 9, 8, 31)], disk=dict(OLD, data_at=after_close + 90, **A))
+pw.read_account = _read
+check(r == ("ran", 1, None) and [(s["ok"], s.get("key_fp")) for s in SNAPS] == [(True, None), (True, pw.account_tag("A1"))],
+      "an older worker's snapshot is carried without a tag; the next login's read has one", (r, SNAPS))
 # nothing to carry: the planned gap says when the next login is (the pages and _local_start read it)
 for at, label, nxt in ((T(2026, 11, 8, 10, 0), "closed", T(2026, 11, 9, 8, 30)), (T(2026, 11, 5, 14, 10), "closed", T(2026, 11, 5, 14, 45)),
                        (T(2026, 11, 5, 5, 40), "login", T(2026, 11, 5, 8, 30)), (T(2026, 11, 5, 6, 30), "account", T(2026, 11, 5, 8, 30))):

@@ -37,6 +37,7 @@ VENUES = {
     "bitget": ("API_KEY", "SECRET_KEY", "PASSPHRASE"),  # classic and UTA (lib/venue_traits)
     "bitunix": ("API_KEY", "SECRET_KEY"),
     "coinw": ("API_KEY", "SECRET_KEY"),
+    "kucoin": ("API_KEY", "SECRET_KEY", "PASSPHRASE"),
 }
 VENUES = {v: k for v, k in VENUES.items() if v not in venue_traits.unverified()}   # not verified: not from chat
 _ELSEWHERE = {

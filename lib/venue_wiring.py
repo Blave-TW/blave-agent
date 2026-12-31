@@ -1702,7 +1702,8 @@ def close_all_share(vid, env, order, ledger):
             continue
         try:
             sym = split_key(key)[0]
-            fired, unknown = order.stopped_out(env, sym, row["side"], _epoch((book.get(key) or {}).get("since")), wait=True, closing=qty)
+            by_user = {"user_close": True} if "user_close" in inspect.signature(order.stopped_out).parameters else {}   # no round comes back for it
+            fired, unknown = order.stopped_out(env, sym, row["side"], _epoch((book.get(key) or {}).get("since")), wait=True, closing=qty, **by_user)
         except Exception as e:
             odd.append((key, row, e))
             del ledger[key]
@@ -2201,6 +2202,8 @@ def _protect_words(vid, sym, side, reason, change, paused=None, unsure=None, sto
         one = f"{stop['price'].replace('/', '／')} 那張{what}" if stop and stop["price"] else f"先前掛的{what}"
         return (f"⚠️ {leg}，Blave 的部位已經平完，但讀不到{' ' if one[0] != '先' else ''}{one}還在不在。還在的話，觸發時會平到你自己的部位。"
                 f"請到 {_label(vid)} app 看，還在就撤掉。讀到之前，這個標的先不開新倉。")
+    if reason == "missing" and why == "region" and not unsure:
+        return f"🚨 {leg}目前沒有停損。{_label(vid)} 因地區限制不收停損單。請自己到 {_label(vid)} app 平倉，只平掉 Blave 那一份。"
     if reason == "missing" and unsure:
         return (f"🚨 {leg}可能沒有停損。Blave 讀不到停損單。先到 {_label(vid)} app 看有沒有，別自己掛。"
                 f"沒有就跟 agent 說「app 上沒有 {leg_only}的停損」"
@@ -2241,6 +2244,9 @@ def _protect_words(vid, sym, side, reason, change, paused=None, unsure=None, sto
         if change == "fired":
             return (f"🚨 {leg}，{one} 那張{what}觸發了，但數量沒跟上加倉。平掉 {stop['stop_qty']}，Blave 的部位還剩 {stop['qty']}，"
                     f"沒有停損。Blave 不會補掛，請到 {_label(vid)} app 自己掛停損，或把這 {to} 平掉。".replace("） ", "）"))
+        if change == "unfilled":
+            return (f"🚨 {leg}，{one} 那張{what}觸發了，但沒有平完。Blave 的部位還剩 {stop['qty']}，沒有停損。"
+                    f"急著出場，就到 {_label(vid)} app 只平掉 Blave 那一份。")
         return (f"🚨 {leg}變大了，{what}沒跟上。{one} 那張舊的只有 {stop['stop_qty']}，Blave 的部位是 {stop['qty']}，多出來的沒有停損。"
                 + ("下單暫停中，按「啟動下單」之後 Blave 才會再試。" if paused else "Blave 每輪會再試。")
                 + f"要馬上處理，到 {_label(vid)} app 把那張改成 {to}，別撤掉、也別另外掛。")
@@ -2250,6 +2256,9 @@ def _protect_words(vid, sym, side, reason, change, paused=None, unsure=None, sto
                 + (f"平掉的 {stop['stop_qty']} 都是你自己的部位。" if stop["stop_qty"] == stop["qty"]
                    else f"平掉 {stop['stop_qty']}，其中 {stop['qty']} 是你自己的部位。")
                 + f"到 {_label(vid)} app 看你還剩多少。")
+    if reason == "missing" and change == "past":
+        return (f"🚨 {leg}目前沒有停損。價格已越過觸發價，Blave 現在不會補掛。"
+                f"要平倉請直接到 {_label(vid)} 平，要留著請 agent 換價位重掛。")
     if reason == "missing":
         return (f"🚨 {leg}目前沒有停損。停損單已經不在交易所上，Blave 還沒補掛成功。"
                 + ("下單暫停中，按「啟動下單」之後 Blave 才會補掛。" if paused else "Blave 會繼續補，補上會通知你。")
@@ -2282,6 +2291,10 @@ def _own_stop_words(vid, leg, reason, change, paused, unsure, stop, why, gave_up
     if gave_up:
         return (f"🚨 {leg}，Blave 連續掛了 3 次{what}，都查不到有沒有掛上，先不再掛。可能沒掛上，也可能有好幾張。"
                 f"{app}看有幾張{what}，跟 agent 說，先別自己撤或掛。要馬上處理，到 {_label(vid)} 平倉。")
+    if reason == "stop_short" and change in (None, "stuck_many"):   # those that stand do not add up to Blave's part
+        return f"🚨 {leg}有一部分沒有停損。請{app}確認。"
+    if reason == "no_take_profit":
+        return f"Blave 在 {_label(vid)} 只掛停損。要停利，請 agent 改成策略自己判斷。"
     at, n, has = str(stop.get("price") or "").replace("/", "／"), stop.get("count") or 1, stop.get("stop_qty")
     to = f"{stop.get('qty')}" + (f"（{stop['contracts']:,} 張）" if stop.get("contracts") else "")
     if stop.get("maybe_yours") and reason == "left_to_user":
@@ -2298,6 +2311,8 @@ def _own_stop_words(vid, leg, reason, change, paused, unsure, stop, why, gave_up
     if reason == "stops_alike":
         return (f"🚨 {leg}，{at} 有 {n} 張一樣的{what}，每張 {has}。Blave 認不出多的是誰掛的，先都留著。都觸發時，可能平到你自己的部位。"
                 f"不是你掛的，就{app}撤到剩一張。")
+    if reason == "closed_by_blave":
+        return f"🚨 {leg}，{at} 那張{what}沒有平完，Blave 已用市價平掉 {stop['qty']}。價格可能跟停損不同。"
     if reason == "no_stop_by_user":
         tail = "Blave 不會補掛，要補跟 agent 說。"
         if change == "resized":
@@ -2306,6 +2321,10 @@ def _own_stop_words(vid, leg, reason, change, paused, unsure, stop, why, gave_up
     if reason == "larger_by_user":
         return (f"⚠️ {leg}變小了。{at} 那張{what}先前被改成 {has}，Blave 的部位只剩 {stop['qty']}，觸發時可能平到你自己的部位。Blave 不會改。"
                 f"只要{what} Blave 那份，就{app}改成 {to}。")
+    if reason == "larger_paused" and venue_traits.has(venue_of(vid), "shrinks_paused"):   # it is tried again while orders are held, and an order there cannot be changed
+        begins = "但 Blave 讀不到停損單，每輪會再試" if unsure else "下單暫停中，Blave 不會改停損" if stop.get("frozen") else "停損還沒改小，Blave 每輪會再試"
+        return (f"⚠️ {leg}變小了，{begins}。{at} 那筆停損{'掛的時候' if unsure else '還'}是 {has}，Blave 的部位只剩 {stop['qty']}，觸發時可能平到你自己的部位。"
+                f"要馬上處理，{app}{'看，還在就撤掉' if unsure else '把那筆撤掉'}。別另外掛，撤掉後 Blave 的部位沒有停損。")
     if reason == "larger_paused":
         return (f"⚠️ {leg}變小了。{at} 那張{what}{'掛的時候' if unsure else '還'}是 {has}，Blave 的部位只剩 {stop['qty']}，觸發時可能平到你自己的部位。"
                 f"下單暫停中，Blave 不會去改。要馬上處理，{app}把那張改成 {to}，別撤掉、也別另外掛。")
@@ -2319,7 +2338,16 @@ def _own_stop_words(vid, leg, reason, change, paused, unsure, stop, why, gave_up
     if reason == "failed" and why == "unread":
         return (f"⚠️ {leg}變小了，但 Blave 讀不到{what}單。{at} 那張掛的時候是 {has}，Blave 的部位只剩 {stop['qty']}，觸發時可能平到你自己的部位。"
                 f"Blave 每輪會再試。要馬上處理，{app}把那張改成 {to}，別撤掉、也別另外掛。")
-    if reason == "failed" and not unsure:
+    if n > 1 and at and has and stop.get("qty") and (reason == "larger_many" or reason == "failed" and why == "unread_many"):
+        unread = reason == "failed" or unsure
+        begins = "但 Blave 讀不到停損單，每輪會再試" if unread else "下單暫停中，Blave 不會改停損" if stop.get("frozen") else "停損還沒改小，Blave 每輪會再試"
+        if stop.get("each_over"):
+            does = ("看，還在的都撤掉" if unread else f"把這 {n} 筆都撤掉") + "。別另外掛，撤掉後 Blave 的部位沒有停損。"
+        else:
+            does = (f"看，合計超過 {to}就撤到不超過" if unread else f"把這 {n} 筆撤到合計不超過 {to}") + "。別另外掛，少的部分會沒有停損。"
+        return (f"⚠️ {leg}變小了，{begins}。{at} 的 {n} 筆停損{'掛的時候' if unread else ''}合計 {has}，Blave 的部位只剩 {stop['qty']}，"
+                f"觸發時可能平到你自己的部位。要馬上處理，{app}{does}")
+    if reason == "failed" and not unsure or reason == "larger_many":
         return f"⚠️ {leg}的停損停利可能還沒改好。{app}看價格和數量，不對就跟 agent 說。"
     return None
 
@@ -2328,23 +2356,27 @@ def _protect_alert(vid, sym, side, reason, change, err=None, replaced=None, past
                    stop=None, why=None, gave_up=None):
     """protect_not_resized: reason 'failed' (retried every round; why, or stop.why: 'list_unread' = the venue's list of stops has not been
     readable for STUCK_TELL_S, 'refused' = the venue does not take the new price, 'slots' = it takes no more stops on that position, 'tp_short' = a
-    take-profit closes less than Blave's part, 'price' = only the old price stands, 'unread' = `stop` was
+    take-profit closes less than Blave's part, 'region' (of 'missing') = the venue refused it for the region, 'price' = only the old price stands, 'unread' = `stop` was
     larger than Blave's part when last seen and the list cannot be read, contracts = what to set it to; unsure = Blave's part is closed and it cannot be read whether
     this one of its stops, `stop`, still stands: _tell_flat_unread), 'partial' (a stop covering part
     of the leg, left as it is), 'locked' (contracts locked by a resting close: the stops cover the
     rest), 'restored' (a stop is back after the user was told none stands) — P2;
     'missing' (the stop-loss is gone from the venue and not back yet; any venue where Blave puts it back; paused = only
-    after 啟動下單, unsure = it could not be read whether it is gone, or one sent is not recognised), 'resize_unseen' (re-placed for a new size, the new one is not
+    after 啟動下單, unsure = it could not be read whether it is gone, or one sent is not recognised, past = the price is past its trigger: not placed now), 'resize_unseen' (re-placed for a new size, the new one is not
     recognised on the venue and the old one still stands: there may be two), 'left_to_user' (a stop Blave does not change any
     more is not at the size of Blave's part; stop = lib/order_coinw.left_state's, change its; contracts = qty in the unit the
     user has to type) — P2, 'left_to_user' of change 'closed' P1,
     'stop_stuck' (one of Blave's cannot be taken off, the user has to; change 'closed' | 'moved' | 'both' | 'price' and stop =
     lib/order_coinw.stuck_state's, paused = the one in its place comes only after 啟動下單), 'stop_short' (Blave's stop-losses
     close less than its part, stop_qty of qty: change 'stuck' = the old one neither changes nor goes, paused as above; 'fired' = it
-    triggered before its size followed, qty is what is left, and Blave places none),
+    triggered before its size followed, 'unfilled' = it triggered and did not close its own quantity; of both qty is what is left, and Blave places none),
+    'closed_by_blave' (P1: one triggered and did not close its own, or could not be put back because the price had passed it, and Blave closed qty at the market),
     'stops_alike' (`count` stops of the same price, contracts and stop_qty each, stand and Blave cannot tell which is the user's: they are to
     leave one), 'larger_by_user' (P2: the stop the user set to more, stop_qty, closes some of theirs now that Blave's part, qty, is smaller; change 'down';
-    contracts = what to set it to), 'larger_paused' (P2: the same of a stop as Blave placed it, orders being held; unsure = the venue's list cannot be read), 'took_yours' (one of Blave's fired and was larger than Blave's part: stop = {price, kind, stop_qty: what it closed,
+    contracts = what to set it to), 'larger_paused' (P2: the same of a stop as Blave placed it, orders being held; unsure = the venue's list cannot be read), 'larger_many', why 'unread_many' and change
+    'stuck_many' (the same as 'larger_paused', 'unread' and 'stuck' where `count` stops add up to stop_qty: none of them is to be set to qty;
+    each_over = every one alone is more than qty), 'no_take_profit'
+    (P2: a strategy asked for one and the venue's lib places only a stop-loss), 'took_yours' (one of Blave's fired and was larger than Blave's part: stop = {price, kind, stop_qty: what it closed,
     qty: how much of it was theirs}), 'locked_full' (every contract locked: no stop can execute), 'rejected' (a stop triggered and
     the venue refused it; replaced = a new one stands, else past = the price is past its trigger), 'rejected_gave_up' (refused too often:
     no longer put back) — P1. With 'left_to_user' and 'failed' stop.maybe_yours = it may be one the user placed for their own part, count = that many are the
@@ -2357,8 +2389,10 @@ def _protect_alert(vid, sym, side, reason, change, err=None, replaced=None, past
         landed = emit("protect_not_resized", venue=vid, symbol=str(sym)[:40], side=side,
                       reason=reason, change=change, error=str(err)[:200] if err else None,
                       replaced=replaced, past=past, paused=paused, unsure=unsure, gave_up=True if gave_up else None,
+                      # what is not on the machine cannot ask venue_traits: Blave puts its own stop back there, so the user is not told to
+                      stops_follow_book=venue_traits.has(venue_of(vid), "stops_follow_book") or None,
                       **({"price": stop["price"], "stop_qty": stop["stop_qty"], "qty": stop.get("qty"), "stop_kind": stop["kind"],
-                          **{k: stop[k] for k in ("contracts", "why", "count", "maybe_yours", "user_price") if stop.get(k)}}
+                          **{k: stop[k] for k in ("contracts", "why", "count", "each_over", "frozen", "maybe_yours", "user_price") if stop.get(k)}}
                          if stop else {"why": why} if why else {"stop_kind": gave_up} if gave_up else {}))
     except Exception:
         pass
@@ -2786,15 +2820,17 @@ def tell_missing_stops(tried=(), close_done=False):
     position per PROTECT_ALERT_EVERY_S, apart from 'failed'. Never raises."""
     global _entry_unread_told
     try:
-        libs = {v: importlib.import_module(f"lib.order_{venue_of(v)}") for v in venue_traits.TRAITS
-                if venue_traits.has(venue_of(v), "stops_follow_book")}
+        env = read_env()
+        libs = {}
+        for v in {venue_of(i) for i in official_venues(env)}:   # the bound ones alone: another venue's lib has no say here
+            if venue_traits.has(venue_of(v), "stops_follow_book"):
+                libs[v] = importlib.import_module(f"lib.order_{venue_of(v)}")
         held = guard.halted() or guard.restart_stopped()
         if not held:
             _larger_checked.clear()
         if not any(held and lib.larger_stops() or lib.owed_stops(closing=True) or lib.unseen_stops() or lib.alike_stops() or lib.left_stops() or lib.changed_stops() or lib.stuck_stops() or lib.entries_unread() or lib.unread_lists() or lib.gone_stops()
                    for lib in libs.values()) and not _entry_unread_told and _entry_unread_told is not None:
             return   # every poll comes here: nothing else is asked until something is owed or in doubt
-        env = read_env()
         vid = detect_venue(env)
         order = libs.get(venue_of(vid)) if vid is not None else None
         if order is None:
@@ -2805,6 +2841,9 @@ def tell_missing_stops(tried=(), close_done=False):
             _tell_entries_unread(vid, order)
         except Exception as e:
             logging.warning(f"[venue_wiring] {vid}: entries that wait not told ({e})")
+        shrinks = held and hasattr(order, "shrink_paused")
+        if shrinks:   # ahead of what tells that none stands
+            _tell_larger(vid, env, order)
         for r in order.owed_stops(closing=paused):   # not paused: every round reads the list
             sym, side, now = r["symbol"], r["direction"], time.time()
             try:
@@ -2813,7 +2852,8 @@ def tell_missing_stops(tried=(), close_done=False):
                 if told:
                     continue
                 settled = (sym, side) in tried and r["since"] < (ROUND_AT or 0) or close_done and paused
-                due = settled or now - r["since"] >= MISSING_TELL_S
+                over = r.get("now") if hasattr(order, "note_shrink") else None   # nothing tries again
+                due = settled or over or now - r["since"] >= MISSING_TELL_S
                 looked = r.get("looked") or 0
                 if now < looked and not close_done:
                     continue   # it may have fired: put back, or not, once that is known
@@ -2824,28 +2864,34 @@ def tell_missing_stops(tried=(), close_done=False):
                 runs = not close_done and r.get("closing") and order.still_closing(r["pid"])
                 if runs and now - r["since"] < order.CLOSE_RUNS_S:
                     continue   # it closes what the stop was for, or puts it back
-                if again and not runs and not _executing(sym):
+                if again and not over and not runs and not _executing(sym):
                     order.put_back_unclosed(env, sym, side)
                 if not due or now < looked and (not close_done or _reconciler_runs()):
                     continue   # one that waits goes on again, or is told of, at the reconciler's next look
                 # a close still running, or one just done elsewhere, is not in the book yet
                 unbooked = None if settled else min(now - MISSING_TELL_S, unbooked_since(sym) or now)
                 said = order.missing_state(env, r["pid"], book_stop_qty(sym, side), unbooked)
+                if said is None and over:
+                    order.note_shrink(r["pid"], told=False)
                 if said is None or said[0] == "missing" and book_stop_qty(sym, side, unknown=False) == 0:
                     continue   # … nor where what may have fired is all there is to it: the book has none left, whichever it was
-                reason, unsure, sent = *said, False
+                (reason, unsure, *past), sent = said, False   # past: the price is past the owed stop, a lib that does not say so has two
                 if reason == "missing":
                     logging.error(f"[venue_wiring] {vid} {sym} {side}: no stop-loss on the venue"
                                   f"{' as far as can be read' if unsure else ''}, not put back yet")
-                    sent = sent_alert(vid, sym, side, reason, None, paused=paused or None, unsure=unsure or None, gave_up=gave_up)
+                    why = getattr(order, "owed_why", lambda pid: None)(r["pid"])
+                    sent = sent_alert(vid, sym, side, reason, None, paused=paused or None, unsure=unsure or None, gave_up=gave_up, why=why,
+                                      **({"past": True} if past and past[0] else {}))
                     if sent:
                         order.note_missing_told(r["pid"])
-                elif gave_up or not paused and now - _follow_told.get((vid, sym, side, "owed"), 0) >= PROTECT_ALERT_EVERY_S:   # not one a round that brings the others to size forgets
+                elif gave_up or over or (reason == "stop_short" or not paused) and now - _follow_told.get((vid, sym, side, "owed"), 0) >= PROTECT_ALERT_EVERY_S:   # not one a round that brings the others to size forgets
                     sent = sent_alert(vid, sym, side, reason, None, gave_up=gave_up)
                     if sent:
                         _follow_told[(vid, sym, side, "owed")] = now
                 if gave_up and sent:
                     order.note_gave_up_told(r["pid"])
+                if over and sent:
+                    order.note_shrink(r["pid"], told=True)
             except Exception as e:
                 logging.warning(f"[venue_wiring] {vid} {sym} {side}: a gone stop not checked ({e})")
         if paused:
@@ -2854,7 +2900,7 @@ def tell_missing_stops(tried=(), close_done=False):
         _tell_alike(vid, env, order)
         _tell_left(vid, env, order)
         _tell_changed(vid, env, order)
-        if held:
+        if held and not shrinks:
             _tell_larger(vid, env, order)
         _tell_stuck(vid, env, order, paused)
         _tell_flat_unread(vid, env, order, paused)
@@ -3006,8 +3052,8 @@ def _tell_changed(vid, env, order):
 
 
 def _tell_larger(vid, env, order):
-    """Orders are held until 啟動下單, so no round brings a stop to size, and Blave's part has got smaller than one of its stops beside the user's own part (protect_not_resized
-    'larger_paused', P2): once for each size Blave's part has stayed at for STUCK_TELL_S. By the book alone until then: nothing is read from the venue before there is something to say."""
+    """Orders are held until 啟動下單, so no round brings a stop to size, and Blave's part has got smaller than one of its stops: an order lib that can brings them down to it (shrink_paused).
+    Else, beside the user's own part, the owner is told (protect_not_resized 'larger_paused', 'larger_many', P2): once for each size Blave's part has stayed at for STUCK_TELL_S. By the book alone until then: nothing is read from the venue before there is something to say."""
     for r in order.larger_stops():
         pid, sym, side, now = r["pid"], r["symbol"], r["direction"], time.time()
         try:
@@ -3023,14 +3069,25 @@ def _tell_larger(vid, env, order):
             if was != qty:
                 since, after = now, 0
             _larger_checked[pid] = (qty, since, after)
-            if not qty or now < after or now - since < STUCK_TELL_S or all(n <= qty + 1e-9 or told and abs(told - qty) < 1e-9 for n, told in r["stops"]):
+            if qty and now >= after and now - since >= MISSING_CHECK_S and hasattr(order, "shrink_paused"):
+                order.shrink_paused(env, sym, side)
+                r = next((x for x in order.larger_stops() if x["pid"] == pid), None)
+                if r is None or all(n <= qty + 1e-9 for n, _ in r["stops"]):
+                    continue   # down to it, or on the way (tell_missing_stops)
+                if now - since < STUCK_TELL_S:
+                    _larger_checked[pid] = (qty, since, now + MISSING_CHECK_S)
+            if not qty or now < after or now - since < STUCK_TELL_S or all(n <= qty + 1e-9 or told and abs(told - qty) < 1e-9 and not getattr(order, "OVER_CLOSES_NOTHING", False) for n, told in r["stops"]):
                 continue
             _larger_checked[pid] = (qty, since, now + MISSING_CHECK_S)
-            for said in order.larger_state(env, pid, qty):
+            larger = order.larger_state(env, pid, qty)
+            for said in larger or []:
+                if hasattr(order, "shrink_paused") and (guard.restart_stopped() or guard.account_held(vid)):
+                    said["frozen"] = True   # not even made smaller
                 logging.warning(f"[venue_wiring] {vid} {sym} {side}: a stop of {said['stop_qty']}, Blave's part is {said['qty']}, orders are held")
-                if sent_alert(vid, sym, side, "larger_paused", "down", paused=True, unsure=said["unsure"] or None, stop=said):
+                if sent_alert(vid, sym, side, said.get("reason", "larger_paused"), "down", paused=True, unsure=said["unsure"] or None, stop=said):
                     order.note_larger_told(pid, said)
-            _larger_checked[pid] = (qty, since, now + UNSEEN_TOLD_CHECK_S)
+            again = larger is None or hasattr(order, "shrink_paused")   # None: larger than the position
+            _larger_checked[pid] = (qty, since, now + (STUCK_TELL_S if again else UNSEEN_TOLD_CHECK_S))
         except Exception as e:
             logging.warning(f"[venue_wiring] {vid} {sym} {side}: a stop larger than Blave's part not checked ({e})")
 
@@ -3083,7 +3140,7 @@ def _tell_stuck(vid, env, order, paused):
                 logging.error(f"[venue_wiring] {vid} {sym} {side}: a stop of {said['stop_qty']} cannot be taken off, or brought to size "
                               f"({said['reason']} {change}, {said['qty']})")
                 if sent_alert(vid, sym, side, said["reason"], change, stop=said if change or said.get("why") else None,
-                              paused=paused and (change == "moved" and said["alone"] or change == "stuck") or None):
+                              paused=paused and (change == "moved" and said["alone"] or change in ("stuck", "stuck_many")) or None):
                     order.note_stuck_told(pid, sid, change, said.get("contracts"))
         except Exception as e:
             logging.warning(f"[venue_wiring] {vid} {sym} {side}: a stop that did not go not checked ({e})")

@@ -15,6 +15,7 @@ canon notifications.md §3 `order_unconfirmed`.
 
 Stdlib only, no lib/portfolio import at module level (portfolio imports this).
 """
+import importlib
 import json
 import logging
 import math
@@ -337,16 +338,25 @@ def outcome(order, terminal):
     return qty, price
 
 
+# the client order id a stop of Blave's is parked under (stop_unknown of the order lib) starts with → that lib
+STOP_LIBS = {"cwstop.": "coinw", "kcstop.": "kucoin"}   # the venue whose order lib keeps it
+
+
+def stop_lib(client_order_id):
+    """The venue whose stop is parked under that id, None = it is no stop's."""
+    return next((venue for head, venue in STOP_LIBS.items() if str(client_order_id or "").startswith(head)), None)
+
+
 def _is_stop(entry):
-    return str(entry.get("client_order_id") or "").startswith("cwstop.")
+    return stop_lib(entry.get("client_order_id")) is not None
 
 
 def _stop_answered(entry, qty):
-    """True = the parked "order" is a stop of Blave's (lib/order_coinw): that lib keeps what it closed, not the book."""
+    """True = the parked "order" is a stop of Blave's (STOP_LIBS): that lib keeps what it closed, not the book."""
     if not _is_stop(entry):
         return False
-    from lib import order_coinw
-    return order_coinw.stop_answered(entry["client_order_id"], qty)
+    from lib.accounts import venue_of
+    return importlib.import_module(f"lib.order_{venue_of(stop_lib(entry['client_order_id']))}").stop_answered(entry["client_order_id"], qty)
 
 
 def _refuse_while_it_rests(entry, qty):
@@ -368,7 +378,7 @@ def _refuse_while_it_rests(entry, qty):
 
 def resolve(symbol, filled_qty, avg_price=None, park_id=None):
     """The user checked the venue: book what filled (base units, the venue's average
-    fill price — required when anything filled, not for a stop's `cwstop.…`) and release the symbol's parked
+    fill price — required when anything filled, not for a stop's, STOP_LIBS) and release the symbol's parked
     order. 0 = nothing filled. Returns the released entry. For the agent, after the
     user has said how much filled; never guess the numbers. One parked order per
     call: park_id when given (a symbol can have two — an entry and a close), else the

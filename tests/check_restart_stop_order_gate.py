@@ -51,11 +51,11 @@ CHOKE = {
     # sinopac: futures only — request files for lib/sinopac_worker.py, checked again there (below)
     "paper": "_gate", "capital": "_send", "sinopac": "_submit_futures", "fubon": "_submit_futures",
     "president": "_send", "stockcoin": "_request", "bitget": "_request", "bitunix": "_request",
-    "coinw": "_request",
+    "coinw": "_request", "kucoin": "_request",
     # hyperliquid: every signed action (order, cancel, noop) passes _account_gates first
     "hyperliquid": "_account_gates",
 }
-HTTP = {"binance", "bingx", "bybit", "gateio", "okx", "stockcoin", "bitget", "bitunix", "hyperliquid", "coinw"}
+HTTP = {"binance", "bingx", "bybit", "gateio", "okx", "stockcoin", "bitget", "bitunix", "hyperliquid", "coinw", "kucoin"}
 # non-GET _send calls outside _request, each with the reason it is not an order
 SEND_OUTSIDE_REQUEST_OK = {
     ("gateio", "set_leverage"): "leverage change — neither opens nor closes anything",
@@ -444,6 +444,13 @@ CASES = {  # lib: (call builder, {intent: request}) — intents as each lib clas
         "protective_change": ("POST", "/v1/perpum/updateTpsl", {"id": 1, "instrument": "BTC", "closePiece": 1}),
         "cancel": ("DELETE", "/v1/perpum/order", {"id": "1"}),
         "cancel_all": ("DELETE", "/v1/perpum/batchOrders", {"posType": "stopProfitLoss", "sourceIds": ["1"]})}),
+    # KuCoin: one path for all of it, the body alone tells
+    "kucoin": (lambda m, meth, path, body: m._request(meth, path, {}, body), {
+        "entry": ("POST", "/api/v1/orders", {"clientOid": "a", "symbol": "XBTUSDTM", "side": "sell"}),
+        "reduce": ("POST", "/api/v1/orders", {"clientOid": "a", "symbol": "XBTUSDTM", "side": "sell", "reduceOnly": True}),
+        "protective": ("POST", "/api/v1/orders", {"clientOid": "a", "symbol": "XBTUSDTM", "side": "sell", "reduceOnly": True,
+                                                  "stop": "down", "stopPrice": "1", "stopPriceType": "MP"}),
+        "cancel": ("DELETE", "/api/v1/orders/1", None)}),
     # Bitget UTA (v3): a hedge close is side sell + posSide long, no tradeSide — the gate reads it as reduce
     "bitget_uta": (lambda m, meth, path, body: m._request(meth, path, {}, body), {
         "entry": ("POST", "/api/v3/trade/place-order", {"category": "USDT-FUTURES", "symbol": "BTCUSDT",
@@ -460,6 +467,7 @@ MODULE = {"bitget_uta": "bitget"}  # a second request dialect of the same lib
 importlib.import_module("lib.account_bitget").VERIFIED_MODES = frozenset({"uta", "classic"})  # its own gate sits in front
 importlib.import_module("lib.account_bitunix").VERIFIED_MODES = frozenset({"one_way", "hedge"})  # same
 importlib.import_module("lib.account_coinw").VERIFIED_MODES = frozenset({"cross", "isolated"})  # same
+importlib.import_module("lib.account_kucoin").VERIFIED_MODES = frozenset({"cross", "isolated"})  # same
 for v, (call, reqs) in CASES.items():
     m = importlib.import_module(f"lib.order_{MODULE.get(v, v)}")
     sent = []

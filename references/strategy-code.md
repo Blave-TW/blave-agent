@@ -17,10 +17,38 @@ This file is ~80 KB: read one section by its line range (`Read` with `offset` / 
 2. `examples/twstock_momentum/strategy.py` — a complete Taiwan Type C.
 3. Here: *Naming & description*, *`align_feed` — any feed, any market* (月營收, 外資持股 and every other non-price feed), *Type C — Portfolio Strategy*; and *Steps* › 4 before you launch the backtest.
 4. `references/twstock.md`: *Batch 資料函式* and the section of each dataset you use.
+5. *Taiwan stock picking: first version* below: where to stop, and the reply.
 
 Other sections only when the strategy needs them (exits, scaling in, editing a live strategy, versions).
 
 CRITICAL: Every Type A strategy MUST be based on `strategies/TEMPLATE_A.py`. Copy the template and fill in the marked sections. Do NOT write a standalone backtest script from scratch.
+
+## Taiwan stock picking: first version
+
+A new strategy that picks Taiwan stocks, on any tier, a "does this make money" question included. A turn whose prompt has a 「[首開…」 rule ends the way that rule says: nothing is asked from here. Stock rotation counts. Not a basket of stocks the user named, a single stock, ETFs only, a futures contract, crypto or another market, and not a change to a picker they already have.
+
+**One finished backtest, then the reply.** AGENTS.md › *Iteration Brakes* does not run in this turn: no parameter scan, no logic change, no walk-forward, no `finish`, no side script that tries another setting. `lib.iterate pin` as AGENTS.md says. The `Iteration:` line (`good enough: no`, the scan is next) is not a reason to go on.
+- **The user's own words already ask for tuning** (「調到最好」, 「幫我優化」, 「一直改到贏 0050」) → the flow runs in the same turn as usual, and you do not ask. A goal alone (「要能贏 0050 的」) is not that: one backtest, then ask.
+- **A poor result is the answer.** Say it as it is; never run once more for a better number.
+- **Run again only for a fault:** the run failed, the look-ahead check refused it, or your code does not do what the rule says (a wrong column, a missing cost). Fix that and nothing else. A result you dislike is not a fault. The wrong run had finished (it printed an `Iteration:` line) → right after the corrected run, always `python3 -m lib.iterate fault <name>`: otherwise the turn's end puts the wrong version back.
+- **Never saved on:** the look-ahead check and the costs (`FEE`) stay in the run.
+
+**The reply**, short sentences, in this order, all numbers from `stats.json`:
+1. Against 0050, return first (AGENTS.md › *Reporting a backtest*).
+2. Annual return, max drawdown next to 0050's (`benchmark_bh.mdd_pct`), 「進出場 N 次」 (`Trades`), the period.
+   A long/short portfolio (0050 is no yardstick for it), or no `benchmark_bh` numbers → 1 and 2 give the strategy's own return and drawdown, nothing in 0050's place.
+3. The look-ahead check was skipped or passed with a gap (`references/lib.md` › *Look-ahead check*) → always say so, one sentence, on top of the limits below. Then at most two limits, the ones that matter most here: only stocks listed now (`references/twstock.md`), a short period, a number you picked. The last one is always 「還沒調參數，也沒做樣本外驗證。」 / "Not tuned yet, and not checked out of sample."
+4. One question (a basic turn that trails 0050: AGENTS.md's card sentence first): whether to go on, the ONE thing you would change first with a reason seen in this result, how long. A full turn: 「要繼續改嗎？我會先〈加上大盤濾網〉，因為〈虧損集中在 2022 年〉。最長 30 分鐘，隨時可以停。」 A basic turn only tunes parameters: 「要調參數嗎？先掃〈動能天數〉，約 N 分鐘。」 (N from this run's `Timing:` line; over about 5 minutes there is no scan: 「要改規則嗎？我會先〈加上大盤濾網〉，因為〈…〉。」 / "Change the rule?" instead.)
+   With this turn's answer buttons: 「繼續改」 / 「先維持這版」, on a basic turn 「調參數看看」 / 「先維持這版」 (asked about the rule: 「改這條規則」 / 「先維持這版」), the first as the default. English: "Keep improving it?" with "Keep improving" / "Keep this version", basic "Tune the parameters?" with "Tune parameters" ("Change this rule") / "Keep this version". No other suggestion.
+
+<example>
+賺了 146%，比同期持有 0050 的 661% 少。
+年化 +7.8%，最大回撤 −30%（0050 是 −34%），進出場 1,240 次，2015 年到現在。
+名單只含目前還在上市櫃的股票，結果可能偏高。還沒調參數，也沒做樣本外驗證。
+要繼續改嗎？我會先加上大盤濾網，因為虧損集中在 2022 年。最長 30 分鐘，隨時可以停。
+</example>
+
+**They say go on** (「繼續改」, 「調參數看看」, 「改這條規則」, "yes") → it counts as 「幫我優化」: the flow runs with its tier's limits, no `pin`; the change you named is the first change of logic. First, before the scan, `python3 -m lib.iterate base <name>`: lib then compares every change with the version they have and leaves the better one, also when they press Stop or time runs out. `finish` first, then the walk-forward, once, on the version it left. The reply gives both versions' return, Sharpe and max drawdown; no change beat it → say so. They name a change of their own → no `base`, that one, as for any strategy.
 
 ## Steps
 

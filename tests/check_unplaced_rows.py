@@ -19,7 +19,7 @@ import _ledger_world as w  # noqa: E402
 from _flatten_world import ENV, ROOT, errs, get, left, make, press, put, sent  # noqa: E402
 
 sys.path.insert(0, ROOT)
-from lib import president_contracts as tw_contracts  # noqa: E402
+from lib import account_president, president_contracts as tw_contracts  # noqa: E402
 
 B, O, A2, B2 = "binance", "okx", "okx__a2", "binance__a2"
 SEEDED, ROWED, FILLED, LATER = "2026-11-01T00:00:00", "2026-11-02T00:00:00", "2026-11-03T00:00:00", "2026-11-04T00:00:00"
@@ -95,6 +95,7 @@ check(held(ws, (B, O)) == [5, 5], "成交紀錄指到已經沒連的那一家:�
 
 # 統一、永豐: the real account lib on a snapshot, since it leaves out every contract month the book does not name
 TW_ENV = {"president": "president_account=1\npresident_password=2\n", "sinopac": "sinopac_api_key=vault:k\nsinopac_secret_key=vault:s\n"}
+TW_KEY = {"president": account_president.account_tag("1"), "sinopac": "vault:k"}   # the login each worker says its snapshot is of
 TW_ORDER = """
 import json
 def last_order_at(productid=None):
@@ -130,7 +131,7 @@ def tw(vid, held):
     put(ws, "state/sinopac_futures_enabled.json", {"at": 1})
     put(ws, "manager/ledger_seed.json", {"seeded_at": SEEDED, "own_only_basis": 1, "symbols": {
         "TXF": {"size": 1.0, "qty": 1.0, "ts": ROWED}, f"{vid}|MXF": {"size": 1.0, "qty": 1.0, "venue": vid, "symbol": "MXF", "ts": ROWED}}})
-    put(ws, f"state/{vid}_account.json", {"ok": True, "read_at": now + 60, "query_started_at": now + 60, "key_fp": "vault:k", "equity": 1.0,
+    put(ws, f"state/{vid}_account.json", {"ok": True, "read_at": now + 60, "query_started_at": now + 60, "key_fp": TW_KEY[vid], "equity": 1.0,
         "listed": {}, "positions": [{"root": root, "productid": code(root, n), "net": lots} for root, n, lots in held]})
     return ws, press(ws)
 

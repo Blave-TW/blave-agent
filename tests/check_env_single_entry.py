@@ -55,6 +55,8 @@ ALLOWED = {
                                            "taken) — the runtime's byte-for-byte copy has no lib.accounts",
     ("lib/venue_traits.py", "hand_keyed"): "do Hyperliquid lines exist and is one a vault:0x<agent> marker (yes or no, no "
                                            "value taken) — the runtime's byte-for-byte copy has no lib.accounts",
+    ("manager/update_workspace.py", "kucoin_self_wired"): "is a KuCoin key bound on any account's line (yes or no, no value taken; one that "
+                                                           "cannot be read is a yes) — the updater is standard library only",
     ("manager/close_symbol.py", "<module>"): "file extensions its key scan reads (_SCAN_EXT), not a read",
     ("manager/close_symbol.py", "_read_text"): "a file-name test (startswith), not a read",
 }

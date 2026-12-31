@@ -127,8 +127,8 @@ at_src = open(os.path.join(ROOT, "runtime", "agent_turn.py"), encoding="utf-8").
 t("等待上限 + 15 秒餘裕(python 啟動、import)< agent Bash 預設逾時 120 秒;agent_turn 那邊確實沒改預設",
   wait_s * 1000 + 15000 < 120000 and "BASH_DEFAULT_TIMEOUT_MS is deliberately left at its 120s default" in at_src
   and "BASH_DEFAULT_TIMEOUT_MS\"]" not in at_src, wait_s)
-t("parallel_rule 寫明:下單／平倉腳本帶 ≥240000 ms、全部平倉 ≥360000 ms 的 timeout(CoinW 的結算窗口要多等 63 秒)、回來時還在跑就等、不重跑、不迴圈重試",
-  "command timeout of at least 240000 ms (`manager/flatten.py`: at least 360000 ms" in at_src and "never start it a second time" in at_src and "do not retry in a loop" in at_src)
+t("parallel_rule 寫明:下單／平倉腳本帶 ≥330000 ms、全部平倉 ≥480000 ms 的 timeout(等鎖 90 秒,等結算最多 2 分鐘)、回來時還在跑就等、不重跑、不迴圈重試",
+  "command timeout of at least 330000 ms (`manager/flatten.py`: at least 480000 ms" in at_src and "never start it a second time" in at_src and "do not retry in a loop" in at_src)
 gate = src[src.index("def check_restart_stop("):src.index("# ── HALT close pass")]
 t("閘門:_RESTART_PASS 早退之前就拿(撤單也算,不等)", gate.index("_turn_money_lock(0)") < gate.index("if intent in _RESTART_PASS:"))
 mark = src[src.index("def mark_money_process("):src.index("def _own_created(")]

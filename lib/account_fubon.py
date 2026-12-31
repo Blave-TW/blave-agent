@@ -162,10 +162,26 @@ def get_equity(env: dict) -> dict:
     return out
 
 
+def _held_rows(snap):
+    """The snapshot's rows, `net` as the lots taken to be there where 富邦's two columns differ (portfolio.lots_between; the
+    larger one is kept as `most`)."""
+    rows = snap.get("positions", [])
+    if not any("closable" in r for r in rows):
+        return list(rows)
+    try:
+        from lib import portfolio
+        return [dict(r, most=r["net"], net=portfolio.lots_between("fubon", r["root"], contract_month(r["productid"]), r["net"], r["closable"]))
+                if "closable" in r else r for r in rows]
+    except Exception as e:
+        logging.warning(f"[fubon] the book does not read ({type(e).__name__}) — the larger lot count stands")
+        return list(rows)
+
+
 def position_rows():
     """[{'root', 'productid', 'net' (signed lots), 'avg_cost'}], one per month,
-    as the worker read them. Raises SnapshotLag inside a send's settle window."""
-    return list(_settled_snapshot().get("positions", []))
+    as the worker read them; `closable` and `most` where not every lot can be closed now (_held_rows). Raises SnapshotLag
+    inside a send's settle window."""
+    return _held_rows(_settled_snapshot())
 
 
 def split_position_rows(now=None, book_months=None):
@@ -175,7 +191,7 @@ def split_position_rows(now=None, book_months=None):
     (president_contracts.bot_rows); None = the calendar decides. Raises SnapshotLag inside a
     send's settle window."""
     snap = _settled_snapshot()
-    keep, residue, manual = _contracts.bot_rows(snap.get("positions", []), snap.get("listed"), now,
+    keep, residue, manual = _contracts.bot_rows(_held_rows(snap), snap.get("listed"), now,
                                                 book_months, broker="富邦")
     for r in residue:
         logging.info(f"[fubon] {r['productid']} {r['net']:+d}: past its settlement and not "
@@ -199,7 +215,11 @@ def get_positions(env: dict, book_months=None) -> dict:
     A root open in two months fails the read — summed, a long and a short
     month would read as flat."""
     by_root = {}
-    for r in bot_position_rows(book_months=book_months):
+    rows = bot_position_rows(book_months=book_months)
+    if not rows and book_months is None:   # shown to the user, no book: what may all rest in their own closes is there
+        rows = _contracts.bot_rows([dict(r, net=r.get("most", r["net"])) for r in position_rows()], _settled_snapshot().get("listed"),
+                                   None, None, broker="富邦")[0]
+    for r in rows:
         by_root.setdefault(r["root"], []).append(r)
     out = {}
     for root, rows in by_root.items():

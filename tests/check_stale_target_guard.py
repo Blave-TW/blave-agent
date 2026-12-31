@@ -546,6 +546,12 @@ class _Clk(datetime):
         return CLK["at"].replace(tzinfo=tz) if tz else CLK["at"]
 
 
+class _LibClk(_Clk):   # lib.data's monthly cache: December stays the current month whatever day this runs on
+    @classmethod
+    def utcnow(cls):
+        return CLK["at"]
+
+
 wfb.datetime = _Clk
 wfb.time = types.SimpleNamespace(time=lambda: calendar.timegm(CLK["at"].timetuple()), monotonic=lambda: 0.0,
                                  sleep=lambda s: None)
@@ -590,6 +596,7 @@ def fake_raw(symbol, schema, s, e, headers):
 
 
 ld._fetch_twfutures_raw_smart = fake_raw
+ld.datetime = _LibClk
 RUNS = []
 
 

@@ -2,16 +2,14 @@
 
 Use this document when a user asks to connect their Fubon futures account to Blave Agent.
 
-**Status: not open yet.** `lib/venue_traits.py` has two switches for it, both shut: `_FUBON_READ` (connect, log in, read the
-account) and `_FUBON_MODES` (orders, and only with the first one on). With reading alone on, the account shows and nothing can be
-sent: a strategy cannot be put on it and 全部平倉 leaves it alone. Until both are on, tell the user Fubon futures are not open in Blave yet,
-and stop there. Never work around it with raw `fubon_neo` calls or `.env` lines.
+**Status: open.** Desktop app, market orders, TXF / MXF / TMF. If a call still answers `code == "unverified"`, this version is
+older: tell the user to update the app, and stop there. Never work around it with raw `fubon_neo` calls or `.env` lines.
 
 - **Desktop app only** (Mac and Windows). Fubon takes connections from Taiwan IP addresses only, so a cloud machine cannot
-  connect. A strategy whose 下單設定 route is Fubon stays on this computer (`references/cloud-handoff.md`).
+  connect, nor can the user's computer abroad or behind a VPN. A strategy whose 下單設定 route is Fubon stays on this computer (`references/cloud-handoff.md`).
 - **Futures only** (TXF / MXF / TMF). Blave never orders TW stocks.
 - **Credentials never pass through the chat.** Never ask for, accept or write the API key, the national ID, the
-  certificate password or the `.pfx`.
+  certificate password or the certificate file.
 - **Never log in to Fubon yourself**: no `fubon_neo` import in a script. How many failed logins lock an account is not
   published.
 - **Never remove the plain file named `log` at the workspace root**: `lib/fubon_worker.py` keeps it there so the SDK
@@ -23,16 +21,24 @@ and stop there. Never work around it with raw `fubon_neo` calls or `.env` lines.
 
 | Product | Symbol | Notes |
 |---------|--------|-------|
-| 台指期 TXF / 小台 MXF / 微台 TMF | `TXF` / `MXF` / `TMF` | 1 口 = 200 / 50 / 10 × index points (TWD). Market IOC through the worker. At most 10 lots in one order in the day session (measured), 5 at night (the exchange's rule, not measured). |
+| 台指期 TXF / 小台 MXF / 微台 TMF | `TXF` / `MXF` / `TMF` | 1 口 = 200 / 50 / 10 × index points (TWD). Market IOC through the worker. At most 10 lots in one order in the day session, 5 at night; Blave splits a larger one over rounds. |
+
+**No stop orders at Fubon.** A strategy's stop is checked only when the strategy runs. It does nothing while the computer sleeps,
+Blave is closed or trading is paused, and the position stays open. Say so before a strategy goes on Fubon and whenever the user
+asks about stops, in their language: 「Blave 還不能在富邦掛停損單。電腦開著、Blave 在跑，策略的停損才會執行。」 / "Blave can't place stop
+orders at Fubon yet. A strategy's stop runs only while the computer is on and Blave is running." Never say a stop is at Fubon.
 
 ---
 
 ## Step 1 — API key and certificate (the user, on Fubon's site)
 
-All on `https://www.fbs.com.tw/TradeAPI/docs/key`: apply for the web certificate, export it as a `.pfx`, create an API key.
+All on `https://www.fbs.com.tw/TradeAPI/docs/key`: apply for the web certificate, export it (`.pfx` or `.p12`, the same format), create an API key.
 The futures API statement is signed in the 富邦e點通 app: 交易功能 › 期權 › 線上簽署 › API 下單. It starts as 待審 (in review)
-and works once it says 生效 (active); Fubon does not publish how long the review takes. An IP restriction on the key
-stops it working when a home IP changes.
+and works once it says 生效 (active); Fubon does not publish how long the review takes. Leave the key's IP
+restriction blank: with one set, the key stops working when a home IP changes.
+
+First time only: after signing, the user logs in once with Fubon's own test tool (Windows only). Access opens by 9:00
+the next day. Their Fubon password goes into Fubon's tool only, never into Blave or the chat.
 
 ---
 
@@ -40,7 +46,7 @@ stops it working when a home IP changes.
 
 Every step is the app's own command (`runtime/fubon_local.py`), pressed by the user. You run none of them.
 
-1. The form: API key, national ID, certificate password (empty = the national ID), the `.pfx`. The certificate is opened
+1. The form: API key, national ID, certificate password (empty = the national ID), the `.pfx` / `.p12`. The certificate is opened
    on this computer first; one that does not open stores nothing and logs in nowhere.
 2. The app installs the pinned SDK (`fubon-neo==2.5.0`). Never upgrade or reinstall it: the worker runs on that version
    alone.
@@ -78,19 +84,21 @@ stops it. **Never start the worker yourself**: each start is a real login.
 - Months, as with SinoPac: only the months the bot's book holds. A month the user opened in Fubon's app is never closed,
   added to or opened into. An entry is also refused while the account's net in that month is the other way.
 - Open and close are always named (`New` / `Close`), never left to the broker.
+- Fubon's position row has two lot counts. The real lots lie between them, so a close is cut to the smaller one right
+  before it goes and `lots` in the answer says what went. More to close than held is no count: the account is not read.
+- `CloseRefused`: the position is gone, is the other way round, or none of it can be closed (the user's own close may be
+  resting). Nothing was sent. Relay its words and ask the user to look in Fubon's app; do not send it another way.
 - `'filled'`: book `fill_qty`. With `broker_status` `'unknown'` or a number, the rest of the order may still have filled.
   `'sent'`: no fill seen, never resend. `OrderNotConfirmed`: may have filled, never resend.
 - An order inside `ORDER_SETTLE_S` (20 s) of the previous send raises `SnapshotNotSettled` and sends nothing: try again
   next round, never in a loop.
-- No broker-side stop or take-profit yet (`place_stop_order` refuses). Limit chase is not open yet: with a chase setting an
-  entry is one market order. A close is always one.
+- Market orders only: `place_stop_order` refuses, and with a limit-chase setting an entry is still one market order.
 - A login that got no answer is retried by itself: 1, 2, 4, 8 and 10 minutes apart, then every 30 minutes. Any other failed
   login stops Fubon only, and the user is told once; only their confirmed login in the app restarts it. One exception:
   a message Blave does not know, on credentials that have logged in before, is tried twice more first.
 
 ### How the reconciler and 全部平倉 use it
 
-Written, and off with the rest: do not route a strategy to `"fubon"` until the status line above says Fubon is open.
 `manager/reconciler.py`'s 富邦 block, `manager/flatten.py`, parked sends in `state/fubon_pending_sent.json` (never edit or
 delete it). As with SinoPac, except:
 
@@ -108,11 +116,14 @@ delete it). As with SinoPac, except:
   full 16 minutes: a second fill would be theirs.
 - **Before the open** (08:30–08:45, 14:50–15:00) the bot's own close waits for the open. One the user presses is sent at once; a
   refusal is told as a shut market.
+- **What a lost order did** is read from Fubon's order list by the order's own numbers once the login is back
+  (`state/fubon_sent.json`; never edit or delete it). A list that does not read is not an order that is not in it: that one
+  stays parked. After 16 minutes without a result the user is told once, and the symbol's entries and closes stay on hold.
 - An order that ended without a whole fill (`broker_status` `Cancelled` / `Failed`) holds nothing and writes no row.
 
 ### Error codes
 
-Measured on Fubon's test environment, 2026-12-23. A real account has not been run.
+Measured on Fubon's test environment, 2026-12-23. None of these refusals has been seen on a real account.
 
 | Code | Fubon's words | Read as |
 |---|---|---|
@@ -136,7 +147,9 @@ code from this table reads as unknown.
 
 `lib/account_fubon.py` reads the worker's snapshot (`state/fubon_account.json`) and never logs in: equity (TWD), positions in
 lots per root with their month, the listed months. In session the worker reads positions every minute and margin every
-5 minutes. There is **no `get_flows`**: the margin query carries only the day's totals, so the platform flags an equity jump
+5 minutes, and once more after the lots change. An empty position list with no margin in use, where there were lots and no
+order that closed them, is not taken for a flat account for the first 25 minutes. Unreadable for 25 minutes in session, the
+user is told, while paused too if Blave still holds lots. There is **no `get_flows`**: the margin query carries only the day's totals, so the platform flags an equity jump
 as 資金異動, as for the other Taiwan brokers. Position reads raise `SnapshotLag` while the snapshot's read started less than
 `ORDER_SETTLE_S` after this machine's last send: the position is unknown, not flat.
 

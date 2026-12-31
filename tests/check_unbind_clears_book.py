@@ -190,6 +190,36 @@ try:
     check(rec._last_actual() == {} and reason is None,
           f"…first round reads no previous actual: the empty-read guard does not trip ({reason})")
 
+    # ── 2b. the first round after 啟動並補齊部位 compares the target with the book, which is empty here: the
+    # list the start box shows (shell trade.js trResetClean) ──
+    os.makedirs(os.path.join(WS, "strategies", "a1"), exist_ok=True)
+    json.dump({"symbol": "BTCUSDT", "position": 1}, open(os.path.join(WS, "strategies", "a1", "state.json"), "w"))
+    ROUND = (
+        "import json, socket, sys\n"
+        "def _off(*a, **k): raise OSError('no network in this test')\n"
+        "socket.socket.connect = _off\n"
+        "sys.path.insert(0, '.'); from lib import portfolio as p\n"
+        "held, sent = float(sys.argv[1]), []\n"
+        "row = lambda: {'BTCUSDT': {'side': 'long' if held > 0 else 'short', 'size': abs(held), 'qty': abs(held) / 1e5}} if held else {}\n"
+        "def place(symbol, signed_diff, asset_spec, reduce_only=False, exchange=None, contributors=None):\n"
+        "    global held\n"
+        "    sent.append([symbol, round(signed_diff)]); held += signed_diff\n"
+        "    return {'avg_price': 1e5, 'executed_qty': abs(signed_diff) / 1e5, 'exchange': exchange}\n"
+        "p._qty_reader = lambda: (lambda k: held / 1e5)\n"
+        "p.reconcile(row, place)\n"
+        "print('@@' + json.dumps(sent))\n")
+    for on_account in (0, 500, -500):
+        machine("binance")
+        env_file(BIN)
+        unbind(BIN)
+        cl.dispatch({"cmd": "credentials", "args": {"env": dict(BIN)}})
+        json.dump({"amounts": {"a1": 1000}, "exchanges": {"a1": "binance"}, "self_ledger": True},
+                  open(os.path.join(WS, "manager", "portfolio_config.json"), "w"))
+        os.remove(os.path.join(WS, "state", "HALT"))
+        out = subprocess.run([sys.executable, "-c", ROUND, str(on_account)], cwd=WS, capture_output=True, text=True, timeout=120)
+        got = [json.loads(x[2:]) for x in out.stdout.splitlines() if x.startswith("@@")]
+        check(got == [[["BTCUSDT", 1000]]], f"unbound, connected again, {on_account} on the account: the first round goes by the empty book, 1000 ({got or out.stderr[-300:]})")
+
     # ── 3. 統一: its sent-but-unclaimed orders go with the book ──────────────
     PRES = {"president_account": "not-a-real-acct", "president_password": "not-a-real-pw"}
     machine("president")

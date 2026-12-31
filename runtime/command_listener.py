@@ -361,6 +361,8 @@ _LOCAL_KEY_CHECKS = {
     "BITUNIX": ("BITUNIX_API_KEY", "BITUNIX_SECRET_KEY"),
     # reachable only once local_daemon opens COINW (venue_traits verified_modes non-empty)
     "COINW": ("COINW_API_KEY", "COINW_SECRET_KEY"),
+    # reachable only once local_daemon opens KUCOIN (venue_traits verified_modes non-empty)
+    "KUCOIN": ("KUCOIN_API_KEY", "KUCOIN_SECRET_KEY", "KUCOIN_PASSPHRASE"),
 }
 
 
@@ -413,11 +415,13 @@ def _local_real_key_gate(venue_id, env, account=None):
     written on the user's own computer, however LOCAL_OPEN_VENUES is widened.
     Binance is not routed here — _binance_bind_check gates it in every mode.
 
-    A lib with a check_bind (CoinW: the position layout, the margin mode) is asked that too, unless the key of an
-    account already connected is replaced (_key_known): Blave needs the new one to close what it holds there.
+    A lib with a check_bind (CoinW: the position layout, the margin mode; KuCoin: the kind of key, the account type) is
+    asked that too, unless the key of an account already connected is replaced (_key_known): Blave needs the new one to
+    close what it holds there.
 
     Raises ValueError `<CODE>: <text>`: INCOMPLETE_PAIR, REJECTED (the venue's
-    own error, key values and URLs scrubbed), UNKNOWN (an answer that is not an
+    own error, key values and URLs scrubbed), CLOCK (this computer's clock is off
+    the venue's: a lib that names that code as BAD_TIMESTAMP), UNKNOWN (an answer that is not an
     equity), LIB_BROKEN (lib/account_<id> exists but would not load — this
     computer's problem, not the venue's). Fail-closed: no answer is a refusal."""
     venue = venue_id.lower()
@@ -448,6 +452,9 @@ def _local_real_key_gate(venue_id, env, account=None):
         if hasattr(mod, "check_bind") and not _key_known(venue_id, account):
             mod.check_bind(full)
     except Exception as e:  # requests / venue errors: any of them is a refusal
+        clock = getattr(mod, "BAD_TIMESTAMP", None)
+        if clock is not None and str(getattr(e, "code", None)) == str(clock):
+            raise ValueError(f"CLOCK: this computer's clock is too far off {venue}'s — not saved") from None
         raise ValueError(f"REJECTED: {venue} did not accept this key ({_scrub(e, got.values())}) "
                          "— not saved") from None
     if not isinstance(r, dict) or isinstance(r.get("equity"), bool) \
@@ -664,7 +671,7 @@ _SCOPED_ARG_RE = re.compile(r"([a-z0-9]{2,20})__a[0-9]{1,3}")
 # the crypto exchanges an account can be added on (spec §1; Hyperliquid too, Wei 12-13 second ruling). A TW
 # broker and paper take one each where the workspace lib rules it (lib/accounts.add_refusal, coexist spec);
 # an agent-built exchange never does (_new_account_refusal)
-_ACCOUNT_VENUES = frozenset(("binance", "bingx", "okx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "coinw",
+_ACCOUNT_VENUES = frozenset(("binance", "bingx", "okx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "coinw", "kucoin",
                              "hyperliquid"))
 UPDATE_APP_REFUSAL = ("UPDATE_APP: 這台主機有好幾個交易所帳戶,這個版本的畫面存不了;請更新 app,或改用網頁的自動下單頁 "
                       "(this machine has several exchange accounts — update the app or use the web page)")
@@ -1765,6 +1772,8 @@ def _bind_book_accounts(venue_ids):
             _log(f"book account not recorded for {v} ({type(e).__name__})")
             continue
         out[v] = verdict
+        if verdict == "reset":
+            _leave_snapshot(v)
         if verdict == "unreadable":
             try:
                 _mark_book_hold(v, detail)
@@ -1795,6 +1804,8 @@ def _cmd_book_account_confirm(args):
     from lib.venue_wiring import read_env
     outcome = _ws_portfolio().book_account_confirm(
         venue, same, env=read_env(os.path.join(WORKSPACE, ".env")))
+    if outcome == "reset":
+        _leave_snapshot()
     if outcome in ("kept", "reset"):
         try:
             state = atomic_file.load_json(_ACCOUNT_GUARD_PATH)
@@ -2121,6 +2132,8 @@ def _cmd_credentials(args, _channel=False, *, _hl_commit=None):
         with atomic_file.replacing(path, perm=0o600, prepare=_env_acl) as f:
             f.write("\n".join(kept) + "\n")
         _sweep_env_temps()
+    if evicted_ids:
+        _leave_snapshot()
     if _hl_commit is not None:
         hyperliquid_connect.retire_old(_hl_commit, HL, env["HYPERLIQUID_API_KEY"])   # §3.7 ③
     _write_ui_cred_manifest(kept)  # final lines = the UI-confirmed bound set
@@ -2702,6 +2715,8 @@ def _cmd_account_credentials(args, env, channel, *, _hl_commit=None):
         verdict = verdict[0] if isinstance(verdict, list) and verdict else None
         if verdict:
             out["book_account"] = {account: verdict}
+        if verdict == "reset":
+            _leave_snapshot(account)
     except Exception as e:
         _log(f"book account not recorded for {account} ({type(e).__name__})")
     _kick_reconciler()
@@ -4257,6 +4272,24 @@ def _empty_capital_book(beside):
     return True
 
 
+def _leave_snapshot(account=None):
+    """The last reconcile snapshot is of the exchange or account just left: another one in its place, or the user said
+    another account. It names no venue, so the pages would count its book as the new account's: the report leaves it out
+    (portfolio_reporter.last_reconcile) by the `ts` written here, until a round writes the next one. The file itself
+    stays: the reconciler's empty-read guard compares the first read after this with it, before any order.
+    `account`: an added account's own."""
+    path = os.path.join("manager", "last_reconcile.json")
+    if account and _SCOPED_ARG_RE.fullmatch(account):
+        path = os.path.join("manager", "accounts", account, "last_reconcile.json")
+    try:
+        ts = atomic_file.load_json(os.path.join(WORKSPACE, path)).get("ts")
+        _write_atomic(os.path.join(WORKSPACE, hang_watch.p("state/last_reconcile_left.json", account)), json.dumps({"ts": ts}))
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, AttributeError) as e:
+        _log(f"last snapshot not marked as left ({type(e).__name__}): {path}")
+
+
 def _drop_account_state(venues, whole):
     """After the books of `venues` were emptied: the snapshot goes (it names no
     venue, and its positions would trip the empty-read guard on a rebind), and
@@ -5711,7 +5744,7 @@ def _contracts_for_save(args, clean, prev_amounts, cfg):
 _TW_MARKETS = {"tw_index_futures": "台指期", "tw_stock_futures": "個股期貨", "tw_stock": "台股"}
 _VENUE_NAMES = {"binance": "Binance", "bingx": "BingX", "okx": "OKX", "bybit": "Bybit",
                 "gateio": "Gate.io", "stockcoin": "StockCoin", "bitget": "Bitget",
-                "bitunix": "Bitunix", "coinw": "CoinW", "hyperliquid": "Hyperliquid"}
+                "bitunix": "Bitunix", "coinw": "CoinW", "kucoin": "KuCoin", "hyperliquid": "Hyperliquid"}
 
 
 def _strategy_source(name):
@@ -9063,6 +9096,8 @@ def _account_book_confirm(acct, same):
     if not (isinstance(out, list) and out and isinstance(out[0], str)):
         raise RuntimeError(f"book_account_confirm for {acct} failed ({str(out)[:80]})")
     outcome = out[0]
+    if outcome == "reset":
+        _leave_snapshot(acct)
     if outcome in ("kept", "reset"):
         path = os.path.join(WORKSPACE, hang_watch.p("state/venue_account.json", acct))
         try:

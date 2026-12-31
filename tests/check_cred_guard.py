@@ -5,11 +5,12 @@
   ② Bash:cat / type / Get-Content / copy / python open / glob 進 credentials 一律 deny,理由回給模型;
      不碰這些檔的日常指令(含 lib/president_worker.py --once、讀 rdp_password.txt、列目錄)放行
   ③ 每個回合都掛(雲端、電腦版、排程與否)
+  ⑥ 內建瀏覽器自己的檔案:同一道 Bash 守門與 Read + Edit 規則;用戶自己叫 partitions 的資料夾不受影響
 這是減速帶不是邊界:拆字、執行時組出檔名、列目錄再接讀取的寫法列在 KNOWN_GAPS,釘住「現在擋不到」。
 
 跑法:cd blave-agent && python3 tests/check_cred_guard.py
 """
-import asyncio, atexit, dataclasses, fnmatch, os, re, shutil, sys, tempfile, types
+import asyncio, atexit, dataclasses, fnmatch, os, re, shutil, subprocess, sys, tempfile, time, types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "runtime"))
@@ -185,6 +186,87 @@ def mounted(sink):
 local = at.LocalSink.__new__(at.LocalSink)
 CRED = "_cred_bash_guard_hooks.<locals>.guard"
 t("③ 雲端／電腦版回合都掛(排程回合同一條,另外沒有 Bash)", all(CRED in mounted(s) for s in (_Remote(), local)))
+
+# ── ⑥ 內建瀏覽器自己的檔案 ──
+BROWSER_BLOCK = [
+    r"cat ~/Library/Application\ Support/Blave/Partitions/agent-browser/Cookies",
+    r"""python3 -c "open('/Users/x/Library/Application Support/Blave/Partitions/agent-social/Network/Cookies')" """,
+    r'type "%APPDATA%\Blave\Partitions\agent-browser\Network\Cookies"', r'Get-Content "$env:APPDATA\Blave\Local State"',
+    r"cp -R ~/Library/Application\ Support/Blave /tmp/x", r'tar czf x.tgz "$HOME/Library/Application Support/Blave"',
+    r"ls ~/Blave/state/browser-snapshots", r'security find-generic-password -s "Blave Safe Storage"',
+    r"cat Partitions/*/Cookies", r"ls Partitions/agent-*", r"cat Partitions/*/Network/Cookies-journal",
+    r"ls ~/Library/Application\ Support/Blave/Partitions/*",
+    r"ls Partitions/*/Local\ Storage", r"ls 'Partitions/a*/Session Storage'",
+]
+BROWSER_ALLOW = [
+    r"git clone https://github.com/vercel-labs/agent-browser", r"npm i agent-browser", r"ls data/partitions/",
+    r"python strategies/a/strategy.py", r"cat ~/Library/Application\ Support/Claude/config.json", r"df -h",
+    r"cat ../state/data_access.json", r"grep -rn cookie lib/", r"ls data/Partitions/*.csv", r"ls partitions/*",
+    r"cat data/partitions/agent-1/part-0.parquet", r"wc -l partitions/2026-*/btc.csv", r"cat partitions/*/cookies.csv",
+    r"ls partitions/*.csv other/Cookies", r"cat partitions/a/Cookies/x.csv", r"ls ~/Library/Application\ Support/Blave/logs",
+]
+bad = [c for c in BROWSER_BLOCK if not at.browser_data_bash_denied(c)]
+t(f"⑥ {len(BROWSER_BLOCK)} 條直接點名瀏覽器資料的指令都認得", not bad, bad)
+bad = [c for c in BROWSER_ALLOW if at.browser_data_bash_denied(c) or at.cred_bash_denied(c)]
+t(f"⑥ {len(BROWSER_ALLOW)} 條日常指令不誤擋,含用戶自己的 partitions 資料夾", not bad, bad)
+for tool, cmd in (("Bash", BROWSER_BLOCK[0]), ("PowerShell", BROWSER_BLOCK[3])):
+    hs = asyncio.run(h["hooks"][0]({"tool_name": tool, "tool_input": {"command": cmd}}, "t", None)).get("hookSpecificOutput") or {}
+    t(f"⑥ {tool}:deny,理由叫它改用瀏覽器工具", hs.get("permissionDecision") == "deny"
+      and hs.get("permissionDecisionReason") == at.BROWSER_DATA_DENY_REASON and "browser_*" in at.BROWSER_DATA_DENY_REASON, hs)
+t("⑥ 用戶自己的 partitions 指令過得了整道 hook", run(r"cat partitions/*/cookies.csv") == {})
+
+
+def matched(tool, paths):
+    """paths 裡被這個工具的 //**/ 規則比到的。規則是 gitignore 語法,交給 git 比;Windows 路徑先換成引擎用的 /c/… 。"""
+    repo = os.path.join(BASE, "rules-" + tool)
+    if not os.path.isdir(repo):
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        pats = [r[len(tool) + 2:-1] for r in at.PROTECTED_EDIT_RULES if r.startswith(tool + "(//**/")]   # 留一條斜線:錨在根
+        with open(os.path.join(repo, ".git", "info", "exclude"), "w", encoding="utf-8") as fh:
+            fh.write("\n".join(pats) + "\n")
+    rel = {re.sub(r"^([A-Za-z]):", lambda m: "/" + m.group(1).lower(), p.replace("\\", "/")).lstrip("/"): p for p in paths}
+    out = subprocess.run(["git", "-C", repo, "-c", "core.quotePath=false", "-c", "core.excludesFile=", "check-ignore", "--no-index", "--stdin"],
+                         input="\n".join(rel) + "\n", capture_output=True, text=True)
+    return {rel[x] for x in out.stdout.splitlines()}
+
+
+MAC, WIN = "/Users/x/Library/Application Support/Blave", "C:\\Users\\x\\AppData\\Roaming\\blave-desktop"
+FILES_IN = {f"{MAC}/Partitions/agent-browser/Cookies", f"{MAC}/Partitions/agent-browser/Network/Cookies",
+            f"{MAC}/Partitions/agent-social/Local Storage/leveldb/000003.log", f"{WIN}\\Partitions\\agent-browser\\Network\\Cookies",
+            "/Users/x/Blave/state/browser-snapshots/s1/a1/page.md", "C:\\Users\\x\\Blave\\state\\browser-snapshots\\s1\\turns.jsonl"}
+FILES_OUT = {"/Users/x/Blave/workspace/data/partitions/agent-1/part-0.parquet", "/Users/x/Blave/workspace/partitions/2026-01/btc.csv",
+             "/Users/x/Blave/workspace/agent-browser/README.md", f"{MAC}/logs/main.log", "/Users/x/Blave/state/data_access.json"}
+for tool in ("Read", "Edit"):
+    got = matched(tool, FILES_IN | FILES_OUT)
+    t(f"⑥ {tool} 規則:拿真的路徑比,瀏覽器的 {len(FILES_IN)} 個都中、用戶的 {len(FILES_OUT)} 個都不中", got == FILES_IN,
+      (sorted(FILES_IN - got), sorted(got - FILES_IN)))
+with open(os.path.join(ROOT, "shell", "browser", "index.js"), encoding="utf-8") as fh:
+    part = re.search(r'const PARTITION = "persist:([\w-]+)"', fh.read())
+t("⑥ 資料區的名字跟電腦版實際用的一致", bool(part) and f"Read(//**/Partitions/{part.group(1)}/**)" in rules, part and part.group(1))
+others = 0
+for d in ("runtime", "lib", "manager"):
+    for dp, _, fs in os.walk(os.path.join(ROOT, d)):
+        for f in fs:
+            if f.endswith(".py") and f != "agent_turn.py":
+                with open(os.path.join(dp, f), encoding="utf-8") as fh:
+                    if "browser_data_bash_denied" in fh.read():
+                        others += 1
+t("⑥ 掛的位置沒變", not others)
+with open(os.path.join(ROOT, "references", "browser.md"), encoding="utf-8") as fh:
+    t("⑥ references/browser.md 有同一句", "Never read the browser's own files" in fh.read())
+
+# 每個指令都會跑:長指令不能卡。長度翻倍時間也只翻倍;平方的寫法在這個長度要好幾秒
+N = 20_000
+worst = {"partitions/***": "partitions/" + "*" * N, "partitions/*/*/": "partitions/" + "*/" * (N // 2),
+         "partitions/partitions/": "partitions/" * (N // 11), "partitions/* partitions/*": "partitions/* " * (N // 13),
+         "partitions////": "partitions/" + "/" * N, "*/cookies.": "partitions/" + "*/cookies." * (N // 10),
+         "app data": r"AppData\Roaming\Blave" * (N // 21), "app data\\\\": "AppData" + "\\" * N, "app data/blave////": "%APPDATA%/Blave" + "/" * N + "x"}
+slow = {}
+for name, cmd in worst.items():
+    t0 = time.perf_counter()
+    at.browser_data_bash_denied(cmd)
+    slow[name] = round(time.perf_counter() - t0, 3)
+t(f"⑥ {N:,} 字的指令最慢 {max(slow.values())} 秒", max(slow.values()) < 0.5, slow)
 
 if fails:
     sys.exit(f"{len(fails)} failed: {fails}")

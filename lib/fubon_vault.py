@@ -24,6 +24,16 @@ except ImportError:  # half-updated workspace (lib/winreplace.py not landed): on
         return read(*args, **kwargs)
 
 
+# the names the pages show (shell: the positions table)
+_PRODUCTS = {"TXF": ("大台", "Full-size TAIEX"), "MXF": ("小台", "Mini TAIEX"), "TMF": ("微台", "Micro TAIEX")}
+
+
+def product(symbol, lang):
+    """What the user reads for `symbol` (a root or a month code); one not known: its root as it is."""
+    root = str(symbol).upper()[:3]
+    return _PRODUCTS.get(root, (root, root))[lang == "en"]
+
+
 # The one settle window every 富邦 reader and the worker use — never restate the number elsewhere. The test
 # environment showed a fill in 55-72 ms (2 samples); that is not the real account's lag, so 永豐's 20 s stands
 # until it is measured there (at least twice the largest of 20 samples).

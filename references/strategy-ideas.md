@@ -1,6 +1,6 @@
 # Finding Strategy Ideas on the Web
 
-Applies when the user wants strategy ideas from the web: the app's 「上網找點子」 message ("Search the web for 3 backtestable … strategy ideas"), 「幫我找靈感」, "what strategies could I try". Desktop: the built-in browser (`browser.md`; switched off = no web). Cloud: the engine's own web fetch, if the turn has one. The list below is where to start, so most turns need no search at all.
+Applies when the user wants strategy ideas from the web: the app's 「找靈感」 message (「在TradingView、網頁找 3 個…可以回測的策略點子」, "Find 3 backtestable … strategy ideas on …"), older apps' 「上網找點子」 message ("Search the web for 3 backtestable … strategy ideas"), 「幫我找靈感」, "what strategies could I try". Desktop: the built-in browser (`browser.md`; switched off = no web). Cloud: the engine's own web fetch, if the turn has one. The list below is where to start, so most turns need no search at all.
 
 Also applies when the user asks for one strategy and gives no rules, indicator or data series — by market or symbol only, by style, investor or paper: *Looking up a method before building*.
 
@@ -42,7 +42,6 @@ The user asked for a strategy by market or symbol only (「幫我找台積電期
 | Any | `https://blog.quantinsti.com/`, `https://robotwealth.com/blog/` | Tutorials with backtests |
 | Crypto / any | `https://www.reddit.com/r/algotradingcrypto/top/?t=month`, `https://www.reddit.com/r/algotrading/top/?t=month` | Leads only, never the source |
 | TW stocks / TAIFEX | `https://www.xq.com.tw/xstrader/` | XQ's blog: TW stock and index-futures strategy / screener scripts |
-| TW stocks / TAIFEX | `https://www.ptt.cc/bbs/Stock/search?q=策略`, `https://www.ptt.cc/bbs/Stock/index.html`, `https://www.ptt.cc/bbs/Option/index.html` (index futures / options) | Noisy, leads only; the search page beats the front page |
 
 **Type C — multi-symbol weights / factors**
 
@@ -86,6 +85,7 @@ The user asked for a strategy by market or symbol only (「幫我找台積電期
 
 This reply exists so the user can pick one — the chat column is narrow and a reply longer than one phone screen goes unread. So it carries only what the pick needs:
 
+- When this turn has the `idea_save` tool: before you write the reply, call it once for each idea you are about to deliver, then close your tabs. The reply is written after that, in one go. No such tool → skip this.
 - One opening sentence for what every idea shares (whether Blave data is needed, that you read only the page or also the code). Never repeat it per idea.
 - Per idea: its logic in one plain sentence; at most two caveats that would change the pick (tested only on another market, too few trades, parameters the source leaves out); the source URL on a line of its own — the script or article page itself, never a list page or a site name. An idea found on several sites cites the original one.
 - Exact entry / exit / stop rules wait until the user picks one or asks for them.
@@ -105,10 +105,10 @@ I'd test 1 first: its rules are the most complete and need no extra parameters. 
 
 ## After the user picks one
 
-The user takes a new strategy you found and listed in this conversation: an answer button, its number, its name, 「下一個」 / "the next one". Build and backtest it; the automatic iteration runs as usual.
+The user takes a new strategy you found and listed in this conversation: an answer button, its number, its name, 「下一個」 / "the next one". Build and backtest it; the automatic iteration runs as usual (one that picks Taiwan stocks stops at its first backtest and asks: `references/strategy-code.md` › *Taiwan stock picking: first version*).
 
 - **No `lib.iterate pin`:** the rules are the source's, not the user's, so a better round may become current. Pin only when the user adds a condition of their own to the pick (another interval or symbol, long only, a number), links a page, pastes code, or states rules, an indicator or a data series. With 「幫我優化」 never.
-- **An improvement you suggested for a strategy the user already has is not this case**, picked the same way (「第 2 個」): it is their strategy → `lib.iterate pin` as before, and none of the rules below apply.
+- **An improvement you suggested for a strategy the user already has is not this case**, picked the same way (「第 2 個」): it is their strategy → `lib.iterate pin` as before, and none of the rules below apply. Except going on after a first Taiwan stock-picking version (「繼續改」): no pin.
 - **The reply follows the version number `finish` prints.** Never call it the best version. First sentence: that version against its benchmark. Next sentence: which version holds the source's original rules, its Sharpe, and what was changed since. The version kept is the source's own → leave that second sentence out.
 - **Call them the source's rules**, never "your rules" / 「你給的規則」. A number you added, or one from the user's preference file (e.g. a 30% volatility target) → say who set it.
 

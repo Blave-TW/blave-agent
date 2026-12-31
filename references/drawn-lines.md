@@ -2,9 +2,9 @@
 
 Applies when the app says the page the user has open is a TradingView chart (*From the app (this turn)*), or a message carries `tradingview-drawing.json`. Two ways a line gets here:
 
-- **On the chart they have open:** 〔TradingView〕 in the menu at the bottom left of the window opens the user's own chart in the app. They draw there and just talk. Take the picture yourself: `browser_screenshot(tab)` with the tab the app named (`browser.md` › *The page the user has open*).
+- **On the chart they have open:** 〔畫線回測〕 on the TradingView cell of the 靈感捕捉 (Ideas) page (older app versions: 〔TradingView〕 in the menu at the bottom left) opens the user's own chart in the app. They draw there and just talk. Take the picture yourself: `browser_screenshot(tab)` with the tab the app named (`browser.md` › *The page the user has open*).
 - **A copied line** (`tradingview-drawing.json`): they select the line on any TradingView page, press Cmd/Ctrl+C and paste into the message box. Exact coordinates; when there are both, use these.
-- **Neither: no such chart open, no copied line** (or a cloud machine): they may not have that menu item. Never mention it or send the user to it, and never offer to take lines from TradingView. They want a line tested → ask for the two dates and prices of each line.
+- **Neither: no such chart open, no copied line** (or a cloud machine): they may not have that button. Never mention it or send the user to it, and never offer to take lines from TradingView. They want a line tested → ask for the two dates and prices of each line.
 - Never open TradingView in a tab of your own to look for their line: it is not there.
 
 **They ask to change what the chart shows** (another symbol or interval, further back, closer, hide or show something) → `browser.md` › *A TradingView chart*, and nothing here: no line is read or tested because one happens to be on the chart.

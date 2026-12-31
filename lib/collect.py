@@ -1380,11 +1380,14 @@ def draft(cd, name, what, freq, field_specs, domains, cron, human, replace=None)
         if meta.get("kind") != "script" or job is None:
             _err("NOT_SCRIPT", f"{replace} is not a collection-script data set")
     doms = check_domains(domains)
+    cron, human = check_cron(cron), _check_human(human)
+    if re.search(r"<[^<>]*>|HH:MM", human):   # the guide's blank: the app shows this text on the 啟用 card
+        _err("BAD_HUMAN", f"--human still has a blank to fill in: {human!r}. Write the time --cron runs at, like 每個交易日 18:00")
     raw = _read_regular(os.path.join(d, "collect.py"), MAX_SCRIPT)
     gate_or_raise(raw, doms, list(_env_keys().values()))
     sid = U._chat_sid()
     doc = {"v": 1, "name": U._clean_text(name, U.MAX_NAME, "name"), "what": _check_what(what), "freq": freq,
-           "fields": fields, "schedule": {"cron": check_cron(cron), "human": _check_human(human), "tz": TZ},
+           "fields": fields, "schedule": {"cron": cron, "human": human, "tz": TZ},
            "domains": doms, "sid": sid, "replace": replace, "created_at": U._iso(U._now(TZ))}
     _check_draft_doc(doc)
     try:

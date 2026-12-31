@@ -7,6 +7,7 @@
   5  全部平倉 at the same time, from either side
   6  the lock cannot be used: the user's "all of it" is closed all the same; Blave's part is not, and nothing untrue is said
   7  a strategy is in the way of a close on its own exchange account only
+  8  all of it is closed only once the user answered, never in the turn that asked: Telegram, desktop
 
 Fake exchanges on disk (tests/_flatten_world.py), no network, no real order.
 """
@@ -138,7 +139,7 @@ def close_argv(symbol="BTCUSDT", share="blave"):
 
 
 def env_of(ws, **more):
-    return {**ENV, "PATH": BIN + os.pathsep + os.environ["PATH"], "BLAVE_AGENT_WORKSPACE": str(ws), **more}
+    return {**ENV, "no_proxy": "", "NO_PROXY": "", "PATH": BIN + os.pathsep + os.environ["PATH"], "BLAVE_AGENT_WORKSPACE": str(ws), **more}
 
 
 def start(ws, argv=None, **more):
@@ -152,14 +153,16 @@ def done(p, timeout=150):
     return p
 
 
-def turn(ws, n, argv=None):
-    """A conversation, started as the desktop shell and the cloud bridge start one."""
+def turn(ws, n, argv=None, telegram=False):
+    """A conversation, started as the desktop shell and the cloud bridge start one, or as runtime/telegram_bridge.py does
+    (which gives no stop file). Nothing reaches Telegram: _flatten_world's proxy is a closed port."""
     home = os.path.join(BASE, f"home{n}_{os.path.basename(ws)}")
     os.makedirs(home, exist_ok=True)
-    p = subprocess.Popen([sys.executable, os.path.join(ROOT, "runtime", "agent_turn.py"), f"chat{n}", "close it", "--delivery", "local", "--engine", "codex", "--codex-bin", ENGINE],
+    p = subprocess.Popen([sys.executable, os.path.join(ROOT, "runtime", "agent_turn.py"), f"chat{n}", "close it", *(("--telegram-chat-id=1",) if telegram else ("--delivery", "local")), "--engine", "codex", "--codex-bin", ENGINE],
                          cwd=ws, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True,
-                         env=env_of(ws, PYTHONPATH=SDK, BLAVE_AGENT_STATE=home, BLAVE_AGENT_DB=os.path.join(home, "s.db"), BLAVE_AGENT_LOCAL="1",
-                                    BLAVE_TURN_INTERRUPT_FILE=os.path.join(home, "stop"), TOOL=json.dumps(argv or close_argv()), TOOL_OUT=os.path.join(home, "tool")))
+                         env=env_of(ws, PYTHONPATH=SDK, BLAVE_AGENT_STATE=home, BLAVE_AGENT_DB=os.path.join(home, "s.db"),
+                                    **({"BLAVE_TELEGRAM_TOKEN": "x"} if telegram else {"BLAVE_AGENT_LOCAL": "1", "BLAVE_TURN_INTERRUPT_FILE": os.path.join(home, "stop")}),
+                                    TOOL=json.dumps(argv or close_argv()), TOOL_OUT=os.path.join(home, "tool")))
     p.ws, p.tool = ws, os.path.join(home, "tool")
     return p
 
@@ -368,6 +371,9 @@ def old_portfolio(ws):   # from before it had the function
     edit(ws, "lib/portfolio.py", "_file_lock(", "_lock_of_old(", n=0)
 
 
+LOCK_UNREAD = ["SAY zh: 確認不了有沒有另一筆平倉在跑，這次沒有平。急的話請到交易所平。",
+               "SAY en: I couldn’t check whether another close is running, so nothing was closed. If it’s urgent, close it on the exchange.",
+               "SAY cn: 确认不了有没有另一笔平仓在跑，这次没有平。急的话请到交易所平。"]
 for name, broken in (("the lock file is read-only", read_only), ("the disk is full", disk_full), ("locking fails", no_locks_here),
                      ("an older lib/portfolio.py", old_portfolio)):
     for share in ("all", "blave", None):
@@ -376,7 +382,7 @@ for name, broken in (("the lock file is read-only", read_only), ("the disk is fu
         broken(ws)
         p = done(start(ws, close_argv(share=share) if share else close_argv()[:-2]))
         ok = (p.returncode == 0 and [f["qty"] for f in fills(ws)] == [5.0] and book(ws) == {} and "goes on without its lock" in p.out) if share == "all" else (
-            p.returncode == 2 and not fills(ws) and "could not be checked" in p.out and "SAY" not in p.out)
+            p.returncode == 2 and not fills(ws) and "could not be checked" in p.out and [line for line in p.out.splitlines() if line.startswith("SAY ")] == LOCK_UNREAD)
         check(ok and "already closing" not in p.out and "Traceback" not in p.out,
               f"6 {name}, --share {share}: {'closed, and logged' if share == 'all' else 'not sent, and not said to be closing'}",
               (p.returncode, fills(ws), book(ws), p.out[-900:]))
@@ -458,6 +464,18 @@ for cfg, account, in_the_way in ((HERE, "binance__a2", False), (HERE, "binance",
     check((p.returncode == 2 and not fills(ws) and "on this key: trend" in p.out) if in_the_way else (len(fills(ws)) == 1 and "on this key" not in p.out),
           f"7 stop_strategy --flatten, a strategy {'on the original account' if cfg is HERE else 'on the added account'}, a close on {account}: {'refused' if in_the_way else 'closed'}",
           (p.returncode, fills(ws), p.out[-900:]))
+
+# ── 8 ──
+for telegram in (True, False):
+    ws = world()
+    asked, answered = " ".join(close_argv()[:-2]), " ".join(close_argv(share="all"))
+    same = told(turn(ws, 1, ["/bin/sh", "-c", f"{asked}; echo exit $?; {answered}"], telegram))
+    mid = fills(ws)
+    after = told(turn(ws, 2, close_argv(share="all"), telegram))
+    check("exit 5" in same[1] and same[0] == 2 and not mid and after[0] == 0 and [f["qty"] for f in fills(ws)] == [5.0] and book(ws) == {}
+          and not os.path.exists(os.path.join(ws, "state/execution/turn_money.lock")),
+          f"8 {'Telegram' if telegram else 'desktop'}: asked in this turn, nothing closed in it; the next one closes all of it",
+          (same[0], mid, after[0], fills(ws), same[1][-900:], after[1][-600:]))
 
 print("\n" + (f"{fails} FAIL" if fails else "ALL PASS"))
 sys.exit(1 if fails else 0)

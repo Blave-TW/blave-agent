@@ -91,6 +91,37 @@ def _new_values_only():
     return all(got.values()), got
 
 
+def _tw_first_version():
+    # a new Taiwan stock-picking strategy: one backtest, the reply, then the question (Wei 12-30); the per-turn rule and every doc say the same
+    title = "Taiwan stock picking: first version"
+    runs = next(l for l in _doc("AGENTS.md").splitlines() if l.startswith("- **When the flow runs:**"))
+    code = _doc("references", "strategy-code.md")
+    sec = code[code.index("## " + title + "\n"):code.index("\n## Steps\n")] if "## " + title in code else ""
+    rules = {t: bp(iterate={"tier": t, "max_rounds": n}) for t, n in (("basic", 1), ("full", 10))}
+    got = {
+        **{f"{t} rule": all(w in r for w in ("新做的台股選股策略,第一次回測跑完就停", "再問要不要繼續改", "「幫我優化」、調到最好、一直改,才接著跑", title)) for t, r in rules.items()},
+        "not without a ledger": title not in bp(),
+        "AGENTS": "not a new Taiwan stock-picking strategy: one backtest, then ask (`references/strategy-code.md` › *" + title + "*)" in runs,
+        "one finished backtest": "One finished backtest, then the reply." in sec and "no parameter scan, no logic change, no walk-forward, no `finish`" in sec,
+        "other markets stay": "Not a basket of stocks the user named, a single stock, ETFs only, a futures contract, crypto or another market" in sec,
+        "already asked to tune": "「調到最好」, 「幫我優化」, 「一直改到贏 0050」" in sec and "you do not ask" in sec,
+        "a poor result": "**A poor result is the answer.**" in sec,
+        "checks and costs": "the look-ahead check and the costs (`FEE`) stay in the run" in sec,
+        "an unverified look-ahead check is always said": "skipped or passed with a gap" in sec and "always say so, one sentence, on top of the limits below" in sec,
+        "a first-run turn keeps its own ending": all("不問要不要繼續改" in at.first_run_rule(fr) for fr in (("official", "1"), ("web", "twstock"), ("scratch", "twstock")))
+        and "ends the way that rule says: nothing is asked from here" in sec,
+        "nothing to compare with": "nothing in 0050's place" in sec,
+        "the button follows the question": "「改這條規則」 / 「先維持這版」" in sec and "`finish` first, then the walk-forward" in sec,
+        "compared with what they have": "`python3 -m lib.iterate base <name>`" in sec and "照那一節先登記起點" in at._ITER_TW_PICK,
+        **{d: title in _doc("references", d) for d in ("strategy-ideas.md", "reports.md")},
+        "the basic button counts as asking to tune": [bool(at._ITER_ASKED_RE.search(m)) for m in ("調參數看看", "要能贏 0050 的")] == [True, False],
+        "going on: no pin, in every text": "他下一句說「繼續改」= 要你調,不 pin" in at._ITER_TW_PICK and "with its tier's limits, no `pin`" in sec
+        and "Except going on after a first Taiwan stock-picking version (「繼續改」): no pin." in _doc("references", "strategy-ideas.md"),
+    }
+    return all(got.values()), got
+
+
+ok("a new Taiwan stock-picking strategy stops at its first backtest and asks; asked to tune → goes on", _tw_first_version)
 ok("only new parameter values (typed or picked): one backtest then stop, in every doc that says when to iterate", _new_values_only)
 ok("both build_prompt call sites pass iterate=iter_led", lambda: (lambda calls: (
     len(calls) == 2 and all("iterate=iter_led" in c for c in calls), calls))(re.findall(r"prompt = build_prompt\((.*?)\)\n", SRC, re.S)))

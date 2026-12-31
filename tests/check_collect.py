@@ -763,6 +763,9 @@ DARGS = dict(name="外資未平倉", what="每天收盤後抓期交所外資未�
              domains=["www.taifex.com.tw"], cron="0 15 * * 1-5", human="每個交易日 15:00")
 check(code_of(C.draft, cd, **{**DARGS, "cron": "*/5 * * * *"}) == "BAD_CRON", "B6: draft refuses cron */5")
 check(code_of(C.draft, cd, **{**DARGS, "domains": ["api.blave.org"]}) == "BAD_DOMAIN", "draft refuses blave.org")
+for blank in ("每個交易日 <HH:MM>", "每個交易日 HH:MM", "每個交易日 <time>"):
+    check(code_of(C.draft, cd, **{**DARGS, "human": blank}) == "BAD_HUMAN" and not (dpath / "draft.json").exists(),
+          f"draft refuses a schedule text whose blank was not filled in, and leaves no draft: {blank}")
 d1 = C.draft(cd, **DARGS)
 check(d1["draft"] == cd and json.loads((dpath / "draft.json").read_text())["sid"] == "sid_abc", "B1: draft registered with the chat sid")
 t1 = C.try_draft(cd)

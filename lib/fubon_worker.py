@@ -93,6 +93,8 @@ SALT_PATH = os.path.join(STATE, "fubon_account_salt.json")
 RECOVERED_PATH = os.path.join(STATE, "fubon_recovered.json")
 # this worker's own limit orders (lib/execute's chase), written before each goes out; no other process writes it
 RESTING_PATH = os.path.join(STATE, "fubon_resting.json")
+# …and its market orders that ended with no answer (Told), the same way
+SENT_PATH = os.path.join(STATE, "fubon_sent.json")
 # = lib/venue_traits fubon bound_marker: written by every start past the gate, never removed
 ENABLED_PATH = os.path.join(STATE, "fubon_futures_enabled.json")
 # = runtime/fubon_service.WANTED: written by the connect flow's last step, removed on rebind / unbind
@@ -117,6 +119,7 @@ UNREACHABLE_P1_AT_S = 30 * 60   # = api agent_events.UNREACHABLE_P1_MIN
 UNREACHABLE_REPEAT_S = 7200
 LOGIN_STABLE_S = 1800
 READ_RELOGIN_S = 1800   # reads failing this long after a good login: the session counts as gone
+EMPTY_HOLD_S = UNREACHABLE_AFTER_S + 100   # < READ_RELOGIN_S, and the user was told by then that the account does not read
 REQUEST_CHECK_S = 0.5
 QUERY_EVERY_S = 1.0     # the order query while a send is settled (富邦's limit: 5 account queries a second)
 PARTIAL_QUIET_S = 3.0   # an in-session market IOC partly filled and unchanged this long is over
@@ -132,6 +135,7 @@ SESSION_LOST_EXIT = 7
 CLOSE_LEAD_S = 60       # no limit order rests this long before the session closes
 RUN_SILENT_S = 90       # a run nobody asked about this long is over: its process is gone
 LIST_EVERY_S = 10.0     # the order list while a limit order rests: a report can be missed
+ABSENT_AFTER_S = 150.0  # an order may take over a minute to be listed
 PULL_WAIT_S = 4.0       # a cancel's end is looked for this long
 PULL_AGAIN_S = 20.0
 RESTING_KEEP_S = 4 * 86400
@@ -394,7 +398,7 @@ TRANSIENT_RE = re.compile(r"連線限制|流量控管")
 KEY_REVOKED_EVENT, DROPPED_EVENTS = "304", ("300", "301")
 
 _FIELDS = ("seq_no", "order_no", "symbol", "expiry_date", "buy_sell", "lot", "after_lot", "filled_lot", "filled_money",
-           "status", "user_def", "error_message", "filled_no", "filled_price", "is_pre_order")
+           "status", "user_def", "error_message", "filled_no", "filled_price", "is_pre_order", "last_time")
 
 
 def _number(v):
@@ -417,6 +421,7 @@ class Session:
     def __init__(self):
         self.sdk = self.acct = self.quotes = None
         self.gone = None            # why this session is over: 'KEY_REVOKED' / 'dropped' / 'stuck'
+        self.opened_at = time.time()
         self.fill_at = 0.0          # the last fill on the account, anyone's
         self._followed = ()         # the orders whose reports are kept (follow); replaced whole, never changed in place
         self.wake = threading.Event()
@@ -617,7 +622,17 @@ def _login_reason(e):
 # ── reads ────────────────────────────────────────────────────────────────────
 
 class LotsDiffer(ReadFailed):
-    """A month's two lot columns differ: the round is skipped, never read as lots gone."""
+    """More lots of a month can be closed than it holds: neither column is believed, the round is skipped."""
+    code = "lots_differ"   # = lib/order_fubon.LOTS_DIFFER
+
+    def __init__(self, text, root):
+        super().__init__(text)
+        self.told = (f"富邦的{fubon_vault.product(root, 'zh')}口數對不上，先不送，對上再照訊號送。 / "
+                     f"Fubon’s {fubon_vault.product(root, 'en')} lot counts don’t match. Orders wait until they do.")
+
+
+class NoneListed(ReadFailed):
+    """No position and no margin where there were lots, and nothing says they were closed: the round is skipped."""
 
 
 class BothSides(RuntimeError):
@@ -677,10 +692,25 @@ def listed_contracts(s):
         return None
 
 
+_lots_logged = [None]
+
+
+def lots_read(raw):
+    """富邦's two lot counts as it lists them, a row each, for checking against its app. In the audit file when they change, so
+    that a read that makes no count (LotsDiffer) leaves them too."""
+    rows = [{"symbol": str(getattr(p, "symbol", "") or ""), "month": str(getattr(p, "expiry_date", "") or ""), "side": _name(getattr(p, "buy_sell", None)),
+             "orig_lots": _number(getattr(p, "orig_lots", None)), "tradable_lot": _number(getattr(p, "tradable_lot", None))} for p in raw]
+    if rows != _lots_logged[0]:
+        _lots_logged[0] = rows
+        guard.audit("positions_listed", venue="fubon", rows=rows)
+    return rows
+
+
 def position_rows(raw):
-    """One row per contract month out of 富邦's one per fill. Raises BothSides, LotsDiffer (what it means on
-    a real account is not measured: R4), and ReadFailed for a row that cannot be read."""
-    sides, cost = {}, {}
+    """One row per contract month out of 富邦's one per fill. `net`: orig_lots. `closable`: tradable_lot, where it is not the
+    same: what was closed since, or rests in a close, is in the one and not in the other (which is not measured: R4), so the lots
+    really held are between the two. Raises BothSides, LotsDiffer, and ReadFailed for a row that cannot be read."""
+    sides, can, cost = {}, {}, {}
     for p in raw:
         root = SYMBOLS.get(str(getattr(p, "symbol", "") or "").strip().upper())
         if root is None or getattr(p, "call_put", None) is not None:
@@ -697,12 +727,15 @@ def position_rows(raw):
         if lots is None or orig is None:
             raise ReadFailed(f"positions: a {pid} row has no lot count")
         lots, orig = int(lots), int(orig)
-        if lots != orig and not contracts.settled_by_time(contracts.ym(y, m)):
-            raise LotsDiffer(f"positions: {pid} reads {orig} lots held and {lots} tradable")
-        by = sides.setdefault(pid, {1: 0, -1: 0})
-        by[side] += lots
+        if contracts.settled_by_time(contracts.ym(y, m)):
+            orig = lots
+        elif lots > orig:
+            raise LotsDiffer(f"positions: {pid} reads {orig} lots held and {lots} tradable", pid[:3])
+        by, free = sides.setdefault(pid, {1: 0, -1: 0}), can.setdefault(pid, {1: 0, -1: 0})
+        by[side] += orig
+        free[side] += lots
         price, so_far = _number(getattr(p, "price", None)), cost.get(pid, 0.0)
-        cost[pid] = None if price is None or so_far is None else so_far + price * lots   # one unknown price: no average
+        cost[pid] = None if price is None or so_far is None else so_far + price * orig   # one unknown price: no average
     out = []
     for pid, by in sorted(sides.items()):
         if by[1] and by[-1]:
@@ -712,9 +745,41 @@ def position_rows(raw):
                             f"到富邦 app 平掉其中一邊。")
         net = by[1] - by[-1]
         if net:
+            free = can[pid][1 if net > 0 else -1]
             out.append({"root": pid[:3], "productid": pid, "net": net,
-                        "avg_cost": None if cost[pid] is None else cost[pid] / abs(net)})
+                        "avg_cost": None if cost[pid] is None else cost[pid] / abs(net),
+                        **({"closable": free} if free != abs(net) else {})})
     return out
+
+
+def closable(row):
+    """The lots a close of this month may name now."""
+    return abs(int(row["net"])) if row.get("closable") is None else int(row["closable"])
+
+
+def _closed_since(s, rows, at, own=False):
+    """Did orders that filled after `at` close what `rows` held? By a report, where this session read them, else 富邦's order list.
+    `own`: `rows` is what an entry of Blave's own sent at `at` filled (_BOUGHT): only the list, and only the other side's fills in it."""
+    if at <= 0:
+        return False
+    if s.fill_at >= at >= s.opened_at and not own:
+        return True
+    closed, now, real = {}, time.time(), tw_clock.corrected()
+    tod = lambda t: (t + 8 * 3600) % 86400  # noqa: E731
+    _count("orders")
+    for o in s.ask("orders", s.sdk.futopt.get_order_results, s.acct) or []:
+        row = _row(o)
+        m = re.match(r"(\d{2}):(\d{2}):(\d{2})", str(row["last_time"] or ""))
+        root, ym, lots = SYMBOLS.get(str(row["symbol"] or "").strip().upper()), str(row["expiry_date"] or ""), _number(row["filled_lot"])
+        if not m or root is None or not re.fullmatch(r"\d{6}", ym) or not lots:
+            continue
+        ago = (tod(real) - (int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3])) + 60) % 86400 - 60   # a time of day is all it gives
+        if own and (_name(row["buy_sell"]) == "Buy") == (rows[0]["net"] > 0):
+            continue
+        if ago <= now - at + 2:   # given to the second, cut off
+            code = contracts.prod_id(root, int(ym[:4]), int(ym[4:]))
+            closed[code] = closed.get(code, 0) + int(lots) * (1 if _name(row["buy_sell"]) == "Buy" else -1)
+    return all(-closed.get(r["productid"], 0) * (1 if r["net"] > 0 else -1) >= max(1, closable(r)) for r in rows)
 
 
 _SALT_RE = re.compile(r"[0-9a-f]{32}")
@@ -738,6 +803,25 @@ def _account_salt():
 
 
 _LAST = {}  # the newest positions read that went through, any path (the pre-send read included)
+_BOUGHT = {}   # {request id: {"productid", "net", "at", "noted"}}: what Blave's own entries filled and no positions read has shown. In SENT_PATH too
+
+
+def _bought_open():
+    """[{"productid", "net", "at": when the first of them went}], one per month."""
+    by = {}
+    for b in _BOUGHT.values():
+        have = by.setdefault(b["productid"], dict(b, net=0))
+        have.update(net=have["net"] + b["net"], at=min(have["at"], b["at"]))
+    return [b for b in by.values() if b["net"] and not _settled_only([b])]
+
+
+def _seen_bought(started):
+    """A read that began after them went through: it is _LAST that says what is held from here."""
+    old = [k for k, b in _BOUGHT.items() if b["noted"] <= started]
+    for k in old:
+        del _BOUGHT[k]
+    if old:
+        _save_told_or_log()
 
 
 def _settled_only(rows):
@@ -750,7 +834,9 @@ def read_positions(s, started=None):
     _count("positions")
     raw = [p for p in s.ask("positions", s.sdk.futopt_accounting.query_single_position, s.acct) or []
            if any(_number(getattr(p, k, None)) != 0 for k in ("orig_lots", "tradable_lot"))]   # a blank is no 0
-    if not raw and _LAST.get("held") and not _settled_only(_LAST.get("positions")):
+    out["lots_read"] = lots_read(raw)
+    held, bought = _LAST.get("held") and not _settled_only(_LAST.get("positions")), _bought_open()
+    if not raw and (held or bought):
         # success with an empty list is also what 富邦 answers when it has nothing to say: the margin read now, not the
         # one of up to MARGIN_S ago, tells a flat account from that
         margin = read_margin(s)
@@ -758,6 +844,13 @@ def read_positions(s, started=None):
             raise ReadFailed("positions: none listed, and the margin in use is not given")
         if margin["initial_margin"]:
             raise ReadFailed(f"positions: none listed, yet {margin['initial_margin']:.0f} of margin is in use")
+        # both may read empty for a while after a login, the lots still there. For good, it is believed: they may have been closed
+        # where the order list does not show it
+        since = _LAST.setdefault("empty_since", out["query_started_at"])
+        if out["query_started_at"] - since < EMPTY_HOLD_S and (
+                held and not _closed_since(s, _LAST.get("positions") or [], _LAST.get("query_started_at") or 0.0)
+                or bought and not all(_closed_since(s, [b], b["at"], own=True) for b in bought)):
+            raise NoneListed("positions: none listed and no margin in use, and no order that closed them")
         out.update(margin)
     out["positions"] = position_rows(raw)
     out["held"] = bool(raw)
@@ -768,6 +861,7 @@ def read_positions(s, started=None):
     out["account_masked"] = "****" + account[-4:] if len(account) > 4 else ("****" if account else "")
     _LAST.clear()
     _LAST.update(out)
+    _seen_bought(out["query_started_at"])
     return out
 
 
@@ -782,6 +876,8 @@ _KEY_FP = None
 
 def _write_snapshot(snap):
     snap["read_at"] = time.time()
+    if _LAST.get("held") and not snap.get("query_started_at"):
+        snap["held_at"] = _LAST.get("query_started_at")   # of the positions it carries (_carried)
     if _KEY_FP:
         snap["key_fp"] = _KEY_FP
     _atomic_write(OUT_PATH, snap)
@@ -802,6 +898,14 @@ class UserRefusal(ValueError):
     """A refusal worded for the user's order-failure card: answered without the exception name."""
 
 
+class CloseRefused(ValueError):
+    """A close there is nothing to send for; `code`: lib/order_fubon has the words."""
+
+    def __init__(self, code, contract, text):
+        super().__init__(text)
+        self.code, self.contract = code, contract
+
+
 class _NotSettled(Exception):
     pass
 
@@ -813,6 +917,7 @@ REJECTED = frozenset(("8481301", "8481308", "8481001", "8481771", "8481772", "84
 NOT_TRADABLE = frozenset(("8481402", SYMBOL_ERR))
 NO_FILL_TEXT = "穩定價格機制"   # the exchange's price-stabilising rule took the order off: an ordinary no-fill
 MAX_LOTS = 10   # 富邦's cap on one market order, day session; lib/order_fubon.max_lots holds the night's lower one
+NOT_HELD, TURNED, NOT_CLOSABLE = "not_held", "turned", "not_closable"   # CloseRefused; = lib/order_fubon's
 _UNTRADABLE = set()   # month codes 富邦 refused to know in this session: no entry into them until the next login
 # this process's last send, before its marker was written: its settle read is owed whatever the marker file says
 _SENT = {"at": 0.0}
@@ -833,6 +938,7 @@ class Sent:
         self.uncounted = False   # one of its fills came without a lot count: what the reports add up to is a floor
         self.user_def, self.lots, self.seq_no, self.order_no, self.raw = user_def, lots, None, None, None
         self.reports = collections.deque(maxlen=4000)   # (kind, row), the whole account's, since Session.follow
+        self.tag_seen = False   # _note_tag
 
     def know(self, row):
         self.seq_no = self.seq_no or str(row.get("seq_no") or "") or None
@@ -885,7 +991,8 @@ def _tags_today():
 
 
 def pick_contract(rows, root, intent, action, lots, listed, now=None, book_months=None):
-    """The month code to send, or ValueError — checked on a position read taken right before the send.
+    """The month code to send, or ValueError — checked on a position read taken right before the send. A close is cut to what can
+    be closed by the caller (closable): 富邦 refuses one of more whole.
 
     book_months: the 'YYYY-MM' months the caller's book holds for `root` (empty = none), or None (no book: the
     calendar decides, president_contracts.bot_rows). A month outside them is the user's own: never closed, never
@@ -899,12 +1006,12 @@ def pick_contract(rows, root, intent, action, lots, listed, now=None, book_month
                          f"one settles")
     if intent == "reduce":
         if not held:
-            raise ValueError(f"no open {root} position of the bot's — nothing to close")
+            raise CloseRefused(NOT_HELD, root, f"no open {root} position of the bot's — nothing to close")
         net = held[0]["net"]
         if action != ("sell" if net > 0 else "buy"):
-            raise ValueError(f"{held[0]['productid']} is {net:+d} — a {action} would add to it")
-        if lots > abs(net):
-            raise ValueError(f"closing {lots} of {held[0]['productid']} but only {abs(net)} held")
+            raise CloseRefused(TURNED, held[0]["productid"], f"{held[0]['productid']} is {net:+d} — a {action} would add to it")
+        if not closable(held[0]):
+            raise CloseRefused(NOT_CLOSABLE, held[0]["productid"], f"{held[0]['productid']} {net:+d}: none of it can be closed now")
         return held[0]["productid"]
     code = held[0]["productid"] if held else contracts.computed_near(root, now)
     if code not in (listed or {}).get(root, []):
@@ -1041,6 +1148,10 @@ def _execute(s, req, timeout, run):
         if run and code != run["contract"]:   # what the run filled is booked in one month
             run["over"] = "month"
             return {"status": "rejected", "code": RUN_OVER, "error": "the month rolled during this run — not sent", "symbol": code}
+        row = next((r for r in snap["positions"] if r["productid"] == code), {"net": 0})
+        if fields["intent"] == "reduce" and closable(row) < fields["qty"]:
+            guard.audit("close_cut", contract=code, lots=closable(row), net=row["net"], **fields)
+            fields["qty"] = closable(row)
         user_def = "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(6))
         order = _order(code, fields, user_def)
         if s.gone:
@@ -1055,7 +1166,8 @@ def _execute(s, req, timeout, run):
     except Exception as e:  # noqa: BLE001 — before the marker: nothing was sent
         err = redact(e)[:200] if isinstance(e, (UserRefusal, BothSides)) else _sanitize(e)
         guard.audit("order_error", error=err, **fields)
-        return {"status": "rejected", "error": err, "symbol": fields["symbol"]}
+        return {"status": "rejected", "error": err, "symbol": getattr(e, "contract", None) or fields["symbol"],
+                **({"code": e.code} if isinstance(e, (CloseRefused, LotsDiffer)) else {})}
 
     try:
         fubon_vault.mark_order_sent()
@@ -1071,6 +1183,15 @@ def _execute(s, req, timeout, run):
         except OSError as e:
             _log(f"client_tag book not written: {type(e).__name__}")
     sent = Sent(user_def, int(fields["qty"]))
+    told = Told(req=req.get("id"), root=fields["symbol"], contract=code, action=fields["action"], intent=fields["intent"],
+                lots=sent.lots, user_def=user_def, at=_SENT["at"], ends=contracts.closes_at(code) or _SENT["at"] + 15 * 3600,
+                before=[abs(row["net"]), closable(row)], sent=sent)
+    try:   # before it goes: the process may end with the line, and the next one looks for it by these
+        _keep_told(told)
+    except OSError as e:
+        err = f"the order's record was not written ({type(e).__name__}) — not sent"
+        guard.audit("order_error", error=err, contract=code, **fields)
+        return {"status": "rejected", "error": err, "symbol": code}
     deadline = time.time() + (timeout or max(5.0, float(req["expires_at"]) - time.time()))
     sent_at = time.time()
     try:
@@ -1080,7 +1201,14 @@ def _execute(s, req, timeout, run):
         end, qty, avg, err = "unknown", 0, 0.0, _sanitize(e)
     took = {"read_s": read_s, "report_s": round(time.time() - sent_at, 2)}   # what a request's time limit has to hold
     guard.audit("order_timing", contract=code, broker_status=end, **took, **fields)
-    base = {"symbol": code, "seqno": sent.seq_no or "", "ordno": sent.order_no or "", "broker_status": end, **took}
+    base = {"symbol": code, "seqno": sent.seq_no or "", "ordno": sent.order_no or "", "broker_status": end, "req": told.req,
+            "lots": sent.lots, **took}
+    _note_bought(told, qty)
+    if end in ("Filled", "Cancelled", "Failed", "Reserved"):
+        _note_tag(sent, [r for _kind, r in list(sent.reports)], "report")   # the list did not have it yet
+        _drop_told(told)
+    else:
+        s.track(sent)
     if end == "Reserved":
         guard.audit("order_error", error="taken as a pre-order for the next session, canceled", contract=code, **fields)
         return dict(base, status="rejected", from_broker=True, code="8481001", error="富邦把這筆單收成預約單，已撤掉")
@@ -1146,19 +1274,56 @@ def _look(s, sent, msg, code, deadline):
     return "unknown", 0, 0.0, msg
 
 
+def _note_tag(sent, rows, source):
+    """Writes down, once an order, whether 富邦 gives its user_def back as it was sent, the row told by its number alone. The word
+    only, no value and no number, and nothing is decided by it. Never raises."""
+    try:
+        for r in rows if not sent.tag_seen else ():
+            nos = [(own, str(r[k])) for own, k in ((sent.seq_no, "seq_no"), (sent.order_no, "order_no")) if own and r.get(k)]
+            if nos and nos[0][0] == nos[0][1]:
+                got = str(r.get("user_def") or "")
+                sent.tag_seen = True
+                guard.audit("fubon_tag_seen", tag="blank" if not got.strip() else "same" if got == sent.user_def else "different", source=source)
+                return
+    except Exception:  # noqa: BLE001 — a note, never worth an order
+        pass
+
+
 def _own_row(s, sent):
     """This order in 富邦's order list, or None. A row of status 4 with no order number is what a non-blocking send
-    leaves behind all day; a refusal (90) has no number either and is read."""
+    leaves behind all day; a refusal (90) has no number either and is read. One order may be listed in several rows, each a part
+    of its lots with a serial number of its own: they are read as one."""
     _count("orders")
-    for o in s.ask("orders", s.sdk.futopt.get_order_results, s.acct) or []:
-        row = _row(o)
-        if row["status"] is not None and int(row["status"]) == 4 and not row["order_no"]:
-            continue
-        if sent.mine(row):
-            sent.know(row)
-            sent.raw = o
-            return row
-    return None
+    rows = [(_row(o), o) for o in s.ask("orders", s.sdk.futopt.get_order_results, s.acct) or []]
+    rows = [(r, o) for r, o in rows if r["status"] is None or int(r["status"]) != 4 or r["order_no"]]
+    _note_tag(sent, [r for r, _o in rows], "list")
+    mark = lambda r: str(r["user_def"] or "").strip().lower()  # noqa: E731
+    # by number only where the row has no mark: 富邦 may use a number again on another day
+    # Its own mark in capitals or cut short is still its own (sent: 6 small letters and digits)
+    hits = [x for x in rows if (len(mark(x[0])) >= 4 and sent.user_def.startswith(mark(x[0])) if mark(x[0]) else sent.mine(x[0]))]
+    if not hits:
+        return None
+    sent.know(hits[0][0])
+    have = {id(o) for _r, o in hits}
+    hits += [(r, o) for r, o in rows if id(o) not in have and sent.order_no and str(r["order_no"] or "") == sent.order_no and not r["user_def"]]
+    by_no = {}
+    for r, o in hits:   # the same serial number twice is the same part twice
+        no = str(r["seq_no"] or id(o))
+        if no not in by_no or (_number(r["filled_lot"]) or 0) > (_number(by_no[no][0]["filled_lot"]) or 0):
+            by_no[no] = (r, o)
+    parts = list(by_no.values())
+    live = next((x for x in parts if x[0]["status"] is None or int(x[0]["status"]) not in (30, 40, 50, 90)), None)
+    sent.raw = (live or parts[0])[1]
+    if len(parts) == 1:
+        return parts[0][0]
+    row = dict((live or parts[0])[0])
+    for k in ("lot", "after_lot", "filled_lot", "filled_money"):
+        each = [_number(r[k]) for r, _o in parts]
+        row[k] = None if None in each else sum(each)
+    if not live:
+        ends = {int(r["status"]) for r, _o in parts}
+        row["status"] = ends.pop() if len(ends) == 1 else 30
+    return row
 
 
 def _in_session():
@@ -1231,6 +1396,132 @@ def _take_back(s, sent):
     if done or (row is not None and int(row["status"] or 0) in (30, 90)):
         return "Reserved", 0, 0.0, ""
     return "unknown", 0, 0.0, "a pre-order that could not be canceled"
+
+
+# ── market orders whose end was not known when they were answered ─────────────
+class Told:
+    """One of them, in SENT_PATH from before it went out until 富邦's order list has told: `filled` lots once `state` is "done".
+    "absent": a list read ABSENT_AFTER_S after the send does not have it. "lost": its session is over, and no list from it had it.
+    A list that does not read says nothing. `before`: the month's lots and closable lots, read right before the send. `req`: the
+    request's id, by which manager/reconciler finds it."""
+    KEPT = ("req", "root", "contract", "action", "intent", "lots", "user_def", "at", "ends", "before", "state", "filled", "listed_at")
+
+    def __init__(self, sent=None, **kw):
+        self.state, self.filled, self.listed_at = "out", 0, 0.0
+        self.__dict__.update(kw)
+        self.sent = sent or Sent(self.user_def, self.lots)
+        self.asked, self.still = 0.0, None
+
+    def row(self):
+        return {**{k: getattr(self, k) for k in self.KEPT}, "order_no": self.sent.order_no, "seq_no": self.sent.seq_no}
+
+
+_TOLD = {}   # {req: Told}
+
+
+def _note_bought(o, qty):
+    """`qty` lots of the entry `o` are filled: held, until a positions read says otherwise."""
+    if o.intent == "entry" and qty:
+        _BOUGHT[o.req] = {"productid": o.contract, "net": qty if o.action == "buy" else -qty, "at": o.at, "noted": time.time()}
+
+
+def _save_told_or_log():
+    try:
+        _save_told()
+    except OSError as e:   # it stays on file as it was: read again by the next process, and nobody waits for it
+        _log(f"order record not written ({type(e).__name__})")
+
+
+def _save_told():
+    now = time.time()
+    for k in [k for k, o in _TOLD.items() if now - o.at > RESTING_KEEP_S]:
+        del _TOLD[k]
+    _atomic_write(SENT_PATH, {"at": now, "key_fp": _KEY_FP, "orders": [o.row() for o in _TOLD.values()], "bought": _BOUGHT})
+
+
+def _keep_told(o):
+    _TOLD[o.req] = o
+    try:
+        _save_told()
+    except OSError:
+        del _TOLD[o.req]
+        raise
+
+
+def _drop_told(o):
+    _TOLD.pop(o.req, None)
+    _save_told_or_log()
+
+
+def _load_told(s, bound_key):
+    _TOLD.clear()
+    _BOUGHT.clear()
+    try:
+        doc = load_json(SENT_PATH, encoding="utf-8")
+        if doc.get("key_fp") == bound_key:
+            _BOUGHT.update({k: {"productid": str(b["productid"]), "net": int(b["net"]), "at": float(b["at"]), "noted": float(b["noted"])}
+                            for k, b in (doc.get("bought") or {}).items() if time.time() - float(b["at"]) <= CARRY_MAX_S})
+        for r in doc["orders"] if doc.get("key_fp") == bound_key else []:
+            nos = {k: r.pop(k) for k in ("order_no", "seq_no")}
+            o = Told(**r)
+            o.sent.order_no, o.sent.seq_no = nos["order_no"], nos["seq_no"]
+            _TOLD[o.req] = o
+            if o.state != "done":
+                s.track(o.sent)
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
+        _log(f"the record of market orders does not read ({type(e).__name__}) — the account tells what became of them")
+
+
+def _look_told(s):
+    """One look at 富邦's list for each order not told of yet. → an entry filled that no positions read has shown: read them now."""
+    found = False
+    for o in list(_TOLD.values()):
+        now = time.time()
+        over = now >= o.ends + fubon_vault.ORDER_SETTLE_S
+        if o.state in ("done", "lost") or o.state == "absent" and over or s.gone or now - o.asked < (LIST_EVERY_S if now - o.at < 900 else POLL_S):
+            continue
+        o.asked, was = now, (o.state, o.filled)
+        try:
+            row = _own_row(s, o.sent)
+        except Exception as e:  # noqa: BLE001
+            _log(f"order list not read: {_sanitize(e)}")
+            continue
+        qty, _avg, _status, counted = o.sent.filled(row)
+        status = None if row is None or row["status"] is None else int(row["status"])
+        if qty > o.lots:
+            guard.audit("order_overfill_listed", contract=o.contract, lots=o.lots, fill_qty=qty)
+            o.state = "lost"   # not a count to book by
+        elif row is None and not qty:
+            if over:
+                o.state = "lost"
+            elif now - o.at >= ABSENT_AFTER_S:
+                o.state = "absent"
+        elif qty >= o.lots or counted and (over or status in (30, 40, 90)):
+            o.state = "done"
+        elif counted and status == 10 and qty and _in_session():   # a market IOC with a part filled: over once it stays so
+            if o.still == qty:
+                o.state = "done"
+            o.still = qty
+        o.filled, o.listed_at = qty, now
+        if (o.state, o.filled) != was:
+            if o.state in ("done", "lost"):
+                s.untrack(o.sent)
+            guard.audit("order_looked_up", contract=o.contract, lots=o.lots, fill_qty=qty, action=o.action, state=o.state)
+            if o.state != "lost":
+                _note_bought(o, qty)
+            snap = _PUB["snap"] or {}
+            if o.req in _BOUGHT and snap.get("ok") and not snap.get("held"):
+                # before it is told below: the flat account published until now is not one to book the fill against
+                found = True
+                _publish({"ok": False, "waiting": "session", "positions": [], "error": "讀不到富邦帳戶，重試中 / Can’t read the Fubon account, retrying"})
+            try:
+                _save_told()
+            except OSError as e:
+                o.state = was[0]
+                _log(f"order record not written ({type(e).__name__})")
+    return found
 
 
 # ── limit orders that rest: the entry side of lib/execute's chase ────────────
@@ -1872,6 +2163,17 @@ def _halted():
     return guard.hand_wired_halted(venue_traits.FUBON)
 
 
+def _book_open():
+    """Blave holds lots here by the last round's record; without one, any the last account read showed."""
+    try:
+        doc = load_json(os.path.join(WORKSPACE, guard.p("manager/last_reconcile.json", guard.hand_wired_owner(venue_traits.FUBON))),
+                        encoding="utf-8")
+        book = doc["ledger"]
+        return any((book.get(root) or {}).get("qty") or (book.get(root) or {}).get("size") for root in contracts.ROOTS)
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        return any(r.get("net") for r in _last_positions() if isinstance(r, dict))
+
+
 def retry_wait_s(failures):
     return LOGIN_RETRY_S[failures - 1] if failures <= len(LOGIN_RETRY_S) else LOGIN_RETRY_LONG_S
 
@@ -1889,9 +2191,9 @@ def next_announce_at(since, announced_at):
 
 
 def _announce_if_due(st, now, code):
-    """exchange_unreachable for this streak when due (never while HALT is set). True when it went out."""
+    """exchange_unreachable for this streak when due; paused, only while Blave still holds lots. True when it went out."""
     at = next_announce_at(st["since"], st["announced_at"])
-    if at is None or now < at or _halted():
+    if at is None or now < at or (_halted() and not _book_open()):
         return False
     events.emit("exchange_unreachable", venue="fubon", minutes=int((now - st["since"]) // 60), code=code, kind="transient")
     st["announced_at"] = now
@@ -2156,7 +2458,7 @@ def _carried(bound_key, now):
     if isinstance(snap.get("queries"), dict) and snap["queries"].get("date") == _taipei_day(now):
         _COUNT.update(snap["queries"])
     if snap.get("positions") and now - float(snap.get("read_at") or 0) <= CARRY_MAX_S:
-        _LAST.update(positions=snap["positions"], held=True)
+        _LAST.update(positions=snap["positions"], held=True, query_started_at=snap.get("held_at") or snap.get("query_started_at") or 0.0)
 
 
 def _serve(c):
@@ -2169,6 +2471,7 @@ def _serve(c):
     try:
         s = _login_with_retry(c, bound_key, outage)
         _load_resting(s, bound_key)
+        _load_told(s, bound_key)
         return _run(s, bound_key, outage)
     except (SystemExit, KeyboardInterrupt) as e:
         on_request = isinstance(e, KeyboardInterrupt) or not e.code
@@ -2209,7 +2512,7 @@ def _run(s, bound_key, outage):
     login_at, cur = time.time(), None   # cur: the last published read
     confirm = None    # (positions, read time) the next read must match; "done" once published
     next_read_at, fail_since, log_at, seen_fill = 0.0, None, 0.0, 0.0
-    early_at = None
+    early_at, moved = None, False   # moved: the lots changed since the margin was read
     while True:
         if _STOP.is_set():
             return 0
@@ -2240,6 +2543,8 @@ def _run(s, bound_key, outage):
                 want.discard("positions")   # none before it: it would start inside a send's settle window
                 if now >= early_at:
                     want.add("positions")
+            if moved and not want:
+                want.add("margin")
         if want:
             try:
                 part = (read_account(s) if len(want) == 2 else read_positions(s) if "positions" in want
@@ -2257,10 +2562,10 @@ def _run(s, bound_key, outage):
                 if now - fail_since >= READ_RELOGIN_S and not isinstance(e, BothSides):
                     s.gone = "dropped"
                     continue
-                if isinstance(e, LotsDiffer) or TRANSIENT_RE.search(str(e)) or retryable(e):   # clears by itself: the reconciler skips the round
+                if isinstance(e, (LotsDiffer, NoneListed)) or TRANSIENT_RE.search(str(e)) or retryable(e):   # clears by itself: the reconciler skips the round
                     _announce_if_due(outage, now, "session")
                     _publish({"ok": False, "waiting": "session", "positions": (cur or {}).get("positions") or _last_positions(),
-                              "error": f"富邦暫時讀不到帳戶，自動重試中（{_sanitize(e)}）"})
+                              "error": e.told if isinstance(e, LotsDiffer) else f"讀不到富邦帳戶，重試中（{_sanitize(e)}） / Can’t read the Fubon account, retrying"})
                 else:
                     _publish({"ok": False, "positions": (cur or {}).get("positions") or _last_positions(),
                               "error": redact(e)[:200] if isinstance(e, BothSides) else _sanitize(e),
@@ -2269,6 +2574,8 @@ def _run(s, bound_key, outage):
                 fail_since = None
                 _note_recovered(outage, time.time())
                 fresh = dict(cur or {}, **part, ok=True, error=None, currency="TWD")
+                rows_of = lambda x: [(r["productid"], r["net"]) for r in (x or {}).get("positions") or []]  # noqa: E731
+                moved = "margin_read_at" not in part and (moved or rows_of(fresh) != rows_of(cur))
                 if "positions" in part:
                     early_at = _settle_at() if fresh["query_started_at"] < _SENT["at"] + fubon_vault.ORDER_SETTLE_S else None
                 if confirm != "done":
@@ -2286,12 +2593,16 @@ def _run(s, bound_key, outage):
         before = _SENT["at"]
         served = serve_requests(s)
         _tend(s)
+        found = _look_told(s)
         if served and confirm == "done" and cur and _LAST.get("query_started_at", 0) > float(cur.get("query_started_at") or 0):
+            moved = moved or _LAST.get("positions") != cur.get("positions")
             cur = dict(cur, **_LAST)   # a pre-send read is a positions read like any other
             _publish(cur)
         if _SENT["at"] > before:
             early_at = _settle_at()   # one read once it has settled, in place of an earlier send's or a fill's
             seen_fill = s.fill_at
+        if found:
+            early_at = min(early_at or float("inf"), _settle_at())
         if os.path.exists(REFRESH_FLAG):
             try:
                 os.remove(REFRESH_FLAG)

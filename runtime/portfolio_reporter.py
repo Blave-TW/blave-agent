@@ -1397,11 +1397,21 @@ def _book_may_miss_fill(account):
     return isinstance(doc, dict) and bool(doc.get("rows"))
 
 
+def last_reconcile(account=""):
+    """The account's last reconcile snapshot, None = none yet, or the one there is of the exchange or account it left
+    (command_listener._leave_snapshot): the file stays for the reconciler's own guard, the pages must not take its book
+    for the new account's."""
+    last = _read_json(os.path.join(WORKSPACE, p("manager/last_reconcile.json", account)))
+    left = _read_json(os.path.join(_account_state(account), "last_reconcile_left.json"))
+    ts = left.get("ts") if isinstance(left, dict) else None
+    return None if ts and isinstance(last, dict) and last.get("ts") == ts else last
+
+
 def _book_reads_empty(account):
     """(the page finds no position in the book of the account's last snapshot, that book holds spot). The page counts
     no spot row (trade.js trUbPositions), and the close sells the spot the book has (manager/flatten._flatten_spot). No
     snapshot or no book is not empty: the page says it could not read."""
-    last = _read_json(os.path.join(WORKSPACE, p("manager/last_reconcile.json", account)))
+    last = last_reconcile(account)
     book = last.get("ledger") if isinstance(last, dict) else None
     if not isinstance(book, dict):
         return False, False
@@ -2500,7 +2510,7 @@ def trade_accounts(vens, freeze=True, cfg=None, machine_halted=False, stopped=No
             # this account's own close (close_all {account}, an unbind): flatten --account writes it here
             "last_flatten": _small_json(os.path.join(WORKSPACE_STATE, "accounts", a, "last_flatten.json")),
             # its reconciler's snapshot (manager/accounts/<id>/ for an added one); None = not read yet
-            "last_reconcile": _read_json(os.path.join(WORKSPACE, p("manager/last_reconcile.json", a))),
+            "last_reconcile": last_reconcile(a),
             # the top-level fields of the same names, this account's own (the top-level ones are the original
             # account's): its close-then-unbind, its orders of unknown outcome, its deferred paper closes
             # (paper is only ever the original account: [] for an added one). signals_frozen is the
@@ -3272,7 +3282,7 @@ def build_report(reporter=None):
         cfg = None
     hb = _mtime(os.path.join(WORKSPACE_STATE, "heartbeat", "reconciler"))
     life = last_sign_of_life(WORKSPACE_STATE)
-    last = _read_json(os.path.join(WORKSPACE, "manager", "last_reconcile.json"))
+    last = last_reconcile()
     sched = scheduled_strategies()
     vens = venues()
     vens_unread = _venues_unread

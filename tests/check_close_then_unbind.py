@@ -16,6 +16,7 @@ Run: cd blave-agent && python tests/check_close_then_unbind.py
 import atexit
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -557,13 +558,25 @@ UNBIND_ENV["fubon"], SYM["fubon"] = ["fubon_api_key", "fubon_ca_password", "fubo
 import venue_traits as rt_traits  # noqa: E402
 with open(path("lib", "venue_traits.py"), encoding="utf-8") as f:
     lib_traits = f.read()
-lit = lib_traits.replace("\n_FUBON_READ = False\n_FUBON_MODES = ()\n", "\n_FUBON_READ = True\n_FUBON_MODES = ()\n")
-check(lit != lib_traits, "富邦只開可讀")
+
+
+def with_switches(read, modes):
+    """(lib/venue_traits.py with 富邦's two switches set, how many places): whichever way they ship."""
+    return re.subn(r"\n_FUBON_READ = (?:True|False)\n_FUBON_MODES = \((?:\"futures\",)?\)\n", f"\n_FUBON_READ = {read}\n_FUBON_MODES = {modes}\n", lib_traits)
+
+
+def fubon_row(read, modes):
+    ns = {"__name__": "venue_traits_lit", "__file__": rt_traits.__file__}
+    exec(with_switches(read, modes)[0], ns)
+    return ns["TRAITS"]["fubon"]
+
+
+lit, _n = with_switches(True, "()")
+check(_n == 1, "富邦只開可讀")
 with open(path("lib", "venue_traits.py"), "w", encoding="utf-8") as f:
     f.write(lit)
-_ns, _shut = {"__name__": "venue_traits_lit", "__file__": rt_traits.__file__}, rt_traits.TRAITS["fubon"]
-exec(lit, _ns)
-rt_traits.TRAITS["fubon"] = _ns["TRAITS"]["fubon"]
+SHIPPED = rt_traits.TRAITS["fubon"]
+rt_traits.TRAITS["fubon"] = fubon_row(True, "()")
 
 
 def read_only(v):
@@ -591,8 +604,10 @@ halts = [f for _d, _s, fs in os.walk(path("state")) for f in fs if f == "HALT"]
 check(ack == "close_then_unbind=capital_manual" and not LAUNCHES and marker() is None and not halts, f"…多帳戶時也一樣,那個帳戶也不暫停 ({ack}, {halts})")
 with open(path("lib", "venue_traits.py"), "w", encoding="utf-8") as f:
     f.write(lib_traits)
-rt_traits.TRAITS["fubon"] = _shut
-check(pr.manual_close_venues({"fubon": {}}) == [], "…可讀關著時那一家沒有這一條")
+for _why, _row in (("兩個都關", (False, "()")), ("可讀、下單都開", (True, '("futures",)'))):
+    rt_traits.TRAITS["fubon"] = fubon_row(*_row)
+    check(pr.manual_close_venues({"fubon": {}}) == [], f"…{_why}:那一家沒有這一條")
+rt_traits.TRAITS["fubon"] = SHIPPED
 
 # ── idempotent while running ─────────────────────────────────────────────────
 setup(["fakex"], True, {"fakex": 0.002})

@@ -61,6 +61,7 @@ venue_traits.hand_keyed = lambda: False
 # ── 0. the gate off ──────────────────────────────────────────────────────────
 FB = venue_traits.FUBON
 ROW = venue_traits.TRAITS[FB]
+ROW.update(hand_wired=False, native_units=False, verified_modes=())   # shut, whichever way the switches ship
 from manager import reconciler  # noqa: E402
 check(FB not in reconciler._HAND_WIRED, "gate off: the reconciler routes no 富邦 block")
 old = subprocess.run([sys.executable, "-c", "import sys\nsys.path.insert(0, sys.argv[1])\nfrom lib import venue_traits as t\n"

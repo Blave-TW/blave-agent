@@ -73,6 +73,9 @@ Rules (the same as the references):
   a chat update — are the lock's whole reason: the one that does not get it prints
   {"outcome": "stopped", "locked": true} and writes nothing at all (no status, no
   hold), so the running one's status is never overwritten.
+- A KuCoin integration written on this machine (lib/order_kucoin.py or lib/account_kucoin.py that is no
+  official version) with a KuCoin key in .env → "stopped", reason "kucoin_self_wired", for plan and apply,
+  --allow or not (kucoin_self_wired).
 - VERSION last, only if everything succeeded.
 - Tamper checks: the clone must be at --expect-head with the official origin,
   and every official file (VERSION included) must match that commit's own blob
@@ -894,6 +897,24 @@ def plan(clone, workspace, paths):
     return {"old_official": old_official, "changed_here": changed_here, "missing": missing}
 
 
+KUCOIN_LIBS = ("lib/order_kucoin.py", "lib/account_kucoin.py")
+KUCOIN_KEY_RE = re.compile(r"""^[ \t]*(?:export[ \t]+)?KUCOIN(?:__A\d+)?_API_KEY[ \t]*=[ \t]*["']?[^\s"'#]""", re.M)
+
+
+def kucoin_self_wired(workspace, changed_here):
+    """A KuCoin integration written on this machine, with a key: replaced, its positions could not be closed from here any
+    more. A .env that is there and cannot be read counts as one with a key."""
+    if not set(KUCOIN_LIBS) & set(changed_here):
+        return False
+    try:
+        with open(os.path.join(workspace, ".env"), encoding="utf-8-sig", errors="replace") as f:
+            return bool(KUCOIN_KEY_RE.search(f.read()))
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", choices=("plan", "apply"))
@@ -965,6 +986,8 @@ def _run(a, clone, workspace, result):
     result["restart_pending"] = pending
     p = plan(clone, workspace, paths)
     result.update(p)
+    if kucoin_self_wired(workspace, p["changed_here"]):   # --allow does not change it
+        raise Stop("kucoin_self_wired")
     # What will actually be written. plan cannot know --allow yet, so it
     # answers for the case the agent normally runs — every changed-here file
     # replaced. apply knows, and a file the user asked to keep is never

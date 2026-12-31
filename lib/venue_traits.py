@@ -79,14 +79,20 @@ Protective orders, read by lib.venue_wiring.resize_protection:
                      stop, tick on_each before each venue call, raise on failure. The
                      venues that close the whole position (closePosition, closeFraction,
                      close / auto_size, Full) leave it out
-  stops_follow_book  (CoinW) a stop-loss / take-profit closes its own quantity too, and Blave's is
+  stops_follow_book  (CoinW, KuCoin) a stop-loss / take-profit closes its own quantity too, and Blave's is
                      sized to what its book holds on that side, not to the leg: each round
                      resize_protection hands lib/order_<id>.resize_protective_orders the book's
                      quantity (book_qty=). Never together with fixed_qty_stops
+  shrinks_paused     (KuCoin) while orders are held a stop larger than Blave's part is made smaller
+                     (lib/order_<id>.shrink_paused, a cancel and a new one: an order there cannot be changed), and
+                     its notice says so (lib.venue_wiring._own_stop_words)
   stop_ids           the client id a stop-loss / take-profit of Blave's carries on the exchange's
                      open list (a regex, whole): lib.venue_wiring.own_stops_standing tells it from
                      the user's by that. A venue told some other way ships own_stops_standing(env,
                      symbol, side) in its order lib; neither = not to be told
+
+  close_in_parts     (KuCoin) one market order may fill less than was asked, or be capped: a close the user asked for goes out
+                     order after order, each one in the book before the next leaves
 
 Symbols, read by lib/portfolio._order_symbol:
   renames_stocks     its US stock perps have another name than the strategies' (NCSKNVDA2USD-USDT for
@@ -115,11 +121,11 @@ FUBON = "fubon"
 # not read, not flattened, not routed (lib.venue_wiring.hand_wired_venue).
 _SINOPAC_MODES = ("futures",)
 _SINOPAC_FUTURES = "futures" in _SINOPAC_MODES
-# 富邦 futures, desktop only (富邦 takes logins from Taiwan IPs alone). Three switches, all shut until its real-account runs,
-# each filled in both copies. _FUBON_READ: bindable, its worker logs in, the account is read and shown; no order leaves and
+# 富邦 futures, desktop only (富邦 takes logins from Taiwan IPs alone). Real-account run 2026-12-31: one lot bought and closed.
+# Three switches, each filled in both copies. _FUBON_READ: bindable, its worker logs in, the account is read and shown; no order leaves and
 # it stays dormant() for everything that sends. _FUBON_MODES: orders too; it says nothing while _FUBON_READ is False.
-_FUBON_READ = False
-_FUBON_MODES = ()
+_FUBON_READ = True
+_FUBON_MODES = ("futures",)
 # 限價追價 for its entries (lib/order_fubon.LimitRun), once _FUBON_MODES is on. Shut: an entry is one market order, as before
 _FUBON_CHASE = False
 
@@ -238,6 +244,26 @@ TRAITS = {
         "closes_any_lot": True,
         # takes no order around each funding settlement (lib/order_coinw.settle_hold_until)
         "settle_window": True,
+    },
+    # USDT-margined perps of a CLASSIC account. verified_modes lists the MARGIN modes whose real-account run passed
+    # (tests/live_kucoin_verify.py, 2026-12-30: both, each one-way and hedge). Both or neither: with one, the other is
+    # refused and there is no line that says why. The desktop and the cloud machine read this one cell; from a cloud
+    # machine's address one-way cross was run (K1-K6), isolated and hedge were not.
+    "kucoin": {
+        "verified_modes": ("cross", "isolated"),
+        "reference": "references/exchange-connect.md",
+        "label": "KuCoin",
+        # assetClass (2026-12-29: 502 coins, 205 stocks, 6 metals, 3 commodities). PAXG and XAUT are metals there and coins
+        # on Binance: only a stock is comparable
+        "instrument_class": "stock",
+        # PEPE, FLOKI, LUNC, SHIB and XEC are one coin each there and 1000 on Binance; two more names are another price (measured 2026-12-29)
+        "binance_name_gate": True,
+        "binance_price_band": 0.05,
+        "stops_follow_book": True,
+        "shrinks_paused": True,
+        # its own prefix: `rc` + 18 digits is what a restart cancels as left behind (lib/guard)
+        "stop_ids": r"blsl\d{18}",
+        "close_in_parts": True,
     },
     # Hyperliquid (spec hyperliquid-trading v9 §4.2, §4.3, §5.2): main-dex USDC perps, one-way only. verified_modes
     # lists ACCOUNT modes (userAbstraction "disabled" = standard, "unifiedAccount" = unified), one only once its

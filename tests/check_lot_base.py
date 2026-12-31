@@ -72,6 +72,13 @@ def coinw(m, s, lot):
     m.acct.instrument = lambda v: row
 
 
+def kucoin(m, s, lot):
+    row = {"baseCurrency": {"BTC": "XBT"}.get(s[:-4], s[:-4]), "multiplier": lot, "tickSize": 0.1, "status": "Open", "marketStage": "NORMAL",
+           "assetClass": "CRYPTO", "maxLeverage": 100, "maxOrderQty": 1000000, "marketMaxOrderQty": 1000000}
+    m.acct.contracts = lambda: m.acct._contracts["rows"]
+    m.acct._contracts["rows"] = {f"{row['baseCurrency']}USDTM": row}
+
+
 # venue: [(symbol, one step in coin, what the venue's reply says)]
 EXPECT = {
     okx: [("BTCUSDT", "0.0001", "0.01", "0.01"), ("DOGEUSDT", "10", "1000", "0.01")],
@@ -84,6 +91,7 @@ EXPECT = {
     hyperliquid: [("BTCUSDT", "0.00001", 5), ("1000PEPEUSDT", "1", 0)],
     stockcoin: [("BTCUSDT", "0.0001")],
     coinw: [("BTCUSDT", "0.001", 0.001), ("1000PEPEUSDT", "1000", 1000.0)],
+    kucoin: [("BTCUSDT", "0.001", 0.001), ("PEPEUSDT", "10000", 10000)],
 }
 
 

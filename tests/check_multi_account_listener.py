@@ -250,8 +250,10 @@ check(isinstance(r, ValueError) and snap() == before, "A3 …nor replace an adde
 r = run("credentials", {"venue": "okx", "env": OKX("o-key-3"), "account": "new", "name": "B"})
 check(isinstance(r, dict) and r.get("account") == "okx__a3", "A4 a second added account gets the next id", r)
 env_before = open(P(".env")).read()
+write("manager/accounts/okx__a2/last_reconcile.json", {"ts": 1})
 r = run("credentials", {"venue": "okx", "env": {**OKX("o-key-1"), "OKX_SECRET_KEY": "s2"}, "account": "okx__a2"})
 env_after = open(P(".env")).read()
+check(pr.last_reconcile("okx__a2") == {"ts": 1}, "A5 …its snapshot stays")
 check(isinstance(r, dict) and r.get("account") == "okx__a2" and "OKX__A2_SECRET_KEY=s2" in env_after
       and [l for l in env_after.splitlines() if not l.startswith("OKX__A2_")]
       == [l for l in env_before.splitlines() if not l.startswith("OKX__A2_")],
@@ -265,7 +267,14 @@ check(isinstance(r, dict) and (read("state", "accounts", "okx__a3", "HALT") or {
       "A5 …another exchange account on one added before 1.1.200 (account_added pause): kept as written", r)
 os.remove(P("state", "accounts", "okx__a3", "HALT"))   # started
 os.remove(P("state", "accounts", "okx__a3", "USER_PAUSE"))
+write("manager/accounts/okx__a3/last_reconcile.json", {"ts": 1})
+write("manager/last_reconcile.json", {"ts": 1})
 r = run("credentials", {"venue": "okx", "env": OKX("o-key-3"), "account": "okx__a3"})
+check(pr.last_reconcile("okx__a3") is None and pr.last_reconcile("okx__a2") == pr.last_reconcile() == {"ts": 1}
+      and read("manager", "accounts", "okx__a3", "last_reconcile.json") == {"ts": 1},
+      "A5 …another exchange account under the id: the previous one's snapshot goes, no other account's does")
+os.remove(P("manager", "last_reconcile.json"))
+os.remove(P("manager", "accounts", "okx__a2", "last_reconcile.json"))
 check(isinstance(r, dict) and (read("state", "accounts", "okx__a3", "HALT") or {}).get("source") == "reconciler"
       and not os.path.exists(P("state", "HALT")),
       "A5 …another exchange account under the id: that account paused (automatic), not the machine", r)

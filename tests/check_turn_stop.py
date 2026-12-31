@@ -948,6 +948,15 @@ _by_name = [n for n in sorted(os.listdir(os.path.join(ROOT, "tests"))) if n.ends
             and re.search(r"""["'](?:pkill|killall)["']""", open(os.path.join(ROOT, "tests", n), encoding="utf-8").read())]
 check("no test ends processes by name", _by_name == [], _by_name)
 turn_stop.HOLD_MAX_S = 120
+# …a close is held for longer, nothing else is: it may wait for another conversation's orders, then for a settlement
+_CLOSES = {"close_symbol", "stop_strategy", "manager/flatten", "close_all"}
+_named = ("close_symbol", "stop_strategy", "manager/flatten", "close_all", "update_workspace", "seed_ledger", "reconciler.py", "capital_worker", "president_worker",
+          "lib/order_x", "lib.execute", "lib/venue", "lib/portfolio", "from lib import venue", "order_okx")
+_held = {n: turn_stop._hold_max([turn_stop.money_label(n), "order script"]) for n in _named}
+check("Codex hold: only a close's is longer", _held == {n: turn_stop.CLOSE_HOLD_MAX_S if n in _CLOSES else 120 for n in _named}
+      and turn_stop._hold_max(["order script"]) == turn_stop._hold_max([turn_stop.UNSEEN]) == 120, _held)
+_rule = re.search(r"at least (\d+) ms \(`manager/flatten\.py`: at least (\d+) ms", re.sub(r'"\n\s*"', "", open(os.path.join(ROOT, "runtime", "agent_turn.py"), encoding="utf-8").read()))
+check("…for as long as the agent is told to let the longest of them run", bool(_rule) and turn_stop.CLOSE_HOLD_MAX_S * 1000 == max(map(int, _rule.groups())), _rule and _rule.groups())
 
 # ── 8b. the hold runs on the clock (re-audit cc37d71 N1) ────────────────────
 # A sweep that takes 2 s (ps hitting its timeout) every time: pings still come about every second
@@ -990,8 +999,22 @@ async def _clock_run():
 
 with contextlib.redirect_stderr(io.StringIO()):
     _t0 = asyncio.run(_clock_run())
-turn_stop.kill_tree, turn_stop.HOLD_MAX_S = _real_kt, 120
 _release = next((t for t, h in _calls if not h), None)
+_label, _first = ["close_symbol"], (_release, _t0, list(_cs.pings))
+_calls.clear()
+def _quick_kill_tree(root=None, hold_engine=False):
+    _calls.append((time.monotonic(), hold_engine))
+    return [], (list(_label) if hold_engine else [])
+turn_stop.kill_tree, turn_stop.HOLD_MAX_S, turn_stop.CLOSE_HOLD_MAX_S = _quick_kill_tree, 1.0, 3.0
+_spans = []
+for _label[0] in ("close_symbol", "reconciler.py"):
+    _calls.clear()
+    with contextlib.redirect_stderr(io.StringIO()):
+        _t1 = asyncio.run(_clock_run())
+    _spans.append(next((t for t, h in _calls if not h), _t1 + 99) - _t1)
+check("…a close past HOLD_MAX_S is still held, up to its own; any other lets go as before", 2.9 <= _spans[0] < 4.5 and _spans[1] < 2.0, [round(x, 1) for x in _spans])
+turn_stop.kill_tree, turn_stop.HOLD_MAX_S, turn_stop.CLOSE_HOLD_MAX_S = _real_kt, 120, 480
+_release, _t0, _cs.pings = _first
 _gaps = [b - a for a, b in zip([_t0] + _cs.pings, _cs.pings)]
 check("hold on the clock: a 3 s hold with 2 s sweeps lets go within ~6 s",
       _release is not None and _release - _t0 < 7.0, None if _release is None else round(_release - _t0, 1))

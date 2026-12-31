@@ -1,4 +1,4 @@
-"""A TW broker added beside another exchange (`capital__a3`, `sinopac__a3`, `president__a3`) is closed the way the
+"""A TW broker added beside another exchange (`capital__a3`, `sinopac__a3`, `president__a3`, `fubon__a3`) is closed the way the
 machine's only account is: every lookup by broker takes venue_of(the account id).
 
 Each broker runs as the only account and as an added one. The real manager/flatten.py, lib/portfolio, lib/<broker>_vault
@@ -14,14 +14,18 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BROKERS = {"capital": ("TM2611", "TM2611", "capital_api_key=1\ncapital_password=2\n"),
            "sinopac": ("TMF", "TMFK6", "sinopac_api_key=1\nsinopac_secret_key=2\n"),
-           "president": ("TMF", "TMFK6", "president_account=1\npresident_password=2\n")}
+           "president": ("TMF", "TMFK6", "president_account=1\npresident_password=2\n"),
+           "fubon": ("TMF", "TMFK6", "fubon_api_key=x\nfubon_ca_password=x\nfubon_person_id=x\nfubon_ca_path=x.pfx\n")}
 ACCOUNT = '''
 import json, time
 def get_positions(env, book_months=None):
     n = json.load(open("sim.json"))["size"]
     return [{{"symbol": "{symbol}", "side": "long", "size": n, "mark_price": 100.0}}] if n else []
 def get_account_id(env):
-    return "1"
+    uid = json.load(open("sim.json")).get("id", "1")
+    if uid is None:
+        raise RuntimeError("not logged in")
+    return uid
 def get_query_started_at():
     return time.time() + 100
 def snapshot_caught_up():
@@ -36,6 +40,8 @@ class SessionClosed(RuntimeError):
 class EntryDeferred(RuntimeError):
     pass
 SnapshotNotSettled = OrderNotConfirmed = EntryDeferred
+def max_lots(now=None):   # 富邦 alone asks
+    return 10
 def last_order_at(productid=None):
     return 0.0
 def snapshot_caught_up(productid=None):
@@ -45,6 +51,8 @@ def format_qty(env, symbol, qty, price=None):
 def _close(qty):
     """mode: None = filled and reported; silent = no report, not filled; lost = filled, no report; preopen = no report,
     queued to the open. Every broker takes a close beside a queued one: ours has to be what holds it back."""
+    from lib import guard
+    guard.check_hand_wired_account("{venue}", "reduce")   # as every order lib does before it sends
     st = json.load(open("sim.json"))
     st["sent"] += 1
     mode = st["mode"]
@@ -110,7 +118,7 @@ def world(venue, acct, mode):
     # 群益 closes only from a Windows logon, this machine passes for one; the park baseline is the fake's position
     for a, b in (("def _capital_order_identity_ok():\n", "def _capital_order_identity_ok():\n    return True\n"),
                  ('\nif __name__ == "__main__":', "\n_real_reconciler = _reconciler\ndef _reconciler():\n    r = _real_reconciler()\n"
-                  f"    r._president_nets = r._capital_nets = r._sinopac_nets = lambda root=None: {{{contract!r}: float(json.load(open('sim.json'))['size'])}}\n"
+                  f"    r._president_nets = r._capital_nets = r._sinopac_nets = r._fubon_nets = lambda root=None: {{{contract!r}: float(json.load(open('sim.json'))['size'])}}\n"
                   "    return r\n\nif __name__ == \"__main__\":")):
         assert src.count(a) == 1, a
         src = src.replace(a, b)
@@ -118,7 +126,8 @@ def world(venue, acct, mode):
         f.write(src)
     with open(os.path.join(ws, ".env"), "w") as f:
         f.write("blave_api_key=x\n" + env)
-    put(ws, "state/sinopac_futures_enabled.json", {"at": 1})
+    for v in ("sinopac", "fubon"):
+        put(ws, f"state/{v}_futures_enabled.json", {"at": 1})
     put(ws, "manager/credentials.ui.json", {"ids": [venue] + (["binance"] if acct != venue else [])})
     put(ws, "manager/portfolio_config.json", {"self_ledger": True, "exchanges": {}})
     if acct != venue:
@@ -137,7 +146,7 @@ import reconciler as r, lib.portfolio as p
 def nets(root=None):
     n = json.load(open('sim.json'))['size']
     return {%r: float(n)} if n else {}
-r._president_nets = r._capital_nets = r._sinopac_nets = nets
+r._president_nets = r._capital_nets = r._sinopac_nets = r._fubon_nets = nets
 """
 
 
@@ -203,6 +212,18 @@ for venue in BROKERS:
         got = settle(ws, venue, acct)
         check(out.stdout.split() == ["False"] and got == [0.0, 1, {}], f"{acct}:開盤前按一次再啟動,策略要空手:對帳不再送,開盤後 0",
               (out.stdout, out.stderr[-500:], got))
+
+        # a new key: the bind asked whether it is the same account (runtime _mark_book_hold), nobody answered yet
+        for uid, left, sent, what in (("1", 0, 1, "同一個帳戶:平掉"), ("2", 5, 0, "另一個帳戶:不送"), (None, 5, 0, "讀不到:不送")):
+            ws = world(venue, acct, None)
+            put(ws, "manager/ledger_seed.json", {**get(ws, "manager/ledger_seed.json"), "venue_account": {acct: {"id": "1", "fp": "old key"}}})
+            put(ws, "sim.json", {**get(ws, "sim.json"), "id": uid})
+            state = "state/venue_account.json" if acct == venue else f"state/accounts/{acct}/venue_account.json"
+            put(ws, state, {"book_hold": {"venue": venue, "reason": "?", "since": 1, "ask": True}})
+            press(ws, venue, acct, 1)
+            sim = get(ws, "sim.json")
+            check((sim["size"], sim["sent"]) == (left, sent) and ("book_hold" in get(ws, state)) == (uid != "1"), f"{acct}:換了金鑰還在問是不是同一個帳戶,按平倉。{what}",
+                  (sim, get(ws, state), get(ws, "manager/order_errors.json")))
 
         # the reconciler: a login that was stopped keeps its legs in, whichever id the book row carries
         code = ("import sys\nsys.path[:0] = ['.', 'manager']\nimport reconciler as r\ncalls = []\n"

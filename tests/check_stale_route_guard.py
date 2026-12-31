@@ -1510,6 +1510,74 @@ def paper_amounts_never_open(w):
     w.eq(x.orders, [], "0 orders on okx")
 
 
+def _reported(w):
+    return w.pr.build_report()["last_reconcile"]
+
+
+def _asks_first(w, x, n, msg):
+    """The reads come back empty: nothing sent, a pause on the third one in a row, told once."""
+    w.rec.EMPTY_SPAN_S = 0
+    said = [w.round() for _ in range(3)]
+    w.check(all("account guard" in o for o in said) and w.halted(), f"{msg}: asks first ({said})")
+    w.eq(x.orders[n:], [], f"{msg}: nothing sent before that")
+
+
+@case
+def swap_then_start(w):
+    """Another exchange in the place of the one the last round was on, started before any round ran on it (the
+    reconciler was down, or the user was quick), a save as it should be: an empty account asks before the first order.
+    The pages do not get the left exchange's snapshot meanwhile."""
+    sandbox._paper_long_on(w, False)
+    x = Okx(w)
+    w.check(bool(_reported(w)["ledger"]), "a snapshot with paper's book is reported")
+    w.check(isinstance(w.cmd("credentials", env=sandbox.OKX_KEYS), dict), "okx bound over paper")
+    w.eq(_reported(w), None, "the report has none once okx is in its place")
+    w.check(not isinstance(w.amounts(a1=1000), Exception), "amount saved")
+    start_until_on(w)
+    _asks_first(w, x, 0, "okx is empty")
+    start_until_on(w)
+    rounds(w)
+    w.eq(x.orders, [("long", 0.02, False)], "started again: it trades")
+    w.check(bool((_reported(w) or {}).get("ledger")), "…and the round's own snapshot is reported")
+
+
+@case
+def swap_and_back(w):
+    """okx → paper → okx, the book there kept (a bind empties none): okx answers no positions for a while after the
+    start. The strategy's reduce waits for the user; without the guard it goes by an account that was not read right."""
+    import lib.account_okx as acct
+    x = on_okx(w)
+    n, real = len(x.orders), acct.get_positions
+    w.eq(x.pos, {B: 0.02}, "a position on okx")
+    w.bind_paper()
+    w.check(isinstance(w.cmd("credentials", env=sandbox.OKX_KEYS), dict), "back on okx")
+    w.eq((w.book(venue="okx"), _reported(w)), ({B: (0.02, 1000.0)}, None), "its book is kept, no old snapshot in the report")
+    w.sup["running"] = False
+    w.check(not isinstance(w.amounts(a1=1000), Exception), "amount saved")
+    w.sig("a1", 0.5)
+    start_until_on(w)
+    acct.get_positions = lambda env: []
+    _asks_first(w, x, n, "okx answers empty")
+    acct.get_positions = real
+    start_until_on(w)
+    rounds(w)
+    w.eq((x.orders[n:], x.pos), ([("long", 0.01, True)], {B: 0.01}), "read right and started again: the reduce goes out")
+
+
+@case
+def swap_with_a_paused_round(w):
+    """The usual swap: the reconciler has read the new account under the pause, so the start is not held up."""
+    sandbox._paper_long_on(w, False)
+    x = Okx(w)
+    w.cmd("credentials", env=sandbox.OKX_KEYS)
+    rounds(w, 1)
+    w.check(_reported(w) is not None and not (_reported(w)["actual"] or {}).get(B), "okx's own snapshot is reported")
+    w.amounts(a1=1000)
+    start_until_on(w)
+    rounds(w)
+    w.eq((x.orders, w.halted()), ([("long", 0.02, False)], False), "started once, it trades")
+
+
 @case
 def every_style(w):
     """TWAP and chase are refused before a thread starts; a close still gets one."""

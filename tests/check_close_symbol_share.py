@@ -888,8 +888,9 @@ for k, v in real_cs.items():
 
 print("== 8 the words and the allocation")
 import re  # noqa: E402
-names = {k: (set(re.findall(r"{(\w+)}", zh)) - {"side_zh", "names_zh"}, set(re.findall(r"{(\w+)}", en)) - {"side", "names"}) for k, (zh, en) in cs._SAY.items()}
+names = {k: (set(re.findall(r"{(\w+)}", zh)) - {"side_zh", "names_zh"}, set(re.findall(r"{(\w+)}", en)) - {"side", "names"}) for k, (zh, en, *_) in cs._SAY.items()}
 check(all(a == b for a, b in names.values()), "8 both languages carry the same numbers", {k: v for k, v in names.items() if v[0] != v[1]})
+check(all(re.findall(r"{\w+}", cn) == re.findall(r"{\w+}", zh) for zh, _, *more in cs._SAY.values() for cn in more), "8 …and Simplified where there is one")
 fresh(config={"amounts": {"s1": 300, "s2": 100}, "exchanges": {"s1": "okx", "s2": "okx"}})
 check(cs._last_entered("BTCUSDT", "okx") == ["s1"] and cs._last_entered("ETHUSDT", "okx") == [], "8 who last bought it is on the order log")
 real_sched, real_proc, real_env, real_scrub = cs.read_schedules, cs.read_processes, cs.read_env, cs._scrub_process_demo

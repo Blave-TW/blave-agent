@@ -2207,6 +2207,7 @@ class Daemon:
     # — status —
     def write_status(self):
         with self._status_lock:
+            began = time.time()
             try:
                 doc = self.reporter.build_report()
             except Exception as e:
@@ -2218,6 +2219,7 @@ class Daemon:
             except Exception as e:   # telemetry input only: never costs the status file
                 _log(f"strategy kinds failed: {type(e).__name__}: {e}")
                 doc["strategy_kinds"] = None
+            doc["strategy_kinds_at"] = int(began)   # not older than this: the config and the folders were read after it
             try:
                 doc["txf_daily_late"] = txf_daily_late(self._kinds_cache, self.cl._data_access_flags())
             except Exception as e:
@@ -2404,13 +2406,14 @@ class Daemon:
         # (president_connect.local_bind_gate) — the chat bind still cannot.
         # Bitget: only once its real-account run passed (venue_traits verified_modes) — the
         # shell's connect screen and trusted set follow the same cell. Bitunix: the same gate
-        # (venue_traits bitunix verified_modes; the shell lists it once its connect screen opens). CoinW: the same.
+        # (venue_traits bitunix verified_modes; the shell lists it once its connect screen opens). CoinW, KuCoin: the same.
         # 永豐: only through sinopac_local's bind (sinopac_service.bind_gate); 富邦 through fubon_local's
         cl.LOCAL_OPEN_VENUES = frozenset(cl.LOCAL_OPEN_VENUES
                                          | {"BINANCE", "OKX", "BINGX", "GATEIO", "BYBIT", "STOCKCOIN", "PRESIDENT", "CAPITAL"}
                                          | ({"BITGET"} if cl.venue_traits.verified_modes("bitget") else set())
                                          | ({"BITUNIX"} if cl.venue_traits.verified_modes("bitunix") else set())
                                          | ({"COINW"} if cl.venue_traits.verified_modes("coinw") else set())
+                                         | ({"KUCOIN"} if cl.venue_traits.verified_modes("kucoin") else set())
                                          | ({"HYPERLIQUID"} if cl.venue_traits.verified_modes("hyperliquid") else set())
                                          | ({"SINOPAC"} if "futures" in cl.venue_traits.verified_modes(cl.venue_traits.SINOPAC)
                                             else set())

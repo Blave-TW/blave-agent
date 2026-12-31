@@ -143,11 +143,14 @@ r = bind("key-b")
 check(r.get("book_account") == {"binance": "ok"} and seed()["venue_account"]["binance"]["id"] == "U1",
       f"readable id at bind: recorded as the book's account ({r})")
 open_book()
+SNAP = os.path.join(WS, "manager", "last_reconcile.json")
+open(SNAP, "w").write('{"ts": 1}')
 r = bind("key-c")
-check(r.get("book_account") == {"binance": "ok"} and book_qty() == 0.001,
-      "a new key on the same account (U1): the book is kept, no question")
+check(r.get("book_account") == {"binance": "ok"} and book_qty() == 0.001 and pr.last_reconcile() == {"ts": 1},
+      "a new key on the same account (U1): the book is kept with its snapshot, no question")
 UID["binance"] = "U2"
 r = bind("key-d")
+check(pr.last_reconcile() is None and os.path.exists(SNAP), "another account (U2): the previous one's snapshot is not reported")
 from lib import guard  # noqa: E402
 hs = pr.halt_state()
 cwd = os.getcwd()
@@ -208,7 +211,9 @@ check(isinstance(confirm(venue="binance", same="yes"), ValueError)
       and isinstance(confirm(venue="binance"), ValueError), "malformed answers are refused")
 if os.path.exists(KICK):
     os.remove(KICK)
+open(SNAP, "w").write('{"ts": 2}')
 r = confirm(venue="binance", same=True)
+check(pr.last_reconcile() == {"ts": 2}, "'same': the snapshot stays")
 check(r == {"venue": "binance", "same": True, "outcome": "kept"} and book_qty() == 0.001
       and hold() is None and pr.account_guard()["book_hold"] is None and os.path.exists(KICK),
       f"'same': book kept, question gone, the reconciler kicked ({r})")
@@ -235,6 +240,7 @@ open_book(0.002)
 r = bind("key-f")
 check(r.get("book_account") == {"binance": "unreadable"} and hold(), "another unmatched key change asks again")
 r = confirm(venue="binance", same=False)
+check(pr.last_reconcile() is None and os.path.exists(SNAP), "'different': the snapshot of that book is not reported")
 check(r["outcome"] == "reset" and book_qty() is None and hold() is None,
       f"'different': the book starts empty, nothing traded ({r})")
 s1 = open(SEED).read()

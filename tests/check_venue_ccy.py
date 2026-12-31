@@ -64,6 +64,10 @@ if cx:
 hl = re.search(r'CX_VENUES\[HYPERLIQUID\] = \{[^}]*ccy: "(\w+)"', src)
 if hl and re.search(r'HYPERLIQUID_VERIFIED_MODES = \["', src):
     table["hyperliquid"] = hl.group(1)
+# Fubon: added by its own line too, behind the switch its connect screen uses
+fb = re.search(r'^if \(FUBON_LOCAL_ON\) TR_VENUE_CCY_OTHER\.fubon = "(\w+)";', src, re.M)
+if fb and re.search(r"^const FUBON_LOCAL_ON = true;", src, re.M):
+    table["fubon"] = fb.group(1)
 if other:
     table.update(dict(re.findall(r'(\w+): "(\w+)"', other.group(1))))
     table.update({v: c for v, c in gated.items() if v in libs})

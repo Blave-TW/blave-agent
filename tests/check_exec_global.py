@@ -334,8 +334,8 @@ check(all(old_lib_resolve([{"strategy": n, "contribution": 1}], c) == ex.resolve
 import venue_traits  # noqa: E402  (runtime copy — same table as lib/venue_traits)
 from lib import venue_traits as lvt  # noqa: E402
 hw = lvt.venues("hand_wired")
-check(hw == {"capital", "president", "sinopac"} and venue_traits.venues("hand_wired") == hw,
-      f"6 hand_wired 的券商剛好是群益、統一、永豐({sorted(hw)})")
+check(hw == {"capital", "president", "sinopac", "fubon"} and venue_traits.venues("hand_wired") == hw,
+      f"6 hand_wired 的券商剛好是群益、統一、永豐、富邦({sorted(hw)})")
 src = open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read()
 po = src[src.index("def place_order("):]
 po = po[:po.index("\ndef ", 1)]
@@ -345,12 +345,13 @@ calls = []
 from lib import venue_wiring  # noqa: E402
 venue_wiring.auto_place_order = lambda *a, **k: calls.append(a) or {"avg_price": 1, "executed_qty": 1}
 put({"execution_default": TW30, "amounts": {"t": 2}})
-for typ in ("futures_contracts", "shares"):
-    calls.clear()
-    res = ex.dispatch_order("TXF", 2, asset_spec={"type": typ}, exchange="paper",
-                            contributors=[{"strategy": "t", "contribution": 2}])
-    check(isinstance(res, dict) and len(calls) == 1 and not ex.list_inflight(),
-          f"6 {typ} 列:組合設定 TWAP 也只下一筆市價,不起執行緒")
+for venue in ["paper", *sorted(hw)]:
+    for typ in ("futures_contracts", "shares"):
+        calls.clear()
+        res = ex.dispatch_order("TXF", 2, asset_spec={"type": typ}, exchange=venue,
+                                contributors=[{"strategy": "t", "contribution": 2}])
+        check(isinstance(res, dict) and len(calls) == 1 and not ex.list_inflight(),
+              f"6 {venue}、{typ} 列:組合設定 TWAP 也只下一筆市價,不起執行緒")
 
 print("\n" + ("ALL PASS" if not fails else f"{fails} FAIL"))
 sys.exit(1 if fails else 0)
