@@ -775,9 +775,23 @@ With a book, the reconciler's 群益 read counts only the months the book holds 
 opened by hand is left out (audit `manual_month_excluded`) instead of netted into the bot's, which
 used to let a far-month manual short net the bot's near-month long to 0 and write it off. Orders
 still go out on the near-month alias (a far-month close during a roll can open the near month —
-known, accepted). 群益 gives no contract list here, so a book month past its settlement time
+known, accepted). Close-all follows the same book: a row of a month the book does not hold is the user's and is not
+closed, and over all the rows of a product no more lots go out than the book holds. 群益 gives no contract list here, so a book month past its settlement time
 (third Wednesday 13:30) counts as cash-settled once the account has no row of it on two reads ≥5 s
-apart; a row still held past that time is a postponed settlement and stays the bot's.
+apart, and the strategy is back in once it has computed on the settlement day's bar
+(`references/manager.md` § Contract months); a row still held past that time stays the
+bot's. **A close of such a row is not sent** — an order names the near month, so it would open the next
+month instead — by the reconciler (stops included) and close-all alike (`lib.portfolio.closable_lots`): the
+lots leave by the settlement. It is not a failure: close-all lists it in `settled` of `state/last_flatten.json`
+(`[{key, venue, code, month}]`; `ok` stays true, nothing in `unclosed`, no error row, an unbind goes on), a round
+in `settled` of `manager/last_reconcile.json`, and the book keeps the month until the account drops the row. Asked to
+close one, say 「1 月大台已經結算，不用平倉」 / "The January Full-size TAIEX contract has settled. Nothing to close" with its
+month and product, and send nothing. Lots of a month still trading close as ever. When the holiday table has the settlement day
+as closed (the settlement is put off), nothing is sent until the next pre-open either, but it has not settled: close-all
+answers market closed (`unclosed`, `market_closed`; an unbind stops) and nothing goes into `settled`. When the settlement
+was put off (the third Wednesday is on the holiday table) closes go as ever until it settles. When that cannot
+be told — no strategy's own bar shows the day traded (`state/tw_settled.json`) and the table does not read, or
+may not list a sudden closure yet (until 13:30 of the next trading day) — the close goes (audit `settlement_unknown`).
 **Unverified:** whether `GetOpenInterest` keeps a settled month's row after cash settlement (統一
 does; if 群益 does too, the book keeps that month as held and the strategy does not re-enter —
 check on the first real settlement day, 2026-10-21).

@@ -162,7 +162,8 @@ def _pin_session():
 def capital_world(tmp):
     w = World("capital", tmp)
     _pin_session()
-    from lib import account_capital as ac, capital_vault, order_capital as oc
+    from lib import account_capital as ac, capital_vault, order_capital as oc, portfolio
+    portfolio._tw_closed_day = lambda day: None   # the holiday table is not asked for over the network
     ac._SNAPSHOT = os.path.join(tmp, "state", "capital_account.json")
     oc._REFRESH_FLAG = os.path.join(tmp, "state", "capital_refresh")
     capital_vault.LAST_ORDER_PATH = os.path.join(tmp, "state", "capital_last_order_at")

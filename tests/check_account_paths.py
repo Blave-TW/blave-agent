@@ -65,7 +65,7 @@ CLASSES = [
               r"|state/update_restart_pending\.json|state/runtime_caps\.json|state/drift_band\.json"
               r"|state/ui_(amounts_alert|amounts_event|credentials_alert)|state/accounts_runtime_missing"
               r"|state/execution/money_pids|state/locks|state/healthcheck_alerts\.json|state/heartbeat/?"
-              r"|state/bar_wait/?|state/iterate|state/preferences\.md|state/reply_lang|state/timezone"
+              r"|state/bar_wait/?|state/tw_settled\.json|state/iterate|state/preferences\.md|state/reply_lang|state/timezone"
               r"|state/transfer_in|state/version_events\.jsonl|state/watcher_heartbeat|state/data_access\.json"
               r"|state/clock_skew\.json|state/error_reports\.jsonl|manager/proposal\.json|manager/mgmt_progress\.json"
               r"|manager/ledger_migration\.json|state/contract_rollover\.json|state/unbind_after_close\.json"

@@ -1985,7 +1985,7 @@ def _add_stop(env, vsym, pid, doc, own, rows, kind, n, sl, tp, replaces=None):
         if _off_unlisted(env, vsym, pid, doc, ids=off):
             replaces = replaces or off[-1]
     leg = next((r for r in _legs(env, vsym) if str(r["id"]) == str(pid)), None)
-    stop = {"kind": kind, "n": n, "sl": sl, "tp": tp, "at": int(time.time() * 1000),
+    stop = {"kind": kind, "n": n, "sl": sl, "tp": tp, "at": int(time.time() * 1000), **_fast(),
             "closed": leg and _closed(leg), **({"replaces": replaces} if replaces else {})}
     before = [r["order_id"] for r in rows]
     own = [*own, *_guesses(doc)]
@@ -2213,6 +2213,23 @@ def _stop_events(env, vsym):
             for r in events], whole
 
 
+FAST_MIN_MS = 5000   # what the comparisons of a stop's time with CoinW's rows allow for by themselves
+
+
+def _fast():
+    """{"fast": ms this computer's clock was ahead of CoinW's} for the record of a stop placed now, past FAST_MIN_MS; {} = it
+    is not, or not known. `at` stays this computer's. A stop's rows are looked for from that much earlier (_hits), and one
+    that fired is written down that much later, with `fast` (_settle_gone): no earlier than the stop was placed by the clock
+    its book goes by. Both read this one field, so a row found by it is never one the book takes for an earlier position's."""
+    ms = -int(acct.clock_ahead() * 1000)
+    return {"fast": ms} if ms > FAST_MIN_MS else {}
+
+
+def _cw(row):
+    """A fired row's time by CoinW's clock: what is compared with a time taken from CoinW, or up to one."""
+    return row["at"] - row.get("fast", 0)
+
+
 def _hits(events, pid, stop, used, named=False, ended=False):
     """{order id: when, ms} of the closing rows this stop can be: made by a stop, its size (`sizes`: or one of these), since it
     was placed; never one that another stop made. A stop larger than the position closes what there is: less than its size is
@@ -2230,7 +2247,7 @@ def _hits(events, pid, stop, used, named=False, ended=False):
             if by and sid:
                 its.add(oid)
     sizes = (stop["n"], *(stop.get("sizes") or ()))
-    return {i: at[i] for i in size if at[i] >= stop.get("at", 0) - 5000
+    return {i: at[i] for i in size if at[i] >= stop.get("at", 0) - stop.get("fast", 0) - 5000
             and (size[i] in sizes and whole[i] in (None, size[i]) or 0 < size[i] < max(sizes) and (i in its and whole[i] == size[i] or at[i] == last))}
 
 
@@ -2338,7 +2355,7 @@ def _counted_already(doc, left, row, own):
     """`row`: a stop now known to have fired (`own`: the odd contracts it had itself, gone with it). What it closed was `odd` contracts until then, of one still in question or of
     one the user has answered for (doc["said"]): counted once. Only what closed while those were counted (`within`)."""
     def its(x):
-        return x["within"][0] <= row["at"] <= x["within"][1] + 5000
+        return x["within"][0] <= row["at"] and _cw(row) <= x["within"][1] + 5000
     rest = max(0, row["n"] - own)
     odd = sorted((s for s in left if "odd" in s and its(s)), key=lambda s: (s["odd"] != rest, not s.get("apart")))
     if not (odd and odd[0]["odd"] == rest):
@@ -2393,7 +2410,7 @@ def _part_before(vsym, side, row, s, used):
     book is under way."""
     from lib import venue_wiring
     sym = f"{vsym}USDT"
-    if "part" in s and (str(row["id"]).startswith("user ") or row["at"] <= s["part_at"] * 1000 + 5000):   # two clocks
+    if "part" in s and (str(row["id"]).startswith("user ") or _cw(row) <= s["part_at"] * 1000 + 5000):   # two clocks
         return max(0, s["part"] - used)
     if any((float(m.get("signed_diff") or 0) < 0) == (side == "short") for m in venue_wiring._executions(sym)):
         return None
@@ -2444,7 +2461,7 @@ def _mark_yours(vsym, side, pid, fired):
         if row["kind"] != BOOK:
             row["spare"] = bool(s.get("again") or s.get("guess"))
             same = [r for r in {r["id"]: r for r in [*before, *(r for r, _ in fired)]}.values()
-                    if r["kind"] == FIXED and r.get("like") == row["like"] and str(r["stop"]).split(".")[0] == pid and abs(r["at"] - row["at"]) <= TOGETHER_S * 1000]
+                    if r["kind"] == FIXED and r.get("like") == row["like"] and str(r["stop"]).split(".")[0] == pid and abs(_cw(r) - _cw(row)) <= TOGETHER_S * 1000]
             kin = [r["n"] - r.get("theirs", 0) for r in same]
             sure = sum(o["n"] for _, o in fired if o["kind"] == FIXED and not o.get("guess") and not o.get("again"))
             if s.get("guess"):   # Blave's part is what the certain ones that fired with it are for, else what this one is
@@ -2456,8 +2473,8 @@ def _mark_yours(vsym, side, pid, fired):
                 row["yours"] = _took_yours(vsym, s, row["n"], theirs)
             continue
         if s.get("past") or row["at"] < flat:
-            since = sum(n for at, n in s.get("takes") or [] if at >= row["at"])   # off the book since for what this one closed: that much was Blave's
-            theirs = row["n"] if row["at"] >= flat else max(0, row["n"] - since) if since else min(row["n"], _unbooked(pid, row["at"] - 5000))
+            since = sum(n for at, n in s.get("takes") or [] if at >= _cw(row))   # off the book since for what this one closed: that much was Blave's
+            theirs = row["n"] if row["at"] >= flat else max(0, row["n"] - since) if since else min(row["n"], _unbooked(pid, _cw(row) - 5000))
             if theirs:
                 row["yours"] = _took_yours(vsym, s, row["n"], theirs)
             continue
@@ -2941,7 +2958,8 @@ def _settle_gone(env, pid, doc, leg, now, waiting=None, others=False):
 
     def fired(stop, oid, at):
         n = sum(_filled(r) for r in closing if str(r.get("orderId")) == oid)   # not stop["n"] when it was being changed
-        rows.append({"id": oid, "n": n, "at": at, "kind": stop["kind"], "stop": f"{pid}.{stop.get('id') or 'sent'}",
+        fast = {"fast": stop["fast"]} if stop.get("fast") else {}
+        rows.append({"id": oid, "n": n, "at": at + stop.get("fast", 0), **fast, "kind": stop["kind"], "stop": f"{pid}.{stop.get('id') or 'sent'}",
                      **({"past": stop["past"]} if stop.get("past") else {}), **({"like": _like(stop)} if stop["kind"] == FIXED else {})})
         used.add(oid)
         owns.append(stop)
@@ -3384,7 +3402,7 @@ def _unknown_stops(vsym, direction, since):
 
 def _closed_by(by):
     """row → had it closed by then: fired_qty's `by`."""
-    return lambda r: (str(r["stop"]).split(".")[-1] in by[1] if str(r["id"]).startswith("user ") else r["at"] <= by[0] * 1000 + 5000)
+    return lambda r: (str(r["stop"]).split(".")[-1] in by[1] if str(r["id"]).startswith("user ") else _cw(r) <= by[0] * 1000 + 5000)
 
 
 def took_theirs(symbol, direction, since, by):

@@ -717,7 +717,7 @@ try:
     os.remove(pr.RUNTIME_CAPS_PATH)
 except OSError:
     pass
-check(pr.write_runtime_caps(1) is True and pr.runtime_caps() == {"accounts": 1},
+check(pr.write_runtime_caps(1) is True and pr.runtime_caps() == {"accounts": 1, "start_one": 1},
       "E the daemon writes runtime_caps.json; the report's caps.accounts is 1 while the handshake holds",
       pr.runtime_caps())
 check(pr.can_wait_account() is True, "E …and so is the report's can_wait_account (amounts wait_account), nothing stubbed")

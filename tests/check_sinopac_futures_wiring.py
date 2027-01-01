@@ -727,7 +727,7 @@ with open(vault.LAST_ORDER_PATH, "w") as f:
 entry = account_reader.read_venue(SJ, {})
 check(entry["ok"] is True and entry["positions"] == {}, "…and a settled read of a flat account reads flat", entry)
 
-# ── the day's 1,000 queries used up: until when, by the count of the snapshot (what is said of it: check_flatten_tw_parked_book_sinopac.py) ──
+# ── the day's 1,000 queries used up: until when, by the count of the snapshot (what is said of it: _flatten_tw_parked_book.py) ──
 from lib import sinopac_worker as _worker  # noqa: E402
 check(acct_mod.QUERY_STOP == _worker.QUERY_STOP, "the account lib's limit is the worker's", (acct_mod.QUERY_STOP, _worker.QUERY_STOP))
 _real_time, _today = acct_mod.time.time, _worker._taipei_day

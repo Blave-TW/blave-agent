@@ -7,11 +7,12 @@ import json
 import os
 import re
 import shutil
-import subprocess
+import signal
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _real_turn  # noqa: E402
 from _flatten_world import ENV, ROOT, VENUES, errs, get, left, make, press, put, rows, sent  # noqa: E402
 
 ROUNDS = int(os.environ.get("FLATTEN_ROUNDS") or 2)
@@ -181,21 +182,51 @@ r = press(ws)
 check(get(ws, f"state/accounts/{B}/HALT")["reason"] == "own pause" and not os.path.exists(os.path.join(ws, f"state/accounts/{O}/HALT")) and left(ws, O) == 0,
       "⑤ 第一家自己的暫停不動、也不算到第二家", errs(ws))
 
-# ── from an agent turn, while another conversation is placing an order ──
-ws = make([B, O, "okx__a2"], patch=[("lib/guard.py", "TURN_MONEY_WAIT_S = 90", "TURN_MONEY_WAIT_S = 2")])
-TURN = {"BLAVE_TURN_INTERRUPT_FILE": os.path.join(ws, "state", "turn-b")}
-busy = subprocess.Popen([sys.executable, "-c", "import time\nfrom lib import guard\nguard.hold_turn_money()\nprint('held', flush=True)\ntime.sleep(60)"],
-                        cwd=ws, env={**ENV, "BLAVE_AGENT_WORKSPACE": ws, "BLAVE_TURN_INTERRUPT_FILE": os.path.join(ws, "state", "turn-a")}, stdout=subprocess.PIPE, text=True)
-busy.stdout.readline()
+# ── from an agent turn, while another conversation is placing an order: both are real turns (tests/_real_turn.py) ──
+# The wait comes before anything else, as with one account: refused, nothing is changed; the machine stops only once the lock is had.
+HOLD = ("import json, os, time\nfrom lib import guard\nguard.hold_turn_money()\n"
+        "print(json.dumps({'pid': os.getpid(), 'held': guard._turn_money_fd is not None}), flush=True)\ntime.sleep(120)")
+ALL3 = (B, O, "okx__a2")
+halt = lambda ws: os.path.exists(os.path.join(ws, "state/HALT"))
+untouched = lambda ws: all(left(ws, a) == 5 and sent(ws, a) == 0 for a in ALL3) and not halt(ws) and get(ws, "state/last_flatten.json") is None
+ws = make(list(ALL3), patch=[("lib/guard.py", "TURN_MONEY_WAIT_S = 90", "TURN_MONEY_WAIT_S = 4")])
+busy = _real_turn.turn(ws, [sys.executable, "-c", HOLD], ENV)
+holder = _real_turn.first(busy)
 t0 = time.time()
-r = press(ws, env=TURN)
-check(r.returncode == 1 and len(errs(ws)) == 1 and "Another conversation" in errs(ws)[0]["error"] and time.time() - t0 < 5
-      and all(left(ws, a) == 5 for a in (B, O, "okx__a2")) and os.path.exists(os.path.join(ws, "state/HALT")),
-      "⑤ 對話裡叫的平倉、別的對話正在下單:只等一次、只有一列、下單先停著", (r.returncode, time.time() - t0, errs(ws)))
-busy.kill()
-busy.wait()
-r = press(ws, env=TURN)
-check(r.returncode == 0 and len(errs(ws)) == 1 and not any(left(ws, a) for a in (B, O, "okx__a2")), "⑤ …那個對話結束後再叫:全部平掉", (r.returncode, errs(ws), r.out[-400:]))
+r = press(ws, turn=True)
+said = errs(ws)[0]["error"] if errs(ws) else ""
+check(holder["held"] and r.returncode == 1 and len(errs(ws)) == 1 and "Another conversation" in said and time.time() - t0 < 10 and untouched(ws),
+      "⑤ 對話裡叫的平倉、別的對話正在下單:只等一次、只有一列,被拒就什麼都沒變(沒有暫停、沒有平、沒有結果檔)", (holder, r.returncode, time.time() - t0, errs(ws), halt(ws), r.out[-400:]))
+check("Nothing was sent." in said and "paused" not in said.lower() and said in r.out, "⑤ …那一列與給 AI 的那句照實:什麼都沒送,不說已暫停", (said, r.out[-500:]))
+pid_file = os.path.join(ws, "sim", "flat.pid")
+dying = _real_turn.turn(ws, ["/bin/sh", "-c", f"echo $$ > {pid_file}; exec {sys.executable} manager/flatten.py --close-id ca1"], {**ENV, "BLAVE_AGENT_WORKSPACE": ws})
+end = time.time() + 30
+while not os.path.exists(pid_file) and time.time() < end:
+    time.sleep(0.05)
+time.sleep(2)   # it is waiting for the lock by now
+with open(pid_file) as f:
+    os.kill(int(f.read()), signal.SIGKILL)
+rc, _out = _real_turn.told(dying)
+check(rc == -signal.SIGKILL and len(errs(ws)) == 1 and untouched(ws) and not os.path.exists(os.path.join(ws, "state/flatten_all.lock")),
+      "⑤ …等鎖的時候那支行程死掉:什麼都沒留下(沒有暫停、沒有新的一列、沒有結果檔)", (rc, errs(ws), halt(ws), os.listdir(os.path.join(ws, "state"))))
+os.kill(holder["pid"], signal.SIGKILL)
+_real_turn.told(busy)
+r = press(ws, turn=True)
+check(r.returncode == 0 and len(errs(ws)) == 1 and not any(left(ws, a) for a in ALL3) and halt(ws)
+      and all(sent(ws, a) == 1 and get(ws, f"sim/{a}.json")["halted"] for a in ALL3) and get(ws, "state/last_flatten.json", {}).get("ok") is True,
+      "⑤ …那個對話結束後再叫:拿到鎖才停機、再平,每家送單時都已停著,全部平掉", (r.returncode, errs(ws), r.out[-400:]))
+ws = make(list(ALL3), patch=[("lib/guard.py", "TURN_MONEY_WAIT_S = 90", "TURN_MONEY_WAIT_S = 6")])
+busy = _real_turn.turn(ws, [sys.executable, "-c", HOLD], ENV)
+holder = _real_turn.first(busy)
+waiting = press(ws, turn=True, wait=False)
+time.sleep(2)
+button = press(ws)   # the 全部平倉 button: no conversation around it
+waiting.returncode, waiting.out = _real_turn.told(waiting)
+check(button.returncode == 0 and halt(ws) and all(left(ws, a) == 0 and sent(ws, a) == 1 for a in ALL3) and waiting.returncode == 1
+      and len(errs(ws)) == 1 and "Another conversation" in errs(ws)[0]["error"] and get(ws, "state/last_flatten.json", {}).get("ok") is True,
+      "⑤ 對話裡的平倉在等鎖時按了全部平倉鈕:按鈕那次照平、各送一次;等鎖的那支之後被拒,不動按鈕留下的結果", (button.returncode, waiting.returncode, errs(ws), button.out[-300:]))
+os.kill(holder["pid"], signal.SIGKILL)
+_real_turn.told(busy)
 
 # ── a run that falls over still leaves a result and a row ──
 for name, accts in (("單一帳戶", [B]), ("多帳戶", [B, O, "okx__a2"])):

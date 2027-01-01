@@ -158,6 +158,7 @@ try:
     check(status["daemon"]["pid"] == first.pid and status["daemon"]["signed"] is False
           and status["daemon"]["reconciler"]["running"] is False,
           "status: daemon block present, reconciler NOT auto-started")
+    check(status["daemon"].get("add_brokers") == ["fubon", "sinopac"], "status names the brokers an added account of waits for its own start")
     first.terminate()
     check(first.wait(30) == 0, "SIGTERM → clean exit 0")
     short = subprocess.run(DAEMON + ["--secret-stdin"], env=ENV, input="tooshort\n",

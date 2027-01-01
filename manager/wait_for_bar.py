@@ -2099,6 +2099,10 @@ def main():
         print("usage: wait_for_bar.py <strategy_name>")
         return
     name = sys.argv[1]
+    # as manager/run_strategy.sh: a strategy run is never part of an agent turn, even one started from inside it,
+    # or lib/guard would hold the turn order lock for it and refuse its orders while another turn holds it
+    os.environ.pop("BLAVE_TURN_INTERRUPT_FILE", None)
+    os.environ.pop("BLAVE_TURN_PID", None)
     # systemctl stop / a listener restart SIGTERMs the whole cgroup: turn it into SystemExit
     # so _tick's finally releases the lock and subprocess.run() kills the strategy child with
     # us. Never delivered on Windows (TerminateProcess) — there the pid probe is the cleanup.

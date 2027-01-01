@@ -599,7 +599,7 @@ def _precheck(account, can_add=None):
     one exchange account (its list, never kept here; Wei 2026-12-22: the others unbind the first one, unless it is the
     paper account, which this one replaces). Only true passes; not there = no."""
     cl = _cl()
-    rows = cl._account_rows()
+    rows = cl._rows_to_join(HL)[0] if account == "new" else cl._account_rows()
     bound = {a for a, r in rows.items() if r.get("bound")}
     if account == "new":
         if bound and not _admit_add(bound, can_add):

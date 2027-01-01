@@ -165,9 +165,17 @@ def get(ws, rel, default=None):
         return default
 
 
-def press(ws, *argv, wait=True, env=None):
-    p = subprocess.Popen([sys.executable, "manager/flatten.py", *(argv or ("--close-id", "ca1"))], cwd=ws, env={**ENV, **(env or {}), "BLAVE_AGENT_WORKSPACE": ws,
-                         **({"BLAVE_ACCOUNT": argv[argv.index("--account") + 1]} if "--account" in argv else {})}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+def press(ws, *argv, wait=True, env=None, turn=False):
+    """turn: the AI runs it in a conversation: a real turn (tests/_real_turn.py), and returncode / out are its tool's."""
+    cmd = [sys.executable, "manager/flatten.py", *(argv or ("--close-id", "ca1"))]
+    env = {**ENV, **(env or {}), "BLAVE_AGENT_WORKSPACE": ws, **({"BLAVE_ACCOUNT": argv[argv.index("--account") + 1]} if "--account" in argv else {})}
+    if turn:
+        import _real_turn
+        p = _real_turn.turn(ws, cmd, env)
+        if wait:
+            p.returncode, p.out = _real_turn.told(p)
+        return p
+    p = subprocess.Popen(cmd, cwd=ws, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     p.ws = ws   # stays while the run does
     if not wait:
         return p

@@ -165,8 +165,9 @@ def budget(ws, seconds):
 AGREED = "enter(); rounds(1, 11); "
 
 
-def pressed(body, ago, ws=None, shown=None, reads=99, edit=None, start=0, started=None, env=None, **kw):
-    """`body` ends with its entry `ago` seconds before now; then the close-all. shown: the size the exchange still shows for
+def pressed(body, ago, ws=None, shown=None, reads=99, edit=None, start=0, started=None, turn=False, **kw):
+    """`body` ends with its entry `ago` seconds before now; then the close-all, the AI's own in a real conversation with `turn`
+    (tests/_real_turn.py). shown: the size the exchange still shows for
     the first `reads` reads of it, from the `start`-th on; "unread" = they fail. started: 啟動下單 is pressed as the read of that number is made. -> (what the account holds, the book, rows, reads, the result)"""
     ws = ws or flat_world(**kw)
     got = run(body + "\nout = 0" + OUT, ws, {"LATER": str(-ENTER_S - ago)})
@@ -190,7 +191,7 @@ def pressed(body, ago, ws=None, shown=None, reads=99, edit=None, start=0, starte
     if {shown!r} is not None and {start} <= n < {reads}:
         st["positions"]["BTCUSDT"]["size"] = {shown!r}
 ''' + line))
-    press(ws, env=env)
+    press(ws, turn=turn)
     with open(path, "w", encoding="utf-8") as f:
         f.write(src)
     book = run("out = held()" + OUT, ws)
@@ -270,11 +271,11 @@ def many(ws):
         put(ws, name, doc)
 
 
-for turn in (None, {"BLAVE_TURN_INTERRUPT_FILE": "x"}):
+for turn in (False, True):
     ws = flat_world()
     if turn:
         budget(ws, 15)
-    got = pressed("rounds(3)", 210, ws, edit=many, env=turn)
+    got = pressed("rounds(3)", 210, ws, edit=many, turn=turn)
     held = {k: r["size"] for k, r in get(ws, "sim/binance.json")["positions"].items()} if len(got) > 1 else got
     mine = run("out = {k: r['qty'] for k, r in p.ledger_positions().items() if r['qty']}" + OUT, ws)
     check(set(held.values()) == {5.0} and len(held) == 16 and mine == {} and sent(ws, "binance") == 6 and got[3] == base[3] + 1,
@@ -399,7 +400,7 @@ def sim(ws, drop=(), **kw):
 
 ALL_GONE = [["ledger_short", 5.0, 0.0, "position", True]]
 
-for why, more in (("讀不到", {"shown": "unread", "start": 1}), ("AI 那一輪沒有時間了", {"env": {"BLAVE_TURN_INTERRUPT_FILE": "x"}, "short": True})):
+for why, more in (("讀不到", {"shown": "unread", "start": 1}), ("AI 那一輪沒有時間了", {"turn": True, "short": True})):
     ws = flat_world()
     if more.pop("short", None):
         budget(ws, 3)

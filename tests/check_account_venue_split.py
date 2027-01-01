@@ -80,7 +80,7 @@ def lookups(src):
 
 
 ACCOUNT_NAMES = ("vid", "exchange", "account", "acct")
-_TW = ("CAPITAL", "PRESIDENT", "SINOPAC")
+_TW = ("CAPITAL", "PRESIDENT", "SINOPAC", "FUBON")
 
 
 def _tw_constant(node):
@@ -88,7 +88,7 @@ def _tw_constant(node):
         return any(map(_tw_constant, node.elts))
     return ((isinstance(node, ast.Attribute) and node.attr in _TW)
             or (isinstance(node, ast.Name) and node.id.lstrip("_").removesuffix("_ID") in _TW)
-            or (isinstance(node, ast.Constant) and node.value in ("capital", "president", "sinopac")))
+            or (isinstance(node, ast.Constant) and node.value in ("capital", "president", "sinopac", "fubon")))
 
 
 BARE_TABLES = ("_HAND_WIRED", "_CLAIMS", "_PENDING_SENT_PATHS", "_dormant_venues")

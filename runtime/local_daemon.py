@@ -1748,6 +1748,11 @@ class AccountSupervisors:
                 except Exception as e:
                     _log(f"{acct}: its pause not written ({type(e).__name__})")
         want = list(run)
+        # one account ↔ several: the original account's reconciler changes its key (None = the one for no account). It
+        # runs on when it ran and stays stopped when it did not — `_wanted` is only the whole machine's start
+        bare = [k for k in want if k is None or not _scoped(k)]
+        runs_on = len(bare) == 1 and bare[0] not in self._sups and any(
+            s._wanted for k, s in self._sups.items() if (k is None) != (bare[0] is None) and (k is None or not _scoped(k)))
         self._held &= set(want)
         for key in [k for k in self._sups if k not in want]:
             sup = self._sups[key]
@@ -1759,7 +1764,7 @@ class AccountSupervisors:
             if key in self._sups:
                 continue
             sup = self._sups[key] = self._make(key)
-            if self._wanted and key not in self._held:
+            if key not in self._held and (self._wanted or runs_on and key == bare[0]):
                 sup.start_soon()
 
     def _mark(self, mode, off):
@@ -1792,6 +1797,12 @@ class AccountSupervisors:
             _log(f"accounts_runtime_missing not written ({type(e).__name__})")
 
     # — the hooks command_listener calls —
+    def trading(self, account):
+        """This account's reconciler runs, or is wanted and about to (a crash respawn)."""
+        with self._lock:
+            sup = self._sups.get(self._key(account))
+            return sup is not None and (sup._wanted or sup.child_alive())
+
     def restart_reconciler(self, why=None, account=None):
         with self._lock:
             if account is not None:
@@ -2233,6 +2244,7 @@ class Daemon:
             if self.sup.multi():   # one per account; "reconciler" above stays the legacy account's
                 doc["daemon"]["reconcilers"] = self.sup.infos()
                 doc["daemon"]["restart_account"] = True   # restart_reconciler {account} starts that one only (the app sends it then)
+            doc["daemon"]["add_brokers"] = sorted(self.cl._ADD_PAUSED)   # a TW broker added beside others waits for its own start: the app lists these alone
             try:
                 doc["daemon"]["reports"] = self.cl.report_activity()
             except Exception as e:   # absent = the app's scheduled update treats it as a report due

@@ -393,6 +393,8 @@ class ReadFailed(RuntimeError):
 
 GONE_TEXT = "帳號類別錯誤"
 NOT_SIGNED_TEXT = "無簽署"   # 富邦's signing guide for the securities side; the futures wording is not measured
+NO_KEY_TEXT = "APIKEY尚未申請"
+TESTED_TEXT = "權限將於隔日自動開通"   # measured with a password login; a key login has not been seen to say it
 # known to pass by themselves (富邦's docs); nothing else is retried
 TRANSIENT_RE = re.compile(r"連線限制|流量控管")
 KEY_REVOKED_EVENT, DROPPED_EVENTS = "304", ("300", "301")
@@ -558,6 +560,10 @@ def open_session(make_sdk, do_login):
             msg = str(getattr(r, "message", "") or "")
             if NOT_SIGNED_TEXT in msg:   # also while 富邦 still reviews the signature
                 raise LoginError("the API agreement is not signed, or not active yet", "NOT_SIGNED")
+            if NO_KEY_TEXT in msg:
+                raise LoginError("富邦 finds no such API key", "NO_KEY")
+            if TESTED_TEXT in msg:
+                raise LoginError("the connection test passed, access opens the next day", "TESTED")
             raise LoginError(msg or "login refused with no message")
         for a in r.data or []:
             remember_secrets(getattr(a, "account", None), getattr(a, "name", None))
@@ -2170,7 +2176,7 @@ def _book_open():
                         encoding="utf-8")
         book = doc["ledger"]
         return any((book.get(root) or {}).get("qty") or (book.get(root) or {}).get("size") for root in contracts.ROOTS)
-    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+    except (OSError, ValueError, KeyError, AttributeError, TypeError, RuntimeError):   # RuntimeError: the account list does not read
         return any(r.get("net") for r in _last_positions() if isinstance(r, dict))
 
 
@@ -2239,7 +2245,7 @@ def next_try(st, e, before, now):
     """After a login that failed with `e`: when to try again and the streak then, or None = stop and tell the user."""
     if retryable(e):
         return dict(st, retry_at=now + retry_wait_s(st["failures"]))
-    if _login_reason(e) != "UNKNOWN" or not before:
+    if _login_reason(e) not in ("UNKNOWN", "NO_KEY", "TESTED") or not before:   # these two: an account that worked gets the same tries as before
         return None
     if tw_clock.close_hold(now) is not None:   # shut: may be 富邦's own maintenance. Not counted, nobody told
         real = tw_clock.corrected(now)

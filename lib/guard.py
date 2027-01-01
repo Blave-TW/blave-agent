@@ -46,6 +46,7 @@ exception to the no-silent-failure rule, and only for the LOG write).
 """
 
 import atexit
+import glob
 import json
 import logging
 import os
@@ -648,37 +649,78 @@ def _check_key_account(venue, env, intent, fields):
 
 def hand_wired_owner(venue):
     """The account `venue`'s orders are on a machine with several accounts: the one accounts.json lists,
-    else the bare id. None on a machine with one account (its gate is the one it always was)."""
+    else the bare id. None on a machine with one account (its gate is the one it always was). A list that is
+    there and does not read: the bare id while no account of this broker was ever added here (an added one has a
+    folder under state/accounts/ till it is removed), so its stops and closes go out on its own pause and hold;
+    else whose it is cannot be told — RuntimeError (accounts.AccountsUnreadable)."""
     try:
         from lib import accounts
+        check = getattr(accounts, "check_listed", None)
+        if check is not None:
+            try:
+                check()
+            except RuntimeError:
+                if _added_accounts(venue):
+                    raise
+                return venue
         return accounts.owner_of(venue) if accounts.multi_account() else None
     except (ImportError, AttributeError):   # half-updated workspace: an accounts.py without owner_of
         return None
 
 
+def _added_accounts(venue):
+    return [os.path.basename(path) for path in glob.glob(f"state/accounts/{venue}__a*")]
+
+
 def hand_wired_halted(venue):
-    """Machine HALT, this process's own, or the broker account's."""
-    return halted() or account_halted(hand_wired_owner(venue))
+    """Machine HALT, this process's own, or the broker account's (one that cannot be told: paused)."""
+    try:
+        return halted() or account_halted(hand_wired_owner(venue))
+    except RuntimeError:
+        return True
 
 
 def check_hand_wired_account(venue, intent, fields=None):
     """A TW broker's order gate, next to check_restart_stop (in the worker inside the user's close
     passes): a process started for another account is refused, the broker account's HALT freezes the
-    order as state/HALT does (the user's close passes), and its hold holds it."""
+    order as state/HALT does (the user's close passes), and its hold holds it. An account that cannot
+    be told (hand_wired_owner raises) is taken as paused."""
     fields = fields or {}
-    owner = _order_owner.id = hand_wired_owner(venue)
+    process, unread = _process_account(), None
+    try:
+        owner = hand_wired_owner(venue)
+    except RuntimeError as e:
+        # no account to name: this process's own when it is one of this broker's
+        owner, unread = process if process and process.split("__")[0] == venue else venue, str(e)
+    _order_owner.id = owner
     if owner is None:
         check_account_hold(venue, intent, fields)
         return
-    process = _process_account()
     if process is not None and process != owner:
         audit("order_denied_account_mismatch", **{**fields, "intent": intent, "venue": venue,
                                                   "account": process, "key_account": [owner]})
         raise Halted(f"{venue}: this process trades account {process}, and {venue} is account {owner}'s — "
                      f"the {intent} order is refused before reaching the broker")
-    if owner != process:
+    if unread:
+        _check_unread_list(venue, intent, fields, unread)
+    elif owner != process:
         _check_owner_halt(owner, venue, intent, fields)
     check_account_hold(venue, intent, fields, account=owner)
+
+
+def _check_unread_list(venue, intent, fields, why):
+    """As _check_owner_halt with the account paused: the user's close passes, nothing else is sent. A hold on any
+    account of this broker holds the close too (a removed account's folder is gone with it)."""
+    if intent not in _FREEZE_BLOCKS:
+        return
+    if intent == "reduce" and halt_closes_allowed():
+        for account in _added_accounts(venue):
+            check_account_hold(venue, intent, fields, account=account)
+        audit("order_allowed_halt_close", **{**fields, "intent": intent, "venue": venue})
+        return
+    audit("order_denied_accounts_unreadable", **{**fields, "intent": intent, "venue": venue, "why": why})
+    raise Halted(f"{venue}: {why} — no {intent} order is sent until the account list reads again. "
+                 f"Nothing reached the broker.")
 
 
 def halt_on_file():
@@ -874,8 +916,10 @@ _money_marked = False
 # Two agent turns running at once (desktop chat tabs; also the cloud's web turns and scheduled-report turns,
 # which set the same variable — runtime/web_bridge.py, runtime/report_runner.py): two turns' manual orders /
 # closes on the same position would race (both read "1 lot open", both close it). A process that moves money
-# from INSIDE an agent turn (it carries BLAVE_TURN_INTERRUPT_FILE; the reconciler, the daemon, strategy
-# processes and cron never do) holds one machine-wide lock from its first order to its exit. Same turn (a
+# from INSIDE an agent turn (it carries BLAVE_TURN_PID, the turn's agent_turn process, and that process is
+# still running; the reconciler, the daemon, strategy processes and cron never do) holds one machine-wide lock
+# from its first order to its exit, or to the end of its turn if that comes first (_turn_money_watch): a split
+# order started in a turn goes on after it, and must not keep every later turn from closing. Same turn (a
 # script and its children) shares it via the owner file.
 #   - hold_turn_money(): the close / execution entry points (flatten, close_symbol, stop_strategy, run_twap)
 #     call it BEFORE reading any position, and only there it waits (TURN_MONEY_WAIT_S) — what they read
@@ -885,12 +929,16 @@ _money_marked = False
 #     act on a stale read. Busy → TurnMoneyBusy at once, nothing sent.
 #   Importing an order lib (research / price scripts) takes nothing. Resident processes never take it:
 #   the reconciler and the strategy wrappers drop the turn variables at start, and any process a turn left
-#   behind (BLAVE_TURN_PID — the agent_turn process — no longer exists) counts as outside the turn.
+#   behind (BLAVE_TURN_PID — the agent_turn process — no longer exists) counts as outside the turn. No
+#   BLAVE_TURN_PID (an older runtime's Telegram turn, a script run over SSH): outside one too, no lock.
+#   The lock is tied to its holder's open file: no other process can take it over, so the holder lets go.
 # TURN_MONEY_WAIT_S stays well under the agent's Bash default timeout (runtime/agent_turn.py
 # BASH_DEFAULT_TIMEOUT_MS, 120 s): a wait that ran into it would be moved to the background and the agent
 # would never see "Nothing was sent" (tests/check_turn_money_lock.py pins the gap).
 TURN_MONEY_LOCK = os.path.join(os.path.dirname(MONEY_PID_DIR), "turn_money.lock")
 TURN_MONEY_WAIT_S = 90
+TURN_GONE_POLL_S = 3.0   # how soon a holder left behind by its turn lets go; a close waits TURN_MONEY_WAIT_S for it
+TURN_STAMP_EVERY = 10    # macOS reads a start stamp with `ps`: there the watch compares it every this many looks
 _turn_money_fd = None
 
 
@@ -961,11 +1009,16 @@ def _turn_process_gone():
     return _turn_gone   # gone stays gone; alive is checked again next time
 
 
-def _process_gone(raw):
+def in_turn():
+    """This process runs inside an agent turn that is still going (what the turn lock goes by)."""
+    return bool(os.environ.get("BLAVE_TURN_PID")) and not _turn_process_gone()
+
+
+def _process_gone(raw, stamp_too=True):
     """True when `raw` ("<pid>:<start stamp>", an agent_turn process — runtime/agent_turn.main) no longer exists,
-    or that pid now belongs to another process (its start stamp differs: pid reuse). Anything that cannot be read
-    counts as still there (in the turn, as before): no / unparsable value (an older runtime), a pid we may not
-    query, a stamp we cannot read."""
+    or that pid now belongs to another process (its start stamp differs: pid reuse; not compared when
+    `stamp_too` is False). Anything that cannot be read counts as still there (in the turn, as before): an
+    unparsable value, a pid we may not query, a stamp we cannot read."""
     pid_s, _, stamp = raw.partition(":")
     if not pid_s.isdigit() or int(pid_s) <= 0:
         return False
@@ -993,7 +1046,7 @@ def _process_gone(raw):
             gone = True
         except OSError:
             gone = False
-    if not gone and stamp:
+    if not gone and stamp and stamp_too:
         now = _proc_started(pid)
         gone = now is not None and now != stamp   # unreadable stamp → still there
     return gone
@@ -1014,7 +1067,7 @@ def form_answer_refusal():
 
 def _turn_money_lock(wait_s):
     global _turn_money_fd, _turn_money_shared
-    turn = os.environ.get("BLAVE_TURN_INTERRUPT_FILE") or ""
+    turn = os.environ.get("BLAVE_TURN_PID") or ""
     if not turn or _turn_money_fd is not None or _turn_money_shared or _turn_process_gone():
         return
     owner = TURN_MONEY_LOCK + ".owner"
@@ -1039,6 +1092,7 @@ def _turn_money_lock(wait_s):
                     "Tell the user; this usually means the disk is full.") from None
             _turn_money_fd = fd
             atexit.register(_turn_money_release, owner, turn)
+            threading.Thread(target=_turn_money_watch, args=(owner, turn), daemon=True).start()
             return
         try:
             with open(owner) as f:
@@ -1068,6 +1122,37 @@ def _turn_money_release(owner, turn):
         os.remove(owner)
     except OSError:
         pass
+
+
+def _turn_money_watch(owner, turn):
+    """The holder's own watch: once its turn is over it lets the lock go and counts as outside the turn from
+    then on, as a process that first sends after its turn does. Its orders go on. It waits on an Event, never
+    on the time module's sleep, which a check replaces with a clock of its own."""
+    global _turn_money_fd, _turn_gone
+    cheap = os.name == "nt" or sys.platform.startswith("linux")
+    looks, wait = 0, threading.Event()
+    while not wait.wait(TURN_GONE_POLL_S):
+        looks += 1
+        if not _process_gone(turn, stamp_too=cheap or looks % TURN_STAMP_EVERY == 0):
+            continue
+        _turn_gone = True
+        _turn_money_release(owner, turn)
+        fd, _turn_money_fd = _turn_money_fd, None
+        try:   # taken off, not only closed: Windows frees a closed file's lock in its own time, and a child this process forked holds the same open file
+            if os.name == "nt":
+                import msvcrt
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        except (OSError, TypeError):
+            pass
+        try:
+            os.close(fd)
+        except (OSError, TypeError):
+            pass
+        return
 
 
 def hold_turn_money():

@@ -744,8 +744,10 @@ class _accounts_lock:
 
 
 def _rows_for_write():
+    """(rows, now) to write the list anew from; AccountsUnreadable when the one there does not read — nothing is
+    written over it."""
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    listed = _listed()
+    listed = _listed(strict=True)
     rows = {}
     for acct, r in accounts().items():
         rows[acct] = {"venue": r["venue"], "name": r["name"], "kind": r["kind"], "paths": r["paths"],

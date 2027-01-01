@@ -176,7 +176,7 @@ W_SRC = src("lib", "fubon_worker.py")
 # a worker-side STOP alone; the probe never meets it (its session is seconds old)
 WORKER_ONLY = {"KEY_REVOKED"}
 said = set(re.findall(r'LoginError\([^\n]*(?:\n[^\n]*)?"([A-Z_]{4,})"\)', W_SRC)) | set(re.findall(r'_login_stopped\([^\n]*"([A-Z_]{4,})"\)', W_SRC)) | {"TIMEOUT", "READ", "UNKNOWN"}
-check({"SDK_LOG", "VERSION", "NO_FUTURES", "MULTI_ACCOUNT", "NOT_SIGNED", "KEY_REVOKED"} <= said and said - WORKER_ONLY == set(fc.LOGIN_STATES)
+check({"SDK_LOG", "VERSION", "NO_FUTURES", "MULTI_ACCOUNT", "NOT_SIGNED", "NO_KEY", "TESTED", "KEY_REVOKED"} <= said and said - WORKER_ONLY == set(fc.LOGIN_STATES)
       and len(set(fc.LOGIN_STATES.values())) == len(fc.LOGIN_STATES), "2 every reason the worker gives has its own probe.state", said ^ set(fc.LOGIN_STATES))
 
 # ── 3. wanted() and the supervisor ──

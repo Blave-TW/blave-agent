@@ -46,8 +46,10 @@ def case(name, vid, account, target, parked, filled, want, n=3):
     with open(os.path.join(ws, ".env"), "w") as f:
         f.write("blave_api_key=x\n" + {"president": "president_account=1\npresident_password=2\n",
                                        "capital": "capital_api_key=1\ncapital_password=2\n",
-                                       "sinopac": "sinopac_api_key=1\nsinopac_secret_key=2\n"}[vid])
+                                       "sinopac": "sinopac_api_key=1\nsinopac_secret_key=2\n",
+                                       "fubon": "fubon_api_key=1\nfubon_ca_password=2\n"}[vid])
     put(ws, "state/sinopac_futures_enabled.json", {"at": 1})
+    put(ws, "state/fubon_futures_enabled.json", {"at": 1})
     put(ws, "manager/portfolio_config.json", {"self_ledger": True, "exchanges": {}})
     put(ws, "manager/credentials.ui.json", {"ids": [vid]})
     put(ws, "manager/ledger_seed.json", {"seeded_at": "2026-11-01T00:00:00", "own_only_basis": 1, "symbols": {
@@ -61,7 +63,7 @@ def case(name, vid, account, target, parked, filled, want, n=3):
 
 
 # want: [[book, account, orders sent] while parked, the same once the order is known]; the bot's book starts at 5
-for vid in ("president", "capital", "sinopac"):
+for vid in ("president", "capital", "sinopac", "fubon"):
     case("停放減 2 口其實成交,策略只減到 2:不多扣、不買回", vid, 3, 2, 2, 2, [[5, 3, []], [2, 2, [-1]]])
     case("停放減 2 口其實沒成交、用戶自己平掉 2 口:問清楚後才改帳本", vid, 3, 2, 2, 0, [[5, 3, []], [2, 2, [-1]]])
     case("停放減 5 口全成交,策略要空手:不送單、帳本 0", vid, 0, 0, 5, 5, [[5, 0, []], [0, 0, []]])

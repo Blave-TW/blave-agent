@@ -14,9 +14,11 @@ stays in the app's encrypted store and reaches the worker on stdin.
 Never logs an env value or a secret.
 """
 import hashlib
+import json
 import os
 import sys
 import threading
+import time
 
 import atomic_file
 import venue_traits
@@ -28,6 +30,7 @@ LOGIN_STOPPED = os.path.join("state", "fubon_login_stopped.json")  # = lib/fubon
 # written by the connect flow's last step (fubon_connect.run_finish), gone on a rebind or an unbind (= lib/fubon_worker
 # WANTED_PATH): no worker until a login passed, so an account 富邦 has not opened yet never becomes a STOP and its P1
 WANTED = os.path.join("state", "fubon_worker_wanted.json")
+ADDED = os.path.join("state", "fubon_added.json")   # {account}: 富邦 added beside other accounts and its flow has not finished
 SNAPSHOT = "fubon_account.json"  # in state/; = lib/fubon_worker.OUT_PATH
 # = lib/fubon_vault.SECRETS / PW_PREFIX (names locked, lowercase)
 SECRETS = ("fubon_api_key", "fubon_ca_password", "fubon_person_id")
@@ -88,6 +91,16 @@ def bind_gate(env):
     want = _PENDING["env"]
     if not want or {k.casefold(): v for k, v in env.items()} != want:
         raise ValueError("富邦期貨只能在電腦版的連接帳戶流程綁定 (Fubon is bound from the desktop app's connect flow only)")
+
+
+def mark_added(workspace, account):
+    """ADDED for this account id, or gone (None); raises OSError when it cannot be (= sinopac_service.mark_added)."""
+    path = os.path.join(workspace, ADDED)
+    if account is None:
+        return _remove(path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with atomic_file.replacing(path, encoding="utf-8") as f:
+        json.dump({"at": int(time.time()), "account": account}, f)
 
 
 def _write_private(path, data):
@@ -163,13 +176,14 @@ def sweep_unbound(workspace):
 
 def drop(names=None, workspace=None):
     """Unbind / eviction: the certificate, the account snapshot, the STOP / retry / login records (a rebind must not start
-    stopped), the connect flow's status. The futures-enabled marker stays (venue_traits bound_marker). The worker leaves
+    stopped), the added mark, the connect flow's status. The futures-enabled marker stays (venue_traits bound_marker). The worker leaves
     by itself once .env loses its stand-ins; what it writes until then: sweep_unbound. `names` (credentials_remove): only
     when they are 富邦's."""
     if names is not None and not names_ours(names):
         return
     p = paths(workspace)
     _drop_files(p)
+    _remove_logged(os.path.join(os.path.dirname(p["state"]), ADDED))
     with STATUS_LOCK:
         _remove_logged(os.path.join(p["state"], "fubon_connect.json"))
 

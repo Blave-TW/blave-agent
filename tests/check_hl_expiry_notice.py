@@ -162,7 +162,7 @@ class Fake:
     secret, sched_restarts, _status_lock = "x", 0, __import__("threading").Lock()
     reporter = type("R", (), {"build_report": staticmethod(lambda: doc(SOON))})
     sup = type("S", (), {"info": lambda s: {}, "multi": lambda s: False})()
-    cl = type("C", (), {"__getattr__": lambda s, n: lambda *a: None})()
+    cl = type("C", (), {"_ADD_PAUSED": {}, "__getattr__": lambda s, n: lambda *a: None})()
     pc = capl = spl = fbl = tcl = type("L", (), {"local_info": lambda s: None})()
 
 

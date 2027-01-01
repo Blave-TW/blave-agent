@@ -63,6 +63,8 @@ Progress is in `state/fubon_connect.json` (`setup`, `cert`, `probe`, `worker`). 
 | `no_futures` | the login has no futures account | open one at Fubon, or use the key of the ID that has it |
 | `multi_account` | more than one futures account | not supported yet |
 | `not_signed` | the API statement is not signed, or signed and not active yet | look at API 下單 in 富邦e點通 (path in Step 1). 待審: wait. 生效: confirm the login again. Not signed: sign it there |
+| `no_key` | Fubon finds no such API key | check the key at Fubon, or create one, then replace it in the app |
+| `tested` | Fubon says the connection test passed and access opens the next day | confirm the login again the next day |
 | `sdk_log` | a folder named `log` is at the workspace root | the app's own button removes it |
 | `version` | another SDK version is installed | run the install step again in the app |
 | `timeout` / `read` | no answer, or the account could not be read | try again later |

@@ -937,10 +937,12 @@ def opened(result):
 
 FUT = dict(name="測試員", branch_no="1", account_type="futopt")
 for result, reason in ((ok([]), "NO_FUTURES"), (ok([NS(account="1", **FUT), NS(account="2", **FUT)]), "MULTI_ACCOUNT"),
-                       (no("無簽署完成API使用風險暨聲明書帳號，請與營業員聯絡"), "NOT_SIGNED"), (no("憑證錯誤"), "UNKNOWN")):
+                       (no("無簽署完成API使用風險暨聲明書帳號，請與營業員聯絡"), "NOT_SIGNED"), (no("APIKEY尚未申請"), "NO_KEY"),
+                       (no("連線測試成功，權限將於隔日自動開通"), "TESTED"), (no("無簽署，連線測試成功，權限將於隔日自動開通"), "NOT_SIGNED"),
+                       (no("帳號無使用權限"), "UNKNOWN"), (no("憑證錯誤"), "UNKNOWN")):
     api, e = opened(result)
     check(isinstance(e, w.LoginError) and e.reason == reason and api.logged_out, f"{reason}: said so, logged out", e)
-    check(reason != "NOT_SIGNED" or "無簽署" not in str(e), "NOT_SIGNED: 富邦's own words go no further", e)
+    check(reason not in ("NOT_SIGNED", "NO_KEY", "TESTED") or result.message not in str(e), f"{reason}: 富邦's own words go no further", e)
 
 reset()
 _closed = {"c": None}
@@ -950,7 +952,8 @@ L = w.LoginError
 for e, before, want in ((TimeoutError(), False, True), (ConnectionResetError(), False, True), (L("超過連線限制"), False, True),
                         (L("流量控管"), False, True), (w.SdkStuck("login"), False, True), (L("沒見過的話"), False, False),
                         (L("沒見過的話"), True, True), (L("x", "NO_FUTURES"), True, False), (FileNotFoundError("cert"), False, False),
-                        (L("x", "SDK_LOG"), True, False), (L("x", "NOT_SIGNED"), True, False)):
+                        (L("x", "SDK_LOG"), True, False), (L("x", "NOT_SIGNED"), True, False),
+                        (L("x", "NO_KEY"), False, False), (L("x", "NO_KEY"), True, True), (L("x", "TESTED"), False, False), (L("x", "TESTED"), True, True)):
     check((w.next_try(st, e, before, time.time()) is not None) == want, f"{type(e).__name__} {e}: {'again' if want else 'stop'}"
           + (" (logged in before)" if before else ""))
 once = w.next_try(st, L("沒見過的話"), True, 1000.0)

@@ -1295,13 +1295,21 @@ _bind_store()
 holder["api"] = FakeApi(login_raises=RuntimeError("key refused for A123456789"))
 real_ws = w.WORKSPACE
 w.WORKSPACE = TMP
-os.environ["BLAVE_TURN_INTERRUPT_FILE"], os.environ["BLAVE_TURN_PID"] = "x", "1:1"
+# started from inside a conversation: what a tool of a real turn inherits (tests/_real_turn.py), put on as it is
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import _real_turn  # noqa: E402
+_turn = _real_turn.Live(TMP, {**{k: v for k, v in os.environ.items() if not k.startswith("BLAVE")}, "BLAVE_AGENT_HOME": TMP, "BLAVECLAW_HOME": TMP,
+                              "https_proxy": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9"})
+_turn.end()
+os.environ.update(_turn.env)
 try:
     rc = w.main()
 except SystemExit as x:
     rc = x.code
-check("BLAVE_TURN_INTERRUPT_FILE" not in os.environ and "BLAVE_TURN_PID" not in os.environ,
-      "the daemon drops an agent turn's lock variables at start, as the reconciler (audit S-C)")
+check("BLAVE_TURN_PID" in _turn.env and "BLAVE_TURN_INTERRUPT_FILE" not in os.environ and "BLAVE_TURN_PID" not in os.environ,
+      "the daemon drops an agent turn's lock variables at start, as the reconciler (audit S-C)", _turn.env)
+for _k in _turn.env:
+    os.environ.pop(_k, None)
 holder["api"] = FakeApi()
 rc2 = w.main()
 w.WORKSPACE = real_ws
@@ -1379,6 +1387,26 @@ check(rc == 0 and sim.get("ok") is True and len(_placed) == 1 and _placed[0][1].
       and w.sinopac_vault.last_order_at() == _before,
       "--sim-test: unsigned account, simulation login, one TMF order, logged out, no last-order marker",
       (rc, sim, _placed, _sim_api.calls))
+# …but not the 永豐 account's own pause: an account added beside others is paused from its first minute, and its review
+# must still pass or it can never be started
+_sim_api = FakeApi()
+holder["api"] = _sim_api
+_real_owner, guard.hand_wired_owner = guard.hand_wired_owner, lambda venue: "sinopac__a2"
+os.makedirs("state/accounts/sinopac__a2", exist_ok=True)
+open("state/accounts/sinopac__a2/HALT", "w").write('{"source": "account_added"}')
+sj.Shioaji = lambda simulation=None: holder["api"]
+w.WORKSPACE = TMP
+try:
+    _halted = guard.hand_wired_halted("sinopac")
+    rc = w.run_sim_test()
+finally:
+    w.WORKSPACE = real_ws
+    sj.Shioaji = _real_ctor
+    guard.hand_wired_owner = _real_owner
+    os.remove("state/accounts/sinopac__a2/HALT")
+    os.rmdir("state/accounts/sinopac__a2")
+check(_halted is True and rc == 0 and [c for c in _sim_api.calls if isinstance(c, tuple) and c[0] == "place_order"],
+      "--sim-test with the 永豐 account's own pause on: the test order still goes out", (rc, _halted, _sim_api.calls))
 # the restart stop and the HALT freeze hold the simulation order too: no login, nothing placed
 for _stop in (guard.RESTART_STOP_PATH, "state/HALT"):
     _sim_api = FakeApi()

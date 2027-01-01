@@ -969,17 +969,16 @@ def _not_read_yet(pf, later, unclosed_by, own_by, resumed=False):
     return bad
 
 
-def _still_there(env, part_closed, settle_end, closed_by, unclosed_by, own_by):
+def _still_there(env, part_closed, closed_by, unclosed_by, own_by):
     """Closed by less than the book, as the account showed no more: read once more, for each exchange together. What shows more
     than was to be left there keeps its book, so its stops stay; so does what cannot be read. Nothing is sent, so 啟動下單
-    pressed meanwhile changes nothing here. Returns the rows written."""
+    pressed meanwhile changes nothing here. In an agent turn too it waits the whole STILL_GAPS_S: a read cut short tells the
+    user that a closed position is open. Returns the rows written."""
     bad = 0
     for vid in sorted({v for v, _ in part_closed}):
         mine = {k: r for (v, k), r in part_closed.items() if v == vid and k not in unclosed_by[vid]}
         for gap in STILL_GAPS_S if mine else ():
             if gap:
-                if settle_end is not None and time.time() + gap > settle_end:
-                    break
                 time.sleep(gap)
                 _RATE_LIMIT["waited"] = True
             try:
@@ -1192,6 +1191,74 @@ def _no_fill_row(vid, key, side):
         return f"{head}到{broker} app 平掉。", extra
     at, open_at = _shown(until, now, up=True), _shown(opening, now)
     return f"{head}{_hm(open_at)} 開盤後到{broker} app 平掉。", {**extra, "open": open_at, "until": at}
+
+
+def _row_lots(led, month, size, months):
+    """How much of a 群益 row of `month` (`size` lots on the book's side) is the bot's: what its book holds of that month, as the
+    reconciler reads it. months: _book_months for the key, None = the book does not know them (every month counts)."""
+    if months is None or not month:
+        return size
+    return min(size, abs(float((led.get("months") or {}).get(month) or 0))) if month in months else 0.0
+
+
+class SessionClosed(Exception):
+    """A close not sent because the market is shut today: said as the broker's own refusal is (_refuse_tw_futures, by this name)."""
+
+
+def _settled_row(pf, acct, vid, positions, key, sym, side, size, led):
+    """(lots of this 群益 row to send, does the bot's part of it stay): lib.portfolio.closable_lots, the reconciler's rule too."""
+    month_of = getattr(acct, "contract_month", None)
+    if month_of is None or not hasattr(pf, "closable_lots"):   # not in an older lib
+        return size, False
+    held, sign = {}, 1 if side == "long" else -1
+    for p in positions or []:
+        code = str(p.get("symbol") or "").replace("-", "").upper()
+        if _book_key(vid, code) == key and p.get("side") in ("long", "short"):
+            held[month_of(code)] = held.get(month_of(code), 0.0) + float(p.get("size") or 0) * (1 if p["side"] == "long" else -1)
+    if any(m and q and pf.settlement_put_off(m) for m, q in held.items()):   # not settled, and no order is taken today
+        raise SessionClosed(f"{sym}: the market is shut on the settlement day, the settlement is put off")
+    book = None if led is None or led.get("months_guess") else led.get("months")
+    if pf.closable_lots({month_of(sym): sign * size}, sign, size) < size:   # this row's own month
+        return 0.0, book is None or month_of(sym) in book
+    return pf.closable_lots(held, sign, size, book), False
+
+
+def _note_settled(vid, key, code, month):
+    """Not a failure: there is nothing to close there. It goes on the result (`settled`) and, once a run, on the event list. Its
+    book is left to the settlement rule (lib.portfolio.settle_expired_months), which clears it once the account drops the row."""
+    row = {"key": key, "venue": vid, "code": code, "month": month}
+    if row in _RUN.setdefault("settled", []):
+        return
+    _RUN["settled"].append(row)
+    logging.warning(f"[{vid}] {key}: {code} has settled — nothing to close, the account drops it by itself")
+    try:
+        from lib.events import emit
+        emit("close_settled", venue=vid, symbol=key, month=month)
+    except Exception as e:
+        logging.warning(f"[{vid}] {key}: the event was not written ({type(e).__name__})")
+
+
+def _but_settled(vid, left, rows, book):
+    """`left` (book keys still open) without those where all that is left has settled (_note_settled). `book`: the bot's own
+    ({key: row}), None = the whole account is closed. A book that does not know its months goes by the account's rows."""
+    gone = {}
+    for r in _RUN.get("settled") or ():
+        if r["venue"] == vid:
+            gone.setdefault(r["key"], []).append(r)
+    if isinstance(rows, dict):
+        rows = [{"symbol": k, **(v if isinstance(v, dict) else {})} for k, v in rows.items()]
+    out = set(left)
+    for key in out & set(gone):
+        row = (book or {}).get(key) or {}
+        months = None if row.get("months_guess") else row.get("months")
+        if months:
+            rest = {m for m, q in months.items() if q} - {r["month"] for r in gone[key]}
+        else:
+            rest = _open_keys(vid, [p for p in rows or [] if str(p.get("symbol") or "").replace("-", "").upper()
+                                    not in {r["code"] for r in gone[key]}]) & {key}
+        if not rest:
+            out.discard(key)
+    return out
 
 
 _RECONCILER = None
@@ -1508,7 +1575,7 @@ def _takes(fn, name):
 # that ran into the limit included; the venues and accounts after it wait that much longer (FLATTEN_ALL_MAX_S is 540).
 RATE_LIMIT_MAX_S = 60.0
 RATE_LIMIT_GAP_S = 10.0
-# _flatten sets it per run. end (time.monotonic): an agent turn's settle_end
+# _flatten sets it per run. end (time.monotonic): an agent turn's settle_end, until the closes are done
 _RATE_LIMIT = {"left": RATE_LIMIT_MAX_S, "end": None, "waited": False, "resumed": False, "pauses": (set(), 0)}
 # the row says it in its field too, {"reason": "resumed"}: the user's own doing, not a close that failed
 RESUMED = "沒有平倉：中途按了「啟動下單」。 / Not closed: trading was started midway."
@@ -2537,11 +2604,29 @@ SETTLE_WAIT_S = 90.0
 # From an agent turn the wait shares one budget across venues: hold_turn_money (guard.TURN_MONEY_WAIT_S) +
 # in-flight drain (_inflight_wait_s) + this must stay under the timeout parallel_rule asks for manager/flatten.py
 # (tests/check_turn_money_lock.py pins the sum). The 全部平倉 button's flatten (no turn) waits the full 90 s per venue.
+# Waiting only: what the closes of one venue take is not taken off it for the next (_given_back). The last read
+# (_still_there) comes on top: STILL_GAPS_S a venue, and what is left of RATE_LIMIT_MAX_S.
 TURN_SETTLE_BUDGET_S = 25.0
+
+
+def _given_back(settle_end, since):
+    """An agent turn's settle_end, later by what the closes took since `since`: (then, what a 429 could still wait then); the
+    waits for a 429 stay counted. Its own end (_RATE_LIMIT) moves along."""
+    if settle_end is None or since is None:
+        return settle_end
+    took = max(0.0, time.time() - since[0] - max(0.0, since[1] - _RATE_LIMIT["left"]))
+    _RATE_LIMIT["end"] += took
+    return settle_end + took
 
 
 class _SnapshotLag(RuntimeError):
     pass
+
+
+def _in_turn():
+    """Run by an agent turn that is still going (lib/guard.in_turn; an older lib/guard has none: not in one, as it
+    took no lock either)."""
+    return hasattr(guard, "in_turn") and guard.in_turn()
 
 
 def _refresh_snapshot(vid, close=False):
@@ -2731,6 +2816,8 @@ def _outcome(ok, started_at, done_at):
             "closed": closed, "unclosed": unclosed, "unconfirmed": unconf,
             # closed as far as the book goes, and the account still holds `qty` on that side (_say_left)
             **({"left": _RUN["left"]} if _RUN.get("left") else {}),
+            # the contract month has settled and the account still lists it: nothing to close, not a failure (_note_settled)
+            **({"settled": _RUN["settled"]} if _RUN.get("settled") else {}),
             "capital_hold_until": {k: round(t, 3) for k, t in sorted(_CAP_QUEUED.items())},
             # msg = our own reason (log-grade); reply = the venue's own words, the only text a page
             # may put after "<venue> replied:" — None when no venue answered (unconfirmed, timeouts)
@@ -2803,12 +2890,14 @@ def _verify_flat(env, settle_end):
                                        else max(0.0, settle_end - time.time()))
                 rows = (acct.get_positions(env, book_months=months) if months is not None
                         else _past_rate_limit(vid, lambda: acct.get_positions(env), sends=False))
+                book = None
                 if own:
                     book = ledger_positions(vid) if per_venue else ledger_positions()
                     left = {k for k, r in book.items()
                             if float(r.get("size") or 0) > 0 or float(r.get("qty") or 0) > 0}
                 else:
                     left = _open_keys(vid, rows)
+                left = _but_settled(vid, left, rows, book)
             except Exception as e:
                 left, why = None, f"{type(e).__name__}: {str(e)[:200]}"
             if left == set():
@@ -2982,9 +3071,10 @@ def _flatten():
     # carry no venue, so the stale-entry sweep can't tell that venue's book apart
     sweep_ok = True
     # one settle-wait budget for the whole run when this is an agent turn (TURN_SETTLE_BUDGET_S); None = per venue
-    settle_end = time.time() + TURN_SETTLE_BUDGET_S if os.environ.get("BLAVE_TURN_INTERRUPT_FILE") else None
+    settle_end = time.time() + TURN_SETTLE_BUDGET_S if _in_turn() else None
     _RATE_LIMIT.update(left=RATE_LIMIT_MAX_S, end=time.monotonic() + settle_end - time.time() if settle_end else None,
                        waited=False, resumed=False, pauses=_pauses())
+    closing = None   # since when the venue before was read and closed (_given_back)
     for vid in _venues(env):
         if SCOPE is not None and vid not in SCOPE and venue_of(vid) not in SCOPE:
             continue
@@ -3011,7 +3101,11 @@ def _flatten():
         unplaced = set()   # may be another account's (lib.portfolio.unplaced_symbols): not closed, in either of them
         try:
             acct = importlib.import_module(f"lib.account_{venue_of(vid)}")
-            _wait_snapshot_settled(vid, acct, wait_s=None if settle_end is None else max(0.0, settle_end - time.time()))
+            settle_end = _given_back(settle_end, closing)
+            try:
+                _wait_snapshot_settled(vid, acct, wait_s=None if settle_end is None else max(0.0, settle_end - time.time()))
+            finally:
+                closing = (time.time(), _RATE_LIMIT["left"])
             if ledger is not None and ready and vid not in unread_book and hasattr(_pf, "unplaced_symbols"):   # not in an older lib
                 unplaced = _pf.unplaced_symbols(vid)
             if ledger is not None and ready and vid not in unread_book and hasattr(_pf, "book_check_for_close"):
@@ -3161,7 +3255,7 @@ def _flatten():
             errors += e3
 
         def close_row(p, how=None, vid=vid, acct=acct, order=order, ledger=ledger, asked=asked, months_by_key=months_by_key, positions=positions,
-                      closed_symbols=closed_symbols, unclosed=unclosed, whole_rows=whole_rows):
+                      closed_symbols=closed_symbols, unclosed=unclosed, whole_rows=whole_rows, month_of=month_of, sent_of={}):
             # `how`: None = the first look at it; else the second (_look_again): 'lost' = what is missing was the bot's, 'as_is' = it closes as ever
             nonlocal closed, errors, sweep_ok
             # One bad row must not abort the rest of the flatten — every branch
@@ -3194,6 +3288,11 @@ def _flatten():
                     if not led or led.get("side") != side:
                         logging.info(f"[{vid}] {sym} {side} {size} not the bot's — untouched")
                         return
+                    if venue_traits.has(venue_of(vid), "resolved_contracts") and month_of[1]:   # a row per contract month
+                        size = _row_lots(led, month_of[1](sym), size, (month_of[0] or {}).get(key))
+                        if size <= 0:
+                            logging.info(f"[{vid}] {sym} {side}: a month the bot's book does not hold — the user's, untouched")
+                            return
                     # no 'qty' at all = a lib.portfolio from before the
                     # quantity book (files reach a machine one at a time)
                     qty = None if led.get("legacy") else led.get("qty")
@@ -3213,6 +3312,7 @@ def _flatten():
                     else:
                         size = min(size, float(led["size"]) / price)
                 book_lots = (ledger.get(key) or {}).get("qty") if ledger is not None else None
+                most = float(book_lots or 0)   # of the key, over all its rows
                 held, until, hold_why = _close_held(vid, key, side, book_lots)
                 if held:
                     # not 'unconfirmed': nothing was sent this run, and the hold must not restart here
@@ -3225,7 +3325,8 @@ def _flatten():
                     return
                 gone, which = _unread_gone(vid, key, side) if book_lots else (0.0, None)
                 if gone:
-                    size = min(size, float(book_lots) - gone)
+                    most = float(book_lots) - gone
+                    size = min(size, most)
                     logging.warning(f"[{vid}] {key}: the account is {gone:g} short by the close sent before — counted as filled")
                     own_by.get(vid, {}).pop(key, None)
                     to_claim.add((vid, key))   # its book row stays: the claim takes them off it
@@ -3268,6 +3369,7 @@ def _flatten():
                         return
                     if left < float(book_lots):   # the rest of the book is gone from the account: more would close the user's own
                         logging.warning(f"[{vid}] {key}: {left:g} of {float(book_lots):g} left since the last close-all, the rest closed by hand")
+                        most = min(most, left)
                         size = min(size, left)
                 if held_back:
                     # a close of unknown outcome is parked on it: only the rest is closed —
@@ -3279,7 +3381,8 @@ def _flatten():
                         share = _unparked_share(led.get("size"), held_back)
                         bot_qty = (float(led["qty"]) if led.get("qty") is not None and not led.get("legacy")
                                    else float(led["size"]) / price)
-                        size = min(float(p.get("size", 0)), bot_qty * share)
+                        most = min(most, bot_qty * share)
+                        size = min(size if venue_traits.has(venue_of(vid), "resolved_contracts") else float(p.get("size", 0)), bot_qty * share)
                     size = float(f"{size:.12g}")
                     own_by.get(vid, {}).pop(key, None)   # that close may have filled: not known what is the user's
                     unclosed.add(key)  # its book keeps describing the parked part
@@ -3302,9 +3405,9 @@ def _flatten():
                     if size <= 0:
                         logging.warning(f"[{vid}] {key}: nothing left to close but what the user is asked about")
                         return
-                # Known, accepted (Wei): a non-near-month row is still sent — the
-                # close goes out as the near-month alias, so during a roll it can
-                # open the near month instead of closing the far one.
+                # 群益's close names the near month, not the row's. A row of a month that has settled is not sent
+                # (_settled_row); any other month's still is, so between the entry roll and the settlement it
+                # can open the near month instead of closing the one held (known, accepted: Wei).
                 if venue_traits.has(venue_of(vid), "resolved_contracts") and not _CAPITAL_FUT_RE.match(sym):
                     logging.error(f"[{vid}] {sym}: not a TX/MTX/TM futures contract — not sent")
                     _record_order_error(key, vid, f"close-all: 群益非期貨部位({sym}),"
@@ -3312,6 +3415,15 @@ def _flatten():
                     errors += 1
                     unclosed.add(key)
                     return
+                if venue_traits.has(venue_of(vid), "resolved_contracts"):
+                    size, stays = _settled_row(_pf, acct, vid, positions, key, sym, side, size, led if ledger is not None else None)
+                    if stays:
+                        _note_settled(vid, key, sym, acct.contract_month(sym))
+                    if book_lots:   # every order names the near month: over all its rows, no more goes than the book holds
+                        size = min(size, most - sent_of.get(key, 0.0))
+                    if size <= 0:
+                        return
+                    sent_of[key] = sent_of.get(key, 0.0) + size
                 _tw_clock_probe(vid)
                 # a lots position (futures_contracts / shares — paper reports it
                 # with unit "contracts") is closed by its lot count: a notional
@@ -3477,8 +3589,8 @@ def _flatten():
                     unclosed.add(_book_key(vid, sym))
                     errors += 1
                     return
-                logging.error(f"[{vid}] close {p.get('symbol')} failed: {e}")
                 done = getattr(e, "closed", 0.0) if in_parts else 0.0
+                logging.error(f"[{vid}] close {p.get('symbol')} failed" + (f", {done:g} of {total:g} closed before it" if done else "") + f": {e}")
                 if done and not isinstance(e, _Resumed) and not settling_row(vid, e):
                     if not isinstance(e, _NoMore):
                         _note_reply(vid, key, e)
@@ -3593,6 +3705,7 @@ def _flatten():
                                            _pf.agreed_own(vid, key, ledger[key]) if hasattr(_pf, "agreed_own") else None)   # not in an older lib
         for p in positions:
             close_row(p)
+    settle_end = _given_back(settle_end, closing)
     untold = set()   # (vid, key) with less there than there was, by two reads or not known yet: said once its book is right
     try:
         for (vid, key), at, how, held, found in _look_again(_pf, env, later, settle_end):
@@ -3616,7 +3729,8 @@ def _flatten():
         if key in own_by.get(vid, {}):   # not just what is there beside the whole book
             own_by[vid][key] = round(rest, 12)
     errors += _not_read_yet(_pf, later, unclosed_by, own_by, _resumed())
-    errors += _still_there(env, part_closed, settle_end, closed_by, unclosed_by, own_by)
+    _RATE_LIMIT["end"] = None   # nothing more is sent: that last read may wait for a 429 in an agent turn too, for what is left of RATE_LIMIT_MAX_S
+    errors += _still_there(env, part_closed, closed_by, unclosed_by, own_by)
     for vid in closed_by:
         _watch_hand_closes(vid, swept_by.get(vid, set()) | spot_by.get(vid, set()), closed_by[vid], unclosed_by[vid],
                            {**own_by.get(vid, {}), **asked_by[vid]} if vid in asked_by else own_by.get(vid), {k for v, k in untold if v == vid})
@@ -3633,6 +3747,7 @@ def _flatten():
                      if not any((v, k) in parked_held for v in (vid, venue_of(vid), None))}
         # a key with one row closed and another left open is still open
         done -= unclosed_by[vid]
+        done -= {r["key"] for r in _RUN.get("settled") or () if r["venue"] == vid}
         done -= _close_unclaimed(vid, done) | {k for v, k in to_claim if v == vid}
         try:
             tells = getattr(_pf, "tells_netted_left", None)   # not in an older lib
@@ -4031,16 +4146,16 @@ def _record_unclosed(account_ids, results, merged, started):
 
 def flatten_accounts(account_ids, argv):
     """全部平倉 on a machine with several exchange accounts (spec multi-account-per-host v3 §5.6): the
-    whole machine stops (state/HALT), then one `flatten.py --account <id>` per account closes that
-    account's book: the added accounts at once, those without a number one after another (_close_in_turn). After a
+    whole machine stops (state/HALT; from an agent turn only once the turn order lock is had), then one
+    `flatten.py --account <id>` per account closes that account's book: the added accounts at once, those without a number one after another (_close_in_turn). After a
     machine restart this run claims the user's one-time pass and hands each account its own copy
     (guard.relay_close_all_pass): no argument or variable carries it. Ends within FLATTEN_ALL_MAX_S. Returns
     True (every account flat), False, or ALREADY_RUNNING (every one already running)."""
     global _LOCK
-    if os.environ.get("BLAVE_TURN_INTERRUPT_FILE"):
+    if _in_turn():
         # an agent turn: the wait for another turn's order is taken once, here — the accounts' flattens share the lock —
-        # and, as in flatten(), before any flatten lock. Orders stop first.
-        _stop_orders()
+        # and, as in flatten(), before any flatten lock and before the machine is stopped: refused, this run has changed
+        # nothing (no pause, no lock, no record but the one error row).
         _carry_prior(_last_record())   # for the record of one that gives up here
         try:
             guard.hold_turn_money()

@@ -161,7 +161,7 @@ for venue, rows, owner in (("capital", CAPITAL, "capital__a3"), ("president", PR
 # ── B. one account alone: nothing moves ──
 ONE = ("from lib import accounts as a, guard\n"
        "out = {'multi': a.multi_account(), 'rows': {k: r['bound'] for k, r in a.accounts().items()},\n"
-       "       'owner': {v: guard.hand_wired_owner(v) for v in ('capital', 'president', 'sinopac')},\n"
+       "       'owner': {v: guard.hand_wired_owner(v) for v in ('capital', 'president', 'sinopac', 'fubon')},\n"
        "       'p': a.p('state/HALT'), 'gp': guard.p('state/heartbeat/reconciler')}\n"
        f"sys.argv = ['reconciler.py']\nsys.path.append({ROOT!r})\n"
        "from manager import reconciler as r\nout['exit78'] = r._accounts_appeared()\n")
@@ -170,7 +170,7 @@ for name, env, venue in (("capital", CAPITAL, "capital"), ("president", PRESIDEN
     ws = workspace("B_" + name, env)
     got = run(ws, None, ONE)
     check(got.get("multi") is False and got.get("rows") == {venue: True}
-          and got.get("owner") == {"capital": None, "president": None, "sinopac": None}
+          and got.get("owner") == {"capital": None, "president": None, "sinopac": None, "fubon": None}
           and got.get("p") == "state/HALT" and got.get("gp") == "state/heartbeat/reconciler"
           and got.get("exit78") is False,
           f"B {name} alone: one account, not several; no broker owner; paths unchanged; no 78", got)
@@ -294,7 +294,7 @@ pr.WORKSPACE = wv
 pr.RUNTIME_VERSION = "9.9.9"
 pr._accounts_platform = lambda: True
 pr._read_json = lambda path: {"accounts": 1, "runtime": "9.9.9"}
-check(pr.runtime_caps() == {"accounts": 1}, "D the cloud report still says caps.accounts 1 with lib 2 (min of the two)",
+check(pr.runtime_caps() == {"accounts": 1, "start_one": 1}, "D the cloud report still says caps.accounts 1 with lib 2 (min of the two)",
       pr.runtime_caps())
 
 print(f"\n{'PASS' if not fails else 'FAIL'}: {fails} failure(s)")

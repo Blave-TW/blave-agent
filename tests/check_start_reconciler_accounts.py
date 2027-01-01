@@ -28,6 +28,10 @@ logs its account and keeps a round marker open 2 s out of every 4.
  14  a removed account's reconciler that never answers TERM is killed after STOP_STUCK_S (= hang_watch.HANG_STALL_S),
      not before, not while its progress stamp still moves nor under an update hold; the others run on, and an
      account added meanwhile starts right after
+ 15. one account's 啟動下單 while the whole machine is stopped (spec multi-acct-start-one §11), the real reconciler and the
+     real command this time, a stand-in exchange writing down each order by its key: that account's one order, none of the
+     others'; programs running under the machine's pause, a machine that restarted with none running, programs gone without
+     a record; a signal turning round the one started moves that account alone
 
 Run: cd blave-agent && .venv/bin/python tests/check_start_reconciler_accounts.py
 """
@@ -493,6 +497,135 @@ for name, manifest, want in (("legacy2", ["sinopac"], ["sinopac"]), ("legacy2non
           f"{'only 永豐 runs' if want else 'neither runs'} (never the hand-written Binance)",
           {a: events(ws, a)[-1:] for a in ("sinopac", "binance", "binance__a2")})
     stop(p, ws, ["sinopac", "binance", "binance__a2"])
+
+
+# 15. one account's 啟動下單, end to end
+with open(os.path.join(ROOT, "tests", "_fake_exchange.py"), encoding="utf-8") as _f:
+    EXCHANGE = _f.read()
+LISTENER = r"""
+import json, os, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+os.chdir(os.environ["BLAVE_AGENT_WORKSPACE"])
+import socket
+socket.socket.connect = lambda *a, **k: (_ for _ in ()).throw(OSError("no network in this test"))
+import command_listener as cl, portfolio_reporter as pr
+real, asked = subprocess.run, []
+def run(cmd, *a, **k):   # the service manager: there is none here; the test starts the watchdog when it was asked to
+    if isinstance(cmd, (list, tuple)) and cmd[0] in ("tmux", "sudo", "systemctl", "crontab"):
+        asked.extend([1] if "new-session" in cmd or "restart" in cmd else [])
+        return subprocess.CompletedProcess(cmd, 1 if "has-session" in cmd or "is-active" in cmd else 0, "", "")
+    return real(cmd, *a, **k)
+subprocess.run = run
+cl.RECONCILER_UNIT_PATH = os.path.join(os.getcwd(), "no-unit")
+cl._unsupervised_reconciler_pids = lambda: []
+cl._push = lambda *a, **k: None
+pr._accounts_platform = lambda: True
+pr.write_runtime_caps(cl.ACCOUNTS_CAPS)
+try:
+    said = str(cl.dispatch({"cmd": "resume", "args": {"accounts": [sys.argv[2]], "alone": True}})) if len(sys.argv) > 2 else ""
+except Exception as e:
+    said = repr(e)
+print("SAID " + json.dumps([said, len(asked), pr.RUNTIME_VERSION]))
+"""
+A, X, Y = "binance", "okx__a2", "okx__a3"
+KEYS = {A: "K1", X: "K2", Y: "K3"}
+
+
+def put(ws, rel, doc):
+    os.makedirs(os.path.dirname(os.path.join(ws, rel)), exist_ok=True)
+    with open(os.path.join(ws, rel), "w") as f:
+        f.write(doc if isinstance(doc, str) else json.dumps(doc))
+
+
+def sent(ws):
+    """{account: its orders at the exchange}"""
+    try:
+        with open(os.path.join(ws, "state", "exchange_orders.jsonl")) as f:
+            keys = [json.loads(ln)["key"] for ln in f]
+    except FileNotFoundError:
+        keys = []
+    return {a: keys.count(k) for a, k in KEYS.items()}
+
+
+def press(ws, *acct):
+    env = {**os.environ, "BLAVE_AGENT_BASE": os.path.dirname(ws), "BLAVE_AGENT_WORKSPACE": ws, "BLAVE_AGENT_HOME": os.path.dirname(ws),
+           "BLAVECLAW_HOME": os.path.dirname(ws)}
+    r = subprocess.run([sys.executable, "-c", LISTENER, os.path.join(ROOT, "runtime"), *acct], cwd=ws, env=env, capture_output=True, text=True, timeout=120)
+    got = [ln for ln in r.stdout.splitlines() if ln.startswith("SAID ")]
+    assert got, r.stderr[-1500:]
+    return json.loads(got[0][5:])
+
+
+def beats(ws, a, since):
+    p = os.path.join(ws, "state", *(["accounts", a] if "__a" in a else []), "heartbeat", "reconciler")
+    return os.path.exists(p) and os.stat(p).st_mtime > since
+
+
+def halt_programs(p, ws):
+    p.send_signal(signal.SIGTERM)
+    try:
+        p.wait(timeout=40)
+    except subprocess.TimeoutExpired:
+        p.kill()
+    return wait_for(lambda: not any(beats(ws, a, time.time() - 8) for a in KEYS), 40)
+
+
+for stop_by in ("the machine's pause, programs running", "a restart, none running", "programs gone, no record of it"):
+    live = stop_by.startswith("the machine")
+    ws = make("".join(f"{'BINANCE' if a == A else a.upper()}_{n}={v}\n" for a, k in KEYS.items()
+                      for n, v in (("API_KEY", k), ("SECRET_KEY", "s")) + (() if a == A else (("PASSPHRASE", "p"),))), "one_" + stop_by.split()[1].strip(",'s"))
+    os.remove(os.path.join(ws, "lib"))
+    shutil.copytree(os.path.join(ROOT, "lib"), os.path.join(ws, "lib"), ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy(os.path.join(ROOT, "manager", "reconciler.py"), os.path.join(ws, "manager"))
+    for v in ("binance", "okx"):
+        for n in ("account", "order"):
+            with open(os.path.join(ws, "lib", f"{n}_{v}.py"), "w") as f:
+                f.write(EXCHANGE.replace("VENUE", v))
+    with open(os.path.join(ws, "lib", "__init__.py"), "a") as f:
+        f.write("\nimport socket\n\n\ndef _no_network(*a, **k):\n    raise OSError('no network in this test')\n\n\nsocket.socket.connect = _no_network\n")
+    put(ws, "manager/accounts.json", {"v": 1, "next_seq": 4, "accounts": {
+        a: {"venue": a.split("__")[0], "name": a, "kind": "normal", "paths": "scoped" if "__" in a else "legacy", "created_at": "x"} for a in KEYS}})
+    put(ws, "strategies/s1/state.json", {"symbol": "BTCUSDT", "position": 1})
+    put(ws, "strategies/s1/strategy.py", "# Type: A\nSYMBOL = 'BTCUSDT'\n")
+    for rel in ("manager/portfolio_config.json", "manager/amounts.ui.json"):
+        put(ws, rel, {"amounts": {"s1": 300}, "exchanges": {"s1": A}, "allocations": {"s1": {A: 300, X: 200, Y: 100}}})
+    set_version(ws, press(ws)[2])
+    t0 = time.time()
+    put(ws, "state/HALT", {"ts": "2027-01-01T13:00:00+00:00", "reason": "paused by hand", "source": "web"})
+    p = start(ws, recheck="5", BLAVE_CLOCK_PROBE="0")
+    ok = wait_for(lambda: all(beats(ws, a, t0) for a in KEYS), 90)
+    time.sleep(12)
+    put(ws, "strategies/s1/state.json", {"symbol": "BTCUSDT", "position": 1})   # one more round under the machine's pause: a
+    time.sleep(8)   # book's first read is confirmed by a second, and a machine that has run is past that
+    check(ok and not any(sent(ws).values()), f"15 {stop_by}: nothing goes out before", (sent(ws), open(os.path.join(os.path.dirname(ws), "watchdog.log")).read()[-1500:]))
+    if not live:
+        halt_programs(p, ws)
+        os.remove(os.path.join(ws, "state", "HALT"))
+        if stop_by.startswith("a restart"):
+            put(ws, "state/reconciler_stopped.json", {"stopped_at": int(time.time()), "reason": "machine_restart"})
+        for a in KEYS:   # long ago: every stamp a program leaves
+            d = os.path.join(ws, "state", *(["accounts", a] if "__a" in a else []), "heartbeat")
+            for name in os.listdir(d):
+                os.utime(os.path.join(d, name), (time.time() - 400,) * 2)
+    said, asked, _ = press(ws, X)
+    check(said.startswith(f"resumed accounts={X}") and asked == (0 if live else 1), f"15 {stop_by}: {X} started by itself{'' if live else ', the program with it'}", (said, asked))
+    if not live:
+        p = start(ws, recheck="5", BLAVE_CLOCK_PROBE="0")
+    t1 = time.time()
+    ok = wait_for(lambda: sent(ws)[X] and all(beats(ws, a, t1) for a in KEYS), 90)
+    time.sleep(20)   # four more rounds of each
+    check(ok and sent(ws) == {A: 0, X: 1, Y: 0}, f"15 {stop_by}: its one order at the exchange, the others' none, their programs running",
+          (sent(ws), open(os.path.join(os.path.dirname(ws), "watchdog.log")).read()[-2500:]))
+    put(ws, "strategies/s1/state.json", {"symbol": "BTCUSDT", "position": -1})
+    ok = wait_for(lambda: sent(ws)[X] > 1, 60)
+    time.sleep(10)
+    n = sent(ws)[X]
+    check(ok and sent(ws) == {A: 0, X: n, Y: 0}, f"15 {stop_by}: the signal turns round: {X} moves, the others send nothing", sent(ws))
+    said, asked, _ = press(ws, Y)
+    ok = wait_for(lambda: sent(ws)[Y], 60)
+    time.sleep(10)
+    check(ok and sent(ws) == {A: 0, X: n, Y: 1} and asked == 0, f"15 {stop_by}: then {Y}: its order, {X}'s program left alone, the first account still stopped", (said, sent(ws)))
+    check(halt_programs(p, ws), f"15 {stop_by}: stopped")
 
 shutil.rmtree(BASE, ignore_errors=True)
 print(f"\n{fails} failure(s)")

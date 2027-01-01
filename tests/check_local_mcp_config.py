@@ -196,6 +196,32 @@ t("圖表頁:先講該問就問、那一輪不回測,才講測一次,不會叫�
 t("圖表頁:說「這樣」「我畫的」或講進場想法 → 先讀那份、先截圖,話和圖是一條規則;沒畫、講別的標的 → 照平常做、不提圖", all(w in tv for w in (
     "「這樣」, 「這種」, 「我畫的」", "an idea for when to buy or sell", "come first, before any data, web search or strategy file", "first say what you see", "together are one rule",
     "a parameter scan and a walk-forward do not run for it", "the words alone count, handled as usual")) and "or an idea for when" not in site)
+_ref = lambda f: open(os.path.join(ROOT, "references", f), encoding="utf-8").read()
+t("圖表頁:想法照文字建、訊息沒講標的 → 標的與週期用這張截圖與 title 顯示的,優先於主要市場,回覆一句講明;有講照他講的;沒資料走 No data for it、不自己換;一般網頁沒有這條", all(w in tv for w in (
+    "A new idea, for a strategy still to be built, is built from the words and the message names no symbol or market → it is for this chart: the symbol and interval this screenshot and its `title` show, never the main market",
+    "comes before 「主要市場」", "one sentence of the reply says it was tested on the chart's symbol and interval", "The message names a symbol or market → that one.",
+    "Only when it prints `why` → `references/drawn-lines.md` › *No data for it*: never another symbol or interval of your own choice",
+    "Whether Blave has the bars is what `python3 -m lib.drawings --chart` prints, never your reading of the `title`",
+    "also asked as a question", "「突破旗型後買進，效果如何」")) and "main market" not in site and "## 主要市場（runtime 規則）" in src)
+t("圖表頁:只有標的與週期取自圖 → 不算這一頁的想法、不存;圖上的線或指標用進策略才算。一般網頁沒有這句",
+  "that one. Only the symbol and interval came from the chart → not an idea from this page, no `idea_save`; a line or an indicator on the chart went into the strategy → it is one.\n" in tv
+  and "Only the symbol and interval came" not in site)
+t("圖表頁:既有策略(對話最後做或改的、畫面上開著的、訊息指名的)維持自己的標的與週期,改條件、加過濾、重跑不因為圖開著換標的或另開一支", all(w in tv for w in (
+    "A strategy they already have (the one this conversation made or changed last, the one open on screen, the one the message names) keeps its own symbol and interval",
+    "a changed condition, an added filter or a rerun never moves it to the chart's symbol and never starts a second strategy because the chart is open")) and "keeps its own symbol" not in site
+  and all(w in _ref("drawn-lines.md") for w in ("**A strategy they already have** (the one this conversation made or changed last, the one open on screen, the one they name) keeps its own symbol and interval",
+    "never moves it to the chart's symbol and never starts a second strategy because the chart is open")))
+t("圖表頁:幣的現貨或 USD 圖對到 USDT 永續不算換標的,回覆那句講明;有沒有資料看 lib.drawings --chart 印的,不憑 title;文件有現貨／USD 圖的例句、對應法指回 Steps 2", all(w in tv for w in (
+    "A coin's spot or USD chart (`ETHUSD`, `BINANCE:ETHUSDT`) → its USDT perpetual, as `references/drawn-lines.md` › *Steps* 2: that is the chart's symbol, not another one",
+    "「照你圖上的 ETH 1 小時測的，用的是 ETHUSDT 永續的 K 線。」")) and "USDT perpetual" not in site and all(w in _ref("drawn-lines.md") for w in (
+    "`python3 -m lib.drawings --chart <exchange:symbol> <interval>` says which bars, read as in *Steps* 2: a coin's spot or USD chart → its USDT perpetual, which is still the chart's symbol, not another one",
+    "from an `ETHUSD` or spot chart 「照你圖上的 ETH 1 小時測的，用的是 ETHUSDT 永續的 K 線。」", "`--chart` prints `why` → *No data for it*; never decide that from the `title`", "\n## Steps\n")))
+t("圖表頁:進出場想法這類訊息明寫算是在講這一頁,不被「講別的事就不讀那一頁」先擋掉", "「突破旗型後買進，效果如何」) → the message is about this page: `references/drawn-lines.md` and the screenshot come first, before any data" in tv
+  and "about something else, do not read that page" in tv and "the message is about this page: `references" not in site)
+t("圖表頁那條跟文件講同一件事:drawn-lines.md 的「只照文字」分支與 browser.md 都寫標的跟圖走、不是主要市場", all(w in _ref("drawn-lines.md") for w in (
+    "**A new idea whose words name no symbol or market → the chart's:** symbol and interval from this turn's picture and its `title`", "never the user's main market.", "One sentence of the reply says so (「照你圖上的 ETHUSDT 1 小時測的。」",
+    "They name a symbol or market → that one.")) and "## No data for it" in _ref("drawn-lines.md")
+  and "when they name no symbol it is tested on the chart's symbol and interval, not their main market. A message about something else" in _ref("browser.md"))
 t("看不到的頁(交易所後台、銀行、付款、驗證、信箱、相簿、文件清單、私訊):不說是哪一頁、不叫它去讀;要講的那句中英都在", "`t" not in shut and "browser tools" not in shut and "這一頁我看不到，可能有私人或財務內容。" in shut and "I can't see this page. It may hold private or financial content." in shut and "mail, photos, document lists, private messages" in shut and "do not mention it" in shut)
 acts = page({"blocked": True, "why": "social_action"})
 t("看不到的是社群網站的發文、加入、登出頁:換一句,不說可能有私人或財務內容;一樣不說是哪一頁、不叫它去讀", "這一頁我看不到，它是發文、加入或登出這類操作。" in acts

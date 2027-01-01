@@ -1027,6 +1027,11 @@ def _capital_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
         lots = _less_unread_filled(CAPITAL_PENDING_PATH, venue_traits.CAPITAL, root, signed_diff, lots, base)
         if not lots:
             return False
+    if reduce_only and base:
+        lots = _capital_closable(root, 1 if action == 'sell' else -1, lots, base)
+        if not lots:
+            _closes_deferred.add(root)   # a flip's entry waits with it
+            return False
     env = _dotenv_env()
     began = time.time()
     # the Read-Your-Writes mark is written by the order lib, around the send
@@ -1227,6 +1232,34 @@ def _capital_nets(root=None):
         code = str(code).strip().upper()
         nets[code] = nets.get(code, 0.0) + float(pos['size']) * (1 if pos['side'] == 'long' else -1)
     return nets
+
+
+_settled_kept = set()   # (root, month…) whose close was held as settled: in the audit once
+
+
+def _capital_closable(root, sign, lots, nets):
+    """`lots` less what is held in a month that has settled (lib.portfolio.closable_lots)."""
+    from lib import account_capital, portfolio
+    month_of = getattr(account_capital, 'contract_month', None)
+    if month_of is None or not hasattr(portfolio, 'closable_lots'):   # a half-updated lib
+        return lots
+    held = {}
+    for code, q in nets.items():
+        held[month_of(code)] = held.get(month_of(code), 0.0) + q
+    try:
+        row = (portfolio.ledger_positions(venue_traits.CAPITAL) or {}).get(root) or {}
+    except Exception:
+        row = {}
+    out = int(portfolio.closable_lots(held, sign, lots, None if row.get('months_guess') else row.get('months')))
+    if out < lots:
+        key = (root, *sorted(map(str, held)))
+        if key not in _settled_kept:
+            _settled_kept.add(key)
+            guard.audit('close_settled_month_kept', venue=venue_traits.CAPITAL, symbol=root, lots=lots - out, months=sorted(map(str, held)))
+        portfolio.note_settled_left(venue_traits.CAPITAL, root, {c: month_of(c) for c, q in nets.items() if q * sign > 0})
+        logging.info(f"[reconciler/capital] {root}: {lots - out} of a close of {lots} not sent — that month has settled and the "
+                     f"account still lists it")
+    return out
 
 
 _capital_pending_unreadable_noted = False

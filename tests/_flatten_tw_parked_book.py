@@ -5,8 +5,9 @@ fill comes off once (audit fix-028-close-followups R-1).
 The real manager/flatten.py, the reconciler's own park and claim, and lib/portfolio on fake brokers
 (tests/_flatten_world.py), no network.
 
-Run by check_flatten_tw_parked_book_<broker>.py, one broker each (ONLY). What each prints is listed in
-tests/fixtures/flatten_tw_parked_book.json: a new check goes there too, or that broker's file is red."""
+Run by check_flatten_tw_parked_book_<broker>.py, one broker each (ONLY), and _<broker>_2.py… where one file takes too long: the
+body is cut into shares (`MINE = share(n)`), SHARE is the one a file runs. What each share prints is listed, broker by broker, in
+tests/fixtures/flatten_tw_parked_book.json: a new check goes there too, or that file is red."""
 import ast
 import json
 import os
@@ -26,7 +27,16 @@ BROKERS = {"president": ("TMFK6", "TMF", "president_account=1\npresident_passwor
            "capital": ("TM2611", "TM2611", "capital_api_key=1\ncapital_password=2\n"),
            "sinopac": ("TMFK6", "TMF", "sinopac_api_key=1\nsinopac_secret_key=2\n"),
            "fubon": ("TMFK6", "TMF", "fubon_api_key=1\nfubon_ca_password=2\n")}
-MINE = (ONLY,) if ONLY else ()   # ONLY: the check_ file's broker; None: only what it defines (tests/check_tw_start_after_hand_close.py)
+SHARE = globals().get("SHARE")   # the check_ file's share of the body; not given: all of it
+
+
+def share(n):
+    """Whose parts run from here to the next share. ONLY: the check_ file's broker; None: only what is defined here
+    (tests/check_tw_start_after_hand_close.py)."""
+    return (ONLY,) if ONLY and SHARE in (None, n) else ()
+
+
+MINE = share(1)
 fails, seen = 0, []
 
 
@@ -117,12 +127,17 @@ def beside_binance(ws, vid):
     return {"BLAVE_ACCOUNT": acct}
 
 
-def run(ws, vid, code, env={}):
-    """`code` with the reconciler module as `rec`, its broker reads on the fake account; prints one JSON line."""
+def run(ws, vid, code, env={}, turn=False):
+    """`code` with the reconciler module as `rec`, its broker reads on the fake account; prints one JSON line.
+    turn: the AI runs it in a real conversation (tests/_real_turn.py)."""
     contract, symbol, _ = BROKERS[vid]
-    head = ("import json, sys, time\nsys.path[:0] = ['.', 'manager']\nimport reconciler as rec\nimport lib.portfolio as p\n"
+    head = ("import json, sys, time\nsys.path[:0] = ['.', 'manager']\nimport reconciler as rec\nimport lib.portfolio as p\np._tw_closed_day = lambda day: None\n"   # the holiday table is not asked for over the network
             f"nets = lambda root=None: {{{contract!r}: float(json.load(open('sim/{vid}.json'))['positions'][{symbol!r}]['size'])}}\n"
             "rec._president_nets = rec._capital_nets = rec._sinopac_nets = rec._fubon_nets = nets\n")
+    if turn:
+        import _real_turn
+        rc, out = _real_turn.told(_real_turn.turn(ws, [sys.executable, "-c", head + code], {**ENV, **env}))
+        return json.loads(out.strip().splitlines()[-1]) if rc == 0 else str(out)[-700:]
     r = subprocess.run([sys.executable, "-c", head + code], cwd=ws, env={**ENV, **env, "BLAVE_AGENT_WORKSPACE": ws}, capture_output=True, text=True)
     return json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 else r.stderr[-700:]
 
@@ -876,6 +891,7 @@ for vid in MINE:
                   "target[0] = 0; rounds(4); a = held(); start(); rounds(4); print(json.dumps([a, sent, acct(), held(), (p.ledger_positions(name).get('TMF') or {}).get('side') if held() else None]))", env)
         check(got == [0.0, [], float(own), 0.0, None], f"{name}:…對帳接手、按啟動之後:帳本 0,什麼都不送", got)
 
+MINE = share(2)
 # started again while the file does not read: what was sent and not noted is in small files beside it, and goes back once
 for vid in MINE:
     def again(ws, body, later=300):
@@ -1441,12 +1457,12 @@ def told():   # the notices as the pages and the platform get them
         what = {1: "全部平倉之後", 0: "只按暫停之後", -1: "全部平倉是在它之前"}[pressed]
         check(left(ws) == want, f"{who}、{what}查到{'成交' if fills else '沒成交'}:{'那列帶 after_close_all' if want[0][2] else '那列不帶 after_close_all'}", (left(ws), get(ws, "state/last_flatten.json")))
     # …and a close-and-unbind of another exchange since, one that only gave up waiting for an agent's order too: when each was last closed is kept
-    BUSY = ("import os; os.environ.update(BLAVE_TURN_INTERRUPT_FILE='x')\ndef busy(): raise guard.TurnMoneyBusy('x')\n"
+    BUSY = ("def busy(): raise guard.TurnMoneyBusy('x')\nassert guard.in_turn()\n"
             "guard.hold_turn_money, flatten.REQUEST_ID, flatten.SCOPE = busy, 'u1', {'okx'}\nprint(json.dumps(flatten.%s))")
     for how in (None, "flatten()", "flatten_accounts(['sinopac', 'okx'], [])"):
         ws, _ = play("sinopac", MUTE + stop + "print(json.dumps(sent))", 10, again=True)
         put(ws, "state/last_flatten.json", {**get(ws, "state/last_flatten.json"), "started_at": time.time() + 3600})
-        press(ws, "--venues", "okx", "--request-id", "u1") if how is None else run(ws, "sinopac", "import flatten, lib.guard as guard\n" + BUSY % how)
+        press(ws, "--venues", "okx", "--request-id", "u1") if how is None else run(ws, "sinopac", "import flatten, lib.guard as guard\n" + BUSY % how, turn=True)
         last = get(ws, "state/last_flatten.json")
         run(ws, "sinopac", "VID, NAME, SYM, CON = 'sinopac', 'sinopac', 'TMF', 'TMFK6'\n" + ROUNDS + "T[0] += 90; move(2); rounds(2)\nprint(json.dumps(guard.halted()))")
         check(last.get("request_id") == "u1" and last.get("venues") == ["okx"] and left(ws) == [[True, True, True]],
@@ -1620,6 +1636,7 @@ def real(s):   # `s` seconds of the main loop and the worker, every 5
 gap = lambda: times[1] - times[0] if len(times) > 1 else None
 between = lambda: len([x for x in looks if times[0] + 30 < x < times[0] + 30 + (gap() or 900)])
 """
+MINE = share(3)
 for vid in MINE:
     for words, k, answer in CLOSE_ODD[vid]:
         rest, shut = 5 - k, REAL + f"target[0] = 0; odd.append([-5, {k}, {answer!r}]); "
@@ -1861,10 +1878,11 @@ for vid in MINE:
         got = [get(ws, f"sim/{vid}.json")["positions"][BROKERS[vid][1]]["size"], book(ws, vid)]
         check(got == [5, {}], f"{vid}:{who}、停住中按全部平倉:剩用戶的 5 口,帳本 0", (got, errs(ws)))
 
-if MINE:
+if ONLY:
     with open(os.path.join(ROOT, "tests", "fixtures", "flatten_tw_parked_book.json"), encoding="utf-8") as f:
-        ran, listed = Counter(seen), Counter(json.load(f)[ONLY])
-    check(ran == listed, f"{ONLY}:跑到的 {len(seen)} 項跟清單一樣", {"清單有、沒跑到": list((listed - ran).elements()), "跑到了、清單沒有": list((ran - listed).elements())})
+        shares = json.load(f)[ONLY]
+    ran, listed = Counter(seen), Counter(shares[SHARE - 1] if SHARE else sum(shares, []))
+    check(ran == listed, f"{ONLY}{f'({SHARE}/{len(shares)})' if SHARE else ''}:跑到的 {len(seen)} 項跟清單一樣", {"清單有、沒跑到": list((listed - ran).elements()), "跑到了、清單沒有": list((ran - listed).elements())})
 
     print("\n" + (f"{fails} FAIL" if fails else "ALL PASS"))
     sys.exit(1 if fails else 0)

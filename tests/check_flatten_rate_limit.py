@@ -3,7 +3,7 @@ on instead of leaving the position open. The real manager/flatten.py and Hyperli
 urllib, a clock that only moves when something sleeps. No network, nothing signed.
 
   - 429 on any lookup before the send (positions, mode, book, key check) → tried again every 10 s, one order goes out
-  - 429 to the end → 60 s of waiting for the whole run, 25 in an agent turn; then the error row, the book kept
+  - 429 to the end → 60 s of waiting for the whole run, 25 in an agent turn until the closes are done; then the error row, the book kept
   - another venue in the same run still closes, and waits no longer than that
   - the mark written before a send is off the file during a wait: stopped there, the next press closes it
   - 429 on the send itself is an order with no answer, as before: noop first, parked when that says nothing — never sent
@@ -39,8 +39,15 @@ import flatten  # noqa: E402  (chdir's to ROOT)
 import lib.portfolio as lp  # noqa: E402
 from lib import account_hyperliquid as A, hl_sign, order_hyperliquid as O  # noqa: E402
 
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import _real_turn  # noqa: E402
+
 os.chdir(BASE)
 os.makedirs("state")
+# an agent turn's flatten: a real conversation is open for as long as this runs, and flatten() is called with what a tool of it
+# inherited from the runtime
+TURN = _real_turn.Live(BASE, {**{k: v for k, v in os.environ.items() if not k.startswith("BLAVE")}, "BLAVE_AGENT_HOME": BASE, "BLAVECLAW_HOME": BASE,
+                              "https_proxy": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9"})
 fails = 0
 
 
@@ -143,7 +150,7 @@ real_guard = flatten.guard
 flatten.guard = types.SimpleNamespace(halted=lambda: True, trip_halt=lambda *a: None, restart_stopped=lambda: False,
                                       grant_halt_closes=lambda *a: None, halt_on_file=lambda: BASE, HALT_PATH=BASE,
                                       AUDIT_PATH=os.path.join(BASE, "none.jsonl"), hold_turn_money=lambda: None,
-                                      on_order_attempt=real_guard.on_order_attempt,
+                                      on_order_attempt=real_guard.on_order_attempt, in_turn=real_guard.in_turn,
                                       TurnMoneyBusy=type("TurnMoneyBusy", (RuntimeError,), {}))
 flatten._read_env = lambda path=".env": dict(ENV)
 other = {"calls": [], "read": None, "close": None}
@@ -169,10 +176,10 @@ order.format_qty = lambda env, sym, qty, price=None: str(qty)
 sys.modules["lib.account_okx"], sys.modules["lib.order_okx"] = acct, order
 
 
-def run(*venues, turn=False, request_id=None, forever=False, **fail):
+def run(*venues, turn=False, request_id=None, forever=False, held=0.05, **fail):
     for b in (errors, SENT, naps, parked, other["calls"], zeroed, ENV, LEDGER, FAIL):
         b.clear()
-    HELD[0] = 0.05
+    HELD[0] = held
     O._meta_cache.clear()
     O._anchor = None
     FAIL.update(fail, forever=forever)
@@ -184,11 +191,12 @@ def run(*venues, turn=False, request_id=None, forever=False, **fail):
     flatten._RUN.update(unconfirmed=set(), why={}, err={}, reply={}, first_err=None, venues=[])
     flatten._LOCK, flatten.REQUEST_ID = None, request_id
     if turn:
-        os.environ["BLAVE_TURN_INTERRUPT_FILE"] = os.path.join(BASE, "turn")
+        os.environ.update(TURN.env)
     try:
         ok = flatten.flatten()
     finally:
-        os.environ.pop("BLAVE_TURN_INTERRUPT_FILE", None)
+        for k in TURN.env:
+            os.environ.pop(k, None)
         flatten._LOCK.close()
     return ok
 
@@ -244,6 +252,29 @@ for kind in ("clearinghouseState", "l2Book"):
           (ok, naps, errors))
     ok = run("hyperliquid", forever=True, turn=True, **{kind: limited()})
     check(left_open(ok) and 10 <= sum(naps) <= flatten.TURN_SETTLE_BUDGET_S, f"…in an agent turn within {flatten.TURN_SETTLE_BUDGET_S:.0f} s", naps)
+
+# ── the last read after a close of less than the book: 60 s of waiting there, in a turn too ──
+for turn in (False, True):
+    for busy, closed in ((40, True), (999, False)):
+        since = []
+
+        def after_close(body):
+            if "order" in SENT:
+                since.append(time.monotonic())
+                if time.monotonic() < since[0] + busy:
+                    raise limited()[0]
+            real = answers.pop("clearinghouseState")
+            try:
+                return answer("clearinghouseState", body)
+            finally:
+                answers["clearinghouseState"] = real
+        answers["clearinghouseState"] = after_close
+        ok = run("hyperliquid", turn=turn, held=0.03)
+        answers.clear()
+        got = (ok, SENT.count("order"), HELD[0], ("hyperliquid", "BTCUSDT") in zeroed, len(errors))
+        check(got == ((True, 1, 0, True, 0) if closed else (False, 1, 0, False, 1)) and sum(naps) <= 60 + sum(flatten.STILL_GAPS_S),
+              f"0.03 of a book of 0.05 is there and closed, then 429 for {busy} s{', an agent turn' * turn}: "
+              + ("read after it, the book is empty" if closed else "given up, the book stays"), (got, naps, errors))
 ok = run("hyperliquid", "okx", forever=True, l2Book=limited())
 check(left_open(ok) and other["calls"] == ["read", "close"] and ("okx", "BTCUSDT") in zeroed and sum(naps) <= 60,
       "another venue in the same run closes all the same, at most 60 s later", (other, naps))
@@ -390,6 +421,8 @@ OWN = "hyperliquid__a2"
 CASES = (("the machine's start, this account's own pause stays", (None, OWN), lambda: real_guard.clear_halt("web"), False),
          ("this account's start", (OWN,), lambda: real_guard.clear_halt("web", OWN), True),
          ("another account's start", (OWN,), lambda: real_guard.clear_halt("web", "okx__a3"), False),
+         ("the machine's pause lifted to start another account alone (command_listener._resume_one)", (None, OWN),
+          lambda: os.remove(HALT) or real_guard.audit("halt_cleared", source="web", account="okx__a3"), False),
          ("a strategy's own halt lifted", (None,), lambda: real_guard.clear_halt_for("s1", "web"), False),
          ("the account's pause carried over to the machine's", (OWN,),
           lambda: real_guard.audit("halt_cleared", source="account_promoted", account=OWN), False))

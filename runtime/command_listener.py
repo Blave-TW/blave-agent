@@ -29,6 +29,7 @@ import platform
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -659,8 +660,8 @@ ACCOUNTS_CAPS = 1
 MAX_ACCOUNTS = 5   # = api openclaw/accounts.MAX_ACCOUNTS: the fuse until spec §4.5 is measured
 # touched after an account is added: manager/start_reconciler.sh plans at once and removes it (_request_replan)
 ACCOUNTS_REPLAN_PATH = os.path.join(WORKSPACE_STATE, "accounts_replan")
-# the pause an account has from being added until its first start: 永豐 added beside others (Wei 12-29,
-# pause_added_sinopac), and any account added before 1.1.200 (Wei 12-21: no other is paused). Not the user's: the
+# the pause an account has from being added until its first start: 永豐 (Wei 12-29) and 富邦 added beside others
+# (pause_added), and any account added before 1.1.200 (Wei 12-21: no other is paused). Not the user's: the
 # whole-machine start lifts it, as an automatic pause
 ACCOUNT_ADDED = "account_added"
 # An account's pause the whole-machine start leaves on (Wei 12-13, M5): the user's own. Every other source
@@ -753,12 +754,19 @@ def _unrunnable(ids):
         return set()
 
 
-def _account_rows():
+def _account_rows(strict=False):
     """{id: {venue, name, kind, bound, listed}}: manager/accounts.json's rows plus every key pair in .env
-    (lib/accounts.accounts as files: an added account's id is <venue>__a<n> of an exchange it may be on)."""
+    (lib/accounts.accounts as files: an added account's id is <venue>__a<n> of an exchange it may be on).
+    strict: an accounts.json that is there but does not read raises (= lib/accounts.check_listed)
+    instead of reading as no list."""
     try:
         doc = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "accounts.json"))
-    except (OSError, ValueError):
+        if strict and not (isinstance(doc, dict) and isinstance(doc.get("accounts", {}), dict)):
+            raise ValueError("not an object")
+    except (OSError, ValueError) as e:
+        if strict and not isinstance(e, FileNotFoundError):
+            raise RuntimeError(f"ACCOUNTS_UNREADABLE: could not read manager/accounts.json ({type(e).__name__}) — "
+                               f"nothing changed; try again") from None
         doc = None
     listed = doc.get("accounts") if isinstance(doc, dict) and isinstance(doc.get("accounts"), dict) else {}
     try:
@@ -783,7 +791,7 @@ def _account_rows():
         return max(ids, key=lambda x: int(x.rsplit("__a", 1)[1]) if "__a" in x else 1) if ids else a
     bound = {owner(a) for a in bound if _SCOPED_ARG_RE.fullmatch(a) is None or not _fixed_names(a)}
     # still bare after that (no account listed for it) and dormant: not an account (lib/accounts.asleep)
-    asleep = venue_traits.dormant(WORKSPACE)
+    asleep = venue_traits.dormant(WORKSPACE) - _setting_up(listed)
     bound = {a for a in bound if _SCOPED_ARG_RE.fullmatch(a) or a not in asleep}
     out = {}
     for a in sorted(set(listed) | bound):
@@ -794,6 +802,59 @@ def _account_rows():
                   "kind": r.get("kind") if r.get("kind") in ("normal", "lead") else "normal",
                   "bound": a in bound, "listed": a in listed}
     return out
+
+
+def _setting_up(listed):
+    """The TW brokers among `listed` whose keys the desktop's connect flow wrote: accounts before their first login
+    too, once another account is beside them (= portfolio_reporter.account_ids)."""
+    return {v for v, svc in _ADD_PAUSED.items() if _local_mode() and v in listed and svc.bound(WORKSPACE) is True}
+
+
+def _half_connected(rows, venue):
+    """The desktop's only account, a TW broker whose connect flow has not finished once, when one on `venue` is
+    added beside it; else None."""
+    others = {a for a, r in rows.items() if r.get("bound")}
+    for v, svc in _ADD_PAUSED.items() if _local_mode() else ():
+        if v == venue or not others <= {v} or svc.bound(WORKSPACE) is not True:
+            continue
+        st = _read_state_json(f"{v}_connect.json")
+        if st is None or (not st and os.path.exists(os.path.join(WORKSPACE, svc.WANTED))):
+            # unreadable, or gone while its worker is wanted: a guess could pause one that has traded for long
+            raise RuntimeError(f"{v}_connect.json {'unreadable' if st is None else 'missing'} — nothing changed; try again")
+        worker = st.get("worker") if isinstance(st.get("worker"), dict) else {}
+        if not (st.get("finished") or worker.get("ok_at") or worker.get("status") == "ok"):
+            return v
+    return None
+
+
+def _rows_to_write():
+    """_account_rows() for what writes the list (an add, a rename): one that does not read is refused, never written
+    anew. Said as _half_connected says its own: the code is the start's, and its sentence too."""
+    try:
+        return _account_rows(strict=True)
+    except RuntimeError as e:
+        raise RuntimeError(str(e).replace("ACCOUNTS_UNREADABLE: ", "", 1)) from None
+
+
+def _rows_to_join(venue):
+    """(_account_rows(), the half-connected broker already here or None): an account added on `venue` goes beside
+    that broker, never in its place."""
+    rows = _rows_to_write()
+    half = _half_connected(rows, venue)
+    if half:
+        rows[half] = {"venue": half, "name": "", "kind": "normal", "listed": False, **rows.get(half, {}), "bound": True}
+    return rows, half
+
+
+def _hold_half_connected(half, then=None):
+    """_write_account_env's `before` for an account added beside `half`: from here on it waits for its own 啟動下單, as
+    an added broker does. Its last step begun already = paused now."""
+    svc = _ADD_PAUSED[half]
+    svc.mark_added(WORKSPACE, half)
+    if os.path.exists(os.path.join(WORKSPACE, svc.WANTED)):
+        pause_added(svc)
+    if then is not None:
+        then()
 
 
 def _multi_account_or_none():
@@ -828,6 +889,16 @@ def _accounts_list_arg(args):
             or not all(isinstance(a, str) and _ACCOUNT_ARG_RE.fullmatch(a) for a in ids)):
         raise ValueError("bad accounts")
     return ids
+
+
+def _alone_arg(args):
+    """`alone`: start this one account even while the whole machine is stopped, every other one stays paused. Asked first:
+    one that does not fit must not fall through to a whole-machine start."""
+    if "alone" not in args:
+        return False
+    if args["alone"] is not True or args.get("strategies") is not None or len(_accounts_list_arg(args) or ()) != 1:
+        raise ValueError("bad alone")
+    return True
 
 
 def _only_account(acct):
@@ -1064,6 +1135,10 @@ def _resume_accounts(ids, wait):
     held = [a for a in ids if _account_book_hold(a)]
     if held:
         return f"held: {','.join(held)} await book_account_confirm"
+    # the original account's strategies, as the machine's own start asks: before its pause goes
+    block = _routing_block() if any(not _SCOPED_ARG_RE.fullmatch(a) for a in ids) else None
+    if block:
+        raise RuntimeError(block)
     # gate first, then the pause: a round landing between the two must see the gate (as _cmd_resume_wait)
     gate = _signal_gate_baseline() if wait else None
     for acct in ids:
@@ -1083,6 +1158,348 @@ def _resume_accounts(ids, wait):
     return f"{'resumed_wait' if wait else 'resumed'} accounts={','.join(ids)}" + ("" if done else " (none paused)")
 
 
+# ── one account's start while the whole machine is stopped (spec multi-acct-start-one-2027-01-01) ──────────
+CLOSE_MAX_S = 540     # = manager/flatten.FLATTEN_ALL_MAX_S
+CHECKS_MAX = 5        # = lib/guard.UNEXPLAINED_MAX
+CLOSE_LAUNCH_S = 60   # a close's press until its flatten writes last_flatten.json
+_close_launched = None   # the close_id _launch_flatten last started: after a machine restart no HALT carries it
+
+
+def _accounts_run():
+    """This machine runs a reconciler per account now (= the report's caps: the page offers the start only then)."""
+    import portfolio_reporter
+    return bool(portfolio_reporter.runtime_caps())
+
+
+def _pending_add():
+    """The 永豐 / 富邦 accounts added beside others whose flow has not finished (pause_added has yet to pause them).
+    A mark that does not read: every account of that broker."""
+    out = set()
+    for venue, svc in _ADD_PAUSED.items():
+        path = os.path.join(WORKSPACE, svc.ADDED)
+        if not os.path.exists(path):
+            continue
+        try:
+            out.add(str(atomic_file.load_json(path)["account"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            out.update(a for a in _account_rows() if venue_traits.venue_of(a) == venue)
+    return out
+
+
+def _closing_now():
+    """A flatten is running, or was launched and has not written its record. By the records, never a flatten lock
+    (_flatten_already_running: a probe can make one that starts just then close nothing); flatten_running() knows only
+    what a desktop launched. started_at is flatten.py's time.time()."""
+    import portfolio_reporter
+    now = time.time()
+    dirs = [WORKSPACE_STATE] + [os.path.join(WORKSPACE_STATE, "accounts", a) for a in _account_halt_dirs()]
+    seen = set()
+    for d in dirs:
+        rec = portfolio_reporter._read_json(os.path.join(d, "last_flatten.json"))
+        if not isinstance(rec, dict):
+            continue
+        seen.add(rec.get("close_id"))
+        at = rec.get("started_at")
+        if rec.get("done_at") is None and isinstance(at, (int, float)) and -60 < now - at < CLOSE_MAX_S:
+            return True
+    pressed = [_close_launched]
+    for d in dirs:
+        halt = portfolio_reporter._read_json(os.path.join(d, "HALT"))
+        if isinstance(halt, dict) and halt.get("closing") is not False:   # False = that press closes nothing
+            pressed.append(halt.get("close_id"))
+    for cid in pressed:
+        m = re.fullmatch(r"ca([0-9]{10,16})", cid) if isinstance(cid, str) and cid not in seen else None
+        if m and -60 < now - int(m.group(1)) / 1000 < CLOSE_LAUNCH_S:
+            return True
+    return flatten_running()
+
+
+def _started_path(acct):
+    """state/accounts/<id>/STARTED, touched by a start of this account before its program runs: a program just started has
+    no heartbeat yet, and the next account's start must neither pause this one nor start the program again."""
+    return os.path.join(WORKSPACE_STATE, "accounts", acct, "STARTED")
+
+
+def _mark_started(ids):
+    for acct in ids:
+        _write_atomic(_started_path(acct), str(int(_clock())))
+
+
+def _mark_all_started():
+    """After a whole-machine start: the accounts it set trading. Best effort — trading is on already."""
+    try:
+        if _multi_account():
+            _mark_started(a for a, r in _account_rows().items() if r.get("bound") and _account_halt_info(a) is None)
+    except Exception as e:
+        _log(f"the accounts just started are not noted ({type(e).__name__})")
+
+
+def _just_started(acct):
+    at, stopped = _mtime_or_none(_started_path(acct)), _mtime_or_none(RECONCILER_STOP_MARK)
+    return at is not None and 0 <= _clock() - at < RECONCILER_ALIVE_S and (stopped is None or at > stopped)
+
+
+def _in_force(acct, whole):
+    """With no pause of its own, does this account trade now? `whole`: the machine is paused or restart-stopped."""
+    if whole:
+        return False
+    if _local_mode():
+        return _LOCAL_HOST.trading(acct)
+    return _reconciler_alive() or _just_started(acct)
+
+
+def _machine_halt_for(acct, machine, whole, ids):
+    """(the HALT this account keeps when another one alone is started, is that the user's): the machine's own, carried
+    over as the reverse of _promote_account_halt. Not its close_id / closing (that close's), and of what is still to be
+    checked only what is this account's (_checks_of)."""
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc).isoformat()
+    source, reason = machine.get("source"), machine.get("reason")
+    if isinstance(source, str) and isinstance(reason, str) and isinstance(machine.get("ts"), str) \
+            and not any(f"({a})" in reason for a in ids if a != acct):
+        doc = {k: v for k, v in machine.items()
+               if k not in ("closing", "close_id", "already_halted", "unexplained", "mismatch", "park_mismatch")}
+        return ({**doc, "told": True}, False) if source != "web" else (doc, True)
+    if whole == "restart":
+        try:
+            at = atomic_file.load_json(RESTART_STOP_PATH)["stopped_at"]
+            now = datetime.fromtimestamp(at, timezone.utc).isoformat()
+        except (OSError, ValueError, KeyError, TypeError, OverflowError):
+            pass
+    why = {"halt": "the machine was paused", "restart": "not started since the machine restarted"}.get(
+        whole, "not started since the program stopped")
+    return {"ts": now, "reason": why, "source": "web"}, True
+
+
+def _checks_of(acct, machine, legacy):
+    """What the machine's pause says is still to be checked, for this account alone: the `unexplained` rows that name it;
+    those that name none, `mismatch` and `park_mismatch` are the original account's."""
+    rows = machine.get("unexplained")
+    out = {"unexplained": [r for r in rows if isinstance(r, dict) and (r.get("account") or legacy) == acct]} \
+        if isinstance(rows, list) else {}
+    for k in ("mismatch", "park_mismatch"):
+        if isinstance(machine.get(k), dict) and (machine[k].get("account") or legacy) == acct:
+            out[k] = machine[k]
+    return {k: v for k, v in out.items() if v}
+
+
+def _add_checks(acct, checks):
+    """Add them to the pause this account has; its reason, time, source and USER_PAUSE stay as written. One whose content
+    is broken is written anew around them: they are nowhere else once the machine's pause goes."""
+    if not checks or _account_halt_info(acct) is None:
+        return
+    try:
+        info = atomic_file.load_json(_account_halt_path(acct))   # an OSError = not read now: the start is refused
+    except ValueError:
+        info = None
+    if not (isinstance(info, dict) and info):
+        from datetime import datetime, timezone
+        info = {"ts": datetime.now(timezone.utc).isoformat(), "reason": f"{acct}: paused (its record did not read)", "source": "reconciler"}
+    new = {**{k: v for k, v in checks.items() if k not in info}, **info}
+    rows = info.get("unexplained") if isinstance(info.get("unexplained"), list) else []
+    ids = {r.get("park_id") for r in rows if isinstance(r, dict)}
+    rows = rows + [r for r in checks.get("unexplained") or [] if r.get("park_id") not in ids]
+    if rows:
+        new["unexplained"] = rows[-CHECKS_MAX:]
+    if new != info:
+        _write_atomic(_account_halt_path(acct), json.dumps(new))
+
+
+def _bound_ids_or_refuse(acct):
+    """Every bound account, `acct` among them. Raises when one of the two files they are counted from does not read, or
+    no longer has `acct`: one left out would be set trading."""
+    try:
+        atomic_file.read_bytes(os.path.join(WORKSPACE, ".env"))
+    except OSError as e:
+        raise RuntimeError(f"ENV_UNREADABLE: could not read .env ({type(e).__name__}) — trading not started; try again") from None
+    ids = sorted(a for a, r in _account_rows(strict=True).items() if r.get("bound"))
+    if acct not in ids:
+        raise ValueError(f"NO_ACCOUNT: {acct} is not an account on this machine")
+    return ids
+
+
+def _keep_others_paused(acct, machine, whole):
+    """Every other bound account that does not trade now gets a pause of its own, read back. → [(account, its HALT as
+    written)] to take back if the start is refused after all. Raises PAUSE_NOT_WRITTEN: nothing was started.
+    An account whose 永豐 / 富邦 flow is still running takes pause_added's pause, which is never taken back: its last step
+    may already have seen it and dropped its mark. That mark is read before the pause — the last step does them in the
+    other order, so at least one of the two is seen."""
+    ids = _bound_ids_or_refuse(acct)
+    legacy = next((a for a in ids if not _SCOPED_ARG_RE.fullmatch(a)), None)
+    written = []
+    try:
+        for other in ids:
+            if other == acct:
+                continue
+            adding = other in _pending_add()
+            if _account_halt_info(other) is None and not _in_force(other, whole):
+                if adding:
+                    _trip_account_halt(other, "added — not started yet", ACCOUNT_ADDED)
+                else:
+                    doc, users = _machine_halt_for(other, machine, whole, ids)
+                    if users:
+                        _write_atomic(_user_pause_path(other), json.dumps({"source": "web", "at": int(_clock())}))
+                    raw = json.dumps(doc)
+                    written.append((other, raw))
+                    _write_atomic(_account_halt_path(other), raw)
+                    _guard_audit("halt_tripped", reason=doc["reason"], source=doc["source"], account=other, carried=True)
+            _add_checks(other, _checks_of(other, machine, legacy))
+            if _account_halt_info(other) is None and not _in_force(other, whole):
+                raise OSError("not there when read back")
+    except (OSError, RuntimeError) as e:   # RuntimeError: .env stopped reading in between (_pending_add)
+        _take_back(written)
+        raise RuntimeError(f"PAUSE_NOT_WRITTEN: {other} cannot be kept paused ({type(e).__name__}) — not resuming; "
+                           f"press start again in a few seconds") from e
+    return written
+
+
+def _take_back(written):
+    """Undo _keep_others_paused: only a pause still as it wrote it (with or without rows to check), or the USER_PAUSE
+    written before one that did not land — left there, the next automatic pause would count as the user's."""
+    for acct, raw in written:
+        try:
+            now, was = _account_halt_info(acct), json.loads(raw)
+            if now is None or now.get("ts") == was["ts"] and now.get("reason") == was["reason"]:
+                _clear_account_halt(acct, "start_refused")
+        except OSError as e:
+            _log(f"{acct}: its pause stays on ({type(e).__name__})")   # the safe side: one more start to press
+
+
+def _lift_machine_halt(raw):
+    """Take state/HALT off when it is still byte for byte `raw` (None = there was none). Bytes, not its content: an empty or
+    broken file must come off too. False = paused again meanwhile, or changed: as it was."""
+    path = os.path.join(WORKSPACE_STATE, "HALT")
+    if raw is None:
+        return not os.path.exists(path)
+    aside = f"{path}.lift.{os.getpid()}"
+    try:
+        atomic_file.replace_retry(path, aside)
+    except FileNotFoundError:
+        return True   # lifted by another hand: every other account has its own pause by now
+    try:
+        now = atomic_file.read_bytes(aside)
+    except OSError:
+        now = None
+    if now != raw:
+        _restore_halt(path, aside, now)
+        return False
+    try:
+        os.remove(aside)
+    except OSError:
+        pass
+    return True
+
+
+def _refuse_one(acct):
+    """Why this account cannot be started now: raises, nothing written."""
+    bare = not _SCOPED_ARG_RE.fullmatch(acct)
+    if not _accounts_run():
+        raise RuntimeError("ACCOUNTS_NOT_RUN: this machine does not run one program per account now — try again shortly")
+    if _unrunnable(_bound_ids_or_refuse(acct)) & {acct}:
+        raise RuntimeError(f"NO_RECONCILER: no program runs for {acct} on this machine")
+    if acct in _pending_add():
+        raise RuntimeError(f"ACCOUNT_SETUP: {acct} has not finished connecting")
+    m = _read_unbind_marker()
+    if m and not m.get("held") and m.get("account") in (None, acct):
+        raise RuntimeError("CLOSING: close_then_unbind is closing positions — start again once it finishes or stops")
+    if _closing_now():
+        raise RuntimeError("CLOSING: positions are being closed — start again once that is done")
+    if _hl_wallet_dead(acct):
+        raise RuntimeError(f"WALLET_DEAD: the API wallet of {acct} cannot sign — renew it first")
+    # only what concerns this account: another one's unrouted strategy must not keep this one from starting
+    block = (_routing_block() if bare else None) or _contracts_start_block(acct, paused=False)
+    if block:
+        raise RuntimeError(block)
+
+
+def _resume_one(acct, wait):
+    """resume / resume_wait {accounts: [acct], alone: true}: 啟動下單 on one account while the whole machine is stopped
+    (paused, restart-stopped, or its programs not running). Every other account is paused on its own first and read back,
+    and only then does the machine's pause go: cut anywhere, no other account trades. → the ack so far; dispatch then
+    starts the program (_start_program). `held:` = nothing changed."""
+    _bound_ids_or_refuse(acct)
+    if not _multi_account():
+        raise ValueError("NOT_MULTI_ACCOUNT: this machine has one exchange account — use the machine's 啟動下單")
+    _refuse_one(acct)
+    if _account_book_hold(acct):
+        return f"held: {acct} await book_account_confirm"
+    try:
+        raw = atomic_file.read_bytes(os.path.join(WORKSPACE_STATE, "HALT"))
+    except FileNotFoundError:
+        raw = None
+    try:
+        machine = json.loads(raw) if raw else {}
+    except ValueError:
+        machine = {}
+    machine = machine if isinstance(machine, dict) else {}
+    whole = "halt" if raw is not None else "restart" if os.path.exists(RESTART_STOP_PATH) else None
+    gate, gate_path = json.dumps(_signal_gate_baseline(), indent=2) if wait else None, _gate_path(acct)
+    try:
+        old_gate = atomic_file.read_bytes(gate_path).decode("utf-8", "replace")
+    except FileNotFoundError:
+        old_gate = None
+
+    def put_gate(text):
+        if text is not None:
+            _write_atomic(gate_path, text)
+        elif os.path.exists(gate_path):
+            os.remove(gate_path)
+
+    def undo():
+        if raw is None or os.path.exists(os.path.join(WORKSPACE_STATE, "HALT")):   # else they are all that stops the others
+            _take_back(written)
+        put_gate(old_gate)
+        _unmark_started(acct)
+    written = _keep_others_paused(acct, machine, whole)
+    try:
+        _mark_started([acct])
+        put_gate(gate)   # before any pause goes: a round landing in between must see it
+        lifted = _lift_machine_halt(raw)
+    except OSError:
+        undo()
+        raise
+    if not lifted:
+        undo()
+        raise RuntimeError("MACHINE_HALTED: the machine was paused again meanwhile — nothing was started")
+    try:
+        if raw is not None:
+            from lib.guard import release_memory_halt
+            release_memory_halt()   # a halt this process tripped itself; the file is gone now
+            # with the account: a close still running and the other accounts' programs read one without it as their own start
+            _guard_audit("halt_cleared", source="web", account=acct)
+        if not _SCOPED_ARG_RE.fullmatch(acct):
+            _ack_bind_reset()
+        _clear_account_halt(acct, "web")
+    except Exception:
+        _unmark_started(acct)   # its program is not started below
+        raise
+    if venue_traits.venue_of(acct) == venue_traits.CAPITAL:
+        capital_connect.book_restarted(started=True)
+    _kick_reconciler(acct)
+    return f"{'resumed_wait' if wait else 'resumed'} accounts={acct}"
+
+
+def _unmark_started(acct):
+    try:
+        os.remove(_started_path(acct))
+    except OSError:
+        pass
+
+
+def _start_program(acct):
+    """The program behind _resume_one: this account's reconciler (desktop), or the machine's (cloud — the other accounts
+    have their own pause). One already running is left alone. What could refuse it was asked before (_refuse_one)."""
+    try:
+        if _local_mode():
+            return _restart_reconciler({"account": acct})
+        if os.path.exists(RESTART_STOP_PATH):
+            return _start_after_restart_stop(acct)
+        return _ensure_reconciler_running(acct)
+    except Exception:
+        _unmark_started(acct)   # not started: the next press must start it, not take it for running
+        raise
+
+
 def _cmd_account_halt(acct, reason):
     """暫停這個帳戶: its own pause, source web (the user's — the whole-machine start leaves it on)."""
     _known_account(acct, bound=False)
@@ -1096,7 +1513,7 @@ def _cmd_account_rename(args):
     acc = _accounts_lib()
     if acc is None:
         raise ValueError("UPDATE_WORKSPACE: this workspace lib keeps no account list — update blave agent first")
-    if acct not in _account_rows():
+    if acct not in _rows_to_write():
         raise ValueError(f"NO_ACCOUNT: {acct} is not an account on this machine")
     try:
         _in_workspace(acc.rename_account, acct, args.get("name"))
@@ -1260,6 +1677,8 @@ def _routing_block():
 def _cmd_resume(args):
     from lib.guard import clear_halt
 
+    if _alone_arg(args):
+        return _resume_one(args["accounts"][0], wait=False)
     names = _strategy_names_arg(args)
     if names is not None:
         # one strategy's decision never touches the machine-wide HALT
@@ -1329,6 +1748,8 @@ def _cmd_resume_wait(args):
     written for every account this start sets trading; `accounts` starts only those (_resume_accounts)."""
     from lib.guard import clear_halt
 
+    if _alone_arg(args):
+        return _resume_one(args["accounts"][0], wait=True)
     names = _strategy_names_arg(args)
     if names is not None:
         done = _downtime_lib().decide(names, "wait")
@@ -2239,17 +2660,27 @@ def _pause_first_bind(venue):
     return True
 
 
-def pause_added_sinopac():
-    """sinopac_connect.run_finish, 永豐 added beside other accounts (cloud and desktop): its worker is about to be
-    wanted. That account alone waits for its own 啟動下單, whatever is scheduled (Wei 12-29). A pause it already has
-    stays as written; the mark goes only once the pause is on. Raises when it did not take."""
-    acct = atomic_file.load_json(os.path.join(WORKSPACE, sinopac_service.ADDED))["account"]
+def pause_added(svc):
+    """sinopac_connect / fubon_connect.run_finish, that broker (`svc` = its service module) added beside other accounts
+    (永豐 on the cloud and the desktop, 富邦 on the desktop): its worker is about to be wanted. That account alone waits
+    for its own 啟動下單, whatever is scheduled (Wei 12-29). A pause it already has stays as written; the mark goes only
+    once the pause is on. Raises when it did not take. The original account, alone here again: not paused."""
+    try:
+        acct = atomic_file.load_json(os.path.join(WORKSPACE, svc.ADDED))["account"]
+    except FileNotFoundError:   # _hold_half_connected paused it between the caller's look and this one
+        return
+    if not _SCOPED_ARG_RE.fullmatch(acct) and not _multi_account():
+        svc.mark_added(WORKSPACE, None)
+        return
     try:
         if not os.path.exists(_account_halt_path(acct)):
             _trip_account_halt(acct, "added — not started yet", ACCOUNT_ADDED)
     except OSError as e:
-        raise RuntimeError(f"added-account pause not set ({type(e).__name__}) — 永豐 not started") from e
-    sinopac_service.mark_added(WORKSPACE, None)
+        raise RuntimeError(f"added-account pause not set ({type(e).__name__}) — not started") from e
+    svc.mark_added(WORKSPACE, None)
+
+
+_ADD_PAUSED = {venue_traits.SINOPAC: sinopac_service, venue_traits.FUBON: fubon_service}   # pause_added's brokers
 
 
 def pause_first_sinopac():
@@ -2402,7 +2833,7 @@ def broker_add_precheck(venue):
     """A TW broker's desktop connect step with {account:"new"}: the add's own refusals (SINGLE_ONLY, ONE_PER_MACHINE,
     OS_UNSUPPORTED, ACCOUNT_LIMIT) before the step stops a worker or replaces a certificate — refused at the bind
     instead, a second 永豐 would cost the one already here its files. Nothing bound here: the first bind, no check."""
-    rows = _account_rows()
+    rows, _ = _rows_to_join(venue)
     if not any(r.get("bound") for r in rows.values()):
         return
     if _local_mode() and not _local_accounts_open():
@@ -2555,7 +2986,7 @@ def _cmd_account_credentials(args, env, channel, *, _hl_commit=None):
     """credentials {venue, env (standard names), account: "new" | <id>, name?, kind?} (spec §3.6, §3.7).
 
     "new": the next id (lib/accounts.add_account) on this venue, its keys under that id in .env; no pause
-    (Wei 12-21; 永豐 gets one at its flow's last step, pause_added_sinopac): it trades once the
+    (Wei 12-21; 永豐 and 富邦 get one at their flow's last step, pause_added): it trades once the
     user gives it an amount (no `allocations` cell = no member there, lib/portfolio.account_config); no other
     account is touched, no machine HALT. A machine with no account at all binds as before (the original account). <id>: only that account's keys are replaced, nothing evicted.
     Refused, with .env, the manifest and accounts.json untouched: SINGLE_ONLY (_new_account_refusal; a Windows
@@ -2608,7 +3039,7 @@ def _cmd_account_credentials(args, env, channel, *, _hl_commit=None):
     kind = args.get("kind") or "normal"
     if kind not in ("normal", "lead"):
         raise ValueError("bad kind")
-    rows = _account_rows()
+    rows, half = _rows_to_join(venue) if account == "new" else (_account_rows(), None)
     if account == "new" and not any(r.get("bound") for r in rows.values()):
         # nothing bound here: the first bind is the original account, as before (spec §3.1), every platform
         out = _cmd_credentials({"env": env}, _hl_commit=_hl_commit)
@@ -2687,17 +3118,22 @@ def _cmd_account_credentials(args, env, channel, *, _hl_commit=None):
     before = None
     if _hl_commit is not None:   # every refusal is behind us: the pending key becomes the bound one (§3.7 ①)
         before = functools.partial(hyperliquid_connect.promote, _hl_commit, account, env["HYPERLIQUID_API_KEY"])
-    elif new and venue == venue_traits.SINOPAC:
-        # paused at the last step, not here: its signing review sends a simulation order
-        before = functools.partial(sinopac_service.mark_added, WORKSPACE, account)
+    elif new and venue in _ADD_PAUSED:
+        # paused at the last step, not here: 永豐's signing review sends a simulation order
+        before = functools.partial(_ADD_PAUSED[venue].mark_added, WORKSPACE, account)
+    if half:
+        before = functools.partial(_hold_half_connected, half, before)
     try:
         kept = _write_account_env(lines_in, before)
     except BaseException:
         if new and not _keys_landed(lines_in):
             # no keys landed: the listed row goes too — a retry starts clean (same name)
             _in_workspace(getattr(acc, "remove_account", lambda a: None), account)
-            if venue == venue_traits.SINOPAC:
-                sinopac_service.mark_added(WORKSPACE, None)
+            if venue in _ADD_PAUSED:
+                _ADD_PAUSED[venue].mark_added(WORKSPACE, None)
+            if half:
+                _ADD_PAUSED[half].mark_added(WORKSPACE, None)
+                _clear_account_halt(half, "web")
         raise
     added = new
     if added:
@@ -3863,13 +4299,14 @@ def _clear_or_fail():
                            "the reconciler stays gated; press 啟動下單 again")
 
 
-def _start_after_restart_stop():
+def _start_after_restart_stop(acct=None):
     """A whole-machine resume / resume_wait is the user's 啟動下單 — only the
     web and desktop start buttons queue it — and the ONLY thing that lifts a
     restart stop. It starts the reconciler here too, because the desktop app's
     cloud start sends no restart_reconciler (without a record:
     _ensure_reconciler_running). A failed start raises (the ack says so) and
-    keeps the record, so the page keeps saying why trading is off."""
+    keeps the record, so the page keeps saying why trading is off.
+    `acct`: one account's start (_resume_one), the others paused on their own."""
     global _resume_started_at
     # Alive (a fresh heartbeat after the boot's stop — or after detection when
     # the kill never confirmed): a gated reconciler that survived the kill, or
@@ -3896,7 +4333,7 @@ def _start_after_restart_stop():
         _resume_started_at = time.monotonic()
         return STRAY_RESULT
     try:
-        result = _restart_reconciler({})
+        result = _restart_reconciler({}, checked=True) if acct else _restart_reconciler({})
     except Exception as e:
         _log(f"reconciler start after restart stop failed: {type(e).__name__}: {e}")
         raise RuntimeError(f"resumed, but the reconciler did not start: "
@@ -3968,14 +4405,15 @@ def reconciler_absent():
         pids=lambda: _unsupervised_reconciler_pids(all_=True), workspace=WORKSPACE)
 
 
-def _contracts_start_block(account=None):
+def _contracts_start_block(account=None, paused=None):
     """Why a reconciler must not start, or None: a contract switch with lots on
     it is in force and the lib on disk would ignore it (a rolled-back lib/):
     that reconciler would trade 20 TMF as 20 TXF. Runs before every start the
     runtime makes (resume / restart / boot, the desktop daemon's spawn and
     crash respawn). `account`: one account's reconciler on a desktop with several
     (spec desktop-multi-account §4.3) — only one trading 台指期 (a TW broker or
-    paper) is held, on its own amounts and its own pause; None = the machine's."""
+    paper) is held, on its own amounts and its own pause; None = the machine's. `paused`: whether it will be (a start
+    about to lift the pauses); None = as the files say now."""
     if account is not None and venue_traits.venue_of(account) not in (
             venue_traits.CAPITAL, venue_traits.PRESIDENT, venue_traits.SINOPAC, venue_traits.FUBON, "paper"):
         return None
@@ -3986,8 +4424,8 @@ def _contracts_start_block(account=None):
         cfg = {}
     if not isinstance(cfg, dict):
         cfg = {}
-    if os.path.exists(os.path.join(WORKSPACE_STATE, "HALT")) or (
-            account is not None and os.path.exists(_account_halt_path(account))):
+    if paused is not False and (os.path.exists(os.path.join(WORKSPACE_STATE, "HALT")) or (
+            account is not None and os.path.exists(_account_halt_path(account)))):
         # a start that keeps HALT (restart_reconciler, boot) with a rollover open:
         # code without the freeze would close the old contract and open nothing
         recs = _read_state_json(ROLLOVER_PATH_NAME)
@@ -4044,8 +4482,23 @@ def _stray_reconciler_pids():
     return pids
 
 
+def _reconciler_alive(besides=None):
+    """_ensure_reconciler_running's judgement. `besides`: an account whose own STARTED does not count (its start is under
+    way); any other one's is a program started moments ago, before its first heartbeat."""
+    hb = _reconciler_life()  # a long round's legs keep it fresh between loop tops
+    stopped = _mtime_or_none(RECONCILER_STOP_MARK)
+    if hb is not None and stopped is not None and hb <= stopped:
+        hb = None  # the beat of the daemon an unbind stopped, not of a live one
+    age = None if hb is None else _clock() - hb
+    if age is not None and age < RECONCILER_RUNNING_S:
+        return True
+    if age is not None and age < RECONCILER_ALIVE_S or any(_just_started(a) for a in _account_halt_dirs() if a != besides):
+        return _reconciler_supervised() is not False
+    return False
+
+
 @_ctl_locked
-def _ensure_reconciler_running():
+def _ensure_reconciler_running(acct=None):
     """The whole-machine start with no restart record: a machine whose
     reconciler never ran (a fresh box) or was stopped without a record (an
     unbind, a death) must not come out of 啟動下單 with HALT cleared and nothing
@@ -4060,20 +4513,10 @@ def _ensure_reconciler_running():
     reconciler process outside every supervisor is never started beside
     (_stray_reconciler_pids). A failed start raises: HALT is already
     cleared, but with nothing running nothing trades, and the ack is what
-    tells the page."""
+    tells the page.
+    `acct`: one account's start (_resume_one), the others paused on their own."""
     global _resume_started_at
-    hb = _reconciler_life()  # a long round's legs keep it fresh between loop tops
-    stopped = _mtime_or_none(RECONCILER_STOP_MARK)
-    if hb is not None and stopped is not None and hb <= stopped:
-        hb = None  # the beat of the daemon an unbind stopped, not of a live one
-    age = None if hb is None else _clock() - hb
-    if age is not None and age < RECONCILER_RUNNING_S:
-        alive = True
-    elif age is None or age >= RECONCILER_ALIVE_S:
-        alive = False
-    else:
-        alive = _reconciler_supervised() is not False
-    if alive:
+    if _reconciler_alive(acct):
         _resume_started_at = time.monotonic()
         return "reconciler already running"
     strays = _stray_reconciler_pids()
@@ -4084,7 +4527,7 @@ def _ensure_reconciler_running():
         _resume_started_at = time.monotonic()
         return STRAY_RESULT
     try:
-        result = _restart_reconciler({})
+        result = _restart_reconciler({}, checked=True) if acct else _restart_reconciler({})
     except Exception as e:
         _log(f"reconciler start on resume failed: {type(e).__name__}: {e}")
         raise RuntimeError(f"resumed, but the reconciler did not start: "
@@ -5076,6 +5519,12 @@ _collect_queue = []         # [(id, trigger)]
 _collect_child = None       # the running Popen
 _collect_lock = threading.Lock()
 _collect_worker_on = False
+# Same-day retry of the day's last slot. lib.collect says in runs.jsonl whether and when (next_at); the agent can write
+# that file, so what is counted, how far apart and until when is kept here, in memory. A restart allows one more try.
+COLLECT_RETRY_MAX = 7
+COLLECT_RETRY_GAP_S = 240
+_collect_slot = {}          # {id: (slot, try number | None, cron)} of the queued or running run
+_collect_retry = {}         # {id: {"cron", "version", "slot", "n", "at"}}
 
 
 def _collect_switch_on():
@@ -5091,6 +5540,16 @@ def _collect_cron_ok(cron):
     return len(parts) == 5 and re.fullmatch(r"\d{1,2}", parts[0]) is not None and int(parts[0]) <= 59
 
 
+def _collect_read(path):
+    """Text of a plain file under 1 MB, for the scheduler thread (strategies tick on it): opened without waiting and
+    checked before the read. Every read of job.json and runs.jsonl on that thread goes through here."""
+    with open(path, "rb", opener=lambda p, flags: os.open(p, flags | getattr(os, "O_NONBLOCK", 0))) as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 1024 * 1024:
+            raise ValueError("not a plain file, or over 1 MB")
+        return f.read().decode("utf-8")
+
+
 def _collect_jobs():
     """{id: (cron, job)} for every enabled job whose fields check out; one bad file costs only itself."""
     base = os.path.join(WORKSPACE, "userdata")
@@ -5103,7 +5562,7 @@ def _collect_jobs():
         if not _COLLECT_ID_RE.match(n):
             continue
         try:
-            doc = atomic_file.load_json(os.path.join(base, n, "job.json"), encoding="utf-8")
+            doc = json.loads(atomic_file.read_retry(_collect_read, os.path.join(base, n, "job.json")))
             if not isinstance(doc, dict) or not isinstance(doc.get("enabled"), bool) or not doc["enabled"]:
                 continue
             sched = doc.get("schedule")
@@ -5115,11 +5574,21 @@ def _collect_jobs():
     return out
 
 
+def _collect_now(data_id):
+    """(cron, updated_at) in job.json right now, None when it cannot be read. updated_at moves with every confirm,
+    pause, resume and change of time."""
+    try:
+        doc = json.loads(atomic_file.read_retry(_collect_read, os.path.join(WORKSPACE, "userdata", data_id, "job.json")))
+        return doc["schedule"]["cron"], doc.get("updated_at")
+    except Exception:
+        return None
+
+
 def _collect_last_ref(data_id, doc):
     """When this job last started (runs.jsonl), else when it was confirmed — the catch-up's starting point."""
     try:   # lib.collect replaces runs.jsonl on every run: read through the retry
-        raw = atomic_file.read_bytes(os.path.join(WORKSPACE, "userdata", data_id, "runs.jsonl"))
-        lines = [l for l in raw[:1024 * 1024].decode("utf-8").splitlines() if l.strip()]
+        raw = atomic_file.read_retry(_collect_read, os.path.join(WORKSPACE, "userdata", data_id, "runs.jsonl"))
+        lines = [l for l in raw.splitlines() if l.strip()]
         if lines:
             t = json.loads(lines[-1]).get("started_at")
             if isinstance(t, int) and not isinstance(t, bool) and t > 0:
@@ -5134,6 +5603,43 @@ def _collect_last_ref(data_id, doc):
         return None
 
 
+def _collect_day(ts):
+    return int((ts + 8 * 3600) // 86400)   # Taipei has no DST
+
+
+def _collect_last_slot(cron_next, cron, first, now):
+    """The latest slot at or before now, `first` being one already due. Looked for in the last 8 days only (at most one
+    an hour): `first` comes from a file the agent can write, and this runs on the scheduler thread."""
+    slot, nxt = first, cron_next(cron, max(first, now - 8 * 86400) - 60, _COLLECT_TZ)
+    while nxt is not None and nxt <= now:
+        slot, nxt = nxt, cron_next(cron, nxt, _COLLECT_TZ)
+    return slot
+
+
+def _collect_answer(data_id, slot, n=None, since=None):
+    """next_at of this slot's record (after try n; None = whatever try it says), or None. since = the job's updated_at:
+    a run that began before it was for the schedule as it stood then, and its wait is over."""
+    from datetime import datetime
+    try:
+        raw = atomic_file.read_retry(_collect_read, os.path.join(WORKSPACE, "userdata", data_id, "runs.jsonl"))
+        for line in reversed(raw.splitlines()):
+            r = json.loads(line) if line.strip() else None
+            if isinstance(r, dict) and r.get("slot") == slot:
+                if since and r["started_at"] < datetime.fromisoformat(since).timestamp():
+                    return None
+                at = r.get("next_at")
+                return at if type(at) is int and (n is None or r.get("tries") == n) else None
+    except Exception:   # whatever is in there costs the retry, never the worker
+        pass
+    return None
+
+
+def _collect_plan(data_id, cron, version, slot, n, at):
+    """Arm try n of this slot. at None = lib.collect asked for none."""
+    if at is not None and n <= COLLECT_RETRY_MAX:
+        _collect_retry[data_id] = {"cron": cron, "version": version, "slot": slot, "n": n, "at": at}
+
+
 def collect_running():
     with _collect_lock:
         return _collect_child is not None and _collect_child.poll() is None
@@ -5142,7 +5648,9 @@ def collect_running():
 def _collect_env(data_id):
     """The collection parent writes through lib.userdata, so it alone gets the switch; strategy and report
     children never do (_LOCAL_ENV_PASS leaves it out)."""
-    return _local_child_env(BLAVE_COLLECT_JOB=data_id, **({"BLAVE_USER_DATA": "1"} if _collect_switch_on() else {}))
+    slot, n, _cron = _collect_slot.get(data_id, (None, None, None))
+    extra = {} if slot is None else {"BLAVE_COLLECT_SLOT": str(slot), **({} if n is None else {"BLAVE_COLLECT_TRY": str(n)})}
+    return _local_child_env(BLAVE_COLLECT_JOB=data_id, **extra, **({"BLAVE_USER_DATA": "1"} if _collect_switch_on() else {}))
 
 
 def _collect_spawn(data_id, trigger):
@@ -5161,6 +5669,11 @@ def _collect_worker():
                 _collect_worker_on = False
                 return
             data_id, trigger = _collect_queue.pop(0)
+            slot, n, cron = _collect_slot.get(data_id, (None, None, None))
+        version = _collect_now(data_id)     # what this run goes by; changed after this = its wait is over (next tick)
+        if n is not None and (version is None or version[0] != cron):
+            n = None                        # another time was set while it stood in line: no retry
+            _collect_slot[data_id] = (slot, n, cron)
         try:
             proc = _collect_spawn(data_id, trigger)
         except Exception as e:
@@ -5168,8 +5681,9 @@ def _collect_worker():
             continue
         with _collect_lock:
             _collect_child = proc
+        code = None
         try:
-            proc.wait(timeout=COLLECT_RUN_MAX_S)
+            code = proc.wait(timeout=COLLECT_RUN_MAX_S)
         except subprocess.TimeoutExpired:
             _log(f"collect: {data_id} ran over {COLLECT_RUN_MAX_S} s — killed")
             _kill_tree(proc.pid)
@@ -5179,8 +5693,21 @@ def _collect_worker():
                 pass
         except Exception as e:
             _log(f"collect: {data_id} wait failed: {type(e).__name__}: {e}")
+        at = None
+        if n is not None:       # read before taking the lock: the scheduler thread waits on it
+            try:
+                soonest = int(time.time()) + COLLECT_RETRY_GAP_S
+                # exit 3 = the user's own run held the lock: nothing recorded, look again
+                at = soonest if code == 3 else _collect_answer(data_id, slot, n)
+                at = at and max(at, soonest)
+            except Exception as e:      # a dead worker would end every collection
+                at = None
+                _log(f"collect retry: {data_id} not armed: {type(e).__name__}: {e}")
         with _collect_lock:
             _collect_child = None
+            armed = _collect_next.get(data_id)
+            if at is not None and armed is not None and data_id not in {j for j, _t in _collect_queue}:
+                _collect_plan(data_id, *version, slot, n + 1, at)
 
 
 def _fire_due_collects():
@@ -5197,28 +5724,52 @@ def _fire_due_collects():
         for gone in set(_collect_next) - set(jobs):
             del _collect_next[gone]
         queued = {j for j, _t in _collect_queue}
+        again = []
         for data_id, (cron, doc) in jobs.items():
             try:
                 armed = _collect_next.get(data_id)
+                version = doc.get("updated_at")
                 if armed is not None and armed[0] == cron and armed[1] > now:
+                    r = _collect_retry.get(data_id)
+                    if r and (r["cron"], r["version"]) != (cron, version) or r and _collect_day(r["at"]) != _collect_day(now):
+                        del _collect_retry[data_id]     # another schedule or script; tomorrow, or slept past midnight
+                    elif r and r["at"] <= now:
+                        del _collect_retry[data_id]     # used up here, whatever the run leaves in the file
+                        again.append((data_id, r["slot"], r["n"], cron))
                     continue
+                _collect_retry.pop(data_id, None)       # a new slot takes over
                 trigger = "sched" if armed is not None and armed[0] == cron else None
+                due = armed[1] if trigger else None
+                nxt = report_runner.cron_next(cron, now, _COLLECT_TZ)
+                last_today = nxt is None or _collect_day(nxt) != _collect_day(now)
                 if armed is None and data_id not in _collect_seen:
                     _collect_seen.add(data_id)
                     ref = _collect_last_ref(data_id, doc)
                     slot = report_runner.cron_next(cron, ref, _COLLECT_TZ) if ref else None
                     if slot is not None and slot <= now:
-                        trigger = "catchup"
-                nxt = report_runner.cron_next(cron, now, _COLLECT_TZ)
+                        trigger, due = "catchup", slot
+                    elif last_today:                    # restarted while waiting: one more try, the last one
+                        start0 = _collect_day(now) * 86400 - 8 * 3600
+                        slot = report_runner.cron_next(cron, start0 - 60, _COLLECT_TZ)
+                        if slot is not None and slot <= now:
+                            slot = _collect_last_slot(report_runner.cron_next, cron, slot, now)
+                            _collect_plan(data_id, cron, version, slot, COLLECT_RETRY_MAX,
+                                          _collect_answer(data_id, slot, since=version))
                 if nxt is None:
                     _collect_next.pop(data_id, None)
                 else:
                     _collect_next[data_id] = (cron, nxt)
                 if trigger and data_id not in queued:
+                    slot = _collect_last_slot(report_runner.cron_next, cron, due, now)
+                    _collect_slot[data_id] = (slot, 0 if last_today and _collect_day(slot) == _collect_day(now) else None, cron)
                     _collect_queue.append((data_id, trigger))
                     queued.add(data_id)
             except Exception as e:
                 _log(f"collect trigger: {data_id} skipped: {type(e).__name__}: {e}")
+        for data_id, slot, n, cron in again:            # behind the slots that are due now
+            if data_id not in queued:
+                _collect_slot[data_id] = (slot, n, cron)
+                _collect_queue.append((data_id, "sched"))
         start = bool(_collect_queue) and not _collect_worker_on
         if start:
             _collect_worker_on = True
@@ -5466,6 +6017,34 @@ def _txf_root(sym):
     return s if s in _TXF_ASSET_SPECS else None
 
 
+def _refilled_lots(own, cells, old_amounts, old_routes, specs, brokers, retyped=()):
+    """A TW broker reads an amount as lots. One saved before the strategy was on a TW broker, with no lot spec, was
+    money (SYMBOL changed since, or could not be read then): unchanged it refuses the save (LOTS_REFILL, every such
+    strategy at once), unless the user typed that same number again after that answer (`retyped`). → the strategies
+    whose number is a new one, which this save then writes the spec for. One saved on a TW broker is lots already, spec or
+    not. A strategy with money on paper as well gets no spec: that cell would turn into lots."""
+    specs, out, same = specs if isinstance(specs, dict) else {}, set(), []
+    for k, venue, amt in own:
+        have = specs.get(k)
+        if (venue not in brokers or amt <= 0 or _strategy_futures_symbol(k) not in _TXF_ASSET_SPECS
+                or (isinstance(have, dict) and have.get("type") == "futures_contracts")
+                or (isinstance(old_routes.get(k), str) and old_routes[k] in brokers)):
+            continue
+        try:
+            was = float(old_amounts.get(k, 0))
+        except (TypeError, ValueError):
+            was = 0.0
+        if was <= 0:
+            continue
+        if round(was, 2) == amt and k not in retyped:
+            same.append(k)
+        elif not any(n == k and v == "paper" for n, v, _amt in cells):
+            out.add(k)
+    if same:
+        raise ValueError("LOTS_REFILL: " + "、".join(f"「{k}」" for k in sorted(same)) + "的金額要改成口數，再存一次。")
+    return out
+
+
 def _saved_contracts(cfg):
     """The contracts in force: the UI mirror's when it carries the key (what
     lib/portfolio.load_portfolio_config applies), else the config's."""
@@ -5576,7 +6155,8 @@ def _rollover_done():
     # only the accounts that can hold a TW futures family (a TW broker, paper): a crypto account never
     # trades one, and one not running would never mark it
     rows = _account_rows()
-    off = _unrunnable([a for a, r in rows.items() if r.get("bound")])   # no reconciler marks for these
+    # no reconciler marks for these: not run here, or a broker before its first login (lib/accounts.asleep)
+    off = set(_unrunnable([a for a, r in rows.items() if r.get("bound")])) | venue_traits.dormant(WORKSPACE)
     for acct in sorted(a for a, r in rows.items() if r.get("bound") and a not in off
                        and _one_per_machine(venue_traits.venue_of(a))):
         m = _read_state_json(os.path.join("accounts", acct, ROLLOVER_DONE_NAME))
@@ -6621,10 +7201,16 @@ def _cmd_amounts(args):
 
     `if_idle: true` (desktop auto-save after connecting, spec connect-autosave-2026-12-15 R1): with a
     reconciler alive (_route_first_bind's test) the save is refused RECONCILER_ALIVE and writes nothing.
+
+    `lots_ok: [strategy, …]` (with `amounts` only; desktop, this computer): the user typed the same number again after LOTS_REFILL
+    (_refilled_lots), so it is lots.
     """
     if_idle = args.get("if_idle", False)
     if not isinstance(if_idle, bool):
         raise ValueError("if_idle must be true or false")
+    retyped = args.get("lots_ok", [])
+    if not isinstance(retyped, list) or not all(isinstance(k, str) for k in retyped):
+        raise ValueError("lots_ok must be a list of strategy names")
     wait_acct = _wait_account_arg(args) if "wait_account" in args else None
     alloc_in = args.get("allocations") if "allocations" in args else None
     alloc_routes = allocations = None
@@ -6830,6 +7416,8 @@ def _cmd_amounts(args):
                 raise ValueError(
                     f"MARKET_VENUE: 「{k}」是{_TW_MARKETS[market]}策略,{venue} 是加密貨幣交易所、下不了"
                     "——請改綁台灣期貨商,或取消勾選後再儲存")
+    refilled = _refilled_lots(own, cells, old_amounts, old_routes, cfg.get("asset_specs"), tw_brokers,
+                             retyped if allocations is None else ())
     pairs = list(dict.fromkeys((k, v) for k, v, _amt in routes))
     reads = _SaveReads(lambda: _save_read_jobs(pairs, newly_funded), _VENUE_SYMBOL_BUDGET_S)
     for k, venue in pairs:
@@ -6870,7 +7458,7 @@ def _cmd_amounts(args):
         if not spec:
             continue
         have = cfg["asset_specs"].get(k)
-        if have:
+        if have and k not in refilled:
             if (isinstance(have, dict) and have.get("type") == "futures_contracts"
                     and have.get("contract_value") != spec["contract_value"]):
                 cfg["asset_specs"][k] = dict(spec)
@@ -6879,7 +7467,7 @@ def _cmd_amounts(args):
             prev_amt = float(old_amounts.get(k, 0))
         except (TypeError, ValueError):
             prev_amt = 0.0
-        if prev_amt <= 0:
+        if prev_amt <= 0 or k in refilled:
             cfg["asset_specs"][k] = dict(spec)
     # what 開框先算訊號 left, in place of saving 0 first and waiting for the scheduler's first tick
     fresh, made = _first_states(clean), {}
@@ -7819,14 +8407,15 @@ def _cmd_restart_reconciler(args):
 
 
 @_ctl_locked
-def _restart_reconciler(args):
+def _restart_reconciler(args, checked=False):
     """Start the order daemon through its watchdog wrapper, never directly —
     the wrapper restarts on crash and alerts on each exit (references/manager.md).
     Not with no venue bound: there is nothing to reconcile against, and an idle
     daemon's fresh heartbeat would freeze the signals (_signals_frozen).
     An unreadable .env raises: on resume HALT is already lifted, and a success
     ack with nothing running would leave the page claiming trading is on.
-    args.account: that account's reconciler only (a desktop with several); `held: <id> <CODE>` when it does not start."""
+    args.account: that account's reconciler only (a desktop with several); `held: <id> <CODE>` when it does not start.
+    checked: _resume_one asked what could refuse this start, for the one account it starts."""
     acct = _account_arg(args["account"]) if isinstance(args, dict) and "account" in args else None
     if not _bound_venue():
         try:
@@ -7841,7 +8430,9 @@ def _restart_reconciler(args):
     multi_host = _local_mode() and callable(getattr(_LOCAL_HOST, "multi", None)) and _LOCAL_HOST.multi()
     # a desktop running several accounts: each account's spawn asks for its own (local_daemon), so a 台指期
     # problem holds that account's reconciler and not the others'
-    block = (None if multi_host else _contracts_start_block()) or _routing_block()
+    # an added account has no route of its own to be missing (its cell is the route): the original's holds only that one
+    routed = multi_host and acct is not None and _SCOPED_ARG_RE.fullmatch(acct)
+    block = None if checked else (None if multi_host else _contracts_start_block()) or (None if routed else _routing_block())
     if block:
         raise RuntimeError(block)
     if acct is not None:
@@ -8533,6 +9124,8 @@ def _flatten_account(argv):
 
 
 def _launch_flatten(prefix, argv=()):
+    global _close_launched
+    _close_launched = argv[argv.index("--close-id") + 1] if "--close-id" in argv else None
     # log 進檔案不進 DEVNULL:detached 程序的失敗路徑(沒 order lib、平倉炸)
     # 除了 order_errors.json 外,還要有完整紀錄可查
     log_path = os.path.join(WORKSPACE, "state", "flatten.log")
@@ -12876,9 +13469,15 @@ def dispatch(command):
             and not str(result).startswith("held:"):
         if os.path.exists(RESTART_STOP_PATH):
             result = f"{result}; {_start_after_restart_stop()}"
+            _mark_all_started()
         elif not _local_mode():
             # the local app supervises its own reconciler and sends its own follow-up
             result = f"{result}; {_ensure_reconciler_running()}"
+            _mark_all_started()
+    elif cmd in ("resume", "resume_wait") and args.get("alone") is True and not str(result).startswith("held:"):
+        started = _start_program(args["accounts"][0])
+        # a desktop program that is held: the daemon's own words alone, the shape the app reads (trHeldPartial)
+        result = started if "; held: " in started else f"{result}; {started}"
     return result
 
 

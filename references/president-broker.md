@@ -438,7 +438,8 @@ print(r["status"], r["symbol"], r["fill_qty"], r["ack"])
 - **Settlement is a book event** (`lib/portfolio.settle_expired_months`, every round): a book
   month past its settlement time that the account no longer holds and the list no longer carries,
   read so twice ≥5 s apart, is dropped from the book (audit `ledger_settled`, no notification) and
-  the target re-enters in the month trading now. Still listed = postponed, kept; list unread =
+  the target re-enters in the month trading now, once the strategy has computed on the settlement
+  day's bar (`references/manager.md` § Contract months). Still listed = postponed, kept; list unread =
   nothing decided that round. The account guard does not count a row whose every month is past
   its settlement time as an empty read, so a settlement never trips the "positions read back
   empty" HALT.

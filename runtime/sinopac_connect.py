@@ -447,13 +447,20 @@ def run_finish(local=False, push=None):
         # before anything here can order; a failure ends the step
         if os.path.exists(os.path.join(WORKSPACE, sinopac_service.ADDED)):
             import command_listener
-            command_listener.pause_added_sinopac()
+            command_listener.pause_added(sinopac_service)
         elif not local and os.path.exists(os.path.join(WORKSPACE, sinopac_service.FIRST_BIND)):
             import command_listener
             paused = command_listener.pause_first_sinopac()
         if not os.path.exists(p["wanted"]):  # pressed again beside a live worker: never a moment without it (a stop = one more login)
             with atomic_file.replacing(p["wanted"], encoding="utf-8") as f:
                 json.dump({"at": int(time.time())}, f)
+            if os.path.exists(os.path.join(WORKSPACE, sinopac_service.ADDED)):   # an account was added beside it just before that write
+                import command_listener
+                try:
+                    command_listener.pause_added(sinopac_service)
+                except BaseException:
+                    os.remove(p["wanted"])
+                    raise
         if IS_WINDOWS and not local:
             # its exit code judges the first snapshot alone (「登入中」 too): the loop below decides
             try:

@@ -54,10 +54,12 @@ from datetime import datetime, timedelta, timezone
 import atomic_file
 import events
 import exec_style
+import fubon_service
 import hyperliquid_connect
 import kline_cache_heal
 import save_routing
 import sdk_sync
+import sinopac_service
 import team_host
 import venue_traits
 
@@ -158,7 +160,7 @@ def runtime_caps():
     if (not isinstance(n, int) or isinstance(n, bool) or n < 1 or not RUNTIME_VERSION
             or caps.get("runtime") != RUNTIME_VERSION or not _accounts_platform() or lib < 1):
         return None
-    return {"accounts": min(n, lib)}
+    return {"accounts": min(n, lib), "start_one": 1}   # start_one: resume / resume_wait take `alone`
 
 
 # Type A/C strategies picked in 下單設定 have NO crontab line and NO scheduled
@@ -2042,6 +2044,17 @@ def restart_stop(hb=None, cfg=None, vens=None):
             "recomputed": recomputed}
 
 
+def _capital_account_paused():
+    """群益's own account is paused while the machine is not (another account started alone): it has not traded."""
+    root = os.path.join(WORKSPACE_STATE, "accounts")
+    try:
+        ids = os.listdir(root)
+    except OSError:
+        return False
+    return any(venue_traits.venue_of(a) == venue_traits.CAPITAL and os.path.exists(os.path.join(root, a, "HALT"))
+               for a in ids)
+
+
 def halt_state(hb=None, last=None):
     """Kill-switch state, read the same way lib/guard.py writes it: the FILE'S
     EXISTENCE is authoritative and unreadable content still counts as halted.
@@ -2055,7 +2068,8 @@ def halt_state(hb=None, last=None):
         freeze = True
     import capital_connect
     if not os.path.exists(path):
-        capital_connect.book_restarted(started=True)   # a pause taken off without 啟動下單 (lib/halt_release)
+        if not _capital_account_paused():
+            capital_connect.book_restarted(started=True)   # a pause taken off without 啟動下單 (lib/halt_release)
         return {"halted": False, "freeze": freeze}
     info = _read_json(path, {}) or {}
     guard_state = _read_json(os.path.join(WORKSPACE_STATE, "venue_account.json"), {})
@@ -2305,6 +2319,8 @@ def account_ids(vens):
     listed; None on a machine with one."""
     listed = _listed_accounts()
     asleep = venue_traits.dormant(WORKSPACE)   # its left-over bare keys are nobody's account (lib/accounts.asleep)
+    if os.environ.get("BLAVE_AGENT_LOCAL") == "1":   # = command_listener._setting_up
+        asleep -= {m.VENUE for m in (sinopac_service, fubon_service) if m.VENUE in listed and m.bound(WORKSPACE) is True}
     keyed = set()
     for v, row in (vens or {}).items():
         a = _key_owner(v, listed) if row.get("pair") and _ACCOUNT_ID_RE.match(v) else None

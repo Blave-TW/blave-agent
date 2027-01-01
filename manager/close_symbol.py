@@ -1026,7 +1026,7 @@ def _asked():
 
 
 def _turn():
-    """The agent turn this runs in, None outside one. A Telegram turn has no BLAVE_TURN_PID; every turn has the id."""
+    """The agent turn this runs in, None outside one. An older runtime's Telegram turn has no BLAVE_TURN_PID; every turn has the id."""
     return os.environ.get("BLAVE_TURN_PID") or os.environ.get("BLAVE_TURN_ID")
 
 

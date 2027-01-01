@@ -439,6 +439,8 @@ EXEMPT = [
     ('runtime/fubon_local.py', 'reap_orphan', 'p["pid"]', 'own', "pid file of this process's child"),
     ('runtime/touchance_local.py', 'reap_orphan', 'p["pid"]', 'own', "pid file of this process's child"),
     ('runtime/codex_engine.py', '_mcp_name_taken', 'path', 'code', 'Codex config read once per spawn'),
+    ('runtime/command_listener.py', '_collect_read', 'path', 'helper',
+     "the open read_retry wraps (userdata/<id>/job.json, runs.jsonl): opened without waiting, plain files only"),
     ('runtime/command_listener.py', '_boot_marker', '"/proc/sys/kernel/random/boot_id"',
      'proc', '/proc pseudo-file (Linux)'),
     ('runtime/command_listener.py', '_admin_status', 'ADMIN_FLATTEN_STATUS',

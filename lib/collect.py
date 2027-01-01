@@ -35,6 +35,7 @@ import http.client
 import ipaddress
 import json
 import os
+import random
 import re
 import secrets
 import shutil
@@ -77,6 +78,12 @@ LOG_CAP = 64 * 1024
 LOG_TAIL = 4 * 1024
 ERR_CAP = 200
 DRAFT_KEEP_S = 7 * 24 * 3600
+# same-day retry: minutes from the end of one try to the next (runtime/command_listener.py COLLECT_RETRY_* caps it again)
+RETRY_WAITS = {"late": (15, 30, 60, 60, 60, 60, 60), "fail": (5, 15, 45), "limit": (60,)}
+RETRY_JITTER = {"late": 10, "fail": 3, "limit": 10}   # plus 0..n random minutes
+RETRY_ONCE_MIN = 345      # the last scheduled day never got its row: one late look only
+RETRY_MAX = 7
+LAG_KEEP, LAG_NEED = 10, 5   # the usual delay is read off the last 10 rows collected live; under 5 = cannot tell
 CHILD_S = 15             # the child's own faulthandler limit, per pass
 CHILD_GRACE_S = 2        # then the parent kills the tree
 FETCH_BUDGET_S = 40      # all requests of one run (spec §7.3, N7)
@@ -1078,6 +1085,18 @@ def _redirect(p, location, status, secret_values):
     return q
 
 
+def _retry_after(v, now=None):
+    """A Retry-After header (seconds or an HTTP date) → seconds from now, None when absent or unreadable."""
+    v = (v or "").strip()
+    if re.fullmatch(r"\d{1,7}", v):
+        return int(v)
+    try:
+        from email.utils import parsedate_to_datetime
+        return max(0, int(parsedate_to_datetime(v).timestamp() - (_now_ts() if now is None else now)))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def fetch_all(prepared, domains, secret_values, budget=FETCH_BUDGET_S, sleep=time.sleep, clock=time.monotonic):
     """Fetch each prepared request in order (None = refused before, gets its error from the caller).
     → (responses, log lines, blocked reason | None)."""
@@ -1158,6 +1177,8 @@ def fetch_all(prepared, domains, secret_values, budget=FETCH_BUDGET_S, sleep=tim
                 res = {"status": status, "text": None, "error": f"response over {MAX_RESPONSE // (1024 * 1024)} MB"}
                 break
             res = {"status": status, "text": _decode(data, hdrs.get("content-type")), "error": None}
+            if status in (429, 503):
+                res["retry_after"] = _retry_after(hdrs.get("retry-after"))
             break
         responses.append(res)
     return responses, log, blocked
@@ -1259,6 +1280,8 @@ def cycle(raw, domains, fields, policy, today=None, started=None):
         return res
     responses, log, blocked = fetch_all(prepared, domains, list(env.values()), budget=budget)
     res["log"] = [mask(x, forms) for x in log]
+    res["codes"] = [r["status"] for r in responses]
+    res["retry_after"] = max((r.pop("retry_after", None) or 0 for r in responses), default=0)
     if blocked:
         res.update(status="blocked", err=_clean(blocked, ERR_CAP))
         return res
@@ -1648,13 +1671,156 @@ class _RunLock:
             self.fd = None
 
 
+# ── same-day retry ─────────────────────────────────────────────────────────────
+# Only on the day's last slot: the runtime passes BLAVE_COLLECT_SLOT (the slot's unix time) on every scheduled run and
+# BLAVE_COLLECT_TRY (0 = the slot itself) when that slot may be retried. An older runtime passes neither: one record per
+# run, as before. Here decides whether and when; the runtime counts and caps.
+
+def _day(ts):
+    return datetime.fromtimestamp(ts, U._zone(TZ)).date()
+
+
+def _loads(x):
+    try:
+        return json.loads(x)
+    except ValueError:
+        return None
+
+
+def _slot_env():
+    """(slot, try number | None), or (None, None). Anything odd = not a slot: the run goes on as it always did."""
+    try:
+        slot = int(os.environ.get("BLAVE_COLLECT_SLOT") or "")
+        t = os.environ.get("BLAVE_COLLECT_TRY")
+        n = None if t is None else int(t)
+        now = _now_ts()
+        if not 0 < slot <= now + 60:
+            return None, None
+        return slot, (n if n is not None and 0 <= n <= RETRY_MAX and _day(slot) == _day(now) else None)
+    except (ValueError, OverflowError, OSError):
+        return None, None
+
+
+def _closed_days():
+    try:
+        d = json.loads(read_retry(_read_runs, U.ROOT / "userdata" / TW_CAL_FILE))
+        return {_date.fromisoformat(x) for x in d["closed"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return set()
+
+
+def _tdays(a, b, closed):
+    """Taiwan trading days in (a, b]."""
+    return sum(1 for i in range(1, (b - a).days + 1)
+               if (a + timedelta(i)).weekday() < 5 and a + timedelta(i) not in closed)
+
+
+def due_day(rows, freq, day, closed=frozenset()):
+    """The newest date the source should be showing on `day`, from how long its rows have usually taken. None = cannot
+    tell, and then nothing waits: not daily / tdays, under LAG_NEED rows collected live, or a day the source seems to
+    skip. The lower median: one late day, a holiday or a week offline never makes it expect more."""
+    if freq not in ("daily", "tdays"):
+        return None
+    first = {}
+    for r in sorted(rows, key=lambda r: r["seq"]):
+        first.setdefault(_date.fromisoformat(r["date"]), r)
+    live = [(d, _day(U._parse_known(r["known_at"]).timestamp())) for d, r in sorted(first.items())
+            if not r.get("assumed") and not r.get("forced")][-LAG_KEEP:]
+    if len(live) < LAG_NEED:
+        return None
+    lags = sorted(_tdays(d, k, closed) if freq == "tdays" else (k - d).days for d, k in live)
+    lag = lags[(len(lags) - 1) // 2]
+    if freq == "daily":
+        d = day - timedelta(lag)
+        return d if d - timedelta(7) in first or d - timedelta(14) in first else None
+    d = day
+    while d.weekday() > 4 or d in closed:
+        d -= timedelta(1)
+    while lag > 0:
+        d -= timedelta(1)
+        lag -= d.weekday() < 5 and d not in closed
+    return d
+
+
+def retry_why(status, codes, retry_after, late):
+    """late / fail / limit, or None = no retry today."""
+    if status in ("blocked", "changed", "gate") or (status in ("ok", "empty") and not late):
+        return None
+    if 401 in codes or 403 in codes:
+        return None
+    if 429 in codes or (503 in codes and retry_after):
+        return "limit"
+    if status in ("ok", "empty"):
+        return "late"
+    if status == "timeout":
+        return "fail"
+    if not codes:       # requests() itself broke, .env unreadable: trying again changes nothing
+        return None
+    if any(400 <= c < 500 and c not in (404, 408, 410) for c in codes):
+        return None
+    if 404 in codes or 410 in codes:   # the day's file is not there yet, also when only that day's page says so
+        return "late" if late else None
+    return "fail"
+
+
+def retry_at(why, n, now, once=False, retry_after=0, aim=0):
+    """When try n + 1 may start, None = no more today. Never past 23:55 Taipei. aim = shortly before the last retry
+    that got its row: one look after the usual 15 minutes, one halfway, then there (the source moved its hour; asking all
+    the way every day would never end). Halfway: that row may only have been fetched late, and this finds the way back."""
+    waits = RETRY_WAITS.get(why)
+    if waits is None or n >= len(waits) or (once and why == "late" and n):
+        return None
+    wait = RETRY_ONCE_MIN if once and why == "late" else waits[n]
+    at = now + int((wait + random.random() * RETRY_JITTER[why]) * 60)
+    if why == "limit":
+        at = max(at, now + retry_after) if retry_after else at
+    end = (U._midnight(_day(now), TZ) + timedelta(hours=23, minutes=55)).timestamp()
+    if why == "late" and n in (1, 2) and aim <= end:
+        at = max(at, aim if n == 2 else (now + aim) // 2)
+    return at if at <= end else None
+
+
+_RANK = {"ok": 2, "empty": 1, "failed": 0, "timeout": 0}
+
+
+def settle(recs, rec, slot, n, codes=(), retry_after=0, late=False):
+    """runs.jsonl after try n of a slot: one record per slot, the retry takes the place of the earlier one — unless it
+    did worse (the site was down at 16:00, yet 15:00 had answered), then the earlier one stays. → the new list."""
+    old = next((r for r in reversed(recs) if r.get("slot") == slot), None)
+    before = next((r for r in reversed(recs) if isinstance(r.get("slot"), int) and r["slot"] != slot and "tries" in r), {})
+    now = rec["finished_at"]
+    why = None if rec.get("missing_keys") else retry_why(rec["status"], list(codes), retry_after, late)
+    worse = old is not None and rec["status"] in _RANK and _RANK[rec["status"]] < _RANK.get(old.get("status"), -1)
+    if why == "fail" and old is not None and old.get("why") == "late":
+        why = "late"            # still waiting for the same row
+    new = {**(old if worse else rec), "slot": slot, "tries": n}
+    if old is not None and not worse:
+        for k in ("added", "revised"):
+            new[k] = rec[k] + (old[k] if isinstance(old.get(k), int) else 0)
+    for k in ("why", "next_at"):
+        new.pop(k, None)
+    if why:
+        new["why"] = why
+        aim = slot + before["finished_at"] - before["slot"] - 900 if before.get("tries") else 0
+        at = retry_at(why, n, now, before.get("why") == "late" and "next_at" not in before, retry_after, aim)
+        if at:
+            new["next_at"] = at
+    elif old is not None and old.get("why") and (late or rec["status"] != "ok"):
+        new["why"] = old["why"]     # refused while waiting: over for today, and still not here
+    rest = [r for r in recs if r is not old]
+    return [new if r is old else r for r in recs] if worse else rest + [new]
+
+
 def _read_runs(p):
+    if not os.path.isfile(p):   # plain files only
+        raise FileNotFoundError(p)
     with open(p, encoding="utf-8") as f:
         return f.read()
 
 
-def _append_run(dd, rec):
-    """Append one record, keeping the last RUNS_KEEP. runs.jsonl is replaced on every run and read by the app:
+def _append_run(dd, rec, place=None):
+    """Append one record, keeping the last RUNS_KEEP; `place` = settle(), where a retry replaces its slot's record.
+    runs.jsonl is replaced on every run and read by the app:
     a Windows PermissionError waits it out; still unreadable → this record is dropped (False), never the history."""
     p = dd / "runs.jsonl"
     try:
@@ -1663,9 +1829,44 @@ def _append_run(dd, rec):
         lines = []
     except OSError:
         return False
-    lines.append(json.dumps(rec, ensure_ascii=False, separators=(",", ":")))
+    if place:
+        try:
+            recs = [r for r in map(_loads, lines) if isinstance(r, dict)]
+            lines = [json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in place(recs, rec)]
+        except Exception:   # the agent can write this file: a shape settle() trips on costs the retry, never the record
+            place = None
+    if not place:
+        lines.append(json.dumps(rec, ensure_ascii=False, separators=(",", ":")))
     _write_text(p, "\n".join(lines[-RUNS_KEEP:]) + "\n")
     return True
+
+
+def _want(data_id, meta, shut=False):
+    """shut = the market is closed today. The source keeps its usual hours for the last trading day all the same: what
+    an open day would be due, but nothing after that trading day."""
+    try:
+        today, closed = _today(), _closed_days()
+        want = due_day(U.read_rows(data_id), meta.get("freq"), today, closed - {today} if shut else closed)
+        if want is None or not shut:
+            return want
+        last = today - timedelta(1)
+        while last.weekday() > 4 or last in closed:
+            last -= timedelta(1)
+        return min(want, last)
+    except Exception:   # a rows file nobody can read: the run itself reports that, waiting is not decided on it
+        return None
+
+
+def _have(data_id, dd, slot, want):
+    """The due row is there; with no due day to go by, a run after the slot's own record succeeded."""
+    try:
+        if want is not None:
+            return max((r["date"] for r in U.read_rows(data_id)), default="") >= want.isoformat()
+        recs = [json.loads(x) for x in read_retry(_read_runs, dd / "runs.jsonl").splitlines() if x.strip()]
+        own = max((i for i, r in enumerate(recs) if r.get("slot") == slot), default=len(recs))
+        return any(r.get("status") == "ok" for r in recs[own + 1:])
+    except Exception:
+        return False
 
 
 def run(data_id, trigger="sched"):
@@ -1685,6 +1886,13 @@ def run(data_id, trigger="sched"):
         return None
     done = threading.Lock()
     finished = []
+    slot, n = _slot_env() if trigger in ("sched", "catchup") else (None, None)
+    day = _day(slot) if slot else None
+    shut = False             # 每個交易日, and the market is closed on the slot's day
+    facts = {}
+
+    def _record(rec):
+        return _append_run(dd, rec, (lambda recs, r: settle(recs, r, slot, n, **facts)) if n is not None else None)
 
     def _hard_stop():
         # 稽核 P2-1: whatever is stuck (a fetch, a child), the run ends here with a record, before the app or the runtime
@@ -1694,13 +1902,14 @@ def run(data_id, trigger="sched"):
                 return
             finished.append(1)
             try:
-                _append_run(dd, {**rec, "status": "timeout", "finished_at": _now_ts(), "err": f"the run went over {RUN_HARD_S} s"})
+                facts.clear()
+                _record({**rec, "status": "timeout", "finished_at": _now_ts(), "err": f"the run went over {RUN_HARD_S} s"})
                 _write_text(dd / "run.log", f"{U._iso(U._now(TZ))} {trigger} → timeout: the run went over {RUN_HARD_S} s")
             finally:
                 os._exit(4)
 
     rec = {"started_at": _now_ts(), "finished_at": _now_ts(), "trigger": trigger, "status": "failed", "rows": 0,
-           "added": 0, "revised": 0, "dropped": 0, "err": ""}
+           "added": 0, "revised": 0, "dropped": 0, "err": "", **({} if slot is None else {"slot": slot})}
     dog = threading.Timer(RUN_HARD_S, _hard_stop)
     dog.daemon = True
     dog.start()   # from the start: the calendar lookup below counts against the same limit (稽核複審 P2)
@@ -1708,10 +1917,25 @@ def run(data_id, trigger="sched"):
         # the Taiwan market calendar only on the scheduled run, inside the budget (it goes to Blave's api)
         if trigger == "sched" and (tw_days or meta.get("freq") == "tdays"):
             refresh_tw_calendar()
-            if tw_days and tw_trading_day(_today()) is False:
+            shut = tw_days and tw_trading_day(day or _today()) is False
+            # today and the slot's own day: Friday's slot found on Saturday, or Thursday's behind a closed Friday, still runs.
+            # So does the first closed weekday after a trading day: a script that fetches the day before has no other turn
+            # at that row (an older runtime names no slot: skipped, as before)
+            if shut and (not day or (tw_trading_day(_today()) is False
+                                     and tw_trading_day(day - timedelta(3 if day.weekday() == 0 else 1)) is False)):
                 with done:   # 每個交易日: a weekday the market is closed — skipped, no record (catch-up, first, now still run)
                     finished.append(1)
                 return {"skipped": "market_closed"}
+        elif tw_days and day:    # a catch-up always runs and asks no calendar: the file is enough
+            shut = day in _closed_days()
+        if shut:
+            rec["shut"] = True   # empty then says nothing about the script: the app leaves it out of the dots and the red state
+        want = _want(data_id, meta, shut) if n is not None else None
+        # the user's own 〔現在跑一次〕 got it since this slot's run; an earlier slot of today does not count
+        if n and _have(data_id, dd, slot, None) and (want is None or _have(data_id, dd, slot, want)):
+            with done:
+                finished.append(1)
+            return {"skipped": "have"}
         forms = _mask_forms(_env_keys().values())
         log = []
         try:
@@ -1731,6 +1955,7 @@ def run(data_id, trigger="sched"):
             else:
                 res = cycle(raw, job["domains"], [f["key"] for f in meta["fields"]], job.get("keys") or {}, started=t_start)
                 log = res["log"]
+                facts.update(codes=res.get("codes") or [], retry_after=res.get("retry_after") or 0)
                 rec.update(status=res["status"], err=res["err"], rows=len(res["rows"]), dropped=res["dropped"])
                 if res.get("key_only") and res["status"] != "ok":
                     rec["missing_keys"] = res["missing"][:8]   # names only: the app says 「缺 X 金鑰」 with 〔加金鑰〕
@@ -1744,6 +1969,8 @@ def run(data_id, trigger="sched"):
                         rec.update(added=w["added"], revised=w["revised"], dropped=rec["dropped"] + w.get("dropped", 0))
                     except (U.UserDataError, U.UserDataNotHere) as e:
                         rec.update(status="failed", err=_clean(f"not written: {e}", ERR_CAP))
+        if n is not None and rec["status"] != "timeout":
+            facts["late"] = want is not None and not _have(data_id, dd, slot, want)
         with done:
             if finished:
                 return rec
@@ -1751,7 +1978,7 @@ def run(data_id, trigger="sched"):
             dog.cancel()
             rec["finished_at"] = _now_ts()
             rec["err"] = _clean(mask(rec["err"], forms), ERR_CAP)
-            if not _append_run(dd, rec):
+            if not _record(rec):
                 log.append("this run's record was not saved: runs.jsonl could not be read")
             if rec["status"] != "ok" or log:
                 text = "\n".join([f"{U._iso(U._now(TZ))} {trigger} → {rec['status']}: {rec['err']}"] + log)

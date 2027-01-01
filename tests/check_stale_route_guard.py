@@ -243,12 +243,12 @@ def start_not_blocked(w):
     w.eq(asked(paper, {"a1": "paper"}), None, "paper only")
     w.eq(asked(paper + pair("okx"), {"a1": "paper", "a2": "okx"}), None, "paper and a real venue")
     crypto = sorted(f[6:-3] for f in os.listdir("lib") if f.startswith("order_") and f != "order_TEMPLATE.py"
-                    and f[6:-3] not in ("paper", "capital", "president", "sinopac"))
+                    and f[6:-3] not in ("paper", "capital", "president", "sinopac", "fubon"))
     w.check(len(crypto) >= 9, f"the crypto venues: {crypto}")
     for vid in crypto + ["mexc"]:
         w.eq((asked(pair(vid), {"a1": vid}), asked(pair(vid), {"a1": f" {vid.upper()} "})), (None, None),
              f"{vid}: its own label, also upper case and padded")
-    for vid, secret in (("capital", "PASSWORD"), ("president", "PASSWORD"), ("sinopac", "SECRET_KEY")):
+    for vid, secret in (("capital", "PASSWORD"), ("president", "PASSWORD"), ("sinopac", "SECRET_KEY"), ("fubon", "CA_PASSWORD")):
         w.eq(asked(pair(vid, secret), {"a1": vid}), None, vid)
     cell = {"allocations": {"a1": {"okx__a2": 500}}}
     w.eq(asked(pair("okx"), {"a1": "paper"}, **cell), None, "a member with a cell on an added account is routed there")
@@ -505,10 +505,12 @@ def _shared_symbol_tw(w, venue, first="b1"):
     rec, pf = w.rec, w.pf
     keys = {"capital": "capital_api_key=\ncapital_password=x\n",
             "president": "president_account=x\npresident_password=y\n",
-            "sinopac": "sinopac_api_key=x\nsinopac_secret_key=y\n"}[venue]
+            "sinopac": "sinopac_api_key=x\nsinopac_secret_key=y\n",
+            "fubon": "fubon_api_key=x\nfubon_ca_password=y\nfubon_person_id=z\nfubon_ca_path=c\n"}[venue]
     open(".env", "w").write(keys)
     json.dump({"ids": [venue]}, open("manager/credentials.ui.json", "w"))
-    open("state/sinopac_futures_enabled.json", "w").write("{}")
+    for name in ("sinopac", "fubon"):
+        open(f"state/{name}_futures_enabled.json", "w").write("{}")
     json.dump({"amounts": {"b1": 2, "a1": 2}, "exchanges": {"b1": venue, "a1": venue}, "self_ledger": False,
                "asset_specs": {n: {"type": "futures_contracts"} for n in ("a1", "b1")}},
               open("manager/portfolio_config.json", "w"))
@@ -524,13 +526,13 @@ def _shared_symbol_tw(w, venue, first="b1"):
     lib.place_futures_market_order = place
     lib.snapshot_caught_up = lambda *a, **kw: (True, 0, 0)
     for name in ("_tw_close_held", "_tw_halt_close_held", "_tw_entry_held", "_president_login_stopped",
-                 "_capital_login_stopped", "_sinopac_login_stopped"):
+                 "_capital_login_stopped", "_sinopac_login_stopped", "_fubon_login_stopped", "_fubon_preopen_held"):
         setattr(rec, name, lambda *a, **kw: False)
     for name in ("_president_credentials_ready", "_capital_read_after_send"):
         setattr(rec, name, lambda *a, **kw: True)
-    for name in ("_capital_nets", "_president_nets", "_sinopac_nets"):
+    for name in ("_capital_nets", "_president_nets", "_sinopac_nets", "_fubon_nets", "_fubon_columns"):
         setattr(rec, name, lambda *a, **kw: {})
-    rec._sinopac_acct = lambda: lib
+    rec._sinopac_acct = rec._fubon_acct = lambda: lib
     states = {}
     pf.load_states = lambda: ({n: dict(states[n]) for n in (("b1", "a1") if first == "b1" else ("a1", "b1"))}, {})
 
@@ -577,7 +579,7 @@ def _shared_symbol_tw(w, venue, first="b1"):
     w.vw.route_gate = gate
 
 
-for _venue in ("capital", "president", "sinopac"):
+for _venue in ("capital", "president", "sinopac", "fubon"):
     CASES[f"shared_symbol_{_venue}"] = lambda w, v=_venue: _shared_symbol_tw(w, v)
     CASES[f"shared_symbol_{_venue}_wrong_first"] = lambda w, v=_venue: _shared_symbol_tw(w, v, first="a1")
 
@@ -1660,7 +1662,7 @@ def real_bind_names(w):
         if row.get("cred_env"):
             names[vid] = list(row["cred_env"])
     names.setdefault("capital", ["CAPITAL_API_KEY", "CAPITAL_PASSWORD"])
-    w.check({"president", "sinopac", "capital"} <= set(names), f"the TW brokers are here: {sorted(names)}")
+    w.check({"president", "sinopac", "capital", "fubon"} <= set(names), f"the TW brokers are here: {sorted(names)}")
     import save_routing
     for vid, keys in sorted(names.items()):
         open(".env", "w").write("".join(f"{k}=x\n" for k in keys))

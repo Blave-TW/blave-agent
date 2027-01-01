@@ -46,8 +46,8 @@ STATE_EXIT = 5
 NOT_BOUND_EXIT = 6
 _SECTIONS = ("setup", "cert", "probe", "worker")
 # lib/fubon_worker._login_reason (and READ: logged in, the account did not read) → probe.state
-LOGIN_STATES = {"NO_FUTURES": "no_futures", "MULTI_ACCOUNT": "multi_account", "NOT_SIGNED": "not_signed", "SDK_LOG": "sdk_log",
-                "VERSION": "version", "TIMEOUT": "timeout", "READ": "read", "UNKNOWN": "unknown"}
+LOGIN_STATES = {"NO_FUTURES": "no_futures", "MULTI_ACCOUNT": "multi_account", "NOT_SIGNED": "not_signed", "NO_KEY": "no_key",
+                "TESTED": "tested", "SDK_LOG": "sdk_log", "VERSION": "version", "TIMEOUT": "timeout", "READ": "read", "UNKNOWN": "unknown"}
 _SDK_LOG_FILE = re.compile(r"(?:client|notify|program)\.log(?:\.\d{8})?")
 _busy = threading.Lock()
 _status_lock = fubon_service.STATUS_LOCK
@@ -151,6 +151,8 @@ def store_cert(pfx, b, account=None):
     except Exception as e:
         _update("cert", status="failed", error=cc._code(e, "IMPORT_FAILED"), not_after=getattr(e, "not_after", None))
         raise
+    if ((read_status() or {}).get("worker") or {}).get("ok_at"):
+        _update(finished=True)   # a key change, whatever its login does: no first connect any more (command_listener._half_connected)
     for sec in ("probe", "worker"):
         _update(sec, reset=True, status="idle")
     _update("cert", reset=True, status="ok", error=None, not_after=meta["not_after"],
@@ -294,11 +296,21 @@ def run_finish(push=None):
     started = time.time() - 1
     unbound = False
     try:
+        if os.path.exists(os.path.join(WORKSPACE, fubon_service.ADDED)):   # before anything here can order; a failure ends the step
+            import command_listener
+            command_listener.pause_added(fubon_service)
         if not os.path.exists(p["wanted"]):  # pressed again beside a live worker: never a moment without it
             with atomic_file.replacing(p["wanted"], encoding="utf-8") as f:
                 json.dump({"at": int(time.time())}, f)
             if fubon_service.bound(WORKSPACE) is False:  # unbound just before that write: its own removal came first
                 fubon_service._remove(p["wanted"])
+            if os.path.exists(os.path.join(WORKSPACE, fubon_service.ADDED)):   # an account was added beside it just before that write
+                import command_listener
+                try:
+                    command_listener.pause_added(fubon_service)
+                except BaseException:
+                    fubon_service._remove(p["wanted"])
+                    raise
         deadline = time.time() + FINISH_WAIT_S
         snap = None
         while time.time() < deadline and snap is None:

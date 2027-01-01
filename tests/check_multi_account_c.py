@@ -261,7 +261,7 @@ try:
           "C caps: not written while the command layer takes no account command")
     check(pr.write_runtime_caps(1) and read(pr.RUNTIME_CAPS_PATH) == {"accounts": 1, "runtime": pr.RUNTIME_VERSION},
           "C caps: Linux cloud, command layer ready → {accounts: 1, runtime: <this version>}")
-    check(pr.runtime_caps() == {"accounts": 1}, "C caps reported when they name this runtime and the lib declares accounts")
+    check(pr.runtime_caps() == {"accounts": 1, "start_one": 1}, "C caps reported when they name this runtime and the lib declares accounts")
     write(pr.RUNTIME_CAPS_PATH, {"accounts": 1, "runtime": "0.0.1"})
     check(pr.runtime_caps() is None, "C caps naming another runtime (rolled back) are not reported")
     pr.write_runtime_caps(1)

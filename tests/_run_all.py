@@ -32,13 +32,13 @@ TAIL = 25
 # 先開跑最長的,長尾才不會全擠在最後。check_coinw_exec 四支只排前兩支:四支同時跑,一支要 415 秒。數字來自 2026-11-01 序列實測;順序舊了只是慢一點,不影響結果
 LONGEST = """
 check_coinw_exec.py check_coinw_exec_2.py
-check_flatten_tw_parked_book_capital.py check_flatten_tw_parked_book_president.py
-check_flatten_tw_parked_book_sinopac.py
+check_flatten_tw_parked_book_sinopac_3.py check_flatten_tw_parked_book_president_3.py
 check_first_signal_fuzz.py check_president_lib.py check_self_ledger_qty.py
 check_version_matrix.py check_shell_relay.js check_shell_browser_verify_outcome.js
 check_paper_scenarios.py check_demo_routing.py check_twstock_bulk_fetch.py
 check_stats_refresh_command.py check_shell_codex_login.js check_restore_command.py
 check_local_daemon_windows.py check_shell_relay_api_responses.js check_rejoin_stale_state.py
+check_shell_start_one_chain.js check_start_reconciler_accounts.py
 """.split()
 
 # 並行段跑完才一支一支跑。原因寫在這:拿掉一支之前先確認資源不再共用

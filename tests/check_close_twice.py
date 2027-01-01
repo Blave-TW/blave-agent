@@ -473,7 +473,7 @@ for telegram in (True, False):
     mid = fills(ws)
     after = told(turn(ws, 2, close_argv(share="all"), telegram))
     check("exit 5" in same[1] and same[0] == 2 and not mid and after[0] == 0 and [f["qty"] for f in fills(ws)] == [5.0] and book(ws) == {}
-          and not os.path.exists(os.path.join(ws, "state/execution/turn_money.lock")),
+          and os.path.exists(os.path.join(ws, "state/execution/turn_money.lock")),   # each close held the conversations' order lock
           f"8 {'Telegram' if telegram else 'desktop'}: asked in this turn, nothing closed in it; the next one closes all of it",
           (same[0], mid, after[0], fills(ws), same[1][-900:], after[1][-600:]))
 

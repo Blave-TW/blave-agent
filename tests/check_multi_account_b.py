@@ -578,6 +578,7 @@ EXEMPT = {
     "_agreed_row": "only from agreed_own and lost_at_close, which resolve",
     "_entry_over": "the route the order was sent with, against the routes of the settings: no book is read",
     "note_settling": "no book is read or written: a count in this process, one account's; the venue only goes on to _follow_again (read=False: not used there)",
+    "note_settled_left": "no book is read or written: rows for this process's own snapshot, one account's file; the page reads each account's own",
     "_whose_unnamed": "only from _ledger_walk, which resolves", "unplaced_symbols": "_ledger_walk resolves",
 }
 psrc = open(os.path.join(ROOT, "lib", "portfolio.py"), encoding="utf-8").read()

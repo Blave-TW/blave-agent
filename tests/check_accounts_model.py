@@ -166,6 +166,15 @@ for text, what in (("{not json", "not JSON"), ("[]", "not an object"), ('{"accou
     check(unreadable() and A._listed() == {} and A.owner_of("capital") == "capital",
           f"7 accounts.json {what}: check_listed raises AccountsUnreadable; _listed {{}}, owner_of the bare id",
           (unreadable(), A._listed()))
+for text, what in (('{"accounts": ', "cut off"), ("[]", "not an object")):
+    write(A.ACCOUNTS_PATH, text)
+    for fn, name in ((lambda: A.rename_account("binance__a2", "Other"), "a rename"), (lambda: A.add_account("okx"), "an add")):
+        try:
+            got = fn()
+        except A.AccountsUnreadable as e:
+            got = "refused"
+        with open(A.ACCOUNTS_PATH) as f:
+            check(got == "refused" and f.read() == text, f"7 accounts.json {what}: {name} is refused, the file as it was", got)
 real_json = A.load_json
 A.load_json = lambda *a, **k: (_ for _ in ()).throw(PermissionError("held by another program"))
 check(unreadable() and A._listed() == {}, "7 …one that cannot be opened: the same")

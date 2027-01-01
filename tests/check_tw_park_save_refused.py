@@ -22,7 +22,7 @@ nine scenarios the side file is refused too (a full disk), so the row is only in
            and a row another process (flatten) then parks into the file is read.
   partial  entry of 2, the broker fills and reports 1, save refused: the reported lot is booked;
            HALT; after 啟動下單 the unfilled lot (account unchanged) is waited for 16 minutes from its
-           send (永豐 said it was canceled: not at all), then sent once more — book 2, account 2, never 3.
+           send (永豐 and 富邦 said it was canceled: not at all), then sent once more — book 2, account 2, never 3.
   recover  entry of 2 the broker took and has not filled, save refused; the file then takes the
            next save: the row is in the file, nothing is left in memory, and the file is what
            is read from then on (another process's row over the same key).
@@ -118,23 +118,23 @@ SRC = os.path.dirname(HERE)
 STRAT = "txf_trend"
 
 
-def sinopac_world(fakes, tmp):
-    """永豐 on a machine that has had futures (the worker's bound_marker): the reconciler's block, an
+def worker_world(fakes, tmp, venue):
+    """永豐 or 富邦 on a machine that has had futures (the worker's bound_marker): the reconciler's block, an
     account the test owns (rows keyed by month code, as the worker snapshot) and an order lib that
     fills it."""
     sj = types.ModuleType("shioaji")
     sj.__version__ = "1.7.11"
     sys.modules["shioaji"] = sj
     from lib import venue_traits
-    w = fakes.World(venue_traits.SINOPAC, tmp)
-    marker = os.path.join(tmp, venue_traits.get(venue_traits.SINOPAC, "bound_marker"))
+    w = fakes.World(venue, tmp)
+    marker = os.path.join(tmp, venue_traits.get(venue, "bound_marker"))
     os.makedirs(os.path.dirname(marker), exist_ok=True)
     with open(marker, "w") as f:
         f.write("{}")
     fakes._pin_session()
-    from lib import order_sinopac as osj, account_sinopac as acct_mod, sinopac_vault as vault
-    vault.LAST_ORDER_PATH = os.path.join(tmp, "state", "sinopac_last_order_at")
-    vault.LOGIN_STOPPED_PATH = os.path.join(tmp, "state", "sinopac_login_stopped.json")
+    osj, acct_mod, vault = (importlib.import_module(f"lib.{m}") for m in (f"order_{venue}", f"account_{venue}", f"{venue}_vault"))
+    vault.LAST_ORDER_PATH = os.path.join(tmp, "state", f"{venue}_last_order_at")
+    vault.LOGIN_STOPPED_PATH = os.path.join(tmp, "state", f"{venue}_login_stopped.json")
 
     class Acct:
         SnapshotLag = acct_mod.SnapshotLag
@@ -181,8 +181,8 @@ def child(venue, sid, tmp, phase="1"):
     import check_capital_ledger_paths as fakes
     real_time = time.time
     time.time = lambda: real_time() + fakes.let_time_pass.skew
-    if venue == "sinopac":
-        w = sinopac_world(fakes, tmp)
+    if venue in ("sinopac", "fubon"):
+        w = worker_world(fakes, tmp, venue)
     else:
         w = {"capital": fakes.capital_world, "president": fakes.president_world}[venue](tmp)
     fakes.freeze_clock(w)
@@ -194,9 +194,9 @@ def child(venue, sid, tmp, phase="1"):
         w.setup(2)
     from lib import guard, portfolio, president_vault
     from manager import reconciler as rec
-    if venue == "sinopac":
+    if venue in ("sinopac", "fubon"):
         rec = importlib.reload(rec)  # _HAND_WIRED is built at import, from the trait row
-        rec._sinopac_acct = lambda: w.acct
+        setattr(rec, f"_{venue}_acct", lambda: w.acct)
     tg = []
     rec.send_telegram = tg.append
     rec._read_env = lambda: {}
@@ -206,7 +206,7 @@ def child(venue, sid, tmp, phase="1"):
     real_place = lib.place_futures_market_order
     w.fill = w.report = None
     w.stop_during_send = False
-    month = {"capital": "TX2610", "president": "TXFJ6", "sinopac": "TXFJ6"}[venue]
+    month = {"capital": "TX2610", "president": "TXFJ6", "sinopac": "TXFJ6", "fubon": "TXFJ6"}[venue]
 
     def place(env, sym, action, lots, intent, *a, **kw):
         r = real_place(env, sym, action, lots, intent, *a, **kw)
@@ -220,7 +220,7 @@ def child(venue, sid, tmp, phase="1"):
         r = dict(r, fill_qty=float(w.report), status="filled" if w.report else "sent")
         if venue == "president" and not w.report:
             r["statuscode"] = "0000"
-        if venue == "sinopac":
+        if venue in ("sinopac", "fubon"):
             r["broker_status"] = "Cancelled" if w.report else "Submitted"
         return r
     lib.place_futures_market_order = place
@@ -268,7 +268,7 @@ def child(venue, sid, tmp, phase="1"):
                 "reason": (guard.halt_info() or {}).get("reason") or ""}
 
     path = {"capital": rec.CAPITAL_PENDING_PATH, "president": rec.PENDING_SENT_PATH,
-            "sinopac": rec.SINOPAC_PENDING_PATH}[venue]
+            "sinopac": rec.SINOPAC_PENDING_PATH, "fubon": rec.FUBON_PENDING_PATH}[venue]
     key = "TXFJ6" if venue == "president" else "TXF"
     side = president_vault.park_side(path)
     log, out = (carry["rounds"], carry["out"]) if carry else ([], {})
@@ -627,7 +627,7 @@ def child(venue, sid, tmp, phase="1"):
         out["at_end"] = dict(files(), unsaved=unsaved())
     elif sid == "side_layers":
         save = {"capital": rec._save_capital_pending, "president": rec._save_pending_sent,
-                "sinopac": rec._save_sinopac_pending}[venue]
+                "sinopac": rec._save_sinopac_pending, "fubon": rec._save_fubon_pending}[venue]
 
         def park(k):
             p = rec._pending_sent(path)
@@ -729,7 +729,7 @@ def verdict(sid, r):
               and not rows and not [n for x in rounds[1:3] for n in x["lots"]]
               and first["book"] == (0 if sid == "sent" else 1)
               and sent == ([2] if sid == "sent" else [2, 1])
-              and out["waiting"] == (sid == "partial" and r["venue"] != "sinopac")
+              and out["waiting"] == (sid == "partial" and r["venue"] not in ("sinopac", "fubon"))
               and not [n for x in rounds[1:9] for n in x["lots"] if out["waiting"]]
               and last["broker"] == 2 and last["book"] == 2 and not last["halt"] and max(brokers) == 2
               and out["unsaved_at_end"] == {} and out["sees_other_process_row"])
@@ -927,7 +927,7 @@ ONLY = {"president": ("side_n2", "n2_mem", "nd_recover"), "capital": ("side_flat
 
 def main():
     failed = []
-    for venue in ("capital", "president", "sinopac"):
+    for venue in ("capital", "president", "sinopac", "fubon"):
         for sid in SCENARIOS + ONLY.get(venue, ()):
             tmp = tempfile.mkdtemp(prefix=f"parksave-{venue}-{sid}-")
             try:

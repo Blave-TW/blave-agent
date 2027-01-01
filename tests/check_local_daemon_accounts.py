@@ -381,6 +381,69 @@ ticks(host5)
 check(not running(host5), "[stop] the machine's stop holds through later plans, an account added meanwhile included")
 EXIT_AFTER.clear()
 
+# ── 4c. one account ↔ several: the original account's reconciler runs on as it was ──────────
+BOTH, ONE, N = ("accounts", ["binance", "okx__a2"], []), ("single", [None], []), 0
+
+
+def carried(first, start, then):
+    """Which reconcilers run after the plan goes first → then, started by `start` on the first."""
+    global N
+    N += 1
+    ws = os.path.realpath(os.path.join(BASE, f"carry{N}"))
+    os.makedirs(J(ws, "state"))
+    PLAN["v"] = first
+    h = make_host(ws)
+    h.replan()
+    start(h)
+    PLAN["v"] = then
+    h.replan()
+    ticks(h, 4)
+    got = sorted(str(k) for k in running(h))
+    h.stop_reconciler()
+    return got
+
+
+def only_a2_stopped(h):   # started as a whole, the original account then stopped by name
+    h.restart_reconciler()
+    h.stop_reconciler(account="binance")
+
+
+def unbinds_a2(h):   # only the original account was started, then the other one is removed
+    h.restart_reconciler(account="binance")
+    h.stop_reconciler(account="okx__a2")
+
+
+for label, first, start, then, want in (
+        ("only the original account started, the other removed: it runs on", BOTH, unbinds_a2, ONE, ["None"]),
+        ("only the other one started, then removed: the original account stays stopped", BOTH,
+         lambda h: h.restart_reconciler(account="okx__a2"), ONE, []),
+        ("nothing started, one removed: nothing runs", BOTH, lambda h: None, ONE, []),
+        ("one account running, a second added: the first runs on, the new one is not started", ONE,
+         lambda h: h.restart_reconciler(account="binance"), BOTH, ["binance"]),
+        ("one account stopped, a second added: nothing runs", ONE, lambda h: None, BOTH, []),
+        ("one account started by the whole machine's button, a second added: both run, as before", ONE,
+         lambda h: h.restart_reconciler(), BOTH, ["binance", "okx__a2"]),
+        ("started on its own among several, a third added: that one is not started", BOTH,
+         lambda h: h.restart_reconciler(account="binance"), ("accounts", ["binance", "okx__a2", "bybit__a3"], []), ["binance"])):
+    got = carried(first, start, then)
+    check(got == want, f"[carry] {label}: {got}")
+PLAN["v"] = BOTH
+WS_T = os.path.realpath(os.path.join(BASE, "trading"))
+os.makedirs(J(WS_T, "state"))
+host = make_host(WS_T)
+host.replan()
+host.restart_reconciler(account="okx__a2")
+before = [host.trading(a) for a in ("binance", "okx__a2", "bybit__a9")]
+running(host)["okx__a2"].die(1)
+check(before == [False, True, False] and host.trading("okx__a2") is True,
+      "[carry] trading(): the account's own program, one about to be brought back after a crash included")
+a2 = running(host).get("okx__a2")
+ticks(host, 4)
+a2 = running(host)["okx__a2"]
+host.restart_reconciler(account="binance")
+check(running(host)["okx__a2"] is a2 and "binance" in running(host), "[carry] starting one account leaves the other's process as it is")
+host.stop_reconciler()
+
 # ── 5. 78: an account appears under a one-account reconciler ─────────────────
 WS4 = os.path.realpath(os.path.join(BASE, "ws4"))
 os.makedirs(J(WS4, "state"))

@@ -482,6 +482,23 @@ try:
               f"{name}: …its parked order and its sent-but-unclaimed ones are gone")
         check(os.path.exists(HALT), f"{name}: …orders stay paused until 啟動下單")
 
+    # close-and-unbind where all that is left has settled: it goes on, and what it was is not the bot's at the next connection
+    for clear in (True, False):
+        machine("capital")
+        env_file(CAP)
+        json.dump({"ts": "2027-01-20T07:00:00", "reason": "close all positions", "source": "web"}, open(HALT, "w"))
+        cl._write_unbind_marker({"env": list(CAP), "venues": ["capital"], "closing": ["capital"], "manual": [], "at": time.time(), "request_id": "s1",
+                                 "held": False, "halt_ts": "2027-01-20T07:00:00", **({"clear_book": True} if clear else {})})
+        json.dump({"request_id": "s1", "venues": ["capital"], "started_at": 1.0, "done_at": 2.0, "ok": True, "closed": [], "unclosed": [], "unconfirmed": [],
+                   "settled": [{"key": "TXF", "venue": "capital", "code": "TX2701", "month": "2027-01"}]}, open(cl.LAST_FLATTEN_PATH, "w"))
+        cl._UNBIND_TICK.update({"next": 0.0, "probed": 0.0})
+        said, kept = cl.unbind_after_close_tick(), bool(qty("capital"))
+        check(str(said).startswith("credentials_remove=") and "capital_password" not in open(ENV).read() and cl._read_unbind_marker() is None and kept is not clear,
+              f"only a settled month left, clear_book {clear}: unbound ({said}, book kept: {kept})")
+        bind_cap()
+        is_empty(f"…connected again, clear_book {clear}")
+    os.remove(cl.LAST_FLATTEN_PATH)
+
     # connected before and nothing paused now: connects, and is paused by this step
     left_behind()
     os.remove(HALT)

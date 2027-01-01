@@ -305,6 +305,9 @@ def _write_reconcile_snapshot(target, actual, orders, ledger=None, gates=None, r
             doc['unreadable_unplaced'] = unreadable_unplaced
         if outside:
             doc['outside'] = outside
+        if _settled_left:   # as in last_flatten.json: for the page, which shows it while the account lists the code
+            doc['settled'] = list(_settled_left)
+            _settled_left.clear()
         with open(_LAST_RECONCILE_PATH, 'w') as f:
             json.dump(doc, f, indent=2)
     except Exception as e:
@@ -5463,7 +5466,8 @@ def settle_expired_months(actual, venue=_CURRENT, now=None):
     settlement time (third Wednesday 13:30 Taipei) has passed and that the
     account no longer holds is dropped from the book — audit `ledger_settled`,
     no notification (an expected roll, not a mismatch) — and the next diff
-    re-enters the target in the month trading now. Every round, not only on a
+    re-enters the target in the month trading now, once the strategy computed on
+    that day's bar (_settle_held). Every round, not only on a
     close: with the signal unchanged nothing else would ever notice.
 
     Still held past its settlement time = a holiday-postponed settlement (or a
@@ -9146,6 +9150,7 @@ def _tw_fut_open_s(t0, t1):
 # rule never takes them over: they leave when they recompute or when the window ends.
 _wake_hold = None          # {'down_to': epoch, 'until': epoch}
 _wake_hold_logged = set()
+_settle_hold_logged = set()
 _TW_STOCK_DAILY_FETCHERS = frozenset(("fetch_twstock_price", "fetch_twstock_price_adj",
                                       "fetch_twstock_price_batch", "fetch_twstock_price_adj_batch",
                                       "fetch_twstock_wide"))
@@ -9226,6 +9231,188 @@ def _wake_held(names, stale, now=None):
         return set()
     cfg = load_portfolio_config()
     return {n for n in names if n not in stale and not _recomputed_since_one(n, hold['down_to'], cfg)}
+
+
+def _last_settlement(now, closed):
+    """The last TAIFEX monthly settlement at `now` (aware). `closed`: wait_for_bar's record of asked days
+    (`tw_fut_holiday`: {date: [closed, asked at]}): a third Wednesday it has as closed settles on the next day it does not."""
+    from lib import president_contracts as tw
+    closed = {d for d, v in closed.items() if isinstance(v, list) and v and v[0] is True} if isinstance(closed, dict) else set()
+    now = now.astimezone(tw.TAIPEI)
+    year, month = now.year, now.month
+    while True:
+        at = tw.settlement_at(year, month)
+        while at.weekday() > 4 or at.date().isoformat() in closed:
+            at += timedelta(days=1)
+        if at <= now:
+            return at
+        year, month = (year - 1, 12) if month == 1 else (year, month - 1)
+
+
+def _tw_market_bars(name):
+    """Does every price the strategy reads come from TWSE / TPEx / TAIFEX? They trade on the same days: a bar of a day says it did."""
+    try:
+        from lib.data import _PRICE_FETCHERS, _price_fetcher_scan
+        names, _ = _price_fetcher_scan(_strategy_source(name))
+    except Exception:
+        return False
+    return bool(names) and all(_PRICE_FETCHERS.get(n) in ('tw', 'twfutures') for n in names)
+
+
+_SETTLED_PATH = 'state/tw_settled.json'   # {'YYYY-MM': the day it settled}: months a strategy's own bars show to have traded that day
+
+
+def _note_settled(at):
+    """Never raises: without it month_settled asks the holiday table."""
+    month, day = f'{at:%Y-%m}', at.date().isoformat()
+    try:
+        try:
+            doc = load_json(_SETTLED_PATH)
+        except (OSError, ValueError):
+            doc = {}
+        doc = doc if isinstance(doc, dict) else {}
+        if doc.get(month) == day:
+            return
+        os.makedirs(os.path.dirname(_SETTLED_PATH), exist_ok=True)
+        tmp = f'{_SETTLED_PATH}.{os.getpid()}.tmp'
+        with open(tmp, 'w') as f:
+            json.dump(dict(sorted({**doc, month: day}.items())[-6:]), f)
+        atomic_replace(tmp, _SETTLED_PATH)
+    except (OSError, TypeError) as e:
+        logging.warning(f'[portfolio] {_SETTLED_PATH} not written ({type(e).__name__}: {e})')
+
+
+def _tw_closed_day(day):
+    """Is `day` (a date) on the holiday table: True / False, None = the table cannot be read. A day the market was shut on
+    short notice is added that evening or the next morning."""
+    try:
+        from lib.accounts import platform_env
+        from lib.data import TW_CLOSED_TYPES, fetch_twstock_holidays
+        env = platform_env()
+        table = fetch_twstock_holidays({'api-key': env.get('blave_api_key', ''), 'secret-key': env.get('blave_secret_key', '')},
+                                       day.year, timeout=5, max_retries=1)
+        if table is None or table.empty:
+            return None
+        return any(d.date() == day for d in table[table['type'].isin(TW_CLOSED_TYPES)]['date'])
+    except Exception as e:
+        logging.warning(f'[portfolio] the holiday table cannot be read ({type(e).__name__}: {e})')
+        return None
+
+
+def month_settled(month, now=None):
+    """Has contract month 'YYYY-MM' stopped trading? False = its settlement is ahead, or was put off by a day on the holiday
+    table and is ahead still; None = not known: past its third Wednesday, no strategy's bar shows that day traded and the holiday table
+    does not say it was closed (it may not say so yet). True until the next pre-open whatever that day was: nothing trades."""
+    from lib import president_contracts as tw, tw_clock
+    now = tw._now(now)
+    at = tw.settlement_at(*tw.ym_parts(month))
+    if now < at:
+        return False
+    try:
+        noted = load_json(_SETTLED_PATH).get(month)
+    except (OSError, ValueError, AttributeError):
+        noted = None
+    while True:
+        later = at + timedelta(days=1)
+        while later.weekday() > 4:
+            later += timedelta(days=1)
+        if now < later.replace(hour=tw_clock.PRE_OPEN[0][0], minute=tw_clock.PRE_OPEN[0][1]):
+            return True
+        shut = _tw_closed_day(at.date())
+        if not shut:   # past the day after's 13:30 it has settled, put off or not
+            return True if noted == at.date().isoformat() or (shut is False and now >= later) else None
+        at = later
+        if now < at:
+            return False
+
+
+def settlement_put_off(month, now=None):
+    """Is the market shut on the day contract month 'YYYY-MM' was to settle, by the holiday table, and no later trading day come
+    yet? It has not settled then, and nothing trades: month_settled says True until the next pre-open, for no order is to go."""
+    from lib import president_contracts as tw
+    now = tw._now(now)
+    try:
+        at = tw.settlement_at(*tw.ym_parts(month))
+        if now < at:
+            return False
+        while at <= now:
+            if not _tw_closed_day(at.date()):
+                return False
+            at += timedelta(days=1)
+            while at.weekday() > 4:
+                at += timedelta(days=1)
+        return bool(month_settled(month, now))
+    except Exception as e:
+        logging.warning(f"[ledger] {month}: whether its settlement was put off is not known ({type(e).__name__}: {e})")
+        return False
+
+
+def closable_lots(held, sign, lots, book=None, now=None):
+    """How many of the `lots` a 群益 close may send. Its order names the near month, not the month held: lots of a month that has
+    settled and that the account still lists are not sent, they go with the settlement. held: {'YYYY-MM': signed lots} on the
+    account; sign: +1 closes longs; book: {'YYYY-MM': signed lots} of the bot's, None = not known by month. The rule of the
+    reconciler (stops included) and of close-all alike."""
+    gone = set()
+    for m, q in held.items():
+        if q * sign > 0:
+            try:
+                known = month_settled(m, now)
+            except Exception as e:   # never a reason to keep a close back
+                logging.warning(f"[ledger] {m}: {type(e).__name__}: {e}")
+                known = None
+            if known:
+                gone.add(m)
+            elif known is None:
+                logging.warning(f"[ledger] {m}: it cannot be told whether its settlement was put off — taken as still trading, the close goes")
+                guard.audit('settlement_unknown', month=m, lots=lots)
+    if not gone:
+        return lots
+    live = [sum(abs(q) for m, q in by_month.items() if q * sign > 0 and m not in gone) for by_month in (held, book) if by_month is not None]
+    return min(lots, *live)
+
+
+_settled_left = []   # what this round did not close, its month having settled: on the round's snapshot (_write_reconcile_snapshot)
+
+
+def note_settled_left(venue, key, codes, now=None):
+    """codes: {contract code: 'YYYY-MM'} the account lists on the side a close was held back on."""
+    try:
+        for code, month in sorted(codes.items()):
+            row = {'key': key, 'venue': venue, 'code': code, 'month': month}
+            if row not in _settled_left and month_settled(month, now) and not settlement_put_off(month, now):
+                _settled_left.append(row)
+    except Exception as e:   # for the page only
+        logging.warning(f"[ledger] {key}: what has settled is not on the snapshot ({type(e).__name__}: {e})")
+
+
+def _settle_held(rows, skip, now=None):
+    """The names held because the index futures settled and they have not computed on that day's bar yet: until then their
+    target is from before the settlement, and what settled is not entered again on it. Only rows of a venue whose book keeps
+    contract months (settle_expired_months). A name with no record of a bar (just added, the record gone) is held for one
+    day after the settlement at most; no INTERVAL (Type B) is never held."""
+    from lib import president_contracts as tw
+    now, out = tw._now(now), set()
+    for key, row in rows.items():
+        if not txf_root(split_key(key)[0]) or not _contract_month_fn(row.get('exchange')):
+            continue
+        for name in {c['strategy'] for c in row['contributors']} - set(skip) - out:
+            bar = _bar_seconds(name)
+            if not bar:
+                continue
+            try:
+                wait = load_json(f'state/bar_wait/{name}.json')
+            except (OSError, ValueError):
+                wait = {}
+            wait = wait if isinstance(wait, dict) else {}
+            at = _last_settlement(now, wait.get('tw_fut_holiday'))
+            newest = max((b for b in (_naive_utc(wait.get(k)) for k in ('computed_bar', 'last_processed_bar')) if b), default=None)
+            # the settlement day's last bar: a daily one's label is that date, an intraday one's end is 13:30 or later
+            need = (at - timedelta(seconds=bar)).astimezone(timezone.utc).replace(tzinfo=None)
+            if newest and newest >= need and (newest + timedelta(hours=8)).date() == at.date() and _tw_market_bars(name):
+                _note_settled(at)
+            if newest < need if newest else now - at < timedelta(days=1):
+                out.add(name)
+    return out
 
 
 def _stale_target_age(name, now=None):
@@ -10147,9 +10334,14 @@ def aggregate_portfolio():
     except Exception as e:  # never a reason to skip this round's exits
         logging.error(f"[portfolio] wake hold failed ({type(e).__name__}: {e}) — not held")
         woke = set()
+    try:
+        settled = _settle_held(result, set(held_unreadable) | set(stale))
+    except Exception as e:  # never a reason to skip this round's exits
+        logging.error(f"[portfolio] settlement hold failed ({type(e).__name__}: {e}) — not held")
+        settled = set()
     for key, row in result.items():
         names = sorted(c['strategy'] for c in row['contributors'] if c['strategy'] in stale)
-        held = sorted(c['strategy'] for c in row['contributors'] if c['strategy'] in woke)
+        held = sorted(c['strategy'] for c in row['contributors'] if c['strategy'] in woke | settled)
         bad = {c['strategy']: c['unreadable'] for c in row['contributors'] if c.get('unreadable')}
         if names or held or bad:
             row['stale_target'] = sorted(set(names) | set(held) | set(bad))
@@ -10164,6 +10356,13 @@ def aggregate_portfolio():
         logging.info(f"[portfolio] {name}: not recomputed since the computer woke — its share of {keys} "
                      f"only shrinks until it does (at most until the wake window ends)")
         guard.audit('wake_hold', strategy=name, keys=keys)
+    for name in settled - _settle_hold_logged:
+        keys = sorted(k for k, row in result.items() if name in row.get('wake_hold', ()))
+        logging.info(f"[portfolio] {name}: not computed on the settlement day's bar yet — its share of {keys} "
+                     f"only shrinks until it does")
+        guard.audit('settle_hold', strategy=name, keys=keys)
+    _settle_hold_logged.clear()
+    _settle_hold_logged.update(settled)
     for name in set(stale) - _stale_targets_logged:
         keys = sorted(k for k, row in result.items() if name in row.get('stale_target', ()))
         logging.warning(f"[portfolio] {name}: target {round(stale[name])}s old while its scheduled run "
