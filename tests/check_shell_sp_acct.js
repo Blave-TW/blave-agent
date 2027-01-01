@@ -165,5 +165,66 @@ const UHALT = { halt: Object.assign({ user: true }, HALT.halt) };   // 用戶自
       const T = [["local", "capital", G], ["local", "president", (s) => C("president", s)], ["local", "sinopac", (s) => C("sinopac", s)], ["cloud", "sinopac", (s) => C("sinopac", s)], ["cloud", "president", (s) => C("president", s)], ["cloud", "capital", (s) => C("capital", s)]], got = T.map(([e, id, f]) => [go(e, id, f(stop)), go(e, id, f(null))]);
       ok("單帳戶停著又登入停了:策略頁頭不給可按的〔啟動下單〕", T.every(([e, id], i) => { const [h, k] = got[i]; return (e === "local" || id === "sinopac" ? h[0] === "fail" && h[1] === "sp.fail" : h[0] === "noTrade") && k[0] === "start" && !/off/.test(k[2]); }), got); }
     ok("帳戶表 fixture 逐列(" + FX.length + "):記號、按得下去的鈕、落在哪一態", !bad.length, bad); }
+  /* 單帳戶、有帳戶沒路由:〔儲存〕被 LOTS_REFILL 擋下 → 主鈕換成描邊〔到策略組合〕,按了到配置、焦點被點名那支的金額格(表上沒有才第一格);別的拒絕照舊〔儲存〕。
+     整條真的走 spGo → spRoute → trCfOpen → trErrText;在策略組合存成功後原因收掉,主鈕回〔儲存〕 */
+  for (const env of ["local", "cloud"]) { const tag = env === "cloud" ? "雲端" : "電腦"; let reply = null;
+    const w = page({ env, single: true, at: null, world: { env, reply: (cmd) => (cmd === "amounts" ? reply : null), report: Object.assign({ can_wait_start: true, states: { btc: { symbol: "BTCUSDT", position: 1 } }, config: { amounts: { btc: 500 }, exchanges: {} } }, env === "local" ? HALT : null) } });   // 電腦那輪停著(直送),雲端那輪在跑(先過確認框)
+    ["spGo", "spRoute"].forEach((n) => w.run(`${n} = ${fn(po, n)}`));
+    const at = []; w.run("(f) => { poOpen = async (tab) => { f('po:' + tab); TR.view = 'po'; }; trNames = () => ['btc']; }")((x) => at.push(x));
+    w.$("po-cfg").querySelectorAll = (q) => (/^\.amt-in/.test(q) ? ["eth", "btc"].map((n) => ({ dataset: { amt: n }, offsetParent: {}, focus: () => at.push("focus:" + n) })) : []);
+    const press = async () => { const v = w.v(); await w.run("spGo")({ disabled: false, dataset: { act: v.btn.act, name: v.name } }); const b = w.boxes.pop(); if (b) await b.onOk(); await w.tick(); return w.v(); };
+    const no = (error) => { reply = { ok: false, kind: "rejected", error }; }, saves = () => w.sent.filter((x) => x[0] === "amounts").length;
+    const v0 = w.v(); no("ValueError: TYPE_B: 「btc」x"); const v1 = await press();
+    ok(`${tag}:〔儲存〕被別的原因擋下 → 那句寫在說明行、主鈕還是〔儲存〕`, v0.st === "route" && v0.btn.key === "tr.save" && v1.st === "route" && v1.note.err === true && v1.btn.key === "tr.save" && v1.btn.kind === "fill" && saves() === 1, [v0, v1, w.sent]);
+    no("ValueError: LOTS_REFILL: 「btc」的金額要改成口數，再存一次。"); const v2 = await press();
+    ok(`${tag}:被 LOTS_REFILL 擋下 → 主鈕換成描邊〔到策略組合〕,紅字照舊`, v2.st === "route" && /^tr\.lotsRefill\.rejected/.test(v2.note.text) && v2.note.err === true && v2.btn.key === "po.addGo" && v2.btn.kind === "out" && !v2.btn.off && saves() === 2, [v2, w.sent]);
+    await press();
+    ok(`${tag}:…按了到策略組合 › 配置、焦點被點名那支的金額格(不是第一格),不再送一次存檔`, J(at) === J(["po:cfg", "focus:btc"]) && saves() === 2, [at, w.sent]);
+    at.length = 0; w.S.spRej = Object.assign({}, w.S.spRej, { names: ["gone"] }); await press();
+    ok(`${tag}:…點名的那支不在表上 → 第一個金額格`, J(at) === J(["po:cfg", "focus:eth"]), at);
+    const box = async () => { w.run("trSaveStart")(w.S, { sending: { btc: 9 }, cmd: "resume", how: "h", acct: null, redraw() {} }); await w.tick(); w.S.pending = null; }, was = w.S.spErr;
+    await box(); const kept = w.S.spErr; reply = { ok: true, result: {} }; await box();
+    ok(`${tag}:從啟動框存金額:沒存成 → 原因留著;存成功 → 收掉`, !!was && kept === was && w.S.spErr === null, [was, kept, w.S.spErr]);
+    w.S.spErr = was; const n0 = saves(); w.run("trCfOpen")({ names: ["btc"], stored: { btc: 500 }, opener: null }); { const b = w.boxes.pop(); if (b) await b.onOk(); } await w.tick();
+    ok(`${tag}:在策略組合存成功 → 原因收掉`, saves() === n0 + 1 && w.S.spErr === null, [w.S.spErr, w.S.save, w.S.saveErr, w.sent]);
+    w.S.save = null; w.S.sent = null; const v3 = w.v();
+    ok(`${tag}:…之後再落到「有帳戶、沒路由」是原本那句與〔儲存〕`, v3.st === "route" && v3.btn.key === "tr.save" && !v3.note.err, v3); }
+  /* 多帳戶按〔自動下單〕:策略組合看著的帳戶跑得了 → 加進它的表、游標在金額格;跑不了 → 開選擇策略框(原因在那一列),不換帳戶、不動草稿。先後順序同網頁 pfAdd。
+     mxf = 台指期策略,btc、sol = 加密。從頁頭按下去走到策略組合,框的列照真的開框那一份(psAmountRows) */
+  for (const env of ["local", "cloud"]) { const tag = env === "cloud" ? "雲端" : "電腦", KC = "kucoin__a2", OKX = "okx__a3", FB = "fubon__a4", bad = [];
+    const acct = (id) => ({ id, name: "N-" + id, bound: true, halt: {}, alive: true, heartbeat_at: T0 / 1000, account: { ok: true, positions: {} }, last_reconcile: { ts: 1, ledger: {} }, order_unconfirmed: [], deferred_close: [] });
+    const walk = async (o) => { const ids = o.accts || [KC, OKX, FB], alloc = Object.assign({ btc: { [KC]: 500 } }, o.alloc), name = o.name || "mxf", tw = name === "mxf";
+      const w = page({ env, at: o.at === undefined ? KC : o.at, world: { env, fubon: true, report: Object.assign({ can_wait_start: true, can_wait_account: true, can_trade_portfolio: true, states: {}, trade_accounts: o.single ? undefined : ids.map(acct),
+        venues: Object.fromEntries(ids.map((id) => [id, { credentials: true, pair: true, order: true, account: true }])), account: { ok: true, venues: Object.fromEntries(ids.map((id) => [id, { ok: true, equity: 9 }])) },
+        config: Object.assign({ amounts: Object.fromEntries(Object.keys(alloc).map((n) => [n, Object.values(alloc[n]).reduce((p, q) => p + q, 0)])), exchanges: Object.fromEntries(Object.keys(alloc).map((n) => [n, ids[0]])) }, o.single ? {} : { allocations: alloc }),
+        daemon: { restart_account: true, reconcilers: Object.fromEntries(ids.map((id) => [id, { wanted: true, running: true }])) } }, env === "cloud" ? { daemon: null } : {}) } });
+      if (o.single) delete w.report.trade_accounts; if (o.held) w.report.trade_accounts.find((x) => x.id === KC).last_reconcile.ledger = { MXF: { side: "long", size: 1 } };
+      ["spGo", "spAmt", "spToPo", "poAdd"].forEach((n) => w.run(`${n} = ${fn(po, n)}`));
+      w.log = { focus: [], pick: [], cf: 0 }; w.run("(L) => { __L = L; }")(w.log);
+      w.run(`const tx = { portfolio: false, hasBacktest: true, universe: [] }; __S.list = [Object.assign({ name: "btc", displayName: "btc", symbol: "BTCUSDT" }, tx), Object.assign({ name: "sol", displayName: "sol", symbol: "SOLUSDT" }, tx), Object.assign({ name: "mxf", displayName: "mxf", symbol: "TXF", twd: true, srcMarket: "tw_index_futures" }, tx)];
+        RP.name = RPC.name = ${J(name)}; spMarket = () => ${J(tw ? "txf" : "crypto")}; __S.scope = ${J(o.scope || null)}; __S.edits = ${J(o.edits || {})}; __S.raw = {}; __S.bad = {}; __S.picked = null; sfApplyOrder = (l) => l; trLoadStrategies = async () => {};
+        poOpen = async () => { __S.view = "po"; }; psOpen = async () => { const x = psAmountRows(__S, trNames(), { order: [], flags: {} }).find((y) => y.name === RP.name) || {}; __L.pick.push(x.note || null); }; trCfOpen = () => { __L.cf++; }; $("po-h").focus = () => { __L.focus.push("po-h"); };
+        $("po-cfg").querySelectorAll = () => trNames().map((n) => ({ dataset: { amt: n }, disabled: false, offsetParent: {}, focus() { __L.focus.push(n); } }));`);
+      w.head0 = w.v(); await w.run("spGo")({ disabled: !!(w.head0.btn || {}).off, dataset: { act: "amt", name } }); await w.tick();
+      w.names = w.run("trWith")(w.S, () => w.run("trNames()")).slice().sort(); w.poAt = w.run("trWith")(w.S, () => w.run("trPoAcct(trReport())")); return w; };
+    const go = async (why, o, want) => { const w = await walk(o), at = o.at || KC, got = { note: w.log.pick, focus: w.log.focus, names: w.names, at: [w.S.scope, w.poAt], name: w.head0.acctName, edits: w.S.edits };
+      const exp = Object.assign({ note: [], focus: [], names: ["btc"], at: [o.scope || null, at], name: "N-" + at, edits: o.edits || {} }, want); if (w.head0.btn.key !== "sp.btn" || J(got) !== J(exp) || w.boxes.length || w.sent.some((x) => x[0] !== "signal_preview")) bad.push([why, got, exp, w.head0.st, w.boxes.length, w.sent]); };
+    const Z = { mxf: { [FB]: 2, [KC]: 0 } }, TWD = { note: ["twdVenue"] };
+    await go("這格存著 0、別的帳戶配了", { scope: KC, alloc: Z }, TWD);
+    await go("這格存著 0、還有部位,表上照列", { scope: KC, alloc: Z, held: true }, { note: ["twdVenue"], names: ["btc", "mxf"] });
+    await go("分欄沒有這一格、別的帳戶配了", { scope: KC, alloc: { mxf: { [FB]: 2 } } }, TWD);
+    await go("哪個帳戶都沒設過", { scope: KC }, TWD);
+    await go("頂列寫「全部帳戶」", { alloc: Z }, TWD);
+    await go("每個帳戶都跑不了", { accts: [KC, OKX], alloc: { mxf: { [KC]: 0 } } }, TWD);
+    await go("有沒存的草稿:不丟、不問", { alloc: Z, edits: { btc: 7 } }, TWD);
+    await go("看著富邦按加密策略,這格存著 0", { name: "btc", at: FB, scope: FB, alloc: { btc: { [KC]: 500, [FB]: 0 }, mxf: { [FB]: 2 } } }, { note: ["txf"], names: ["mxf"] });
+    await go("看著富邦按加密策略,沒設過", { name: "sol", at: FB, scope: FB, alloc: { mxf: { [FB]: 2 } } }, { note: ["txf"], names: ["mxf"] });
+    await go("跑得了:加進這個帳戶的表,跑不了的不會跟著列出來", { name: "sol", alloc: Z }, { focus: ["sol"], names: ["btc", "sol"] });
+    await go("跑得了、別的帳戶配了", { at: FB, alloc: { mxf: { [FB]: 0 } } }, { focus: ["mxf"], names: ["mxf"] });
+    ok(`${tag}:按〔自動下單〕跑不了 → 開選擇策略框、那一列有原因;跑得了 → 加進表、游標在金額格;都不換帳戶、不送單`, !bad.length, bad);
+    { const w = await walk({ alloc: { mxf: { [FB]: 2, [KC]: 1 } } }); ok(`${tag}:這格有金額 → 不是〔自動下單〕,按了也不開框、不加草稿`, !["add", "locked"].includes(w.head0.st) && !w.log.pick.length && !w.log.focus.length && w.S.picked === null, [w.head0, w.log]); }
+    { const a = await walk({ single: true, at: null, accts: ["binance"], alloc: { btc: { binance: 5 } } }), b = await walk({ single: true, at: null, accts: ["binance"], alloc: { btc: { binance: 5 } }, name: "sol" });
+      ok(`${tag}:單帳戶照舊:跑不了 → 選擇策略框,跑得了 → 金額框`, J(a.log.pick) === J(["twdVenue"]) && !a.log.cf && b.log.cf === 1 && !b.log.pick.length, [a.log, b.log]); }
+  }
   console.log(red ? `\n${red} FAIL` : "\nALL PASS"); process.exit(red ? 1 : 0);
 })();

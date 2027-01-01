@@ -124,7 +124,7 @@ function tcMatchArgs(kind, n, rate) {
   if (kind === "bad") return ["tc.match.bad", { x: String(Math.floor((rate || 0) * 100)) }];
   return ["tc.match.skip", {}];
 }
-// bad 那句可聚焦、機制收進 tooltip(設計定稿 M6;同 userdata.js「什麼時候知道」的寫法:title＋sr-only 說明)
+// bad 那句可聚焦、機制收進 tooltip(設計定稿 M6;同 userdata.js「收到時間」的寫法:title＋sr-only 說明)
 function tcMatchEl(kind, n, rate, id) {
   const [k, vars] = tcMatchArgs(kind, n, rate);
   if (kind !== "bad") return udEl("span", "", t(k, vars));

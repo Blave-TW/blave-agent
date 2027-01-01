@@ -82,7 +82,7 @@ ok("S5 讀帳失敗:仍算有帳戶(不回 onboard),另外列為串接失敗", t
       && trExecState(st(cloudSt.report)) === "setup" && /if \(state === "setup" && !stopped && TR\.env === "local"\) \{/.test(src)); }
   ok("沒有 president_connect(不是統一、或舊狀態檔)照舊", trExecState(st({ venues: VP, account: accP, halt: {}, reconciler: { alive: false } })) === "dead");
   ok("接線:setup 的標頭句「統一期貨 · 開通中」、短詞「開通中」、切換器詞 cap.pending(頂列不寫)、主鈕換「繼續」回開通清單、別的態把它拿掉",
-    /if \(state === "setup"\) return P\(t\("cap\.pending"\), trVenueLabel\(trVenueIds\(r\)\[0\], true\) \+ " · " \+ t\("cap\.pending"\)\);/.test(src) && /if \(state === "setup"\) return set\(null, "cap\.pending"\);/.test(src)
+    /if \(state === "setup"\) return P\(t\("cap\.pending"\), fbWhy \|\| trVenueLabel\(trVenueIds\(r\)\[0\], true\) \+ " · " \+ t\("cap\.pending"\)\);/.test(src) && /if \(state === "setup"\) return set\(null, "cap\.pending"\);/.test(src)
     && /go\.dataset\.venue = sv;/.test(src) && /go\.id = "tr-pres-continue"; go\.addEventListener\("click", \(\) => cxModalOpen\(go, go\.dataset\.venue\)\);/.test(src)
     && /if \(sv !== "president" && !CAPL_LOCAL_ON\) \{ if \(pcBtn\) pcBtn\.remove\(\); return; \}/.test(src) && /if \(pcBtn\) pcBtn\.remove\(\);/.test(src)); }
 // 0.1.28:群益在這台電腦開通中(capital_local_connect)同一條 setup;雲端那份 capital_connect 不算這台電腦的開通
@@ -433,7 +433,7 @@ ok("目標部位:同標的加總(dash 正規化)、現貨負值壓 0、沒 symbo
     && /trClientTargets\(stored, st2, trContracts\(\)\)/.test(src) && /trContribs\(stored, st2, trContracts\(\)\)/.test(src)
     && /trFxView\(\),[^\n]*\n\s*trContracts\(\), TR\.ct, r\.can_switch_contract/.test(src)
     // 0.1.24 有合約下拉了:存檔照 trCtSteps 送(只有機器回報 can_switch_contract 且合約真的變了才帶 contracts);選擇策略那一條仍只帶 amounts
-    && /const steps = trCtSteps\(sending, stored, ctAll, /.test(src) && /res = cloud \? await trSend\(S, "amounts", step, null, undefined, owner\) : await S\.api\.tradeSend\("amounts", step\);/.test(src)
+    && /const steps = trCtSteps\(sending, stored, ctAll, /.test(src) && /res = cloud \? await trSend\(S, "amounts", step, null, undefined, owner\) : await S\.api\.tradeSend\("amounts", Object\.assign\(\{\}, step, more\)\);/.test(src)
     && /if \(\(trReport\(\) \|\| \{\}\)\.can_switch_contract !== true\) return null;/.test(src)); }
 ok("部位正負號", trSigned({ side: "long", size: 5 }) === 5 && trSigned({ side: "sell", size: 5 }) === -5 && trSigned({}) === 0 && trSigned(null) === 0);
 ok("門檻側:|實際|>|目標| 走減倉側", J(trGateSide({ entry_usd: 84, reduce_usd: 42 }, 100, 300)) === J({ usd: 42, reduce: true, close: false, band: false }) && J(trGateSide({ entry_usd: 84, reduce_usd: 42 }, 300, 100)) === J({ usd: 84, reduce: false, close: false, band: false }));
@@ -446,7 +446,7 @@ ok("門檻側:|實際|>|目標| 走減倉側", J(trGateSide({ entry_usd: 84, red
   ok("close_usd 比該側大 → 取該側", J(u({ entry_usd: 84, reduce_usd: 5, close_usd: 10 }, 0, 300)) === J({ usd: 5, reduce: true, close: false, band: false }));
   // 0.1.24 A 案:門檻說明改成灰色差額格的 tooltip;被平坦的 10 擋住的全平/翻向不講半口,用通用那句
   ok("灰色差額的 tooltip(同網頁 6ae71405):「這輪不下單:」接在原因前;減倉／全平／翻向被平坦的 10 擋住時沒有要解釋的、不掛 tooltip",
-    /gs && !\(\(gs\.reduce \|\| gs\.close\) && gs\.usd <= 10\) \? \(gs\.band \? t\("tr\.gateFootBand"/.test(src) && /\) : null;\n\s*if \(why\) dc\.title = closed \|\| gated \|\| awaiting \? why : t\("tr\.gateFootLead"\) \+ why;/.test(src) && !/po\.gateTip/.test(src)); }
+    /gs && !\(\(gs\.reduce \|\| gs\.close\) && gs\.usd <= 10\) \? \(gs\.band \? t\("tr\.gateFootBand"/.test(src) && /\) : null;\n\s*if \(why\) dc\.title = closed \|\| gated \|\| awaiting \|\| hold \? why : t\("tr\.gateFootLead"\) \+ why;/.test(src) && !/po\.gateTip/.test(src)); }
 // 漂移容忍帶(稽核 B1;lib/portfolio.compute_diff:同向且兩邊都有倉時 applied = max(該側, band_usd),快照 gates 多 band_usd、usd 已含它;
 // web 的 pfGateSide 同一條規則):帶內的差額只是 mark 在動,不畫成會下單、也不讓 trLiveOrderErr 把舊拒單當仍欠著
 { const G = { entry_usd: 84, reduce_usd: 42, close_usd: 10, band_usd: 500, usd: 500 }, u = (g, t, a) => trGateSide(g, t, a);
@@ -604,7 +604,7 @@ ok("dead 分兩種:監督者被叫去跑(wanted:true)= 異常;沒有 wanted / �
   ok("綠燈只留切換器那顆:標題下那一行不再畫 run-dot(側欄策略列的呼吸點另外畫,在 envDotInto)", !/run-dot/.test(src.slice(src.indexOf("function trPaintHeadText("), src.indexOf("\nfunction ", src.indexOf("function trPaintHeadText(") + 1)) + src.slice(src.indexOf("function trPaintHead("), src.indexOf("\nfunction ", src.indexOf("function trPaintHead(") + 1)))
     && (src.match(/trEl\("span", "run-dot live"\)/g) || []).length === 2 && /if \(r\.live\) \{ const d = trEl\("span", "run-dot live"\);/.test(src) && /function envDotInto\(nm, on\) \{[\s\S]{0,120}?if \(!d\) \{ d = trEl\("span", "run-dot live"\)/.test(src));
   ok("頂列:每一頁都在,只寫 trTopView 挑的那一個詞(四個詞之一,出自 envCell,不從狀態句拆);標題下與讀屏同一份 hp;開 / 關這一頁不為頂列重畫",
-    /const id = trVenueId\(\), has = trTbHas\(state\), top = trTopView\(\), tbBar = top\.top \? t\(top\.top\) : "";/.test(src) && /quiet = trAllLayer\(\) \|\| da === "running";/.test(src) && !/trTbText|trStateShort|trPoTbWord|trTbUnsure/.test(src)
+    /const id = trVenueId\(\), has = trTbHas\(state\), top = trTopView\(\), tbBar = top\.top \? t\(top\.top\) : "";/.test(src) && /quiet = da \? da === "running" : trAllLayer\(\) && \(/.test(src) && !/trTbText|trStateShort|trPoTbWord|trTbUnsure/.test(src)
     && /function trTbHas\(state\) \{ return state !== "noaccount" && state !== "loading" && state !== "unknown" && \(!!trVenueId\(\) \|\| trHasAccount\(trReport\(\)\)\); \}/.test(src)
     && /hp = trHeadParts\(state, trZNow\(state\)\), text = trStateJoin\(hp\)/.test(src) && !/pageOpen|trShortState|trStateText|trHeadText/.test(src)
     && /S\.open = true; S\.view = "tr"; S\.sig = \{\};\n/.test(src) && /removeAttribute\("aria-current"\); \$\("po-nav"\)\.removeAttribute\("aria-current"\); \}\n/.test(src));
@@ -855,7 +855,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     st(S("local", 60000, 30000), bound) === "fail" && st(S("cloud", 60000, 30000), bound) === "run" && st(S("cloud", 200000, 120000), bound) === "fail");
   const sh = cut("trUbShow");
   ok("平倉失敗那一態:有未確認的單時「重新平倉並解除」停用並指到原因句(群益自動新平倉會反手);主鈕仍是自己處理並解除",
-    /disabled: hasUnconf, why: hasUnconf \? "ub-unconf" : null/.test(sh) && /ok: t\("tr\.ub\.keepGo"\), onOk: \(\) => trUbKeep\(S, u\.id\)/.test(sh));
+    /disabled: hasUnconf, why: hasUnconf \? "ub-unconf" : null/.test(sh) && /ok: t\("tr\.ub\.keepGo"\), onOk: \(\) => trUbKeep\(S, u\.id, u\.multi\)/.test(sh));
   ok("解除與平倉後解除:回報 unbind_clears_book 為 true 才帶 clear_book(畫面決定清不清,同框裡那句後果)",
     /const clear = \(trReport\(\) \|\| \{\}\)\.unbind_clears_book === true \? \{ clear_book: true \} : \{\};/.test(src)
     && /"credentials_remove", \{ env: trEnvNames\(id\), \.\.\.clear \}/.test(src)
@@ -1214,7 +1214,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && trExecState({ alive: true, report: { venues: V2, halt: {}, reconciler: { alive: false, stopped: null } } }) === "dead");
     // 定稿(eval-downtime-behavior-unified):已暫停一律帶原因行;重開那條優先、墨色;HALT 那條次要灰;常駐不截斷
     const stx = src.slice(src.indexOf("function trStateParts("), src.indexOf("\nfunction ", src.indexOf("function trStateParts(") + 1));
-    ok("狀態行:重開(主機 / Blave)講 B、HALT 講 A,兩者同時講 B", /const sc = r\.__acct \? null : trScopeAcct\(r\), hs = trHeadSimple\(r, TR\.acctDone, sc\), why = hs \? "" : trHaltReasonText\(r, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\);\n(?:[^\n]*\n){4}\s*p = hs \? P\(w, null, trHeadLeft\(hs\.text, sc \? trAcctLens\(r, sc\.id\) : r\)\) : rd \? P\(w, null, t\(oldUp \? "tr\.halted" : "tr\.head\.pausedAll"\) \+ " · " \+ why\) : P\(w, w, why\); p\.tip = hs \? hs\.tip : null; p\.read = rd; \} \}/.test(stx) && /return rk === "machine" \? t\(z \? "tr\.cloud\.restartStoppedZ" : trRestartFlat\(r\) \? "tr\.cloud\.restartStoppedFlat" : "tr\.cloud\.restartStopped"\)\n\s*: rk === "app" \? t\(z \? "tr\.restartStoppedLocalZ" : trRestartFlat\(r\) \? "tr\.restartStoppedLocalFlat" : "tr\.restartStoppedLocal"\)\n\s*: trHaltFreeze\(r\) && trHaltByUser\(r\.halt\) && !trRestartUnconfirmed\(r\) \? t\("tr\.haltReasonFreeze"\)\n\s*: trHaltStopsAll\(r && r\.halt\) \|\| trAcctStopsAll\(r\) \? \(trRestartUnconfirmed\(r\) \? t\("tr\.cloud\.haltReasonUnconfirmed"\) : t\(z \? "tr\.haltReasonAllZ" : r && r\.__acct \? "macct\.haltReasonAll" : "tr\.haltReasonAll"\)\)\n[^\n]*\n[^\n]*\n\s*: r && r\.reconciler && \(!trRecAlive\(r\) \|\| trWholeUnread\(r\)\) \? t\(trHaltByUser\(r\.halt\) \? "tr\.haltReasonFreeze" : "tr\.haltReasonAllZ"\) : t\("tr\.haltReason"\);/.test(src)
+    ok("狀態行:重開(主機 / Blave)講 B、HALT 講 A,兩者同時講 B", /const sc = r\.__acct \? null : trScopeAcct\(r\), hs = trHeadSimple\(r, TR\.acctDone, sc\), why = hs \? "" : trHaltReasonText\(r, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\);\n(?:[^\n]*\n){4}\s*p = hs \? P\(w, null, trHeadLeft\(hs\.text, sc \? trAcctLens\(r, sc\.id\) : r\)\) : rd \? P\(w, null, t\(oldUp \? "tr\.halted" : "tr\.head\.pausedAll"\) \+ " · " \+ why\) : P\(w, w, why\); p\.tip = hs \? hs\.tip : null; p\.read = rd; \} \}/.test(stx) && /return rk === "machine" \? t\(z \? "tr\.cloud\.restartStoppedZ" : trRestartFlat\(r\) \? \(rows \? "tr\.cloud\.restartStoppedFlatRows" : "tr\.cloud\.restartStoppedFlat"\) : rows \? "tr\.cloud\.restartStoppedRows" : "tr\.cloud\.restartStopped"\)\n\s*: rk === "app" \? t\(z \? "tr\.restartStoppedLocalZ" : trRestartFlat\(r\) \? \(rows \? "tr\.restartStoppedLocalFlatRows" : "tr\.restartStoppedLocalFlat"\) : rows \? "tr\.restartStoppedLocalRows" : "tr\.restartStoppedLocal"\)\n\s*: trHaltFreeze\(r\) && trHaltByUser\(r\.halt\) && !trRestartUnconfirmed\(r\) \? t\("tr\.haltReasonFreeze"\)\n\s*: trHaltStopsAll\(r && r\.halt\) \|\| trAcctStopsAll\(r\) \? \(trRestartUnconfirmed\(r\) \? t\("tr\.cloud\.haltReasonUnconfirmed"\) : t\(z \? "tr\.haltReasonAllZ" : r && r\.__acct \? "macct\.haltReasonAll" : rows \? "tr\.haltReasonAllRows" : "tr\.haltReasonAll"\)\)\n[^\n]*\n[^\n]*\n\s*: r && r\.reconciler && \(!trRecAlive\(r\) \|\| trWholeUnread\(r\)\) \? t\(trHaltByUser\(r\.halt\) \? "tr\.haltReasonFreeze" : "tr\.haltReasonAllZ"\) : t\("tr\.haltReason"\);/.test(src)
       && descWraps() && /else if \(inkAt >= 0\) tx\.append\(vis\.slice\(0, inkAt\), trEl\("span", "ink", inkReason\), vis\.slice\(inkAt \+ inkReason\.length\)\);/.test(src) && !/rkCut/.test(src));
     const Vp = { paper: { credentials: true, pair: true, order: true, account: true } };
     const reopened = { alive: true, report: { venues: Vp, halt: {}, reconciler: { alive: false, heartbeat_at: 100 }, daemon: { reconciler: { running: false, wanted: false } } } };
@@ -1303,7 +1303,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && /t\("tr\.mm\.none"\)/.test(fn2("trPaintMismatch")) && /t\("tr\.mm\.foot"\)/.test(fn2("trPaintMismatch"))
         && fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "index.html"), "utf8").includes('<div class="tr-mm" id="tr-mm" hidden></div>')); }
     ok("主機重開 + 已按過暫停:講重開那條(kind = machine 優先)", trRestartKind({ halt: { halted: true }, reconciler: { stopped: { reason: "machine_restart" } } }) === "machine");
-    ok("啟動框:重開過才多那一行(主機 / Blave 各一句,最上面的狀態句),HALT 後再啟動不加", /lines: plan\.concat\(rkS === "machine" \? \[t\("tr\.cloud\.restartStartLine"\)\] : rkS === "app" \? \[t\("tr\.restartStartLineLocal"\)\] : \[\]\)\.concat\(dcl\)\.concat\(clears\),/.test(src));   // 0.1.24 A6:最上面先一句「照策略組合 N 支…」
+    ok("啟動框:重開過才多那一行(主機 / Blave 各一句,最上面的狀態句),HALT 後再啟動不加", /rkL = trNeverRan\(r\) \? null : rkS;/.test(src) && /lines: plan\.concat\(rkL === "machine" \? \[t\("tr\.cloud\.restartStartLine"\)\] : rkL === "app" \? \[t\("tr\.restartStartLineLocal"\)\] : \[\]\)\.concat\(dcl\)\.concat\(clears\),/.test(src));   // 0.1.24 A6:最上面先一句「照策略組合 N 支…」
     { /* Wei 12-15 裁示 8:頁首不再出〔解除暫停〕,也就不必判機器上有沒有自己下單的策略程式(selfOrdering):
          主行程不再每輪掃策略資料夾、renderer 不再讀這個欄位。自己寫程式下單、要放行的人請 agent 處理 */
       const mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
@@ -1335,7 +1335,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const Ch = C0({ gated: false }); Ch.report.halt = { halted: true, at: 2, source: "web" };
     ok("gated:false 已按暫停 → halted,原因行是 A(舊對帳器認 HALT;B 的「什麼單都不下」是假話)", trExecState(Ch) === "halted" && trRestartKind(Ch.report) === null);
     ok("主鈕在 unconfirmed 是「暫停下單」那一側;已暫停之後也不給「啟動下單」", trStopSide("unconfirmed") === true
-      && /: still \|\| trStopSide\(state\) \|\| trRestartUnconfirmed\(r\) \? "tr\.stop" : "tr\.start";/.test(src) && /b\.textContent = t\(gv\.key\);/.test(src));
+      && /: still \|\| trStopSide\(state\) \|\| trRestartUnconfirmed\(r\) \? "tr\.stop" : "tr\.start";/.test(src) && /trGoFace\(b, t\(gv\.key\), trGoKind\(gv\.key\)\);/.test(src));
     const fn3 = (n) => src.slice(src.indexOf("function " + n + "("), src.indexOf("\nfunction ", src.indexOf("function " + n + "(") + 1));
     var TR = { env: "cloud", st: C0({ gated: false }), pending: null }, trReport = () => TR.st.report, t = (k) => k, trStamp = () => "—", envHeadWord = () => null, trKeyBad = () => false;
     eval(STATE_FNS.map(fn3).join("\n") + STATE_SHIM); eval(fn3("trFailStopped")); eval(fn3("trHaltReasonText")); eval(fn3("trExStopSay")); eval(fn3("trHeadSimple"));
@@ -1358,7 +1358,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && trFailStopped("halted", F({ alive: false }).report) === true && trFailStopped("running", F({ alive: true }).report) === false, J([stopped, running, dead, okAcct]));
       const head7 = (fn3("trPaintHeadText") + fn3("trPaintHead"));
       ok("#7 標題下那一行:失敗停著時前面掛設定分頁同一個紅記號(.fault-mark + .fail)、可換行;原因行(先到部位設定金額)壓掉、鈕照樣停用",
-        /const failStop = !quiet && !da && trFailStopped\(state, hr\) && !hp\.read && !hp\.still;[^\n]*\n\s*if \(failStop\) \{ const m = trEl\("span", "fault-mark"\); m\.setAttribute\("aria-hidden", "true"\); desc\.appendChild\(m\); \}\n\s*desc\.classList\.toggle\("fail", failStop\);/.test(head7)
+        /const failStop = !quiet && !da && trFailStopped\(state, hr\) && !hp\.read && !hp\.still && !hp\.fly;[^\n]*\n\s*if \(failStop\) \{ const m = trEl\("span", "fault-mark"\); m\.setAttribute\("aria-hidden", "true"\); desc\.appendChild\(m\); \}\n\s*desc\.classList\.toggle\("fail", failStop\);/.test(head7)
         && /if \(failStop\) zv\.reason = null;/.test(head7) && descWraps()
         && /\.main-head-desc\.fail \{ display: flex; align-items: flex-start; gap: var\(--space-8\); \}/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8")));
       const S7 = (() => { const raw = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8"); return (0, eval)("(" + raw.slice(raw.indexOf("{", raw.indexOf("const STRINGS")), raw.lastIndexOf("}") + 1) + ")"); })();
@@ -1569,7 +1569,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       /head = t\(lv === 1 \|\| d\.source === "hang_watch" \? "tr\.ov\.evHaltAuto"/.test(src)
       && / : d\.source === "hang_watch" \? t\("tr\.ov\.evHaltHangNote"\)/.test(src)
       && /if \(halt\.source === "hang_watch"\) body\.append\(" ", trEl\("span", "dim", "— " \+ t\("tr\.ov\.evHaltHangNote"\)\)\);/.test(src)
-      && /if \(H && rk !== "machine" && !z && r\.halt && r\.halt\.source === "hang_watch"\) return t\("tr\.haltHangWatch"\);/.test(src));
+      && /if \(H && rk !== "machine" && !z && r\.halt && r\.halt\.source === "hang_watch"\) return t\(rows \? "tr\.haltHangWatchRows" : "tr\.haltHangWatch"\);/.test(src));
     ok("strategy_failed 說明只寫原因(SPEC-0170-event-merge §2;舊句「這一輪沒有產生訊號」不再出):DataAccessError(含模組前綴)→ 沒有資料權限(只一次的那句 evStrategyFailedNoData);transient → 資料源沒回應;有錯誤輸出 → 程式出錯(不印原文);沒有 error、非字串 → 沒有留下錯誤訊息",
       trEventText("strategy_failed", { error: "Traceback ...\nlib.data.DataAccessError: Blave data is not reachable" })[1] === "tr.ov.evStrategyFailedNoData"
       && trEventText("strategy_failed", { error: "fetch_data() raised while checking freshness: x\nDataAccessError: y" })[1] === "tr.ov.evStrategyFailedNoData"
@@ -1727,7 +1727,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("A′ / B / B0 與帳戶對不上的原因行升正文墨色,用原因句本身定位(前面有「串接失敗 · 」也照升)", /const inkReason = hp\.ink \? \(typeof hp\.ink === "string" \? hp\.ink : text\) : state === "halted" && \(trRestartKind\(hr\) \|\| \(trHaltStopsAll\(hr\.halt\) && !\(trHaltFreeze\(hr\) && trHaltByUser\(hr\.halt\)\)\) \|\| trAcctAsk\(hr\) \|\| trHaltUnexplained\(hr\.halt\)\.length\) \? trHaltReasonText\(hr, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\) : "";/.test(head)   // B0 不再有那句(設計簡化複看 §1:改寫「已暫停 · 還沒連接交易所」)
       && /const inkAt = inkReason \? vis\.indexOf\(inkReason\) : -1;/.test(head) && !/full === text && !trFailedIds/.test(head.slice(head.indexOf("const inkReason"))));
     ok("事件列(0.1.62):halt 列與 UI 補的 HALT 列,什麼單都不送的暫停只留標題(不帶「什麼單都不送」);平倉照常的舊 lib 暫停照帶 evHaltNote",
-      /note = trHlTag\(d\.reason\) \? t\(TR_HL_HALT\[trHlTag\(d\.reason\)\]\) : d\.source === "hang_watch" \? t\("tr\.ov\.evHaltHangNote"\) : trHaltUnconfirmedSym\(d\) != null \? trHaltUnconfirmedNote\(d, evAcct\(d\)\) : closes \? null\n\s+: trHaltStopsAll\(d\) \|\| trHaltFreeze\(r\) \? null : t\(trEvHaltHlKey\(ev, d, r, evAcct\(d\)\) \|\| "tr\.ov\.evHaltNote"\);/.test(src)
+      /note = trHlTag\(d\.reason\) \? t\(TR_HL_HALT\[trHlTag\(d\.reason\)\]\) : d\.source === "hang_watch" \? t\("tr\.ov\.evHaltHangNote"\) : trHaltUnconfirmedSym\(d\) != null \? trHaltUnconfirmedNote\(d, evAcct\(d\), r\) : closes \? null\n\s+: trHaltStopsAll\(d\) \|\| trHaltFreeze\(r\) \? null : t\(trEvHaltHlKey\(ev, d, r, evAcct\(d\)\) \|\| "tr\.ov\.evHaltNote"\);/.test(src)
       && /else if \(!closes && trExitsRun\(r\)\) body\.append\(" ", trEl\("span", "dim", "— " \+ t\("tr\.ov\.evHaltNote"\)\)\);/.test(src)   // 頁首簡化稽核 B6:同頁首 trExitsRun(對帳器沒在跑也不講照常)
       && (src.match(/"tr\.ov\.evRestartStoppedNote"/g) || []).length === 1 && /ev_halt_n: t\("tr\.ov\.evRestartStoppedNote"\)/.test(src)); }   // 只剩 P1 通知內文用(範圍外,照舊)
   { // audit 2-1(B0):沒有交易所 + 重開停止
@@ -1740,13 +1740,13 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("B0 狀態行:「已暫停 · 還沒連接交易所」(tr.head.noVenue);一般 noaccount 照舊", b0t === "tr.head.noVenue" && n0 === "tr.noAccount");
     const head = (fnS("trPaintHeadText") + fnS("trPaintHead")), start = fnS("trAskStart"), pc = fnS("trPendingCheck");
     // 設計簡化複看 §1:B0 也不出〔解除暫停〕,跟沒連接交易所同一個樣子——onboard 的〔連接交易所〕就是主鈕(實心)
-    ok("B0:不出「啟動下單」也不出「解除暫停」;沒有原因行;onboard 的〔連接交易所〕實心", /const b0 = state === "noaccount" && trNoAccountStopped\(trReport\(\)\);\n[^\n]*\n\s*if \(trAllLayer\(\)\) \{\n(?:[^\n]*\n){3}\s*\}\n\s*if \(!stopped && \(b0 \|\| state === "noaccount"[^\n]*\{ if \(b\) \{ if \(document\.activeElement === b\) \$\("tr-h"\)\.focus\(\); b\.remove\(\); \} trPaintGoStop\(false\); trPaintNoAmt\(pend\); return; \}/.test(head)
+    ok("B0:不出「啟動下單」也不出「解除暫停」;沒有原因行;onboard 的〔連接交易所〕實心", /const b0 = state === "noaccount" && trNoAccountStopped\(trReport\(\)\);\n/.test(head) && /\n\s*if \(trAllLayer\(\)\) \{\n\s*const pauseAll = trAllStop\(trReport\(\)\);\n(?:[^\n]*\n){3}\s*if \(!pauseAll\) \{ if \(b\) b\.remove\(\); return; \}\n[\s\S]{0,700}?trGoFace\(b, t\("tr\.stop"\), "pause"\); return;\n  \}\n/.test(head) && /\n\s*if \(!stopped && \(b0 \|\| state === "noaccount"[^\n]*\{ if \(b\) \{ if \(document\.activeElement === b\) \$\("tr-h"\)\.focus\(\); b\.remove\(\); \} trPaintGoStop\(false\); trPaintNoAmt\(pend\); return; \}/.test(head)
       && /trEl\("button", "btn-fill", t\("cx\.title"\)\)/.test(src) && !/trPaintGoRel|tr-go-rel/.test(src));
     ok("B0 啟動框與 b0Done 退場(沒有啟動鈕了);解除暫停的框(trAskRelease／trReleaseKind)整段退場", !/restartNoAccountStart|b0Done|trAskRelease|trReleaseKind/.test(src)
       && J(trZView("noaccount", B0({}).report)) === J({ off: true, reason: null, noStart: true }) && trZView("noaccount", { ...B0({}).report, config: { amounts: { a: 5 } } }).release === undefined); }
   { // 1-4 撤回(後端:Type A/C 重開停止期間照跑):啟動框的第二句不分 B
     // Wei 0928 第 3 點:那一句不再獨立成段——一般暫停的併進「補齊部位」的說明,Blave 重開的縮成一句掛在那個選項裡;主機重開(B)照舊不出(新狀態稽核 1-2)
-    ok("啟動框的舊訊號句:只有 Blave 重開才掛在「補齊部位」選項裡;tr.startWarn2 / tr.startWarn2Local / tr.startChoice 退役", /warn: \[heldLine, rkS === "app" \? t\("tr\.opt\.catchStale"\) : null\]\.filter\(Boolean\)/.test(src)
+    ok("啟動框的舊訊號句:只有 Blave 重開才掛在「補齊部位」選項裡;tr.startWarn2 / tr.startWarn2Local / tr.startChoice 退役", /const stale = rkS === "app" \|\| \(!!acct && !cloud && trWholeStop\(trWholeReport\(\)\)\);/.test(src) && /warn: \[heldLine, stale \? t\("tr\.opt\.catchStale"\) : null\]\.filter\(Boolean\)/.test(src)
       && !/startWarn2|startChoice|restartStartWarn2/.test(src)); }
   { // S1:C 裡沒有啟動鈕,框裡不能叫人「之後按啟動下單」
     ok("S1 C 的暫停框與存金額框:用不叫人按啟動的那兩句", /trRestartUnconfirmed\(r\) \? t\("tr\.cloud\.closeAllWarn2Unconfirmed"\) : t\(trNoAmounts\(r\) \? "tr\.closeAllWarn2Z" : "tr\.closeAllWarn2"\)/.test(src)
@@ -1816,7 +1816,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const start = fnS("trAskStart");
     // Wei 0928 第 3 點:兩顆鈕變成兩個選項——重算中「補齊部位」那個選項停用、原因句掛在它裡面;行為測試在 check_shell_start_box.js
     ok("recomputed 啟動框:「補齊部位」選項停用＋原因句;「等新訊號」照常;按下去再查一次;只有一種啟動方式的舊機照舊 okDisabled",
-      /const recomputing = trRecomputing\(r\), rkS = trRestartKind\(r\);/.test(start)
+      /const recomputing = trRecomputing\(r\), rkS = trRestartKind\(r\), rkL = /.test(start)
       // 0.1.58 R1:停用條件多了「還沒讀到帳」,原因句重算中優先
       && /const catchOff = recomputing \|\| !plan0;/.test(start)
       // 0.1.62(spec 0162 a-start-catch §2–3):重算中 → 讀帳失敗 → 等交易所回報部位 → 還沒讀到帳 → 等訊號,原因句各一種
@@ -1831,7 +1831,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && /return trRecomputing\(r2\) \|\| !p2 \|\| !trCatchSame\(p2, plan0\); \}, \(\) => true\);\n\s*if \(moved\) \{ trackFeature\("start_catch_chg"\); trAskStart\(opener, true, true, pre, undefined, undefined, undefined, acct\); return; \}/.test(start)
       // 頁首簡化(Wei 12-15 簡化稽核 #3):選項底下只講「現在會怎樣」;「只減不加」那句機制收進〔細節〕
       && /desc: t\("tr\.opt\.waitNow"\), warn: stranded \? t\("tr\.opt\.waitStranded", \{ n: stranded \}\) : null,\n\s*ok: t\("tr\.startWait"\), onOk: \(\) => \{ go\("resume_wait", "start:wait:" \+ pre\); \} \},/.test(start)
-      && /const catchDesc = mix \? [^\n]*\n\s*: t\("tr\.opt\.catchDesc", \{ how: trCatchHow\(r, whole \? other \|\| wv\[0\] : trVenueId\(\)\) \}\);/.test(start) && /items\.unshift\(catchDesc,\n\s*t\(r\.can_wait_reduce === true \? "tr\.opt\.waitDesc" : "tr\.opt\.waitDescOld"\)\)/.test(start)
+      && /const catchDesc = mix \? [^\n]*\n\s*: t\("tr\.opt\.catchDesc", \{ how: trCatchHow\(r, whole \? other \|\| wv\[0\] : trVenueId\(\)\) \}\);/.test(start) && /items\.unshift\(t\("tr\.opt\.named", \{ name: t\("tr\.opt\.catch"\), desc: catchDesc \}\),\n\s*t\("tr\.opt\.named", \{ name: t\("tr\.opt\.wait"\), desc: t\(r\.can_wait_reduce === true \? "tr\.opt\.waitDesc" : "tr\.opt\.waitDescOld"\) \}\)\)/.test(start)
       && /\.concat\(catchOff \? \[catchWhy\] : \[\]\)\.concat\(\[t\("tr\.startWarn1"\)\]\)/.test(start)
       && /ok: t\("tr\.startCatchUp"\), okDisabled: catchOff, okWhy: catchOff \? catchWhy : null, onOk: \(\) => catchUp\("single"\),/.test(start));
     const po = (l) => fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", l + ".po"), "utf8");
@@ -1878,7 +1878,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     // 淨值快照(確認框倍數跟表上一致)隨確認框不再列合計與淨值倍數退場(0.1.27,canon 確認 modal):倍數在自動下單 › 部位的合計列
     ok("確認框不再算淨值倍數:trShownEquity／TR.eqShown 退場", !/trShownEquity|eqShown/.test(src) && /const zt = trZoneSum\(am, eq, /.test(src)); }
   { // 0.0.3 實機:按下啟動之後,啟動前的失敗不再講成現在式
-    ok("按下啟動記時間(表底紅字只給這之後的失敗);框裡等 ack(trSaveStart,頁首簡化 §3.4)", /const go = \(cmd, how, settle\) => \{ TR\.startAt = Date\.now\(\); if \(acct && acct\.save\) return trSaveAcctStart\(TR, [^\n]*\n\s*return trSaveStart\(TR, \{ sending: null, cmd, how, acct: acct \? acct\.id : null, redraw:/.test(fnS("trAskStart")));
+    ok("按下啟動記時間(表底紅字只給這之後的失敗);框裡等 ack(trSaveStart,頁首簡化 §3.4)", /const go = \(cmd, how, settle\) => \{ TR\.startAt = Date\.now\(\); if \(acct && acct\.save\) return trSaveAcctStart\(TR, [^\n]*\n\s*return trSaveStart\(TR, \{ sending: null, cmd, how, seen, acct: acct \? acct\.id : null, redraw:/.test(fnS("trAskStart")));
     const po = (l) => fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", l + ".po"), "utf8");
     ok("本機重開的啟動框那一句(zh / en):講 Blave 關著時訊號沒有更新,不講「暫停期間照常更新」", /msgid "tr\.opt\.catchStale"\nmsgstr "Blave 關著時訊號沒更新，/.test(po("zh")) && /msgid "tr\.opt\.catchStale"\nmsgstr "Signals didn’t update while Blave was closed/.test(po("en"))
       && /msgid "po\.orderFailedLast"\nmsgstr "上次下單失敗：\{err\}"/.test(po("zh")) && !/msgid "tr\.orderFailedLastWhy"/.test(po("zh"))); }   // 0.1.24:列下面那句不帶標的(同網頁)
@@ -1980,8 +1980,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
        舊的 flex 版在 1024 最小視窗 + 三欄全開(中欄 336)把文字欄壓到 60 px,最長的狀態 36 行 */
     const css2 = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8");
     const cq = css2.slice(css2.indexOf("@container (max-width: 520px)"), css2.indexOf("}\n", css2.indexOf(".unit-note { display: block; }")));
-    ok("V2b:.main-head 是 grid、.txt 走 display: contents、標題與動作槽同一列、動作槽靠右",
-      /\.main-head \{ flex: none; display: grid; grid-template-columns: minmax\(0, 1fr\) auto; column-gap: var\(--space-16\); align-items: start;/.test(css2)
+    ok("V2b:.main-head 是 grid、.txt 走 display: contents、標題與動作槽同一列(那一列至少 32 高)、動作槽靠右",
+      /\.main-head \{ flex: none; display: grid; grid-template-columns: minmax\(0, 1fr\) auto; grid-template-rows: minmax\(32px, auto\); column-gap: var\(--space-16\); align-items: start;/.test(css2)
       && /\.main-head > \.txt \{ display: contents; \}/.test(css2) && /\.main-head-name \{ grid-column: 1; grid-row: 1; align-self: center; \}/.test(css2)
       && /\.main-head \.act \{ grid-column: 2; grid-row: 1; justify-self: end;/.test(css2)
       && /\.main-head:not\(:has\(\.act\)\) \{ grid-template-columns: minmax\(0, 1fr\); column-gap: 0; \}/.test(css2));
@@ -2029,7 +2029,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       vm.createContext(ctx2);
       vm.runInContext(src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")).replace(/^const /gm, "var "), ctx2);
       // fnS 切到下一個 function 為止,所以 trAmountsPending 那一段本身就帶著 TR_PEND_SLOW_MS(不另外宣告)
-      vm.runInContext([fnS("trReport"), fnS("trStored"), fnS("trBase"), fnS("trBaseMoved"), fnS("trAcctColHere"), fnS("trColHere"), fnS("trSentHere"), fnS("trNotAppliedHere"), fnS("trNamesOf"), fnS("trNames"), fnS("trListNames"), fnS("trAmountsPending"), fnS("trPendKey"), fnS("trAmountsEdited")].join("\n"), ctx2);
+      vm.runInContext([fnS("trReport"), fnS("trStored"), fnS("trBase"), fnS("trPoAcctHere"), fnS("trPoCol"), fnS("trPoHolds"), fnS("trBaseMoved"), fnS("trAcctColHere"), fnS("trColHere"), fnS("trSentHere"), fnS("trNotAppliedHere"), fnS("trNamesOf"), fnS("trNames"), fnS("trListNames"), fnS("trAmountsPending"), fnS("trPendKey"), fnS("trAmountsEdited")].join("\n"), ctx2);
       const ZV = "var ask = false, still = false; var r = trReport(); " + (src.match(/^ {2}const zv = ask \|\| still \? .+$/m) || [""])[0].trim().replace(/^const /, "var ");
       const PEND = (src.match(/^ {2}const pend = .+$/m) || [""])[0].trim().replace(/^const /, "var ");
       const rp = (amounts, o2) => ({ venues: V, halt: {}, reconciler: { alive: false, heartbeat_at: 100 },
@@ -2113,7 +2113,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const head6 = (fnS("trPaintHeadText") + fnS("trPaintHead"));
     ok("§1 規則 6:等回報期間主鈕的字沒變(沒有 tr.starting / 沒有另造進行式),spinner 也不在鈕裡",
       !/spin16/.test(head6)
-      && /b\.textContent = t\(gv\.key\);/.test(head6) && /const key = ask \? \(pendingAcct \? "tr\.acct\.confirming" : "tr\.acct\.btn"\)\n\s*: pending \? \(pending\.want === "halted" \? "tr\.stopping" : "tr\.starting"\) : still \|\| trStopSide\(state\)/.test(src));
+      && /trGoFace\(b, t\(gv\.key\), trGoKind\(gv\.key\)\);/.test(head6) && /const key = ask \? \(pendingAcct \? "tr\.acct\.confirming" : "tr\.acct\.btn"\)\n\s*: pending \? \(pending\.want === "halted" \? "tr\.stopping" : "tr\.starting"\) : still \|\| trStopSide\(state\)/.test(src));
     { /* 規則 6 的閘門:控件的字不會變成狀態。清單**從 strings.js 掃出來**(zh 值以「中…」結尾),
          不是手寫——手寫的話新加一個進行式標籤沒有人會發現。掃 renderer 每一個檔、每一個出現處
          (不是只查第一個),原文先剝註解(註解裡出現 pending 這個字不守任何門)。
@@ -2570,7 +2570,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const flat = (n, out = []) => { if (n && n.tag) { out.push(n); n.kids.forEach((k) => flat(k, out)); } return out; };
     const ctx = vm.createContext({ document: { createElement: node, createElementNS: (_ns, tag) => node(tag), createDocumentFragment: () => node("#frag") }, Date, Math, JSON, Array, Object, Number, String, Set, isFinite, console, $: () => null, t: (k) => k, LANG: "zh", envHeadState: () => "running", trKeyBad: () => false });
     const pure = src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此"));
-    vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0;\n" + ["trOwnerKey", "trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trReport", "trContracts", "trStored", "trBase", "trBaseMoved", "trAcctColHere", "trColHere", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames", "trListNames", "trDisplay", "trPickOff", "trPickBtn", "trStratName", "trTwNamesWant", "trTwName", "trTwNameEl", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty", "trCtRollTag", "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trUnknownWhyKey", "trUnknownWhy", "trZoneLabel", "trZoneUnit", "trFxView", "trTwBroker", "trZoneSum", "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy", "trPaintPosCell", "trAmountTable", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trPaperTwOk", "trPaperTw", "trStratHeld", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map(cutF).join("\n"), ctx);
+    vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0;\n" + ["trOwnerKey", "trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trReport", "trContracts", "trStored", "trBase", "trPoCol", "trPoHolds", "trBaseMoved", "trAcctColHere", "trColHere", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames", "trListNames", "trDisplay", "trPickOff", "trPickBtn", "trStratName", "trTwNamesWant", "trTwName", "trTwNameEl", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty", "trCtRollTag", "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trUnknownWhyKey", "trUnknownWhy", "trZoneLabel", "trZoneUnit", "trFxView", "trTwBroker", "trZoneSum", "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy", "trPaintPosCell", "trAmountTable", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trPaperTwOk", "trPaperTw", "trStratHeld", "trGoStartKey", "trCfgGoKey", "trWholeReport", "trWholeSt", "trCfgCxDraft", "trTradableFunded", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map(cutF).join("\n"), ctx);
     const bag = (env, o) => ({ env, list: L, listLoaded: true, picked: null, sent: null, save: null, edits: {}, bad: {}, st: { alive: true, report: { config: { amounts: { a_old: 100, gone: 50, z0: 0 } } } }, ...o });
     const names = (b) => { ctx.TR = b; return vm.runInContext("TR = this.TR; trNames()", ctx); };
     ok("trNames(這台電腦):picked null = 已存的 key(含清單找不到的 gone,不含只回測過的 b_new);勾了就是勾的那一份", J(names(bag("local"))) === J(["a_old", "gone", "z0"])
@@ -2596,7 +2596,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       /S\.picked = trSetEq\(sel, trNamesOf\(null\)\) \? null : sel;/.test(apply) && !/tradeSend|trSend\(|envJustMark|confirmBox|trPollSoon|await/.test(apply)
       && /if \(trStored\(\) !== null && !trCfgUnread\(trReport\(\)\)\) \{/.test(apply) && !/^async /.test(apply));
     ok("dirty 含草稿差異(儲存列 + 等回報那句 + 表空不上霧,三處都帶 keep);還原與儲存成功清掉 picked;雲端報告對上時拿送出的那一份比(timeout 也放掉);換帳號清",
-      /const dirty = trDirty\(names, stored, TR\.edits\) \|\| anyBad\(\) \|\| trPickDirty\(TR\.picked, stored, hidden\) \|\| trCtDirty\(names\);/.test(tbl) && /\|\| trPickDirty\(TR\.picked, base, trPickKeep\(TR\.env, TR\.picked, base, trListNames\(\)\)\) : false;/.test(cutF("trAmountsEdited"))
+      /const dirty = trDirty\(names, stored, TR\.edits\) \|\| anyBad\(\) \|\| trPickDirty\(TR\.picked, stored, hidden\) \|\| trCtDirty\(names\) \|\| !!trLotsOk\(TR, TR\.edits, TR\.edits\);/.test(tbl) && /\|\| trPickDirty\(TR\.picked, base, trPickKeep\(TR\.env, TR\.picked, base, trListNames\(\)\)\) : false;/.test(cutF("trAmountsEdited"))
       && /!names\.length && !trPickDirty\(TR\.picked, stored, trPickKeep\(TR\.env, TR\.picked, stored, trListNames\(\)\)\)/.test(cutF("poPaintCfg"))
       && /TR\.edits = \{\}; TR\.bad = \{\}; TR\.raw = \{\}; TR\.picked = null;/.test(tbl) && /S\.save = "saved"; if \(!typed\) clearDrafts\(true\);/.test(save) && /if \(!sp\) \{ S\.edits = \{\}; S\.raw = \{\}; S\.ct\.edits = \{\}; if \(all\) S\.picked = null; return; \}/.test(save)
       && /const sent = C\.sent; C\.sent = null;[^\n]*if \(!trPickDirty\(C\.picked, sent, trPickKeep\("cloud", C\.picked, sent, .*?\)\)\) C\.picked = null; \}/.test(cutF("trSentCheck"))
@@ -2696,6 +2696,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
             'tr.venueSymbol.rejected {"name":"grid","symbol":"Awf.listSepBwf.listSepCwf.listSepDwf.listSepEtr.venueSymbol.more {\\"total\\":7,\\"more\\":2}","venue":"Bybit"}', gen + ' {"err":"「grid」換了說法"}']), J(vsym));
         // 稽核 r4 P2:好幾支被點名 → 最多列三支、其餘「等 N 支」;台股綁到加密交易所 → 講到台股
         const many = se("RuntimeError: NEEDS_ROUTING: 「a」、「b」、「c」、「d」、「e」 還沒有對應的交易所——請先到策略組合存一次下單設定,再啟動下單", "save", env);
+        const lots = se("ValueError: LOTS_REFILL: 「a」、「b」、「c」、「d」的金額要改成口數，再存一次。", "save", env);
+        ok(`被拒(${env}):LOTS_REFILL → tr.lotsRefill.rejected,最多列三支`, /^tr\.lotsRefill\.rejected /.test(lots) && /tr\.rejMore/.test(lots) && !/"d"|「d」/.test(lots), lots);
         const tw = se("ValueError: MARKET_VENUE: 「grid」是台股策略,binance 是加密貨幣交易所、下不了——請改綁台灣期貨商,或取消勾選後再儲存", "save", env);
         const st = se("RuntimeError: NEEDS_ROUTING: 「a」 還沒有對應的交易所——請先到策略組合存一次下單設定,再啟動下單", "start", env);
         ok(`啟動被拒(${env}):NEEDS_ROUTING 走 trSendError 翻成 tr.needsRouting.rejected(按啟動下單時那一句)`, /^tr\.needsRouting\.rejected /.test(st), st);
@@ -2806,7 +2808,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         t: (k, o) => k + (o ? " " + JSON.stringify(o) : ""), LANG: "zh", PAPER: "paper", CX_VENUES: { okx: { label: "OKX" }, binance: { label: "Binance" } }, srSay() {}, trIsPaper: () => false, trUnit: () => "USDT", trEquity: () => null, trMoneyInto() {}, envHeadState: () => "running", trKeyBad: () => false });
       const pure = src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此"));
       vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0;\n"
-        + ["trOwnerKey", "trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trHead", "trFmt", "trReport", "trContracts", "trStored", "trBase", "trBaseMoved", "trAcctColHere", "trColHere", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames", "trListNames", "trDisplay", "trPickOff", "trPickBtn", "trVenueId", "trVenueLabel", "trStratName", "trTwNamesWant", "trTwName", "trTwNameEl", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty", "trCtRollTag", "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trUnknownWhyKey", "trUnknownWhy", "trZoneLabel", "trZoneUnit", "trFxView", "trTwBroker", "trZoneSum", "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy", "trPaintPosCell", "trAmountTable", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trPaperTwOk", "trPaperTw", "trStratHeld", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums", "trVenueKind"].map(cutF).join("\n"), ctx);
+        + ["trOwnerKey", "trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trHead", "trAmtCol", "trFmt", "trReport", "trContracts", "trStored", "trBase", "trPoCol", "trPoHolds", "trBaseMoved", "trAcctColHere", "trColHere", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames", "trListNames", "trDisplay", "trPickOff", "trPickBtn", "trVenueId", "trVenueLabel", "trStratName", "trTwNamesWant", "trTwName", "trTwNameEl", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty", "trCtRollTag", "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trUnknownWhyKey", "trUnknownWhy", "trZoneLabel", "trZoneUnit", "trFxView", "trTwBroker", "trZoneSum", "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy", "trPaintPosCell", "trAmountTable", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trPaperTwOk", "trPaperTw", "trStratHeld", "trGoStartKey", "trCfgGoKey", "trWholeReport", "trWholeSt", "trCfgCxDraft", "trTradableFunded", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums", "trVenueKind"].map(cutF).join("\n"), ctx);
       const venuesOf = (id) => ({ [id]: { credentials: true, pair: true, order: true, account: true } });
       const bag = (venue, amounts, o) => ({ env: "local", list: L, listLoaded: true, picked: null, sent: null, save: null, edits: {}, bad: {}, st: { alive: true, report: Object.assign({ venues: venuesOf(venue), config: { amounts } }, STALE) }, ...o });
       const paint = (b, states) => { ctx.TR = b; const all = flat(vm.runInContext("TR = this.TR; trAmountTable(trNames(), trBase(), this.STATES)", Object.assign(ctx, { STATES: states || {} })));
@@ -2885,16 +2887,15 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
           return { rowOf: (dn) => rows.find((r) => r.kids[0] && r.kids[0].kids[0] && r.kids[0].kids[0].text === dn), tot: tot ? tot.textContent : null, totHidden: !!tot && tot.hidden,
             note: all.some((n) => /unit-note|amt-unit|lots-unit/.test(n.className)), ths: all.filter((n) => n.tag === "th").map((n) => n.textContent) }; };
         const q = paintT("capital", { txf: 2 }, 1000000), r = q.rowOf("TXF"), inp = input(r);
-        ok("查證 #1 群益台指期列:格子只放口數(單位只有一區 → 欄頭「口」)、輸入只收數字鍵盤、aria 講口數、標的欄寫商品名(非等寬)",
-          r.kids[2].kids[0].kids.length === 1 && q.ths.includes("tr.colUnit " + JSON.stringify({ label: "tr.col.amount", unit: "tr.lotsUnit" })) && inp.inputMode === "numeric" && /tr\.lotsAria$/.test(inp.attrs["aria-label"])
+        ok("查證 #1 群益台指期列:格子只放口數(整欄都是口數 → 欄名「口數」、不帶括號)、輸入只收數字鍵盤、aria 講口數、標的欄寫商品名(非等寬)",
+          r.kids[2].kids[0].kids.length === 1 && q.ths[2] === "tr.lotsAria" && inp.inputMode === "numeric" && /tr\.lotsAria$/.test(inp.attrs["aria-label"])
           && r.kids[1].className === "sname c-sym" && r.kids[1].textContent === "tr.txfProd.txf" && inp.value === "2", J([q.ths, inp.attrs, r.kids[1].className]));
-        // units spec §3.3:目標部位是口數(不靠報價),§5 電腦版 #4 推翻 desktop-10-08 #4:全是口數列也出合計(名目 ≈ TWD;沒報價寫「—」)
+        // units spec §3.3:目標部位是口數(不靠報價),整欄都是口數、名目換不出來時不畫合計(有報價時照畫,見 check_shell_txf_quote)
         const dirOf = (td) => { const leg = td.kids[0] && td.kids[0].kids[0] && td.kids[0].kids[0].kids[0]; return leg && leg.kids[0] ? leg.kids[0].className : ""; };   // td › .cell2 › .pos-main › .pos-leg › .dir
-        ok("查證 #1:沒有報價 → 部位照寫「多 2」(口數 × 訊號,方向字上買色、數字不帶號);全是口數列 → 合計照出,名目換不了寫「—」",
-          /^tr\.rel\.long 2tr\.sigLine /.test(r.kids[3].textContent) && dirOf(r.kids[3]) === "dir buy" && q.totHidden === false && q.tot === "tr.total—", J([r.kids[3].textContent, q.tot, q.totHidden]));
+        ok("查證 #1:沒有報價 → 部位照寫「多 2」(口數 × 訊號,方向字上買色、數字不帶號);全是口數列 → 名目換不出來、不畫合計",
+          /^tr\.rel\.long 2tr\.sigLine /.test(r.kids[3].textContent) && dirOf(r.kids[3]) === "dir buy" && q.totHidden === true, J([r.kids[3].textContent, q.tot, q.totHidden]));
         { const z = paintT("capital", { txf: 0 }, 1000000);
-          // 這組的帳戶幣是 USDT(trUnit 假的):群益的倍數只在帳戶幣 TWD 時出,不跨幣別相除
-          ok("#4 0 口的口數列:合計列照出(「0」,0 口不成段、不帶代碼,display-ccy §4.2),帳戶幣不是 TWD 不出倍數;部位寫「不下單」不寫「—」", z.totHidden === false && z.tot === "tr.total0" && z.rowOf("TXF").kids[3].textContent === "tr.amtOff", z.tot); }
+          ok("#4 0 口的口數列:也不畫合計;部位寫「不下單」不寫「—」", z.totHidden === true && z.rowOf("TXF").kids[3].textContent === "tr.amtOff", z.tot); }
         ok("spec portfolio-help-icon §2:訊號併進部位格的副行(訊號 ×1.00),一列四格、沒有獨立的訊號欄", r.kids.length === 4 && r.kids[3].textContent.endsWith('tr.sigLine {"x":"×1.00"}') && r.kids[3].className === "n pos");
         const qm = paintT("capital", { txf: 2, btc_bn: 500 }, 1000000);
         ok("查證 #1:表上混一列口數 → 兩區;沒有報價也沒有匯率 → 合計「—」(不拿半個未知數湊加總)", qm.tot === "tr.total—", qm.tot);
@@ -3048,6 +3049,21 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         cap.textContent === "2tr.lotsUnit" && cap.kids[0].className === "ccy lots" && cap.title === 'tr.orderNotional|{"amount":"9,200,000 TWD"}'
         && spec.textContent === "3tr.lotsUnit" && spec.title === "" && b.textContent === "500TWD" && b.kids[0].className === "ccy", J(amts.map((a) => [a.textContent, a.title])));
       ok("下單紀錄:有錢的單 → 表下單位那一行照出", all.some((n) => n.className === "pf-foot unit-note")); }
+    { // 月份合約:富邦、統一是 MXFA7,群益是 MTX2608;三種商品都寫商品名,後面帶合約代碼
+      const L = (symbol, exchange, contract) => ({ ts: now - 60, action: "BUY", symbol, exchange, signed_diff: 1, asset_spec: { type: "futures_contracts", contract_value: 10 }, legs: [{ sent_qty: 1, executed_qty: 1, fill_price: 23000, ...(contract ? { resolved_symbol: contract } : {}) }] });
+      const name = (o) => { const row = paintHist([o]).find((n) => n.className === "pf-log-row"); return row.kids[2].textContent; }, got = [L("TXF", "fubon", "TXFA7"), L("MXF", "fubon", "MXFA7"), L("TMF", "fubon", "TMFA7"), L("MXF", "president", "MXFJ6"), L("MXF", "capital", "MTX2608"), L("MXF", "fubon")].map(name);
+      const want = [["txf", "TXFA7"], ["mxf", "MXFA7"], ["tmf", "TMFA7"], ["mxf", "MXFJ6"], ["mxf", "MTX2608"], ["mxf", ""]].map(([k, c]) => "tr.txfProd." + k + (c ? "（" + c + "）" : "") + "tr.mkt.fut");
+      ok("下單紀錄:台指期三種商品、各家的月份代碼都寫商品名", J(got) === J(want), J(got)); }
+    { // 只有開頭跟台指期一樣的代號照一般的單寫:單位、名稱、名目市值都不換;沒寫交易所的舊列也一樣
+      const L = (symbol, o) => Object.assign({ ts: now - 60, action: "BUY", symbol, exchange: "okx", signed_diff: 500, legs: [{ executed_qty: 2, fill_price: 200 }] }, o);
+      const cell = (o) => { const row = paintHist([o]).find((n) => n.className === "pf-log-row"), a = flat(row).find((n) => /^amt/.test(n.className)); return [row.kids[2].textContent, a.textContent, (a.title || "").split("|")[0]]; };
+      const plain = ["TXNUSDT", "TMUSUSDT"].flatMap((x) => [cell(L(x)), cell(L(x, { exchange: undefined }))]);
+      ok("下單紀錄:TXNUSDT、TMUSUSDT 寫原代號與金額,不當台指期", J(plain) === J(["TXNUSDT", "TXNUSDT", "TMUSUSDT", "TMUSUSDT"].map((x) => [x + "tr.mkt.swap", "400TWD", "tr.orderTarget"])), J(plain));
+      const lots = ["TXFA7", "MXFA7", "TMFA7", "CDFA7"].map((x) => cell(L(x, { exchange: "fubon", signed_diff: 2, asset_spec: { type: "futures_contracts" } }))), old = ["TXFA7", "MXFA7", "TMFA7", "TX2610", "MTX00", "TM0000"].map((x) => vm.runInContext("[trOrderLots({ symbol: " + J(x) + " }), trOrderCv({ symbol: " + J(x) + " })].join()", ctx));
+      ok("下單紀錄:月份合約寫口數與商品名(個股期貨寫代號);舊列沒有交易所、沒有點值時照代碼認得出來",
+        J(lots.map((c) => c.slice(0, 2))) === J(["tr.txfProd.txf（TXFA7）", "tr.txfProd.mxf（MXFA7）", "tr.txfProd.tmf（TMFA7）", "CDFA7"].map((n) => [n + "tr.mkt.fut", "2tr.lotsUnit"])) && J(old) === J(["true,200", "true,50", "true,10", "true,200", "true,50", "true,10"]), J([lots, old])); }
+    ok("代號換台指期只認整個代碼:部位、補齊、關閉部位的列都走這一支", ["TXNUSDT", "TMUSUSDT", "TXNUSDT@spot", "TXN", "TMUS", "TXO22000J6", "MTXUSDT"].every((x) => vm.runInContext("trTxfSpec(trCapitalCanon(" + J(x) + ")) === null && trCapitalCanon(" + J(x) + ") === " + J(x.replace("@spot", "")), ctx))
+      && vm.runInContext('["TXFR1", "TXFA7", "MXFA7", "TMFA7", "TX00", "MTX00", "TM0000", "MTX2608"].map(trCapitalCanon).join()', ctx) === "TXF,TXF,MXF,TMF,TXF,MXF,TMF,MXF");
     ok("下單紀錄:全是口數單 → 表下「金額單位」那一行不出(沒有對象)", !paintHist([CAP, CAP_SPEC]).some((n) => n.className === "pf-foot unit-note"));
     /* ── spec-0.1.19 §1:成交列移出事件、標題列右側「成交 N 筆 · 看交易歷史」、一天一組 .ev-group ── */
     { const paintEv = (report, days = 7, o = {}) => { ctx.TR = { st: { report }, list: [], ov: { days, ui: [], uiErr: false, curve: { curve: [] }, ...o } }; ctx.tabbed = null; return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)); };
@@ -3214,8 +3230,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         const got = [row(C, {}, go), row(C, {}, {}), row(C, {}, off), row(C, {}, go, [at(30, "resume")]), row(C, {}, off, [at(30, "resume")]), row(C, K, go, [at(30, "resume", { account: "bybit" })]), row(C, K, go, [at(30, "resume", K)]), row(C, {}, go, [at(30, "resume", K)]),
           row(C, {}, off, [at(30, "halt", { closing: true })]), row(C, K, go, [at(30, "venue_disconnected", { venue: "okx" })]), row(H, {}, go), row(H, {}, {}), row(H, {}, off), row(H, {}, go, [at(30, "resume")])];
         const N = CT + "Note", P = "tr.ov.evExpPausedNote", HN = HT + "Note" + HT + "Key";
-        ok("沒確認的平倉、暫停:沒停或讀不到照講;平倉停著改請用戶到交易所平,暫停停著只留標題;之後同一個範圍啟動過、又平過、解除連接只留標題,別的帳戶的不算",
-          J(got) === J([say(CT, N), say(CT, N), say(CT, P), say(CT), say(CT), say(CT, N), say(CT), say(CT, N), say(CT), say(CT), say(HT, HN), say(HT, HN), say(HT), say(HT)]), J(got));
+        ok("沒確認的平倉、暫停:沒停或讀不到照講;平倉停著改請用戶到交易所平,暫停停著只留標題;之後同一個範圍啟動過(整台的平倉:任何一個帳戶)、又平過、解除連接只留標題,帳戶自己的不算別的帳戶",
+          J(got) === J([say(CT, N), say(CT, N), say(CT, P), say(CT), say(CT), say(CT, N), say(CT), say(CT), say(CT), say(CT), say(HT, HN), say(HT, HN), say(HT), say(HT)]), J(got));
         const unx = (o) => ({ halt: { halted: false }, trade_accounts: [{ id: "okx", bound: true, halt: { halted: true, unexplained: [{ park_id: "sinopac:TMF@1", venue: "sinopac", symbol: "TMF", at: now - 50, reason: "x" }] } }, { id: "bybit", bound: true, halt: { halted: false } }], ...o });
         const odd = [row(C, {}, unx()), row(C, {}, unx({ trade_accounts: [{ id: "okx", bound: true, halt: { halted: true } }, { id: "bybit", bound: true, halt: { halted: true } }] })), row(H, {}, unx())];
         ok("整台的平倉沒確認、有帳戶對不上:不叫他再按平倉;每個帳戶都停著照停著講;暫停那句不變", J(odd) === J([say(CT, CT + "Unx"), say(CT, P), say(HT, HN)]), J(odd));
@@ -3610,6 +3626,9 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && /\.pf-log-row \.amt \{ margin-left: 0; text-align: right; \}/.test(css)
         && css.indexOf(".pf-log-row .amt { margin-left: 0;") > css.indexOf(".pf-log-row .amt { margin-left: auto; }")
         && /^  \.pf-log \{ grid-template-columns: max-content max-content max-content max-content max-content; \}/m.test(narrow.slice(0, narrow.indexOf("\n}")))); }
+    { const css = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8"), at = (w) => { const i = css.indexOf("@container (max-width: " + w + "px) {"); return css.slice(i, css.indexOf("\n}", i)); };
+      ok("交易歷史「全部帳戶」:中欄 ≤760 就折成兩行(1280 的視窗中欄 592,六欄放不下),帳戶名在第一行最右;窄欄(520)與總覽數字格那一段(720)都不寫", /\.pf-log\.has-acct \{ grid-template-columns: max-content max-content minmax\(0, 1fr\) max-content; justify-content: stretch; \}/.test(at(760))
+        && /> \.ex \{ grid-row: 1; grid-column: 4;/.test(at(760)) && /> \.amt \{ grid-row: 2; grid-column: 2 \/ 4;/.test(at(760)) && /> \.px \{ grid-row: 2; grid-column: 4;/.test(at(760)) && (css.match(/\.pf-log\.has-acct \{/g) || []).length === 1 && !/\.pf-log/.test(at(720))); }
     { ctx.trUnit = () => null; const all = paintHist([CAP, BTC]); ctx.trUnit = () => "TWD";
       const b = all.filter((n) => n.className === "amt mono")[0];
       ok("spec-0.1.13 #3 下單紀錄:帳戶幣未知 → 加密單不帶幣別、表下改講 tr.ccyUnknown(不出「金額單位：null」)", b.textContent === "500" && all.some((n) => n.className === "pf-foot" && n.textContent === "tr.ccyUnknown")
@@ -3630,7 +3649,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const ctx = vm.createContext({ document: { createElement: node, createDocumentFragment: () => node("#frag") }, Date, Math, JSON, Array, Object, Number, String, Set, isFinite, console,
       t: (k, v) => (v ? k + "|" + JSON.stringify(v) : k), LANG: "zh", CX_VENUES: { binance: { label: "Binance" } }, PAPER: "paper", trUnit: () => "TWD", TR_STALE_MS: 600000,
       envHeadState: () => "running", trPlanTotal: () => ({ ok: false, total: { segs: [], missing: true }, mult: "", n: 1 }), trRowTxf: () => null, trDisplay: (n) => n, trFmt2: String, trFmtPrice: String, poOpen() {} });
-    vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0;\n" + ["trOwnerKey", "trEl", "trStratName", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trHead", "trFmt", "trMoneyInto", "trLotsFmt", "trLotsTgtFmt", "trLotsInto", "trReport", "trContracts", "trVenueId", "trQuoteMap", "trZoneLabel", "trZoneUnit", "trVenueKind", "trTwBroker", "trLivePositions", "trBook", "trTwClosedKeys", "trGatedKeys", "trRowUnrouted", "trWaitReduceKeys", "trAwaitKeys", "trIsPaper", "trPaperTwOk", "poPartStates", "poSigTable", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trPosDetail", "trManualPart", "trStored", "trEquity", "trTxfPrice", "trNoSignalYet", "trVenueLabel", "trNetRows", "trWithUnit", "trTwNamesWant", "trTwName", "trTwNameEl"].map(cutF).join("\n"), ctx);
+    vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0;\n" + ["trOwnerKey", "trEl", "trStratName", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trHead", "trAmtCol", "trFmt", "trMoneyInto", "trLotsFmt", "trLotsTgtFmt", "trLotsInto", "trReport", "trContracts", "trVenueId", "trQuoteMap", "trZoneLabel", "trZoneUnit", "trVenueKind", "trTwBroker", "trLivePositions", "trBook", "trTwHeldKeys", "trTwClosedKeys", "trGatedKeys", "trRowUnrouted", "trWaitReduceKeys", "trAwaitKeys", "trHoldKeys", "trIsPaper", "trPaperTwOk", "poPartStates", "poSigTable", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trPosDetail", "trManualPart", "trStored", "trEquity", "trTxfPrice", "trNoSignalYet", "trVenueLabel", "trNetRows", "trWithUnit", "trTwNamesWant", "trTwName", "trTwNameEl"].map(cutF).join("\n"), ctx);
     const now = Math.floor(Date.now() / 1000);
     const V = { credentials: true, pair: true, order: true, account: true };
     // 對帳快照照真的形狀(check_shell_stale_err.js 那一份):口數列 exchange = capital、asset_spec.type = futures_contracts;MXF 只在帳戶上(快照沒有)
@@ -4063,7 +4082,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       ok("B3 讀帳類舊暫停:讀數超過 5 分鐘、沒有讀數、Z 都退回一般自動暫停那句;讀不到那句不接「串接失敗」",
         [old, noAcct, z].every((x) => x[1].indexOf("一度讀不到") < 0 && x[1].indexOf("讀不到 Binance") < 0 && x[1].indexOf("已暫停，停損也不執行") < 0)
         && old[1] === auto0()[1] && down[3].fail === null && down[2].indexOf(Z("cx.failShort")) < 0);
-      ok("B3 讀帳類舊暫停:標題下也不掛「串接失敗」的紅記號(trPaintHead 的 failStop 看 hp.read)", /const failStop = !quiet && !da && trFailStopped\(state, hr\) && !hp\.read && !hp\.still;/.test(src) && down[3].read === true && up[3].read === true && !row("local", RH("binance", true, 400))[3].read);
+      ok("B3 讀帳類舊暫停:標題下也不掛「串接失敗」的紅記號(trPaintHead 的 failStop 看 hp.read)", /const failStop = !quiet && !da && trFailStopped\(state, hr\) && !hp\.read && !hp\.still && !hp\.fly;/.test(src) && down[3].read === true && up[3].read === true && !row("local", RH("binance", true, 400))[3].read);
       // spec halt-silent-b 檔尾補註(int/023 稽核 P2-1,同網頁 9c4865fea):讀帳類一律講原因句。舊 lib = 沒凍結、holds_all 不是 true(沒帶也算)、對帳器活著;
       // 只有舊 lib 又讀得到時開頭只寫「已暫停」,其他都帶「停損也不執行」;都不落 pausedKeep「平倉停損照常」。替身照 runtime 的真實形狀帶 holds_all
       const HK = (ok0, h, o) => row("local", RH("binance", ok0, 60, { halt: { halted: true, source: "reconciler", at: 1, kind: "read", venue: "binance", ...h }, ...o }));

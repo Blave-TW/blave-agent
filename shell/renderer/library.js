@@ -852,25 +852,19 @@ function libSortPick(by) {
   try { if (window.blave && typeof window.blave.trackEvent === "function") window.blave.trackEvent("lib_sort", { by }); } catch (_) { }
   libPaint();
 }
-/* 頁首說明句(§2.7):排序那句,後面接〔找靈感〕 */
-function libPaintDesc() {
-  const d = $("lib-desc"), on = libFindOn();
-  LIB.ideaShown = on;
-  d.textContent = "";
-  if (!on) { d.textContent = t("lib.desc"); return; }
-  d.append(t("lib.desc") + " ", libIdeaBtn("lib_head"));
-}
-// 〔找靈感〕(頁首 / 第一組空):市場預設照主要市場或手動切過的值,不是目前顯示的市場(那個市場沒有策略時,點子照樣找那個市場的)
+// 頁首說明句
+function libPaintDesc() { $("lib-desc").textContent = t("lib.desc"); }
+// 〔找靈感〕(第一組空):市場預設照主要市場或手動切過的值,不是目前顯示的市場(那個市場沒有策略時,點子照樣找那個市場的)
 function libIdeaBtn(from) {
   const b = libEl("button", "btn-quiet hit44", t("ins.find")); b.type = "button";
   b.addEventListener("click", () => ideaGo(b, from, libIdeaMkt(libBag().mkt)));
   return b;
 }
-// 重畫清單但焦點留在原本那一列(〔找靈感〕開關切換時;libBack 同一套 data-id 找法);焦點原本在被拿掉的文字鈕上就交給頁首標題,不掉到 body
+// 重畫清單但焦點留在原本那一列(〔找靈感〕開關切換時;libBack 同一套 data-id 找法);焦點原本在被拿掉的〔找靈感〕或〔新增策略〕上就交給頁首標題,不掉到 body
 function libPaintListKeep() {
   const a = document.activeElement, row = a && a.closest ? a.closest(".lib-row") : null, id = row ? row.dataset.id : null;
   const inList = !!a && ($("lib-head-list").contains(a) || $("lib-grps").contains(a) || $("lib-state").contains(a));
-  libPaintDesc(); libPaintList();
+  libPaintList();
   const r = id ? $("lib-body").querySelector('.lib-row[data-id="' + id + '"]') : null;
   if (r) r.focus(); else if (inList && !a.isConnected) $("lib-h").focus();
 }
@@ -960,6 +954,7 @@ function libSparkAll() { document.querySelectorAll("#lib .lib-row .spark canvas"
 function libPaintList() {
   const B = libBag(), rows = $("lib-rows"), state = $("lib-state"), grps = $("lib-grps");
   libPaintMkt(); libPaintSort();
+  LIB.ideaShown = libFindOn();
   rows.textContent = ""; state.hidden = true; state.textContent = ""; grps.textContent = ""; rows.classList.remove("off-only");
   if (!LIB.data) {
     if (LIB.skel) {
@@ -984,7 +979,7 @@ function libPaintList() {
     rows.append(libEl("h6", "lib-grp-h" + (v.length ? " lib-sink-h" : ""), t("lib.grp.delisted")), ...off.map(libOffRow));
   };
   if (!v.length && off.length) { putOff(true); return; }
-  // 整份清單是空的(§2.5):一行字;頁首已有〔找靈感〕時這裡不再給一次(稽核 W4),沒有才接〔新增策略〕
+  // 整份清單是空的(§2.5):一行字;〔找靈感〕能用時不補鈕(出口是上面的〔‹ 靈感捕捉〕),不能用才接〔新增策略〕
   if (!v.length) {
     state.hidden = false; state.append(t("lib.empty"));
     if (!libFindOn()) { const b = libEl("button", "btn-out", t("ns.chip")); b.type = "button"; b.addEventListener("click", () => { if (typeof nsOpen === "function") nsOpen(b); }); state.append(document.createElement("br"), b); }

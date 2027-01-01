@@ -1,5 +1,5 @@
 /* 〔TradingView〕:用戶自己的圖表開在中欄(agent 自己看得到那一頁:shell/browser/index.js openPage);把線複製貼進輸入框也收(spec tv-embedded-drawing-2026-12-24;主行程 shell/browser/tv.js)。
-   入口是〔畫線回測〕:首頁(welcome.js)與靈感捕捉的 TradingView 那格(inspiration.js)。用到 app.js 的 $ / t / takeAttachments / setAttachments / attachedFiles / trackFeature / addMsg / srSay、
+   入口是〔畫線回測〕:首頁(welcome.js)與靈感捕捉那一格(inspiration.js)。用到 app.js 的 $ / t / takeAttachments / setAttachments / attachedFiles / trackFeature / addMsg / srSay、
    browser.js 的 BR / brTab / brEl / brExpand、pine-install.js 的 TV / tvPrefs、export.js 的 xpLocal——都在呼叫時才取。 */
 const TD = { together: false, told: false };
 

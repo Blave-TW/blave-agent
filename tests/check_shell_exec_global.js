@@ -230,10 +230,11 @@ ok("③ 設定檔讀不到:沒有選單,一行說明", !find(box, "tr-exec-sel")
     ok("⑥ 市價那句照 03-start-box A 版(兩語);TWAP 句子接得通;Real 後綴 key 已收掉",
       fill(ST.zh["tr.opt.catchDesc"], { how: ST.zh["tr.opt.catchHow.market"] }) === "現在用市價補到目前訊號，可能中途上車。"
       && fill(ST.en["tr.opt.catchDesc"], { how: ST.en["tr.opt.catchHow.market"] }) === "Catches up to the current signal now with market orders; you may join mid-trade."
+      && fill(ST.en["tr.opt.catchDesc"], { how: ST.en["tr.opt.catchHow.chase"] }) === "Catches up to the current signal now with chase limit orders; you may join mid-trade."
       && !/tr\.opt\.(catchDesc|waitDesc|catchHow\.\w+)Real/.test(S + trade)
       && fill(ST.zh["tr.opt.catchDesc"], { how: fill(ST.zh["tr.opt.catchHow.twap"], { min: 30 }) }).startsWith("現在用 TWAP 30 分鐘分批補到目前訊號")
       // 頁首簡化(Wei 12-15 簡化稽核 #3):機制那句收進〔細節〕,選項底下只講「現在會怎樣」
-      && /const catchDesc = mix \? [^\n]*\n\s*: t\("tr\.opt\.catchDesc", \{ how: trCatchHow\(r, whole \? other \|\| wv\[0\] : trVenueId\(\)\) \}\);\n\s*if \(canWait\) notes\.details\[notes\.details\.length - 1\]\.items\.unshift\(catchDesc,/.test(trade)); }
+      && /const catchDesc = mix \? [^\n]*\n\s*: t\("tr\.opt\.catchDesc", \{ how: trCatchHow\(r, whole \? other \|\| wv\[0\] : trVenueId\(\)\) \}\);\n\s*if \(canWait\) notes\.details\[notes\.details\.length - 1\]\.items\.unshift\(t\("tr\.opt\.named", \{ name: t\("tr\.opt\.catch"\), desc: catchDesc \}\),/.test(trade)); }
   console.log(red ? `\n${red} 紅` : "\nALL PASS");
   process.exit(red ? 1 : 0);
 })();

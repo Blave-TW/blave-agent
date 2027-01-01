@@ -8,6 +8,10 @@ const SP = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "sino
 const cutF = (s, n) => { const i = s.search(new RegExp("^function " + n + "\\(", "m")); if (i < 0) throw new Error("sinopac.js 沒有 " + n); const e = s.indexOf("\n", i), one = s.slice(i, e); return /\}\s*$/.test(one) ? one : s.slice(i, s.indexOf("\n}\n", i) + 2); };
 const OWN = { credentials: true, pair: true, order: true, account: true }, RAW = { credentials: true, pair: true, order: false, account: false }, NOW = T0 / 1000;
 
+// 真的 fubon.js 判斷式(同上面永豐那三支)
+const FB = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "fubon.js"), "utf8"), fbConnOf = (r) => (r && r.fubon_connect) || null;
+const fbReal = (w) => { w.run("(c) => { fbConn = c; }")(fbConnOf); ["fbWip", "fbLoginStopped", "fbRetryAt"].forEach((n) => w.run("(f) => { " + n + " = f; }")(new Function("spSec", "fbConn", "fbEntry", "fbWip", "fbLoginStopped", cutF(FB, n) + "; return " + n + ";")((c, k) => (c && c[k]) || {}, fbConnOf, (r) => ((r.account || {}).venues || {}).fubon || null, (r) => w.run("fbWip")(r), (r) => w.run("fbLoginStopped")(r)))); };
+
 /* 一個視角的假環境:單帳戶(v = 交易所)或多帳戶(o.multi)。o.st 蓋在狀態上(hlLost、lastExit、cloud…)、o.pending 是在途的指令 */
 function mk(env, v, rep, o) {
   o = o || {};
@@ -16,7 +20,7 @@ function mk(env, v, rep, o) {
   const w = world({ env, report: Object.assign(o.multi ? {} : one, rep || {}), a2: o.a2, a3: o.a3, fubon: o.fubon });
   w.run("(x) => { spSec = (c, k) => (c && c[k]) || {}; TR_BAGS.cloud.env = 'cloud'; TR_BAGS.local.env = 'local'; }")();
   ["spWip", "spLoginStopped", "spRetryAt"].forEach((n) => w.run("(f) => { " + n + " = f; }")(new Function("SINOPAC", "spSec", "spWip", "spLoginStopped", cutF(SP, n) + "; return " + n + ";")("sinopac", (c, k) => (c && c[k]) || {}, (r) => w.run("spWip")(r), (r) => w.run("spLoginStopped")(r))));
-  Object.assign(w.st, { running: true }, o.st || {}); w.st.cloud = env === 'cloud' ? Object.assign(w.st.cloud, o.cloud || {}) : null; if (o.kind) w.run("(k) => { envCloudKind = () => k; }")(o.kind); if (o.pending) w.S.pending = o.pending;
+  fbReal(w); Object.assign(w.st, { running: true }, o.st || {}); w.st.cloud = env === 'cloud' ? Object.assign(w.st.cloud, o.cloud || {}) : null; if (o.kind) w.run("(k) => { envCloudKind = () => k; }")(o.kind); if (o.pending) w.S.pending = o.pending;
   return w;
 }
 const EMPTY = { alive: true, running: true, report: null, cloud: { code: "OFFLINE" } };
@@ -395,7 +399,7 @@ for (const env of ALL) { const go = (id) => { const outage = { venue: id, since:
 for (const [n, id, rep] of [["永豐登入停了", "sinopac", { sinopac_connect: { worker: okW, login_stop: { at: NOW - 60 } } }], ["統一登入停了", "president", { president_connect: { worker: okW, login_stop: { at: NOW - 60 } } }], ["讀不到滿 30 分", "binance", { reconciler: { alive: true, heartbeat_at: NOW, outage: { venue: "binance", since: NOW - 3600, long: true } } }]]) {
   const w = TWM("cloud", id, rep); w.S.st = Object.assign({}, w.S.st, { alive: false, cloud: { transient: true, last_ok_at: T0 - 6e4 } }); const x = paint(w, "cloud"); ok("cloud 一時讀不到、多帳戶、" + n + ":標題下不講整台沒有在下單", !/presStopped|sp\.st\.stopped|sp\.head|notTrading|tr\.readFail/.test(x.desc), x); }
 // 單帳戶:下單程式起不來、上一次讀到的帳還是好的 → 跟下一次讀不到時同一個樣子(連接失敗、這台電腦放〔繼續〕)
-for (const id of ["president", "capital", "sinopac"]) for (const error of ["WORKER_FAILED", "SNAPSHOT_TIMEOUT"]) {
+for (const id of ["president", "capital", "sinopac", "fubon"]) for (const error of ["WORKER_FAILED", "SNAPSHOT_TIMEOUT"]) {
   const one = (x, at) => { const w = mk("local", id, { ...FAILW(id, error, x), account: { read_at: at, venues: { [id]: { ok: true, equity: 10 } } } }); w.$("tr-act").appendChild(Object.assign(new w.El("button"), { id: "tr-go" })); const p = paint(w, "local"), c = w.ids["tr-pres-continue"]; return [p.mark, p.top, p.desc, c ? c.textContent : null].join(); };
   const want = [null, FAIL, FAIL, "cap.continue"].join();
   ok("local " + id + " 下單程式起不來(" + error + ")、上一次讀到的帳還是好的 → 不亮綠點、連接失敗、〔繼續〕", one({ wanted: false }, NOW) === want && one({}, NOW) === want, [one({ wanted: false }, NOW), one({}, NOW)]);
@@ -509,14 +513,14 @@ for (const env of ALL) {
 // ── 開通沒走完:有金額或帳上有部位就留〔暫停下單〕,兩樣都沒有才只有〔繼續〕;單帳戶、多帳戶同一個條件 ──
 const btnsOf = (w) => w.$("tr-act").kids.filter((k) => k.tagName === "BUTTON" && !k.hidden).map((b) => b.textContent.replace(/\{.*/, "") + (b.cls.has("btn-fill") ? "*" : "") + (b.disabled ? "(停)" : "")).join(" ");
 const goBtn = (w) => { w.$("tr-act").appendChild(Object.assign(new w.El("button"), { id: "tr-go" })); return w; };
-const WIP = { sinopac: { sinopac_connect: { worker: { status: "running", at: NOW - 30 } } }, president: { president_connect: { worker: { status: "running", at: NOW - 30 } } }, capital: { capital_local_connect: { worker: { status: "running", at: NOW - 30 } } } };
+const WIP = { sinopac: { sinopac_connect: { worker: { status: "running", at: NOW - 30 } } }, president: { president_connect: { worker: { status: "running", at: NOW - 30 } } }, capital: { capital_local_connect: { worker: { status: "running", at: NOW - 30 } } }, fubon: { fubon_connect: { worker: { status: "running", at: NOW - 30 } } } };
 const PARK = { order_unconfirmed: { TXF: { side: "BUY" } } }, BOTH = "cap.continue* tr.stopKeep", ONLY = "cap.continue*";
-for (const [env, id] of [["local", "sinopac"], ["cloud", "sinopac"], ["local", "president"], ["local", "capital"]]) {
+for (const [env, id] of [["local", "sinopac"], ["cloud", "sinopac"], ["local", "president"], ["local", "capital"], ["local", "fubon"]]) {
   const go = (amt, x) => { const w = goBtn(TWM(env, id, WIP[id])); w.report.config.allocations.a[id] = amt; Object.assign(w.report.trade_accounts[0], x || {}); paint(w, env, { scope: id }); return btnsOf(w); };
   const got = [go(5), go(0), go(0, HELD), go(0, PARK), go(5, { halt: SELF }), go(5, { bound: false })];
   ok(env + " 多帳戶、看著 " + id + " 開通沒走完:有金額、有部位、有還沒查到結果的單 → 〔繼續〕＋〔暫停下單〕;都沒有、停著、金鑰解除了 → 沒有〔暫停下單〕", J(got.slice(0, 5)) === J([BOTH, ONLY, BOTH, BOTH, ONLY]) && !/stop/.test(got[5]), got);
 }
-for (const id of ["sinopac", "president", "capital"]) for (const run of [false, true]) {   // run:對帳程式已經在跑、重新開通最後一步失敗(還在開通、沒失敗的〔繼續〕留在設定那一列,上面測過)
+for (const id of ["sinopac", "president", "capital", "fubon"]) for (const run of [false, true]) {   // run:對帳程式已經在跑、重新開通最後一步失敗(還在開通、沒失敗的〔繼續〕留在設定那一列,上面測過)
   const BOTH1 = "cap.continue* tr.stop", key = Object.keys(WIP[id])[0], wip = run ? { [key]: { worker: { status: "failed", error: "LOGIN_FAILED:X", at: NOW - 30 } } } : WIP[id];
   const one = (amt, x) => goBtn(mk("local", id, { ...wip, account: { read_at: NOW, venues: { [id]: { ok: false, error: "x" } } }, config: { amounts: { a: amt }, exchanges: { a: id } }, ...(run ? {} : OFF(false)), ...(x || {}) }));
   const go = (amt, x) => { const w = one(amt, x); paint(w, "local"); return btnsOf(w); }, got = [go(5), go(0), go(0, HELD), go(0, PARK)];
@@ -630,16 +634,14 @@ for (const env of ALL) for (const [n, x, down] of [...(env === "cloud" ? [["主�
   const go = (alive) => { const w = goBtn(TWM(env, "binance", x)); w.report.command_listener = { alive }; if (down) { w.report.trade_accounts.forEach((a) => Object.assign(a, { alive: false, heartbeat_at: NOW - 900 })); if (env === "local") Object.values(w.report.daemon.reconcilers).forEach((i) => { i.running = false; }); } const p = paint(w, env); return [p.desc, btnsOf(w)]; }, up = go(true), dn = go(false);
   ok(env + " 全部帳戶、" + n + "、通道斷線:句子一樣,〔啟動下單〕還在、停用", up[0] !== "" && dn[0] === up[0] && /^tr\.start/.test(up[1]) && dn[1] === up[1] + "(停)", [up, dn]); }
 // ── 下單暫停中、期貨商登入又停了(設計 capital-login-stopped §9.2):主鈕換成〔重新登入〕(看雲端的統一、群益不放鈕),登入修好〔啟動下單〕才回來 ──
-{ const FB = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "fubon.js"), "utf8"), T = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8"), TT = require("../shell/traytext.js");
+{ const T = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8"), TT = require("../shell/traytext.js");
   const okw = { status: "ok", ok_at: NOW - 9000 }, stop = { login_stop: { reason: "UNKNOWN", at: null } };
   const HELD = { local: { capital: CAP_OFF("LOGIN_FAILED:unknown"), president: { president_connect: { worker: okw, ...stop } }, sinopac: { sinopac_connect: { worker: okw, ...stop } }, fubon: { fubon_connect: { worker: okw, ...stop }, fubon_local: {} } },
     cloud: { capital: { capital_connect: { worker: { status: "ok" }, probe: { state: "ok" }, ...stop } }, president: { president_connect: { worker: okw, ...stop } }, sinopac: { sinopac_connect: { worker: okw, ...stop } } } };
   const FIX = { capital_local_connect: { worker: okw }, capital_connect: { worker: { status: "ok" }, probe: { state: "ok" }, login_stop: null }, president_connect: { worker: okw }, sinopac_connect: { worker: okw }, fubon_connect: { worker: okw } };
   const V = (id) => (id === "sinopac" || id === "fubon" ? "sp.relogin" : "tr.presRelogin");
-  // 真的 fubon.js 判斷式;cxModalOpen 換成記帳
-  const make = (env, id, rep, o) => { const w = mk(env, id, rep, { ...o, fubon: true }); w.opened = []; w.run("(f) => { cxModalOpen = f; }")((b, x) => w.opened.push(x));
-    w.run("(c) => { fbConn = c; }")((r) => (r && r.fubon_connect) || null);
-    ["fbWip", "fbLoginStopped"].forEach((n) => w.run("(f) => { " + n + " = f; }")(new Function("spSec", "fbConn", "fbWip", cutF(FB, n) + "; return " + n + ";")((c, k) => (c && c[k]) || {}, (r) => (r && r.fubon_connect) || null, (r) => w.run("fbWip")(r)))); return w; };
+  // cxModalOpen 換成記帳
+  const make = (env, id, rep, o) => { const w = mk(env, id, rep, { ...o, fubon: true }); w.opened = []; w.run("(f) => { cxModalOpen = f; }")((b, x) => w.opened.push(x)); return w; };
   const head = (w, env, o) => { if (!w.ids["tr-go"]) w.$("tr-act").appendChild(Object.assign(new w.El("button"), { id: "tr-go" })); const p = paint(w, env, o); const go = w.ids["tr-go"], x = w.ids["tr-pres-continue"] || w.ids["tr-acct-exit"]; return { desc: p.desc, go: go && !go.hidden ? go.textContent : null, off: go ? go.disabled : null, exit: x ? x.textContent : null, fill: !!go && go.cls.has("btn-fill"), venue: x ? x.dataset.venue || x.dataset.scope : null }; };
   for (const env of ALL) for (const id of Object.keys(HELD[env])) for (const read of [true, false]) {
     const btn = env === "local" || id === "sinopac" ? V(id) : null, n = env + " " + id + (read ? "" : "、讀帳失敗"), acc = { account: { read_at: NOW, venues: { [id]: read ? { ok: true, equity: 10 } : { ok: false, ever_ok: true, error: "x" } } } };

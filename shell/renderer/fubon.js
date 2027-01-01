@@ -13,13 +13,13 @@ const FB_NO_MOVE_MS = 90000;
 const FB_EQ_WAIT_MS = 195000;   // = trade.js TR_SP_BOOT_MS
 const FB_HOLD_MS = 10000;
 /* runtime fubon_connect.probe_state 的值 → 登入那一列的態(spec §5.3)。no_credentials 不在這裡:那是存著的那組沒了,回表單(fbAdvance) */
-const FB_PROBE_VIEW = { no_futures: "r-nofut", multi_account: "r-multi", not_signed: "r-sign", sdk_log: "r-log", version: "r-setup-fail", timeout: "r-net", read: "r-net",
+const FB_PROBE_VIEW = { no_futures: "r-nofut", multi_account: "r-multi", not_signed: "r-sign", no_key: "r-nokey", tested: "r-tested", sdk_log: "r-log", version: "r-setup-fail", timeout: "r-net", read: "r-net",
   disk: "r-disk", not_open: "r-old", unknown: "r-unknown" };
 // 下單程式登入停了(login_stop.reason = lib/fubon_worker 的 LoginError 類別與 KEY_REVOKED)→ 同一組畫面
-const FB_STOP_VIEW = { NO_FUTURES: "r-nofut", MULTI_ACCOUNT: "r-multi", NOT_SIGNED: "r-sign", KEY_REVOKED: "r-revoked", SDK_LOG: "r-log", VERSION: "r-setup-fail", UNKNOWN: "r-unknown" };
-const FB_ERR_KEY = { "r-nofut": "fb.err.noFut", "r-multi": "fb.err.multi", "r-sign": "fb.err.notSigned", "r-revoked": "fb.err.revoked", "r-log": "fb.err.log", "r-net": "fb.err.net",
+const FB_STOP_VIEW = { NO_FUTURES: "r-nofut", MULTI_ACCOUNT: "r-multi", NOT_SIGNED: "r-sign", NO_KEY: "r-nokey", TESTED: "r-tested", KEY_REVOKED: "r-revoked", SDK_LOG: "r-log", VERSION: "r-setup-fail", UNKNOWN: "r-unknown" };
+const FB_ERR_KEY = { "r-nofut": "fb.err.noFut", "r-multi": "fb.err.multi", "r-sign": "fb.err.notSigned", "r-nokey": "fb.err.noKey", "r-tested": "fb.err.tested", "r-revoked": "fb.err.revoked", "r-log": "fb.err.log", "r-net": "fb.err.net",
   "r-disk": "fb.err.disk", "r-old": "fb.err.old", "r-int": "pres.err.generic", "r-unknown": "fb.err.unknown" };
-const FB_CALM = ["r-net", "r-sign"];   // 等一等就會好、不是用戶填錯:灰記號,不用紅的
+const FB_CALM = ["r-net", "r-sign", "r-tested"];   // 等一等就會好、不是用戶填錯:列首是目前這一步的點、句子前是灰記號,不用紅的
 const FB_PFX_FILE = ["PFX_INVALID", "PFX_TOO_LARGE", "READ_FAILED"];
 const FB_PFX_NONE = ["NO_PFX", "NO_CERT"];   // 還沒選檔／機器上沒有那張:憑證卡換回〔選憑證檔〕,不出錯誤句
 // 存著的那組對不上或不在了:回表單整份重填
@@ -31,9 +31,10 @@ const FB_FEATURE = { form: "fubf_form_saved", probe: "fubf_probe_ok", ready: "fu
 
 /* phase:"form"(表單)/"flow"(清單)。fix:從登入失敗回表單時只清哪一類("key" | "cert" | null)。capw:「憑證密碼」那一格展開了沒有。
    relogin:從〔重新登入〕進來(主鈕是〔確認登入〕)。hold:剛存好新的那組、回報還是舊的那一份({ upd, at }):這段時間不看舊的失敗。
+   added:從〔新增帳戶〕進來、金鑰存進去了 = 新帳戶的 id,完成頁按下去跳策略組合(關框重開的〔繼續〕沒有它)。
    busy = 在途旗標;pendStep = 清單上按的那一步,出環後(waitShown)那一列才畫成進行中 */
 const fbBlank = () => ({ phase: "form", fix: null, apiKey: "", id: "", caPw: "", capw: false, idBad: false, picked: false, busy: false, rekey: false, msg: null,
-  sent: null, hold: null, info: null, seen: {}, sig: null, started: false, relogin: false, reloginAt: 0, setupSent: false, probeSent: false, openedAt: 0,
+  sent: null, hold: null, info: null, seen: {}, sig: null, started: false, relogin: false, reloginAt: 0, setupSent: false, probeSent: false, openedAt: 0, added: null,
   view: null, timer: null, pendStep: null });
 let FB = fbBlank();
 
@@ -108,7 +109,8 @@ function fbAcctErrKey(err) {
   if (e.reason === "BOTH_SIDES") return "fb.acct.bothSides";
   return /\[fubon_worker_down\]/.test(String(e.msg || "")) ? "fb.acct.down" : "fb.acct.readFail";
 }
-const fbEntry = (r) => { const a = r && r.account && r.account.venues && r.account.venues[FUBON]; return a && typeof a === "object" ? a : null; };
+// 富邦在讀帳裡的那一格:加開的帳戶照帳戶 id 放(fubon__a2),一台只有一個
+const fbEntry = (r) => { const vs = (r && r.account && r.account.venues) || {}, k = vs[FUBON] ? FUBON : Object.keys(vs).find((x) => /^fubon__a\d{1,3}$/.test(x)), a = k && vs[k]; return a && typeof a === "object" ? a : null; };
 /* 完成頁的權益數 → { v } 數字 | { wait } 等富邦回報 | {} 「—」。帳戶讀取每 60 秒一輪,下單程式剛 ok 時多半還沒跟上 */
 function fbEqView(r, sc, now) {
   const a = fbEntry(r), w = spSec(sc, "worker"), okAt = w.status === "ok" && typeof w.at === "number" ? w.at : null;
@@ -166,28 +168,31 @@ const fbRefill = (code) => { FB.phase = "form"; FB.fix = null; FB.capw = false; 
 // 表單送出:本機打開憑證(不登入富邦)→ 過了就進清單;錯掛在欄位下,框不關
 async function fbGo() {
   if (FB.busy || fbDown() || !fbFormReady(FB, FB.info)) return;
+  const add = !!CXF.acct && CXF.acct.kind === "add";
   const me = FB, upd = fbUpd(fbSC());   // 等回應的時候關框再開:結果屬於上一個框,不寫進新開的
   FB.busy = true; FB.msg = null; fbPaint();
   // null = 沿用存著的那組;"" = 憑證密碼就是身分證字號
-  const a = { apiKey: FB.fix === "cert" ? null : FB.apiKey.trim(), personId: FB.fix ? null : FB.id.trim().toUpperCase(), caPassword: FB.capw ? FB.caPw : FB.fix ? null : "" };
+  const a = { apiKey: FB.fix === "cert" ? null : FB.apiKey.trim(), personId: FB.fix ? null : FB.id.trim().toUpperCase(), caPassword: FB.capw ? FB.caPw : FB.fix ? null : "", add };
   let r = null; try { r = await window.blave.fubonBind(a); } catch (_) { }
-  if (r && (r.code === "OK" || r.code === "SENT") && typeof trOvDrop === "function") trOvDrop(TR_BAGS.local);   // 可能換了帳戶:總覽留著的上一份不是它的;框關了也要丟
+  if (add && !me.added && r && r.code === "OK") trackEvent("macct_added", { kind: cxAcctKind("local", FUBON) });   // 帳戶這時就有了,框關了也算;同一個框裡再換金鑰不算
+  if (!add && r && (r.code === "OK" || r.code === "SENT") && typeof trOvDrop === "function") trOvDrop(TR_BAGS.local);   // 可能換了帳戶:總覽留著的上一份不是它的;框關了也要丟
   if (FB !== me) return;
   FB.busy = false;
   // 只有 OK 才往下走:SENT(回條沒等到)時主行程沒存新的那組,接著登入會拿到舊的;留在表單,再按一次就有結果
   if (r && r.code === "OK") {
     fbTrack("form");
     Object.assign(FB, { apiKey: "", caPw: "", id: "", capw: false, fix: null, phase: "flow", relogin: false, rekey: false, setupSent: false, probeSent: false,
-      hold: { upd, at: Date.now() } });
+      hold: { upd, at: Date.now() } }, add ? { added: r.account || null } : {});
     fbBurst(); FB.sig = null; fbPaint();
     let info = null; try { info = await window.blave.fubonInfo(); } catch (_) { }
     if (FB === me) FB.info = info;
     return;
   }
-  const code = (r && r.code) || "FAILED";
+  const code = (r && r.code) || "FAILED", refused = add && !!trAcctRefuse(code) && { error: code + ": " + FUBON };   // 帳戶那一組的拒收:句子照〔新增帳戶〕,點名富邦
+  if (refused) trAcctRefuseTrack(refused);
   if (FB_REFILL.indexOf(code) >= 0) fbRefill(code);
   else {
-    FB.msg = { code, notAfter: r && r.notAfter };
+    FB.msg = Object.assign({ code, notAfter: r && r.notAfter }, refused ? { text: trAcctRefuseText(refused, "add") } : {});
     if (FB_PFX_NONE.indexOf(code) >= 0) { FB.picked = false; FB.info = Object.assign({}, FB.info, { saved: false, picked: false }); }
     if (code === "PFX_PASSWORD" && FB.capw) FB.caPw = "";
     if (code === "BAD_ID") FB.idBad = true;
@@ -283,7 +288,7 @@ function fbFormBody() {
   if (!FB.fix) { const st = trEl("div", "cx-note"); st.appendChild(spP("", t("fb.stops"))); f.appendChild(st); }   // 第一次連才講;換金鑰、換憑證的人已經看過
   const s1 = cxStep("1"); s1.lastChild.append(fbKeyPageBtn(), ...["fb.sign", "fb.perm", "fb.net"].map((k) => spP("cx-hint is-ink2", t(k)))); f.appendChild(s1);
   const s2 = cxStep("2"), b2 = s2.lastChild;
-  if (FB.fix !== "cert") b2.appendChild(fbInput("fb-key", t("cx.secretKey"), "apiKey", { err: place === "key" ? t("cx.chk.keyFormatV", { venue: t("fb.venue") }) : null }));
+  if (FB.fix !== "cert") b2.appendChild(fbInput("fb-key", t("cx.secretKey"), "apiKey", { err: place === "key" ? t("fb.err.keyFormat") : null }));
   b2.appendChild(fbPfxField(place));
   // 打不開憑證:句子下面接〔我的憑證密碼不是身分證字號〕;從〔換金鑰〕〔換憑證〕回來時身分證那格不在,接在憑證卡下
   const shut = place === "id" && FB.msg.code === "PFX_PASSWORD";
@@ -307,7 +312,7 @@ const fbRetry = (step, off) => capBtn("btn-out", t("pres.retry"), () => fbStep(s
 const fbNotSent = (step) => (FB.msg && FB.msg.step === step && !FB_FRAME_ERR[FB.msg.code] ? capErr(t("pres.err.generic")) : null);
 /* 登入那一列的失敗(spec §5.3):講哪一類、給那一類的出口。主鈕 = 從〔重新登入〕進來是填色〔確認登入〕,其餘〔再試一次〕 */
 function fbLoginBody(view, sc) {
-  const off = fbOff(sc), re = FB.relogin, confirm = () => capBtn("btn-fill", t("sp.confirm"), () => fbStep("probe"), "fb-confirm", off), main = () => (re ? confirm() : fbRetry("probe", off));
+  const off = fbOff(sc), re = FB.relogin, confirm = (cls) => capBtn(cls || "btn-fill", t("sp.confirm"), () => fbStep("probe"), "fb-confirm", off), main = () => (re ? confirm() : fbRetry("probe", off));
   const fix = (kind, cls) => capBtn(cls, t(kind === "key" ? "sp.fixKey" : "sp.fixCert"), () => fbFix(kind), "fb-fix-" + kind, off);
   if (view === "r-log") {
     const code = FB.msg && FB.msg.step === "clear_log" ? FB.msg.code : null;
@@ -316,7 +321,10 @@ function fbLoginBody(view, sc) {
     return capFrag(capErr(t(stuck ? "fb.err.logStuck" : "fb.err.log")), stuck ? null : spP("cx-hint", t("fb.err.logHint")), stuck ? null : fbNotSent("clear_log"), fbNotSent("probe"),
       capActs(capBtn(re ? "btn-fill" : "btn-out", t("fb.logClear"), () => fbStep("clear_log"), "fb-log-clear", off)));
   }
-  const key = ["r-nofut", "r-multi", "r-revoked"].indexOf(view) >= 0;
+  if (view === "r-tested") {   // 不是失敗:一般句、沒有失敗記號,等富邦隔天開通再確認
+    const p = capDo(t("fb.err.tested")); p.setAttribute("role", "status"); return capFrag(p, fbNotSent("probe"), capActs(confirm(re ? "btn-fill" : "btn-out")));
+  }
+  const key = ["r-nofut", "r-multi", "r-revoked", "r-nokey"].indexOf(view) >= 0;
   const acts = key ? [re ? confirm() : null, fix("key", re ? "btn-quiet" : "btn-out")] : view === "r-unknown" ? [main(), fix("key", "btn-quiet"), fix("cert", "btn-quiet")] : [main()];
   return capFrag(capErr(t(FB_ERR_KEY[view] || "fb.err.unknown"), FB_CALM.indexOf(view) >= 0), view === "r-unknown" ? spP("cx-hint", t("fb.err.unknownHint")) : null,
     ...(view === "r-sign" ? ["fb.err.notSignedWhere", "fb.err.notSignedDo"].map((k) => spP("cx-hint", t(k))) : []), view === "r-int" ? null : fbNotSent("probe"), capActs(...acts));
@@ -396,6 +404,7 @@ function fbSyncGo(view) {
 function fbPrimary() {
   if ($("cx-go").getAttribute("aria-disabled") === "true") return;
   if (FB.view === "f") return fbGo();
+  if (FB.view === "done" && FB.added) { const id = FB.added; cxModalClose(true); trPollSoon(800); return cxAcctGo(TR_BAGS.local, id); }
   if (FB.view === "done") { cxModalClose(true); if (!(TR.open && TR.view === "tr") && !(typeof cfgAutoStay === "function" && cfgAutoStay())) trOpen(); }
 }
 function fbPaint() {
@@ -426,8 +435,8 @@ function fbPaint() {
   box.textContent = "";
   box.appendChild(view === "f" ? fbFormBody() : view === "done" ? fbDoneBody(sc) : fbRows(view, sc));
   const slot = trEl("div", ""), code = FB.msg && (view !== "f" || fbMsgPlace(FB.msg, FB.capw) === "frame") ? FB.msg.code : null; slot.setAttribute("role", "status"); box.appendChild(slot);
-  const m = fbDown() ? "side.stopped" : code && (FB_FRAME_ERR[code] || (view === "f" ? "pres.err.generic" : null));
-  if (m) slot.appendChild(capErr(t(m), !fbDown() && (code === "BUSY" || code === "SENT")));
+  const m = fbDown() ? "side.stopped" : code && (FB_FRAME_ERR[code] || (view === "f" ? "pres.err.generic" : null)), own = !fbDown() && code && FB.msg.text;
+  if (own || m) slot.appendChild(capErr(own || t(m), !fbDown() && (code === "BUSY" || code === "SENT")));
   fbSyncGo(view);
   capRefocus(box, hadId);
 }
@@ -437,6 +446,13 @@ function fbFootRestore() { $("cx-go").classList.remove("is-busy"); const msg = $
 const fbConn = (r) => { const c = r && r.fubon_connect; return c && typeof c === "object" ? c : null; };
 // 開通中:存了那一組、下單程式還沒起來過。重新連接會把 worker 段清回 idle,所以又是開通中
 function fbWip(r) { const c = fbConn(r); return !!c && spSec(c, "worker").status !== "ok"; }
+/* 開通到一半、登入沒過:頁首寫哪一種(同登入那一列的句子)。null = 照舊寫開通中:在跑、還沒登入過、測試過了等富邦開通、步驟中斷、存著的那組沒了 */
+function fbSetupWhy(r, now) {
+  const c = fbConn(r); if (!c || !fbWip(r) || spSec(c, "probe").state === "no_credentials") return null;
+  const v = fbcView(c, { phase: "flow" }, now);
+  if (v === "r-setup-fail") return spSec(c, "setup").status === "failed" ? null : t("fb.err.version");
+  return v === "r-tested" || v === "r-int" || !FB_ERR_KEY[v] ? null : t(FB_ERR_KEY[v]);
+}
 // 登入停了(STOP 檔;只有確認登入清得掉):新單與平倉都送不出去
 function fbLoginStopped(r) { const c = fbConn(r); return !!c && !fbWip(r) && !!c.login_stop && typeof c.login_stop === "object"; }
 // 連不上、自動重試中:回 retry_at(秒;0 = 沒有時刻)或 null

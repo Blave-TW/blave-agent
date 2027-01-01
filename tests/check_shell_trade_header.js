@@ -90,8 +90,8 @@ ok("換帳戶(venue rebind)同重新連接:下單程式沒在跑 → 已暫停�
   ok("…頁首取代整句(不接上次執行)、切換器同一個詞、讀不到就空著;啟動框兩處都接 F(看著一個帳戶的不接)",
     src.includes(': trOwnRun(r) ? { ...P(null, trOwnRun(r) === "run" ? t("tr.ownRun") : null), own: true }') && src.includes(': trOwnRun(r) === "run" ? "tr.ownRun" : trOwnRun(r) ? null : "tr.notStarted", fail);')
     && src.includes('!acct && trHaltFirstBind(r) ? [t("tr.startOwnToo")] : []') && src.includes('if (trHaltFirstBind(r)) lines.push(t("tr.startOwnToo"));')); }
-ok("台灣期貨券商(群益、統一、永豐)沒有券商端停損單:不掛「交易所上的停損單照常有效」",
-  ["capital", "president", "sinopac"].every((v) => hs({ venues: { [v]: V.binance }, config: { amounts: { a: 5 }, exchanges: { a: v } }, states: { a: { symbol: "TXF" } }, halt: { halted: true, source: "desktop", freeze: true } }).tip === null));
+ok("台灣期貨券商(群益、統一、永豐、富邦)沒有券商端停損單:不掛「交易所上的停損單照常有效」",
+  ["capital", "president", "sinopac", "fubon"].every((v) => hs({ venues: { [v]: V.binance }, config: { amounts: { a: 5 }, exchanges: { a: v } }, states: { a: { symbol: "TXF" } }, halt: { halted: true, source: "desktop", freeze: true } }).tip === null));
 ok("其餘各態照舊(null):重開停住、帳戶對不上(unexplained)、Bitget 跟單金鑰、結果不明、讀帳是空的、卡住三次、剛答完帳戶確認",
   [hs({ reconciler: { alive: false, stopped: { reason: "machine_restart", at: 1 } } }),
     hs({ halt: Object.assign({}, UNB, { unexplained: [{ park_id: "p1" }] }) }),
@@ -177,7 +177,7 @@ ok("最多一顆主鈕:啟動停用、旁邊有導引鈕時,停用的啟動下�
 ok("〔到策略組合設定〕:trRefillGo 成立時頁首鈕換 tr.goCfgSet(實心)、按了走 trZGo('amt')(到策略組合、焦點在第一個金額格)、原因行收掉;本頁設定金額框與它的字拿掉",
   /const zg = trHeadBtn\(state, gv, pend\)\.zg;/.test(head)
   && /if \(trRefillGo\(state, zv, pend\)\) \{ zg\.btn = "tr\.goCfgSet"; zg\.fill = true; zg\.zc = "amt"; zg\.reason = null; \}/.test(cutF("trHeadBtn"))
-  && /if \(kind === "amt" \|\| kind === "draft"\) \{ trFocusFirstAmt\(\); return; \}/.test(cutF("trZGo")) && !/"setup"/.test(cutF("trZGo"))
+  && /if \(kind === "amt" \|\| kind === "draft"\) \{ trFocusFirstAmt\(names\); return; \}/.test(cutF("trZGo")) && !/"setup"/.test(cutF("trZGo"))
   && !/trAskSaveStart\(from/.test(src) && !/tr\.setup\.ok|amt_inline_setup/.test(src.replace(/\/\/[^\n]*/g, "")) && !/"tr\.setup\.ok"/.test(S));
 ok("狀態句的 tooltip:title＋可聚焦(過場中不掛);頂列那句不可聚焦、沒有虛線,上次對帳只接在切換器與帳戶觸發器的 title",
   /if \(hp\.tip && !pendH && !quiet\) \{ const hw = t\("tr\.halted"\), f0 = tx\.firstChild;\n\s*if \(f0 && f0\.nodeType === 3 && f0\.nodeValue\.indexOf\(hw\) === 0\) \{ const s0 = trEl\("span", "has-tip", hw\); s0\.title = hp\.tip; s0\.tabIndex = 0;/.test(head) && !/trRecTip|tabindex|txt\.classList/.test(cutF("trPaintHeadText")) && /trRecTip\(/.test(cutF("envPaintCell")) && /trRecTip\(/.test(cutF("trPaintAcctTrig"))

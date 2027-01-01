@@ -40,10 +40,11 @@ const SP_FEATURE = { form: "sinf_form_saved", sign: "sinf_sign_open", sim: "sinf
 
 /* phase:"form"(表單)/"flow"(清單)。fix:從登入失敗回表單時只清哪一類("key" | "cert" | null)。
    capw:第五格「憑證密碼」展開了沒有。relogin:從〔重新登入〕進來(主鈕是〔確認登入〕)。
-   kc:雲端改金鑰驗證碼那一步(trade.js kcNext);碼只在這裡,退回表單、關框、通過就丟,表單的五個值照舊留著 */
+   kc:雲端改金鑰驗證碼那一步(trade.js kcNext);碼只在這裡,退回表單、關框、通過就丟,表單的五個值照舊留著。
+   added:從〔新增帳戶〕進來、金鑰存進去了 = 新帳戶的 id,完成頁按下去跳策略組合(關框重開的〔繼續〕沒有它) */
 const spBlank = () => ({ phase: "form", fix: null, apiKey: "", secret: "", id: "", caPw: "", capw: false, idBad: false, picked: false,
   busy: false, rekey: false, msg: null, sent: null, info: null, seen: {}, sig: null, started: false, relogin: false, reloginAt: null,
-  setupSent: false, probeSent: false, startSent: false, simClosed: false, openedAt: 0, awaitCert: null, view: null, timer: null, kc: null, pendStep: null });
+  setupSent: false, probeSent: false, startSent: false, simClosed: false, openedAt: 0, awaitCert: null, view: null, added: null, timer: null, kc: null, pendStep: null });
 /* busy = 在途旗標。清單的畫面看 waitShown("sp")(spec loader-2026-12-11 §一.2:200ms 才出環),表單(連接帳戶／換金鑰,這批不動)照舊看 busy;
    pendStep = 清單上按的那一步,出環後那一列畫成進行中 */
 let SP = spBlank();
@@ -173,8 +174,10 @@ const spAcctErrKey = (msg, cloud) => (/\[sinopac_worker_down\]/.test(String(msg 
    SnapshotLag 那一筆讀到了權益(trade.js trPosPending)照數字畫。wait 只在下單程式剛 ok、帳戶讀取的時間還早於它時,
    而且不超過 SP_EQ_WAIT_MS(帳戶讀取每 60 秒一輪);之後讀到了卻沒有權益、或一直沒跟上,照舊「—」 */
 const SP_EQ_WAIT_MS = 195000;   // = trade.js TR_SP_BOOT_MS
+// 永豐在讀帳裡的那一格:加開的帳戶照帳戶 id 放(sinopac__a2),一台只有一個
+const spEntry = (r) => { const vs = (r && r.account && r.account.venues) || {}, k = vs[SINOPAC] ? SINOPAC : Object.keys(vs).find((x) => /^sinopac__a\d{1,3}$/.test(x)), a = k && vs[k]; return a && typeof a === "object" ? a : null; };
 function spEqView(r, sc, now) {
-  const a = r && r.account && r.account.venues && r.account.venues[SINOPAC];
+  const a = spEntry(r);
   if (a && typeof a.equity === "number" && isFinite(a.equity)) return { v: a.equity };
   const w = spSec(sc, "worker"), okAt = w.status === "ok" && typeof w.at === "number" ? w.at : null;
   if (okAt === null || now - okAt * 1000 >= SP_EQ_WAIT_MS) return {};
@@ -234,12 +237,12 @@ async function spPick() {
 async function spcGo() {
   if (SP.busy || spDown() || !spFormReady(SP, SP.info)) return;
   // 等回應的時候關框(spForget 換掉 SP)再開:結果屬於上一個框,不寫進新開的(同網頁 sinoGen)
-  const me = SP, kc0 = SP.kc, own = CXF.own, bag = TR_BAGS[spCloud() ? "cloud" : "local"];
+  const add = !spCloud() && !!CXF.acct && CXF.acct.kind === "add", me = SP, kc0 = SP.kc, own = CXF.own, bag = TR_BAGS[spCloud() ? "cloud" : "local"];
   if (kc0 && !kcReady(kc0)) return;   // 碼沒滿 6 位(或沒有碼可輸):Enter 也不能用空欄位重送
   SP.busy = true; SP.msg = null; spPaint();
   const a = SP.fix === "cert" ? { apiKey: null, secret: null, personId: null } : { apiKey: SP.apiKey.trim(), secret: SP.secret.trim(), personId: SP.fix === "key" ? null : SP.id.trim().toUpperCase() };
   // 一格(Wei 11-17):沒展開第五格 = 憑證密碼就是身分證字號(""),改金鑰時沿用存著的那個
-  a.caPassword = SP.capw ? SP.caPw : SP.fix ? null : "";
+  a.caPassword = SP.capw ? SP.caPw : SP.fix ? null : ""; a.add = add;
   let r = null, expired = false;
   // 雲端每一包都要整組(主機那一端不沿用):改金鑰時身分證、憑證密碼要重填,檔案在同一個框裡留著。
   // 改金鑰驗證碼(同 capital.js capSaveCreds):每趟都是新的 request_id;碼過期 = 不帶碼整包再送一次,讓 api 寄新的一組
@@ -252,7 +255,8 @@ async function spcGo() {
   } catch (_) { }
   if (cxLost(r, own)) return;
   const sent = !!r && (r.code === "OK" || r.code === "SENT");
-  if (sent && typeof trOvDrop === "function") trOvDrop(bag);   // 可能換了帳戶:總覽留著的上一份不是它的;框關了也要丟
+  if (add && !me.added && r && r.code === "OK") trackEvent("macct_added", { kind: cxAcctKind("local", SINOPAC) });   // 帳戶這時就有了,框關了也算;同一個框裡再換金鑰不算
+  if (!add && sent && typeof trOvDrop === "function") trOvDrop(bag);   // 可能換了帳戶:總覽留著的上一份不是它的;框關了也要丟
   if (SP !== me) return;
   if ($("cx-scrim").hidden) { SP.busy = false; return; }   // 等的時候關了框:結果不上畫面(雲端收下的那一包,下一份回報照樣帶出來)
   // 送碼途中退回了表單:沒過的結果不上畫面;過了照走(那一包已經進佇列)
@@ -270,11 +274,13 @@ async function spcGo() {
   if (r && r.code === "OK") {
     spTrack("form");
     SP.apiKey = ""; SP.secret = ""; SP.caPw = ""; SP.id = ""; SP.fix = null; SP.phase = "flow"; SP.relogin = false; SP.rekey = false;
-    SP.setupSent = false; SP.probeSent = false; SP.startSent = false;
+    SP.setupSent = false; SP.probeSent = false; SP.startSent = false; if (add) SP.added = r.account || null;
     if (!spCloud()) { let info = null; try { info = await window.blave.sinopacInfo(); } catch (_) { } if (SP !== me) return; SP.info = info; }
     spBurst();
   } else {
     SP.msg = { code: (r && r.code) || "FAILED", notAfter: r && r.notAfter };
+    const refused = add && !!trAcctRefuse(SP.msg.code) && { error: SP.msg.code + ": " + SINOPAC };   // 帳戶那一組的拒收:句子照〔新增帳戶〕,點名永豐
+    if (refused) { trAcctRefuseTrack(refused); SP.msg.text = trAcctRefuseText(refused, "add"); }
     if (r && r.code === "UNDELIVERED") Object.assign(SP.msg, { error: r.error, kind: r.kind, machineState: r.machineState, team: r.team });   // 團隊主機的拒收、換憑證中要照碼出字(spFrameText)
     if (SP.msg.code === "NO_CERT") { SP.msg.code = "NO_PFX"; SP.info = Object.assign({}, SP.info, { saved: false }); }   // 機器上沒有那張:要選檔
     if (SP.msg.code === "PFX_PASSWORD" && SP.capw) SP.caPw = "";
@@ -511,7 +517,7 @@ function spRows(view, sc) {
 // 權益等第一份快照(最長 195 秒):圓環＋輔具念 tr.posPending,不用骨架(骨架過 10 秒停光會讀成壞掉);高度照 .v 撐住,數字回來不跳
 function spEqWait() { const v = trEl("div", "v"), b = trEl("span", "spin16 pres-eq-spin"); b.setAttribute("aria-hidden", "true"); v.append(b, trEl("span", "sr-only", trPosWaitSay("sinopac"))); return v; }
 function spDoneBody(sc) {
-  const r = spReport() || {}, a = (r.account && r.account.venues && r.account.venues[SINOPAC]) || {}, cert = spSec(sc, "cert");
+  const r = spReport() || {}, a = spEntry(r) || {}, cert = spSec(sc, "cert");
   const f = document.createDocumentFragment();
   const lede = trEl("p", "cap-lead pres-ok"); lede.append(trEl("i", "dot"), trEl("span", "", t("sp.done.lead"))); f.appendChild(lede);
   const eq = spEqView(r, sc, Date.now());
@@ -562,6 +568,7 @@ function spPrimary() {
   if (SP.kc) { if (kcReady(SP.kc) && !SP.busy && !spDown()) spcGo(); return; }
   if ($("cx-go").getAttribute("aria-disabled") === "true") return;
   if (SP.view === "f") return spcGo();
+  if (SP.view === "done" && SP.added) { const id = SP.added; cxModalClose(true); trPollSoon(800); return cxAcctGo(TR_BAGS.local, id); }
   if (SP.view === "done") { cxModalClose(true); if (!(TR.open && TR.view === "tr") && !(typeof cfgAutoStay === "function" && cfgAutoStay())) trOpen(); }   // 從配置頁有草稿時連的:留在配置頁接著自動儲存(portfolio.js cfgAutoStay)
 }
 
@@ -602,7 +609,7 @@ function spPaint() {
   const slot = trEl("div", ""); slot.setAttribute("role", "status"); box.appendChild(slot);
   // 團隊主機的拒收(部署鎖、版本)、換憑證中、已不能操作:沿用雲端那組句子(capMsgText → trSendError);其餘沒送到照舊通用句
   const tmMsg = SP.msg && SP.msg.code === "UNDELIVERED" && (SP.msg.team || /^(TOKEN_ROTATING|TEAM_HOST_ACCESS_LOST|NOT_TEAM_OWNER|DEPLOY_LOCKED)$/.test(SP.msg.error || "")) && typeof capMsgText === "function" ? capMsgText(SP.msg) : null;
-  const m = spDown() ? t("side.stopped") : tmMsg && view === "f" ? tmMsg : SP.msg && view === "f" && spMsgPlace(SP.msg, SP.capw) === "frame" ? t(SP_FRAME_ERR[SP.msg.code] || "pres.err.generic")
+  const m = spDown() ? t("side.stopped") : tmMsg && view === "f" ? tmMsg : SP.msg && view === "f" && spMsgPlace(SP.msg, SP.capw) === "frame" ? SP.msg.text || t(SP_FRAME_ERR[SP.msg.code] || "pres.err.generic")
     : SP.msg && view !== "f" && SP_FRAME_ERR[SP.msg.code] ? t(SP_FRAME_ERR[SP.msg.code]) : null;
   if (m) slot.appendChild(capErr(m, !spDown() && SP.msg && SP.msg.code === "BUSY"));
   spSyncGo(view);

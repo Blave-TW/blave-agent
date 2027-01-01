@@ -288,6 +288,8 @@ process.on("beforeExit", () => { if (spDone) return; console.log("FAIL  非同�
   ok("有權益就畫數字,不看下單程式狀態:worker 不是 ok(running／failed／沒有回報)讀到真權益照畫",
     ["running", "failed", "idle"].every((st) => run(acct(okAt + 5, { ok: true, equity: 1 }), sc({ worker: { status: st, at: okAt } })) === J({ v: 1 }))
     && run(acct(okAt + 5, { ok: true, equity: 1 }), null) === J({ v: 1 }));
+  const add = (id, a) => ({ account: { read_at: okAt + 5, venues: { okx: { equity: 9 }, [id]: a } } });
+  ok("加開的永豐照它的帳戶 id 找,別家的數字不拿", run(add("sinopac__a2", { equity: 5 }), w) === J({ v: 5 }) && run(add("sinopac__x", { equity: 5 }), w) === J({ wait: true }) && run(add("okx__a3", { equity: 5 }), w) === J({ wait: true }));
   ok("SP_EQ_WAIT_MS = trade.js TR_SP_BOOT_MS", ctx.SP_EQ_WAIT_MS !== null && new RegExp("const TR_SP_BOOT_MS = " + ctx.SP_EQ_WAIT_MS + ",").test(trade));
   const doneB = (() => { const i = src.indexOf("function spDoneBody("); return src.slice(i, src.indexOf("\n}\n", i)); })();
   ok("完成頁的權益格走 spEqView;等第一份快照時是圓環(spEqWait),畫面上不放「讀取中…」字;讀取中框 aria-busy、簽章帶這一態(過了等待時間會重畫成「—」)",

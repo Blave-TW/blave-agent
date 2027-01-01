@@ -22,6 +22,12 @@ const press = async (w, id) => { const p = w.run("trUbClose")(w.S, id, [{ sym: "
 const last = (w) => (w.boxes[w.boxes.length - 1] || {}).title;
 
 (async () => {
+  // 部位清單:富邦(含加開的)寫商品名,帶月份的後面留代碼;別家照舊寫代號。沒平掉的那幾列(機器點名、沒有口數)也一樣
+  { const L = [{ sym: "TXF", v: 1, lots: true }, { sym: "MXF", v: 2, lots: true }, { sym: "TMFA7", v: null, lots: false }];
+    const w = setup("fubon__a2", "fubon", "local"), names = (id) => w.run("trUbList")(id, L, null, null).all().filter((x) => x.tagName === "DT").map((x) => [x.textContent.replace(/tr\.rel\.long$/, ""), x.cls.has("mono")]);
+    w.report.trade_accounts.push(row("fubon"), row("sinopac__a3"));
+    const prod = [["tr.txfProd.txf", false], ["tr.txfProd.mxf", false], ["tr.txfProd.tmf（TMFA7）", false]], code = [["TXF", true], ["MXF", true], ["TMFA7", true]];
+    eq("解除連接的部位清單:富邦寫大台、小台、微台,別家寫代號", [names("fubon__a2"), names("fubon"), names("sinopac__a3")], [prod, prod, code]); }
   for (const env of ["local", "cloud"]) for (const b of TW) {
     const id = b + "__a2", n = env + " " + id + ":";
     { const w = setup(id, b, env, { reply: () => ({ ok: true, result: "close_then_unbind=started" }) }); await press(w, id); const got = [w.look()];
@@ -41,5 +47,17 @@ const last = (w) => (w.boxes[w.boxes.length - 1] || {}).title;
   // 加密交易所:原本那個帳戶還連著,不算這個帳戶還在
   for (const env of ["local", "cloud"]) { const id = "okx__a2", w = setup(id, id, env, { reply: () => ({ ok: true, result: "close_then_unbind=started" }) });
     w.report.venues.okx = on; w.report.trade_accounts.push(row("okx")); await press(w, id); const a = w.look(); w.gone(); eq(env + " okx__a2:它自己不在了就收掉,原本的 okx 還連著也一樣", [a, w.look()], [["run", 0], [null, 1]]); }
+  // 帳戶的框開著時這台變回一個帳戶,或它已經不在:按下不送(送出前重讀才看到的也一樣),框收掉、講一句;沒變的照送
+  for (const env of ["local", "cloud"]) { const bad = [], id = "okx__a2", SEEN = ["credentials_remove", "close_then_unbind", "halt", "close_all"], cut = (w) => { w.report.trade_accounts = null; delete w.report.config.allocations; };
+    const MOVE = { same: () => {}, gone: (w) => w.gone(), single: (w) => { cut(w); w.report.venues = { binance: on }; }, other: (w) => { w.gone(); w.report.venues.okx = on; w.report.trade_accounts.push(row("okx")); }, left: (w) => { cut(w); w.report.venues = { okx: on }; } };
+    for (const id0 of ["okx__a2", "okx"]) for (const [how, move] of Object.entries(MOVE)) for (const late of [false, true]) for (const act of ["keep", "close", "pause", "pauseClose"]) { if (id0 === "okx" && how === "other") continue;
+      const w = setup(id0, id0, env, {}), S = w.S, isStop = /^pause/.test(act); w.report.can_flatten = true; if (act === "close") w.me().account = w.report.account.venues[id0] = { ok: false, error: "x" };   // 讀不到部位:框有兩顆,〔平倉並解除〕也在
+      w.$("del-scrim").hidden = false; S.tab = id0 === "okx" ? "set" : "over"; const n = w.boxes.length; if (isStop) w.run("trAcctPause")(null, { id: id0, name: "x", venue: "okx" }); else w.run("trUnbind")(null, id0); const b = w.boxes[n]; if (!b) { bad.push([id0, how, act, "沒有框"]); continue; }
+      const was = S.api.tradeStatus; if (late) S.api.tradeStatus = async () => { move(w); return was(); }; else move(w);
+      const go = act === "keep" || act === "pause" ? b.onOk : b.alt && b.alt.onOk; if (!go) { bad.push([id0, how, act, "沒有這顆", b.title]); continue; }
+      go(); await w.tick(); await w.tick(); const sent = w.sent.filter((x) => SEEN.includes(x[0])), told = S.alertText || "", told2 = ((S.acctErrs || {})[""] || {}).text || "";
+      const stay = how === "same" || (isStop && late) || (isStop && how === "left" && id0 === "okx");   // 暫停不等重讀:帶著帳戶送,機器自己認;剩下的就是它自己的照送
+      if (stay ? sent.length !== 1 || sent[0][1].account !== id0 || told : sent.length || !/macct\.(changed|rej\.gone)/.test(S.tab === "set" ? told2 : told) || (S.tab === "set" ? told : told2) || S.unbinding || S.ub) bad.push([id0, how, late, act, sent, told, !!S.unbinding, !!S.ub]); }
+    eq(env + " 框開著時帳戶不在了、或變回一個帳戶:暫停、平倉、解除都不送到剩下的那個", bad, []); }
   console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);
 })().catch((e) => { console.log("FAIL  " + e.stack); process.exit(1); });

@@ -89,9 +89,9 @@ process.on("exit", (c) => { if (!done && c === 0) { console.log("FAIL  測試沒
     vm.runInContext("function trUnit() { return UNIT; } function trEquity() { return EQ; }", ctx);
     vm.runInContext("var delCtx = null;\n" + (src.match(/^const TR_CF = [^\n]*\n/m) || [""])[0].replace(/^const /, "var "), ctx);
     vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0;\n"
-      + ["trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trHead", "trFmt", "trMoneyInto", "trReport", "trContracts", "trStored", "trBase", "trBaseMoved", "trAcctColHere", "trColHere", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames", "trListNames", "trDisplay", "trPickOff", "trPickBtn", "trVenueId", "trVenueLabel",
+      + ["trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trHead", "trAmtCol", "trFmt", "trMoneyInto", "trReport", "trContracts", "trStored", "trBase", "trBaseMoved", "trAcctColHere", "trColHere", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames", "trListNames", "trDisplay", "trPickOff", "trPickBtn", "trVenueId", "trVenueLabel",
         "trStratName", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty", "trCtRollTag", "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trZoneLabel", "trZoneUnit", "trFxView", "trZoneSum",
-        "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy", "trNoVenueYet", "trPaintPosCell", "trAmountTable", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trTwNamesWant", "trTwName", "trTwNameEl", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trCtCloseTag", "trCfOpen", "trCfBookBad", "trCfStates", "trCfHolds", "trCfWaitReduce", "trCfWaitTarget", "trMarks", "trCfQty", "trCfRows", "trTwClosedKeys", "trCfTick", "trPvRequest", "trLivePositions", "trBook", "trGateSide", "trTradesSym", "trVenueKind", "poPartStates", "trTwBroker", "trTxfPrice", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map((n) => cutF(src, n)).join("\n"), ctx);
+        "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy", "trNoVenueYet", "trPaintPosCell", "trAmountTable", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trTwNamesWant", "trTwName", "trTwNameEl", "trGoStartKey", "trCfgGoKey", "trGoAcctKey", "trWholeReport", "trWholeSt", "trCfgCxDraft", "trTradableFunded", "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trCtCloseTag", "trCfOpen", "trCfBookBad", "trCfStates", "trCfHolds", "trCfWaitReduce", "trCfWaitTarget", "trMarks", "trCfQty", "trCfRows", "trTwClosedKeys", "trCfTick", "trPvRequest", "trLivePositions", "trBook", "trGateSide", "trTradesSym", "trVenueKind", "poPartStates", "trTwBroker", "trTxfPrice", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map((n) => cutF(src, n)).join("\n"), ctx);
     const V = { credentials: true, pair: true, order: true, account: true };
     const paint = (price, unit = "TWD", eq = 2000000, mixed = false, venues = { capital: V }) => {
       vm.runInContext("TR_TXF.price = " + J(price) + "; UNIT = " + J(unit) + "; EQ = " + J(eq), ctx);
@@ -108,18 +108,18 @@ process.on("exit", (c) => { if (!done && c === 0) { console.log("FAIL  測試沒
     };
     const q = paint(20000);
     /* 2 口 × 部位 0.5 = 1 口(目標部位是口數,units spec §3.3);名目 1 × 200 點值 × 20,000 點 = 4,000,000 TWD 放 title。
-       全是口數列也出合計(推翻 desktop-10-08 #4,units spec §5 電腦版 #4):名目 ≈ 8,000,000 TWD · 淨值 4.00×(綁群益、帳戶幣 TWD) */
-    ok("有報價:部位寫「多 1」(口數 × 訊號,數字不帶號),名目進數字的 title;只有一區 → 單位回欄頭「口」、不畫區標題;合計 ≈ 名目 TWD + 淨值倍數",
+       整欄都是口數:欄名是「口數」,名目換得出來就畫合計(≈ 8,000,000 TWD),「—」與 0 不畫 */
+    ok("有報價:部位寫「多 1」(口數 × 訊號,數字不帶號),名目進數字的 title;只有一區 → 欄名「口數」、部位欄帶單位、不畫區標題;合計 ≈ 名目 TWD",
       q.tgt === "1" && q.dir === "dir buy" && q.tgtTip === 'tr.lotsNotionalTip {"amt":"4,000,000"}' && q.totHidden === false && q.tot === 'tr.total≈ 8,000,000TWD'
-      && q.ths.includes("tr.colUnit " + JSON.stringify({ label: "tr.col.amount", unit: "tr.lotsUnit" })) && q.ths.includes("tr.colUnit " + JSON.stringify({ label: "tr.col.pos", unit: "tr.lotsUnit" })) && q.grps.length === 0 && !q.units, J(q));
+      && q.ths[2] === "tr.lotsAria" && q.ths.includes("tr.colUnit " + JSON.stringify({ label: "tr.col.pos", unit: "tr.lotsUnit" })) && q.grps.length === 0 && !q.units, J(q));
     const n = paint(null);
-    ok("沒有報價(離線 / api 錯):目標口數照畫(不靠報價)、title 空;合計「—」、不出倍數,不壞畫面", n.tgt === "1" && n.tgtTip === "" && n.tot === "tr.total—" && !n.totHidden, J(n));
+    ok("沒有報價(離線 / api 錯):目標口數照畫(不靠報價)、title 空;不畫合計,不壞畫面", n.tgt === "1" && n.tgtTip === "" && n.tot === "tr.total—" && n.totHidden === true, J(n));
     const f = paint(20000, "USDT", null);
     ok("R2-S2:讀帳失敗(帳戶幣退成 USDT、沒有淨值)→ 合計照標 TWD(口數區的名目),倍數不跨幣別相除(不出)", f.tot === "tr.total≈ 8,000,000TWD" && f.tgt === "1", J(f));
     const m1 = paint(20000, "USDT", null, true), m2 = paint(20000, "TWD", 2000000, true), m0 = paint(20000, "USDT", null, true, {});
     // 金額的幣別 spec §4.1、§4.2:合計只加會下單的列、各幣並列、不讀匯率
     ok("混列(台指期 + 加密)= 兩區:區標題「台指期(口)」與 USDT;沒綁帳戶、沒有匯率(沒登入)→ 兩段並列「500 USDT + ≈ 8,000,000 TWD」,不換算、不相加",
-      m0.tot === "tr.total500USDT+≈ 8,000,000TWD" && J(m0.grps.map((g) => g[0])) === J(["USDT", "tr.grpLots"]) && !m0.ths.some((h) => /TWD|USDT|lotsUnit/.test(h)), J(m0));
+      m0.totHidden === false && m0.tot === "tr.total500USDT+≈ 8,000,000TWD" && J(m0.grps.map((g) => g[0])) === J(["USDT", "tr.grpLots"]) && !m0.ths.some((h) => /TWD|USDT|lotsUnit/.test(h)), J(m0));
     ok("混列、綁群益:BTC 那列群益不交易(§4.1 ④)→ 不計入,合計只有「≈ 8,000,000 TWD」一段;沒有匯率也照出;區標題不掛倍數、一列的區不出小計",
       m1.tot === "tr.total≈ 8,000,000TWD" && J(m2.grps[0]) === J(["tr.grpLots", "", "", ""]) && J(m2.grps[1]) === J(["USDT", "", "", ""]) && m2.tot === "tr.total≈ 8,000,000TWD", J([m1.tot, m2.grps, m2.tot]));
     { ctx.TR_BAGS = { cloud: { st: { cloud: { fx_rates: { USDT: 1, USD: 1, TWD: 32 }, currency: "USD" } } } };

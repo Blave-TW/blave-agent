@@ -1412,6 +1412,7 @@ html.ws-sc .side-rail { flex: 1 1 auto; }
 /* 解除綁定框的部位清單(原為解除暫停框,ux-order-1-4-5 §3.3):小標「HH:mm 讀到的部位」、標的等寬 + 多空上色 */
 .del-body.lines p.cf-sub { margin: var(--space-12) 0 var(--space-4); font-size: 12px; line-height: 1.6; color: var(--ink-3); }
 .cf-row dt.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+.cf-rows.ub dt .sname { color: var(--ink); }   /* 富邦的商品名(大台、小台、微台):跟代號同一個深淺 */
 .cf-row dt .side { margin-left: var(--space-8); font-family: var(--font-sans); font-size: 12px; }
 .cf-row dt .side.buy { color: var(--color-greenText); }
 .cf-row dt .side.sell { color: var(--color-redText); }

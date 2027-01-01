@@ -111,6 +111,10 @@ app.whenReady().then(async () => {
     const cx = cr.left + cr.width / 2, cy = cr.top + cr.height / 2, hitAt = (dx, dy) => { const e = document.elementFromPoint(cx + dx, cy + dy); return !!e && (e === cb || cb.contains(e)); };
     const closeBtn = { label: cb.getAttribute("aria-label"), size: cr.width + "x" + cr.height, hit: [[0, 0], [21, 0], [-21, 0], [0, 21], [0, -21]].every(([dx, dy]) => hitAt(dx, dy)), below: hitAt(0, hr.bottom - cy + 1),
       inHead: cr.bottom + 6 <= hr.bottom && cr.bottom + 6 <= pr.top, alignH5: Math.abs(cy - (() => { const h = document.querySelector(".bw-head h5").getBoundingClientRect(); return h.top + h.height / 2; })()) };
+    brSync(); const h5 = document.querySelector(".bw-head h5").getBoundingClientRect(), tr = $("tr"), hid = tr.hidden, up = ["po", "rp", "main-empty"].map((i) => [$(i), $(i).hidden]); up.forEach(([n]) => { n.hidden = true; }); tr.hidden = false;
+    const trH = $("tr-h").getBoundingClientRect(); tr.hidden = hid; up.forEach(([n, was]) => { n.hidden = was; });
+    closeBtn.title = Math.round(h5.top + h5.height / 2) - Math.round(trH.top + trH.height / 2);
+    closeBtn.view = brLastBounds === JSON.stringify({ x: Math.round(pr.left), y: Math.round(pr.top), width: Math.round(pr.width), height: Math.round(pr.height) }) && pr.top >= hr.bottom;
     cb.focus(); BR.sig = null; brPaintOverlay();
     closeBtn.refocus = document.activeElement === document.querySelector(".bw-head .bw-close") && document.activeElement !== cb;
     document.querySelector(".bw-head .bw-close").click();
@@ -127,6 +131,7 @@ app.whenReady().then(async () => {
   ok("這一輪的頁開在中欄時,聊天卡頭沒有文字鈕(「收回」拿掉了)", r4.headBtns === 0);
   ok("中欄 ✕:牆與單頁都有、aria-label「關閉」、視覺 32×32、對齊 h5 那一行", r.wallClose && r4.closeBtn.label === "關閉" && r4.closeBtn.size === "32x32" && r4.closeBtn.alignH5 <= 1);
   ok("中欄 ✕:熱區 44(elementFromPoint 實測)、標題列下緣以下打不到、不伸進頁面框(原生 view)", r4.closeBtn.hit && !r4.closeBtn.below && r4.closeBtn.inHead);
+  ok("瀏覽器頁的頁名跟其他頁同一個高度;頁面(原生 view)的位置跟著標題列下緣、不重疊", Math.abs(r4.closeBtn.title) <= 1 && r4.closeBtn.view === true);
   ok("中欄 ✕:重畫後焦點放回新的 ✕;按了只收展開層(分頁還在)", r4.closeBtn.refocus && r4.closeBtn.closed);
   const r5 = await js(`(() => {
     window.__ev({ type: "block_open" }); const b = BR.cur;

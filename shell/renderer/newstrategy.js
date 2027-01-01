@@ -156,7 +156,7 @@ async function nsSend() {
    殼與送出流程同上面的新增策略框:nsGate 閘門、送出中停用、inert、trapTab、Esc 由 app.js escTop 收、送出失敗框留著。
    渠道表 INS_CH 與送出那句的組法 insMsg 在 inspiration.js ── */
 const IDEA = { sending: false, opener: null, fail: false, from: "welcome", mkt: "any", ch: [], signed: false };
-const IDEA_FROM = ["welcome", "lib_head", "lib_empty", "ins", "ns"];
+const IDEA_FROM = ["welcome", "lib_empty", "ins", "ns"];
 const IDEA_KEY = "ws_idea_ch", IDEA_ACCT = "ws_idea_acct";   // 上次勾的渠道;提醒過會帶著帳號的渠道
 const IDEA_MKT_KEYS = { crypto: "idea.mkt.crypto", tw: "idea.mkt.tw", txf: "idea.mkt.txf", us: "idea.mkt.us" };
 const ideaGet = (k) => { try { return localStorage.getItem(k); } catch (_) { return null; } };

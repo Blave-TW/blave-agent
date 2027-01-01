@@ -34,7 +34,7 @@ const ctx = vm.createContext({ document: { createElement: node, createElementNS:
 vm.runInContext("function trUnit() { return 'USDT'; } function trCcy() { return 'USDT'; } function trEquity() { return 10000; } function trSendError(res) { return 'rejected:' + (res && res.error); } function trKindOf() { return 'rejected'; } function trErrText(S, acct, res) { return trSendError(res); }", ctx);
 const pure = block("/* ── 純邏輯(", "/* ── 純邏輯到此") + block("/* ── 視角純邏輯(", "/* ── 視角純邏輯到此");
 const consts = ["TR_CF", "TR_CHANGED_ARM_MS"].map((n) => (new RegExp("^const " + n + " = [^\\n]*\\n", "m").exec(src) || [""])[0].replace(/^const /, "var ")).join("");
-vm.runInContext(pure.replace(/^const /gm, "var ") + "\n" + consts + "var trTipSeq = 0, psMode = 'amounts', psToAmt = false;\n" + ["trEl", "trFmt", "trFmt2", "trFmtPrice", "trReport", "trContracts", "trStored", "trBase", "trBaseMoved", "trAcctColHere", "trColHere", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames",
+vm.runInContext(pure.replace(/^const /gm, "var ") + "\n" + consts + "var trTipSeq = 0, psMode = 'amounts', psToAmt = false;\n" + ["trEl", "trFmt", "trFmt2", "trFmtPrice", "trReport", "trContracts", "trStored", "trBase", "trPoAcctHere", "trPoCol", "trPoHolds", "trBaseMoved", "trAcctColHere", "trColHere", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames",
   "trListNames", "trDisplay", "trPickOff", "trVenueId", "trVenueLabel", "trVenueKind", "trTwBroker", "trTwNamesWant", "trTwName", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty",
   "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trZoneLabel", "trZoneUnit", "trFxView", "trZoneSum", "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy",
   "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trCtCloseTag", "trNotOwner", "trPoElsewhere", "trPoSameAcct", "trCfOpen", "trLivePositions", "trBook", "poPartStates", "trTxfPrice", "trGateSide", "trTradesSym", "trSentBeforeOf", "trSentPrior", "trSentRepOf", "trWith", "trIsPaper", "trCfPaperOnly",
@@ -188,6 +188,17 @@ const draft = (o) => Object.assign({ picked: ["btc", "tw", "n5"], edits: { n5: 2
     await f.box.onOk(); await tick();
     const am = sends.filter((x) => x.cmd === "amounts");
     ok("② …按儲存:照 trCtSteps 送(contracts 帶著新合約)", am.length >= 1 && J(am[am.length - 1].args.contracts || {}).indexOf("MXF") >= 0, J(am)); }
+  // 沒有持倉可列(標的表是空的)、改列「策略 原 → 新」時:同一支只寫一次,換過的合約接在同一列後面
+  { const swap = (o) => { const S = bag(Object.assign({ edits: {}, list: [{ name: "fut", displayName: "FUT", hasBacktest: true, symbol: "TXF" }], amounts: { fut: 2 }, states: {},
+      rep: { config: { amounts: { btc: 500, tw: 100000, fut: 2 }, contracts: { fut: "TXF" } }, can_switch_contract: true } }, o)); S.ct.edits.fut = "TMF"; S.edits.fut = 40; return S; };
+    const shown = (f) => { const out = []; (function walk(n, off) { if (!n || !n.tag) return; const h = off || n.hidden === true; if (!h && /^cf-row( |$)/.test(n.className)) out.push(n.textContent); n.kids.forEach((k) => walk(k, h)); })(f.box.extra, false); return out.filter((x) => /FUT/.test(x)); };
+    const S1 = swap(); S1.st.report.account.venues = {}; S1.st.report.last_reconcile = null; const one = shown(open());
+    ok("② 換合約、標的表沒有列:只有一列「FUT 大台 2 → 微台 40」,表下不再重複", one.length === 1 && /^FUT2→40/.test(one[0]) && /tr\.txfProd\.txf→tr\.txfProd\.tmf/.test(one[0]), J(one));
+    // 兩支都換合約、只有一支口數有變:有變的併進上面那一列,另一支照舊列在表下
+    const S2 = swap({ list: ["fut", "keep"].map((name) => ({ name, displayName: name === "fut" ? "FUT" : "FUTKEEP", hasBacktest: true, symbol: "TXF" })), amounts: { fut: 2, keep: 3 },
+      rep: { config: { amounts: { btc: 500, tw: 100000, fut: 2, keep: 3 }, contracts: { fut: "TXF", keep: "TXF" } }, can_switch_contract: true } });
+    S2.ct.edits.keep = "TMF"; S2.st.report.account.venues = {}; S2.st.report.last_reconcile = null; const two = shown(open());
+    ok("② …另一支口數沒變:照舊列在表下,兩支各一列", two.length === 2 && two.filter((x) => /^FUT2→40/.test(x)).length === 1 && two.filter((x) => /^FUTKEEP3tr/.test(x)).length === 1, J(two)); }
   // ── 多帳戶 F 第八刀:雲端視角存那個帳戶那一欄(真的跑 trCfOpen 的 onOk;trSend、trPoAcct 用原文)
   { vm.runInContext(cutF("trPoAcct") + "\n" + "function trSaveStarts() { return null; }\n" + /const TR_START_CMDS = [^\n]*\n/.exec(src)[0].replace("const", "var") + cutF("trSend") + "\nvar TR_BURST_MS = 30000, TR_BURST_MAX_MS = 90000;\n" + cutF("trBurstBump") + "\nvar MACCT_EV = []; function trackEvent(e, p) { MACCT_EV.push([e, p]); }", ctx);
     const D = require(path.join(__dirname, "..", "shell", "daemon.js"));

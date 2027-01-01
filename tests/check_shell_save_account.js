@@ -129,6 +129,10 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
       ok(env + ":…按還原 → 回到上一次的金額、還是同一個帳戶;之後改的存到畫面上那個", v === "200" && at === A2 && !!al && al.allocations.btc[A2] === 800 && al.allocations.btc.binance === 500, [v, at, p.amounts()]); }
     for (const to of ["binance", "okx__a3"]) { const p = page(env); p.type("700"); p.leave(); derive(p); await p.poll(); p.w.run("trSetScope")(to); const q = p.box() && p.box().title, kept = p.S.edits.btc; await p.press(); const cleared = J(p.S.edits); p.back(); await p.poll();
       ok(env + ":清單讀不到、有草稿時換到 " + to + " → 先問、名字是原本那個;答應才丟,清單回來也留在換過去的", q === 'macct.switchTitle{"name":"okx__a2"}' && kept === 700 && cleared === "{}" && p.w.run("trPoAcctHere()") === to, [q, kept, cleared, p.w.run("trPoAcctHere()")]); }
+    { // 回報整份沒帶帳戶清單:選著的帳戶本來就在,會不會下單照整機;清單在、但還沒有剛新增的那個 → 不會
+      const on = async (at, fresh, prep) => { const p = page(env); await p.poll(); if (prep) prep(p); if (at) { p.S.poAcct = at; p.S.poNew = fresh ? at : null; p.S.poSeen = null; } await p.poll(); return p.w.run("trPoFires()"); };
+      const got = [await on(null, false, null), await on(null, false, derive), await on("okx__a9", true, null), await on("okx__a9", true, derive)];
+      ok(env + ":清單讀不到 → 會不會下單照整機寫;只有剛新增、清單裡還沒有的帳戶當還沒連上", J(got) === "[true,true,false,true]", got); }
     { const p = page(env); p.type("700"); p.leave(); derive(p); await p.poll(); p.back(); p.drop(A2); await p.poll();
       ok(env + ":清單讀回來、帳戶真的不在了 → 照舊丟草稿、講一句", clean(p.S) && p.bar() === GONE && p.w.run("trPoAcctHere()") === "binance", [p.S.edits, p.bar()]); }
     { const p = page(env, { a2: 0 }); p.type("700"); p.leave(); p.save().click(); derive(p); await p.box().choices.find((x) => x.id === "wait").onOk(); await p.w.tick();
@@ -176,9 +180,9 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
   for (const single of [true, false]) {
     const tag = single ? "(單帳戶)" : "(多帳戶)", open = async (o) => { const p = page("cloud", Object.assign({ single, at: single ? null : A2 }, o)); p.w.st.cloud.epoch = 1; await p.poll(); return p; };
     { const p = await open(); p.type("700"); p.leave(); swap(p); await p.poll(); const v = p.cell().value, dirty = !!p.save() && p.bar() !== "";
-      ok("雲端換人" + tag + ":只有草稿 → 清掉,表照新的這個人畫", clean(p.S) && J(p.S.bad) === "{}" && v === (single ? "500" : "200") && !dirty, [p.S.edits, p.S.raw, v, p.bar()]); }
+      ok("雲端換人" + tag + ":只有草稿 → 清掉,表照新的這個人畫(上一個人選的帳戶不沿用,從第一個開始)", clean(p.S) && J(p.S.bad) === "{}" && v === "500" && !dirty, [p.S.edits, p.S.raw, v, p.bar()]); }
     { const p = await open(); p.type("700"); swap(p); await p.poll(); const v = p.cell().value; p.leave();
-      ok("雲端換人" + tag + ":游標還在格子裡 → 也清掉,離開那一格不會寫回來", clean(p.S) && v === (single ? "500" : "200"), [p.S.edits, p.S.raw, v]); }
+      ok("雲端換人" + tag + ":游標還在格子裡 → 也清掉,離開那一格不會寫回來", clean(p.S) && v === "500", [p.S.edits, p.S.raw, v]); }
     { const p = await open(); p.type("7x"); p.leave(); const bad = J(p.S.bad); swap(p); await p.poll();
       ok("雲端換人" + tag + ":上一個人打壞的那一格不留", bad !== "{}" && J(p.S.bad) === "{}" && clean(p.S), [bad, p.S.bad, p.S.raw]); }
     for (const polled of [false, true]) { const p = await open(); p.type("700"); p.leave(); p.save().click(); const had = !!p.box(); swap(p); if (polled) await p.poll(); const off = p.w.$("del-ok").disabled, said = p.w.$("del-body").textContent.includes(SIGNIN); const b = p.box(); p.w.run("delClose()"); await b.onOk(); await p.w.tick(); const bar = p.bar(); await p.poll();
@@ -306,7 +310,7 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
     const q = page("cloud", { a2: 0 }); q.type("700"); q.leave(); q.w.run("(i) => { document.activeElement = i; }")(null); q.save().click(); ok("…一般開的「啟動」框沒有這 600 毫秒", !!q.box().choices && !q.box().armMs); }
   // 回條晚到:換了主機、在新主機又存同一個帳戶,上一台那筆的回條才回來 → 不准寫進新這一筆(新的被拒之後會拿上一台的金額當底稿)
   for (const single of [true, false]) { const p = page("cloud", { hold: ["amounts"], single, at: single ? null : undefined }), blur = () => p.w.run("(i) => { document.activeElement = i; }")(null); p.w.st.cloud.epoch = 1; p.w.st.cloud.code = "OK"; await p.poll();
-    p.type("999"); p.leave(); blur(); p.save().click(); p.press(); await p.w.tick(); const c = p.w.report.config; p.w.st.cloud.team_host = { role: "member", owner_uid: 5, owner_name: "X", team_config_version: "ab" }; c.amounts = { btc: 3000, tw: 40000 }; if (!single) c.allocations = { btc: { binance: 3000, [A2]: 1000, okx__a3: 0 }, tw: { binance: 40000, [A2]: 0, okx__a3: 0 } }; await p.poll();
+    p.type("999"); p.leave(); blur(); p.save().click(); p.press(); await p.w.tick(); const c = p.w.report.config; p.w.st.cloud.team_host = { role: "member", owner_uid: 5, owner_name: "X", team_config_version: "ab" }; c.amounts = { btc: 3000, tw: 40000 }; if (!single) c.allocations = { btc: { binance: 3000, [A2]: 1000, okx__a3: 0 }, tw: { binance: 40000, [A2]: 0, okx__a3: 0 } }; await p.poll(); if (!single) { p.S.poAcct = A2; p.paint(); }
     p.type("1500"); p.leave(); blur(); p.save().click(); p.press(); await p.w.tick(); p.w.held[0].go(); await p.w.tick(); p.w.held[1].go(NO); await p.w.tick(); const f = p.S.allocInflight; p.S.save = null; p.S.edits = {}; p.S.sig.cfg = null; p.paint(); const v = p.cell().value.replace(/,/g, "");
     p.type("123", "tw"); p.leave(); blur(); p.save().click(); p.press(); await p.w.tick(); const h = p.w.held[2], sent = h && (single ? h.args.amounts.btc : h.args.allocations.btc[A2]), want = single ? 3000 : 1000;
     ok("換主機" + (single ? "(單帳戶)" : "(多帳戶)") + ":上一台的回條在新這一筆等回覆時才到、新這一筆被拒 → 底稿是新這台的,存別支不帶上一台的金額", !f && v === String(want) && sent === want, [f, v, sent]); }
@@ -359,6 +363,13 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
       { const ct = (own) => { const p = desk(env, order, "fubon", (r, id) => { if (!own) r.trade_accounts.find((a) => a.id === id("fubon")).last_reconcile.ledger = {}; }); p.S.ct.edits = { mxf: "TMF" }; return p.w.run("trCtCloseTag")("mxf", { txf: 1, mxf: 10, tmf: 3 }, { txf: 1, mxf: 2, tmf: 3 }); };
         ok(who + "fubon:換合約要不要標舊合約平倉,看它自己的帳", /ct\.tagClose/.test(ct(true) || "") && ct(false) === null, [ct(true), ct(false)]); }
       { const p = desk(env, order, "kucoin"); p.S.poAcct = p.S.poNew = "okx__a9"; p.S.poSeen = null; p.S.sig = {}; p.paint(); const got = see(p, { btc: "500" }); ok(who + "剛新增、回報還沒帶到的帳戶 → 不列別的帳戶的單", !got.rows.some((x) => /tr\.cf\.(buy|sell)/.test(x)), got); }
+      { // 草稿列那句跟框一致:原本的帳戶在跑時照寫,剛新增、回報還沒帶到的不寫、框是儲存金額
+        const draft = (fresh) => { const p = desk(env, order, order[0], (r) => { ["btc", "txf"].forEach((n) => { delete r.config.allocations[n]; delete r.config.exchanges[n]; }); }); if (fresh) { p.S.poAcct = p.S.poNew = "okx__a9"; p.S.poSeen = null; p.S.sig = {}; p.paint(); }
+          const n = order[0] === "fubon" && !fresh ? "txf" : "btc", all = p.w.$("po-cfg").all(); return [all.some((x) => x.textContent === "po.unsaved"), all.some((x) => x.textContent === "po.willOrder"), see(p, { [n]: "2" }).title]; };
+        const old = draft(false), fresh = draft(true); ok(who + "還沒存的草稿列:在跑的帳戶寫「存了就會下單」、剛新增還沒回報的不寫,都跟框的標題一致", J(old) === J([true, true, "tr.cf.titleFire"]) && J(fresh) === J([true, false, "tr.cf.title"]), [old, fresh]); }
+      { // 訊號暫停那句看它自己的那一列
+        const said = (on) => desk(env, order, "kucoin", (r, id) => { r.signals_frozen = null; r.trade_accounts.forEach((a) => { a.signals_frozen = a.id === id(on) ? { since: 1, pending: [] } : null; }); }).w.$("po-cfg").all().some((x) => x.textContent === "po.signalsPaused");
+        ok(who + "kucoin:「訊號暫停更新」看它自己那一列,不看整台的", said("kucoin") === true && said("paper") === false, [said("kucoin"), said("paper")]); }
     } }
   done = true; console.log(red ? red + " FAIL" : "ALL PASS"); process.exit(red ? 1 : 0);
 })().catch((e) => { console.log("FAIL  " + (e && e.stack)); process.exit(1); });

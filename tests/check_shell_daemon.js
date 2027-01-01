@@ -63,7 +63,8 @@ const host = createDaemonHost({ python: PY, script: path.join(ROOT, "runtime", "
       && !argsOk("amounts", { allocations: null, wait_account: "binance" }) && !argsOk("amounts", { allocations: { trend: null }, wait_account: "binance" })
       && !argsOk("amounts", { allocations: { trend: { binance: 1 } }, wait_account: "binance", if_idle: true }));
     t("resume／resume_wait 收 accounts(1–32、不重複);halt、close_all 收一個 account;book_account_confirm 收 account 或 venue",
-      argsOk("resume", { accounts: ["okx__a2"] }) && argsOk("resume_wait", { accounts: ["binance", "okx__a2"] }) && !argsOk("resume", { accounts: [] }) && !argsOk("resume", { accounts: ["a", "a"] })
+      ["resume", "resume_wait"].every((c) => argsOk(c, { accounts: ["okx__a2"], alone: true }) && !argsOk(c, { alone: true }) && !argsOk(c, { accounts: ["okx__a2"], alone: false }) && !argsOk(c, { accounts: ["okx__a2"], alone: true, strategies: ["a"] }) && !argsOk(c, { accounts: ["binance", "okx__a2"], alone: true })) && !argsOk("halt", { account: "okx__a2", alone: true })
+      && argsOk("resume", { accounts: ["okx__a2"] }) && argsOk("resume_wait", { accounts: ["binance", "okx__a2"] }) && !argsOk("resume", { accounts: [] }) && !argsOk("resume", { accounts: ["a", "a"] })
       && !argsOk("resume", { account: "okx__a2" }) && argsOk("halt", { account: "okx__a2", reason: "desktop ui" }) && !argsOk("halt", { account: "x y" })
       && argsOk("close_all", {}) && argsOk("close_all", { account: "okx__a2" }) && !argsOk("close_all", { accounts: ["okx__a2"] })
       && argsOk("book_account_confirm", { account: "okx__a2", same: true }) && argsOk("book_account_confirm", { venue: "okx", same: false })
@@ -189,6 +190,8 @@ const host = createDaemonHost({ python: PY, script: path.join(ROOT, "runtime", "
     const h2 = createDaemonHost({ python: process.execPath, script: fake, base: B2, workspace: W2, env: { PATH: process.env.PATH } }), uf = path.join(S2, "ui_events.jsonl"), rep = path.join(S2, "local_status.json");
     const report = (ids) => fs.writeFileSync(rep, JSON.stringify({ venues: Object.fromEntries(ids.map((v) => [v, { credentials: true }])) }));
     const did = async (cmd, args, says_, opt) => { try { fs.unlinkSync(uf); } catch (_) {} fs.writeFileSync(says, says_); await h2.send(cmd, args, opt); return JSON.stringify(h2.events({ days: 1 }).map((e) => [e.type, e.account || "", ...(e.account ? [e.venue] : [])])); };
+    fs.writeFileSync(rep, JSON.stringify({ venues: {}, daemon: { add_brokers: ["fubon", "sinopac"] } }));
+    t("〔新增帳戶〕能列哪幾家期貨商(daemon.add_brokers):回報原樣交給畫面", JSON.stringify(h2.status().report.daemon.add_brokers) === '["fubon","sinopac"]');
     report(["okx", "okx__a2"]); h2.start(); const A2 = ["okx__a2", "okx"];
     t("事件帶帳戶:暫停、平倉照 args.account;整台的不帶", await did("halt", { account: "okx__a2" }, "halted account=okx__a2") === JSON.stringify([["halt", ...A2]]) && await did("close_all", { account: "okx__a2" }, "close_all=started") === JSON.stringify([["halt_close", ...A2]])
       && await did("halt", {}, "halted", { by: "phone" }) === '[["halt",""]]' && h2.events({ days: 1 })[0].by === "phone");
@@ -198,7 +201,7 @@ const host = createDaemonHost({ python: PY, script: path.join(ROOT, "runtime", "
     for (const [c, w] of [["resume", "resumed"], ["resume_wait", "resumed_wait"]]) {
       const two = { accounts: ["okx", "okx__a2"] };
       t(c + " 點名帳戶:每個啟動到的各一筆,略過的不記;沒有一個啟動、held(先問帳本)不記", await did(c, two, w + " accounts=okx,okx__a2") === JSON.stringify([[c, "okx", "okx"], [c, ...A2]]) && await did(c, two, w + " accounts=okx__a2 (none paused)") === JSON.stringify([[c, ...A2]])
-        && await did(c, two, "resumed accounts= (skipped okx,okx__a2: no reconciler)") === "[]" && await did(c, two, "held: okx await book_account_confirm") === "[]" && await did(c, {}, "held: okx awaits book_account_confirm") === "[]");
+        && await did(c, two, "resumed accounts= (skipped okx,okx__a2: no reconciler)") === "[]" && await did(c, { accounts: ["okx__a2"], alone: true }, w + " accounts=okx__a2; reconciler restarted") === JSON.stringify([[c, ...A2]]) && await did(c, { accounts: ["okx__a2"], alone: true }, "reconciler restarted; held: okx__a2 START_FAILED") === JSON.stringify([[c, ...A2]]) && await did(c, two, "held: okx await book_account_confirm") === "[]" && await did(c, {}, "held: okx awaits book_account_confirm") === "[]");
       t(c + " 整台:一筆、不帶帳戶(結果的 accounts= 只是順便解掉的那幾個)", await did(c, {}, w + " accounts=okx__a2 kept=okx; reconciler already running") === JSON.stringify([[c, ""]]) && await did(c, two, "看不懂") === JSON.stringify([[c, "okx", "okx"], [c, ...A2]]));
     }
     t("綁定的 account 可以是 new:不當帳戶記", await did("credentials", { env: { OKX_API_KEY: "k-123456", OKX_SECRET_KEY: "s-123456", OKX_PASSPHRASE: "p-123456" }, venue: "okx", account: "new" }, "ok", { trusted: true }) === '[["venue_connected",""]]' && !/new/.test(fs.readFileSync(uf, "utf8")));

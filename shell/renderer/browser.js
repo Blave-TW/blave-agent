@@ -859,7 +859,13 @@ async function brSetPaint(box) {
   sw.addEventListener("click", async () => { const on = sw.getAttribute("aria-checked") !== "true"; const r = await window.blave.browserPrefsSet({ enabled: on }); const v = !!(r && r.enabled); sw.classList.toggle("off", !v); sw.setAttribute("aria-checked", v ? "true" : "false"); if (typeof tvPrefs === "function") tvPrefs(); if (typeof libIdeaSync === "function") libIdeaSync(); });
   row.append(sw);
   const clr = brEl("button", "btn-quiet", t("br.set.clear")); clr.type = "button";
-  clr.addEventListener("click", async () => { const ok = await window.blave.browserClear(); if (ok) BR_FAVS.clear(); clr.textContent = t(ok ? "br.set.cleared" : "br.set.busy"); srSay(clr.textContent); setTimeout(() => { if (clr.isConnected) clr.textContent = t("br.set.clear"); }, 2500); });
+  const clrSay = (k) => { clr.textContent = t(k); srSay(clr.textContent); setTimeout(() => { if (clr.isConnected) clr.textContent = t("br.set.clear"); }, 2500); };
+  // 先問一次。對話進行中不開框,鈕上直接講;框開著時才開始的對話由主行程擋(browser-clear 回 false),同一句
+  clr.addEventListener("click", () => {
+    if (busyOn()) { clrSay("br.set.busy"); return; }
+    confirmBox({ title: t("br.clr.title"), lines: [t("br.clr.body")], ok: t("br.clr.ok"), opener: clr,
+      onOk: async () => { const ok = await window.blave.browserClear(); if (ok) BR_FAVS.clear(); clrSay(ok ? "br.set.cleared" : "br.set.busy"); } });
+  });
   const sub = brEl("p", "priv-lead br-set-sub", t("br.set.sub"));
   box.append(row, sub, clr);
 }

@@ -51,6 +51,7 @@
   /* 綠的那一對(= web main.css 的 greenLight / greenBlack)——報告區塊與版本頁的正向 badge 用 */
   --color-greenLight: #d6eee1;
   --color-greenBlack: #227449;
+  --color-greenDark: #278655;
   /* categorical data(多序列、非交易語意;canon › Color › Categorical data)——指標線用 */
   --color-data-1: #ff9960;     /* = --color-primary,主序列 */
   --color-data-2: #5b7a9e;     /* 暖鋼藍 */
@@ -157,6 +158,7 @@
   /* in-app 功能動作鈕(canon › Interaction states › 橘的邊界):中性反白,不用橘 */
   --control-fill: var(--color-black);
   --control-fill-text: var(--color-pureWhite);
+  --control-fill-go: var(--color-green);   /* 實心鈕上的啟動圖示 */
   --ink-on-primary: var(--color-black);   /* 橘底一律墨字(canon › Color › Brand):更新膠囊 */
   --focus-ring: var(--color-black);
   /* canon › Arrow link(歡迎頁①策略卡的 CTA):字色與 hover 字色,值同 web main.css */
@@ -229,6 +231,7 @@
   --chart-zone-alpha: 0.07;
   --control-fill: var(--color-darkText);
   --control-fill-text: var(--color-darkBody);
+  --control-fill-go: var(--color-greenDark);
   --ink-on-primary: var(--color-darkBody);
   --focus-ring: var(--color-darkText);
   --link-quiet: var(--color-darkText);

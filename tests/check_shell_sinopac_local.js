@@ -100,6 +100,20 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
   ok("3 過期:回條的日期帶回畫面", JSON.stringify(await sp.bind({ apiKey: K, secret: SK, personId: null, caPassword: null })) === JSON.stringify({ code: "PFX_EXPIRED", notAfter: "2026-01-31T15:59:59Z" }));
   reply = { ok: true, result: { cert: { not_after: "2028-10-15T15:59:59Z" } } };
 
+  // 3b. 〔新增帳戶〕
+  { const ud2 = path.join(tmp, "ud-add"), at = { own: null }, h2 = Object.assign({ brokerAccount: () => at.own }, host), s2 = S.createSinopac({ userData: ud2, seal: fakeSeal, host: () => h2, pickFile: async () => pfx });
+    const go = async (o) => { sent.length = 0; await s2.pick(); const r = await s2.bind(Object.assign({ apiKey: K, secret: SK, personId: ID, caPassword: "" }, o)); return [r, sent[0].args.account]; };
+    reply = { ok: true, result: { cert: { not_after: "2028-10-15T15:59:59Z" }, account: "sinopac__a2" } };
+    const [r1, a1] = await go({ add: true });
+    ok("3 〔新增帳戶〕:帶 account \"new\",回條的帳戶 id 帶回畫面", a1 === "new" && r1.code === "OK" && r1.account === "sinopac__a2" && Object.keys(sent[0].args).sort().join() === "account,op,sealed", [r1, a1]);
+    ok("3 一般連接、add 不是 true:不帶 account", (await go({}))[1] === undefined && (await go({ add: "new" }))[1] === undefined && (await go({ add: 1 }))[1] === undefined);
+    at.own = "sinopac__a2"; const [, a2] = await go({ add: true });
+    ok("3 上一次其實加好了(回條沒等到)再按一次:照它自己的帳戶送,不再加一個", a2 === "sinopac__a2", a2);
+    at.own = null; reply = { ok: false, error: "ValueError: ONE_PER_MACHINE: sinopac__a2" };
+    ok("3 被拒收:只回代號", JSON.stringify((await go({ add: true }))[0]) === JSON.stringify({ code: "ONE_PER_MACHINE" }));
+    reply = { ok: true, result: { cert: { not_after: "2028-10-15T15:59:59Z" } } };
+    ok("3 主行程只認 true", /add: !!a && a\.add === true \}\)/.test(mainSrc.slice(mainSrc.indexOf('handle("sinopac-bind"'), mainSrc.indexOf('handle("sinopac-step"')))); }
+
   // 4. 步驟與補交
   sent.length = 0; reply = { ok: false, error: "UNKNOWN_RESULT" };
   ok("4 長步驟回條等不到 = SENT;會登入的步驟帶 expect = 存著的那組", (await sp.step("probe")).code === "SENT" && sent[0].args.op === "probe"
@@ -131,6 +145,9 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
   // 5. daemon.js
   const sealed = S.sealFor(SECRET, { a: 1 });
   ok("5 sinopac_local 只有主行程送得出", D.MAIN_ONLY_COMMANDS.has("sinopac_local") && !D.UI_COMMANDS.has("sinopac_local"));
+  { const b = (account, op) => D.argsOk("sinopac_local", { op: op || "bind", sealed, account }, true);
+    ok("5 存金鑰那一步帶帳戶:只收 \"new\" 與永豐自己的 id,一個字不差", b("new") === true && b("sinopac") === true && b("sinopac__a2") === true && b("new", "secrets") === false
+      && ["New", "new ", "", "okx__a2", "fubon", ["new"], null, true].every((x) => b(x) === false)); }
   ok("5 bind／secrets 帶密文才收;其餘只收 {op}", D.argsOk("sinopac_local", { op: "bind", sealed }, true) === true && D.argsOk("sinopac_local", { op: "secrets", sealed }, true) === true
     && ["setup", "stop"].every((op) => D.argsOk("sinopac_local", { op }, true) === true)
     && ["probe", "sim_test", "start"].every((op) => D.argsOk("sinopac_local", { op, expect: sealed }, true) === true && D.argsOk("sinopac_local", { op }, true) === false

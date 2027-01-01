@@ -23,6 +23,9 @@ row("切頁中:等", { phase: "going", at: T }, {}, "wait");
 row("全部成立:開框", ST, {}, "open");
 row("已暫停:不開、留在這一頁", ST, { halted: true }, "drop");
 row("已暫停而且還在讀帳:也直接放掉,不等", ST, { halted: true, firstRead: true, fresh: false }, "drop");
+row("已暫停、一次只啟動一個帳戶:帶到帳戶表", ST, { halted: true, rows: true, canStart: false }, "rows");
+row("同上、常駐程式還沒起來:等機器", ST, { halted: true, rows: true, fresh: false }, "wait");
+row("同上、人在做別的事:放掉", ST, { halted: true, rows: true, typing: true }, "drop");
 row("離開自動下單頁:清掉", ST, { here: false }, "drop");
 row("頁首主鈕不是可按的〔啟動下單〕(已在下單、要先確認帳戶、沒有設金額):不開", ST, { canStart: false }, "drop");
 for (const [k, n] of [["fresh", "常駐程式還沒起來"], ["firstRead", "第一次讀帳還沒回"], ["settling", "狀態還在讀取／開通中"]])
@@ -112,6 +115,10 @@ const OPENED = ["take", "poll", "yield", "open:pos", "start:whole:600", "track:a
       daemon: { heartbeat_at: T / 1000, reconcilers: { binance: { running: false, wanted: false }, okx__a2: { running: false, wanted: false } } } };
     const p = page({ report: two }); p.el("tr-go").dataset.scope = "okx__a2"; await p.run("trBootTake()"); for (let i = 0; i < 3; i++) await p.tick();
     ok("② 多帳戶、頂列選著一個帳戶:開整台的框,不走單一帳戶", p.log.includes("start:whole:600") && !p.log.includes("ONE"), p.log); }
+  { const V2 = { credentials: true, pair: true, order: true, account: true }, rep = (caps) => ({ caps, halt: { halted: true, source: "web", at: 1 }, venues: { binance: V2, okx__a2: V2 }, trade_accounts: ["binance", "okx__a2"].map((id) => ({ id, name: id, bound: true, halt: { halted: false } })), daemon: { heartbeat_at: T / 1000, reconcilers: { binance: { running: false, wanted: false }, okx__a2: { running: false, wanted: false } } } });
+    const go = async (caps, off) => { const p = page({ report: rep(caps) }), b = (id, dis) => ({ id, getAttribute: () => (dis ? "true" : null), classList: { add() {}, remove() {} }, addEventListener() {}, focus() { p.log.push("focus:" + id); } }); p.el("tr-over").querySelectorAll = (q) => (q === '.at-go[data-act="start"]' ? [b("解除中那一列", true), b("第二列", off)] : []); await p.run("trBootTake()"); for (let i = 0; i < 4; i++) await p.tick(); return p; };
+    const a = await go({ start_one: 1 }), n = await go({ start_one: 1 }, true), o = await go(undefined), box = (p) => p.log.some((x) => /^start:/.test(x)), f = (p) => p.log.filter((x) => /^focus:/.test(x));
+    ok("② 整台暫停著、一次只啟動一個帳戶:到總覽看全部帳戶、焦點在第一顆按得下去的〔啟動下單〕,不開框;一顆都沒有就停在標題;舊主機照舊留在那一頁", J(f(a)) === J(["focus:第二列"]) && a.log.includes("open:over") && !box(a) && a.boot() === null && J(f(n)) === J(["focus:tr-h"]) && !f(o).length && !box(o) && o.log.includes("open:pos"), [a.log, n.log, o.log]); }
   { const p = await full({ noBox: true }); ok("② 沒有真的開出框:不記 autostart_nbox", !p.log.includes("track:autostart_nbox"), p.log); }
   { const p = await full({ at: 0 }); ok("② 沒有待辦:什麼都不做", J(p.log) === J(["take"]), p.log); }
   { const p = await full({ at: T - 120000 }); ok("② 兩分鐘前點的(視窗很久才開好):不切頁不開框", J(p.log) === J(["take", "poll"]) && p.boot() === null, p.log); }

@@ -164,7 +164,7 @@ for (const lang of ["zh", "en"]) {
   ok("雲端停機主鈕實按:ended／self 開雲端主機頁 #box_instance,fail 重新付款、hourly 加值;都不走 planWebGo(usage)",
     go("ended") === "web|" + H && go("self") === "web|" + H && go("fail") === "web|repay" && go("hourly") === "web|bind:topup_cloud", ["ended", "self", "fail", "hourly"].map(go).join(" ; "));
   ok("雲端停機主鈕字:fail 重新付款、ended 到網站恢復方案、self 到網站繼續主機(plan.resumeHostWeb;plan.manageStopped 是去方案頁的字)",
-    /b\.textContent = t\(\{ fail: "plan\.repay", ended: "plan\.resumeWeb", self: "plan\.resumeHostWeb" \}\[planStopKind\(\)\] \|\| "plan\.addCredit"\);/.test(trade)
+    /trGoFace\(b, t\(\{ fail: "plan\.repay", ended: "plan\.resumeWeb", self: "plan\.resumeHostWeb" \}\[planStopKind\(\)\] \|\| "plan\.addCredit"\), ""\);/.test(trade)
     && STR.zh["plan.resumeHostWeb"] === "到網站繼續主機" && STR.en["plan.resumeHostWeb"] === "Resume Server on the Web"
     && ["zh", "en"].every((l) => !/網頁操作|on the web/.test(STR[l]["tr.cloud.stoppedPlanOk"]))
     // 設定頁 self 兩格的說明不再講「開回來到網頁」:鈕字〔到網站繼續主機〕已講(copy 原則 1)
@@ -183,6 +183,10 @@ ok("開通只走付款框:planAsk 只叫 p3OpenAgent,沒有自己的確認框;pl
 ok("鈕旁:設定 › 帳號與方案(未登入)切換前讀 pv.w.out(lead 已講 AI 照用,只留登入不花錢)、方案制 D 版沒有 lead → 自帶 AI 讀 pv.w.out.cli、Blave AI 讀 pv.w.out;開通頁讀 pv.w.out.cli",
   /wait: planLoginBusy \? t\("pv\.w\.waiting"\) : t\(mo && cur !== "blave" \? "pv\.w\.out\.cli" : "pv\.w\.out"\),/.test(app) && /side = trEl\("span", "wait", planLoginBusy \? t\("pv\.w\.waiting"\) : t\("pv\.w\.out\.cli"\)\)/.test(trade)
   && STR.zh["pv.w.out"] === "登入不花錢。" && STR.en["pv.w.out"] === "Signing in costs nothing.");
+
+{ // .ar 是帳戶表的一列(trade.css,最小高 64):別的元件借用這個名字會被撐高
+  const R = path.join(__dirname, "..", "shell", "renderer"), uses = fs.readdirSync(R).filter((f) => f.endsWith(".js")).flatMap((f) => (read(path.join(R, f)).match(/\w+\("\w+", "(?:[\w-]+ )*ar(?: [\w-]+)*"/g) || []).map((x) => f + " " + x));
+  ok("箭頭連結(看其他方案、到自動下單)不借用帳戶表那一列的 class", uses.join() === 'trade.js trEl("li", "ar"', uses.join()); }
 
 console.log(red ? "\n" + red + " 紅" : "\nALL PASS");
 process.exit(red ? 1 : 0);

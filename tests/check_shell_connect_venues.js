@@ -23,7 +23,19 @@ if (!process.versions.electron) (async () => {
     && tradeSrc.includes('function cxTwTiles(env, platform) {\n  const sp = SINOPAC_LOCAL_ON ? ["sinopac", "sp.venue"] : null;\n  const fb = typeof FUBON_LOCAL_ON !== "undefined" && FUBON_LOCAL_ON ? ["fubon", "fb.venue"] : null;\n  if (env !== "local") return [[CAPITAL, "cap.venue"], sp].filter(Boolean);'
       + '   // 雲端:Linux 與為群益／統一開的 Windows 主機都開永豐(Wei 11-17)\n  if (platform !== "win32") return sp || fb ? [sp, fb].filter(Boolean) : null;\n'
       + '  return [cxCaplListed() ? [CAPITAL, "cap.venue"] : null, cxPresListed() ? ["president", "pres.venue"] : null, sp, fb].filter(Boolean);')
-    && /const tw = CXF\.acct \? \[\] : cxTwTiles\(CXF\.env, window\.blave\.platform\);/.test(tradeSrc));   // 帳戶模式(新增帳戶)不列台灣期貨組(設計稽核 M8,下一版)
+    && /const tw = CXF\.acct \? cxAddTwTiles\(\(TR_BAGS\[CXF\.env\]\.st \|\| \{\}\)\.report, CXF\.env, window\.blave\.platform\) : cxTwTiles\(CXF\.env, window\.blave\.platform\);/.test(tradeSrc));
+  { // 〔新增帳戶〕的台灣期貨組:機器點名的才列、一家一個、只有這台電腦
+    const fnOf = (n) => { const i = tradeSrc.indexOf("\nfunction " + n + "("); return tradeSrc.slice(i + 1, tradeSrc.indexOf("\n}\n", i) + 2); }, one = (n) => new RegExp("^(?:const|let) " + n + " = .*$", "m").exec(tradeSrc)[0];
+    const at = (fb) => new Function("CAPITAL", "SINOPAC_LOCAL_ON", "FUBON_LOCAL_ON", "cxCaplListed", "cxPresListed", "trAcctList", "trAcctCred", [fnOf("cxTwTiles"), one("CX_ADD_TW"), fnOf("cxAddTwTiles")].join("\n") + "\nreturn cxAddTwTiles;")(
+      "capital", true, fb, () => true, () => true, (r) => (r && r.trade_accounts) || [], (r, id) => !!(r && r.venues && r.venues[id] && r.venues[id].credentials));
+    const ids = (r, env, pf, fb) => at(fb !== false)(r, env || "local", pf || "darwin").map((x) => x[0]).join(), R = (x) => Object.assign({ daemon: { add_brokers: ["fubon", "sinopac"] }, venues: { coinw: { credentials: true } } }, x);
+    ok("⓪ 新增帳戶:已有加密帳戶,Mac 與 Windows 都列永豐、富邦;群益、統一不列", ids(R()) === "sinopac,fubon" && ids(R(), "local", "win32") === "sinopac,fubon", [ids(R()), ids(R(), "local", "win32")]);
+    ok("⓪ …機器沒有點名(舊版,或點名別家)→ 沒點到的不列;回報還沒到也不列", ids(R({ daemon: {} })) === "" && ids(R({ daemon: { add_brokers: ["sinopac"] } })) === "sinopac" && ids(R({ daemon: { add_brokers: ["capital"] } }), "local", "win32") === "" && ids(R({ daemon: { add_brokers: "fubon" } })) === "" && ids({}) === "" && ids(null) === "");
+    ok("⓪ …已經有的(開通到一半、加開的那個都算)→ 那一家不列,另一家照列", ids(R({ venues: { fubon: { credentials: true } } })) === "sinopac" && ids(R({ trade_accounts: [{ id: "fubon__a2", venue: "fubon", bound: true }] })) === "sinopac" && ids(R({ venues: { sinopac: { credentials: true } } })) === "fubon");
+    ok("⓪ …解除過的那一列不算有", ids(R({ trade_accounts: [{ id: "fubon__a2", venue: "fubon", bound: false }] })) === "sinopac,fubon");
+    ok("⓪ …雲端視角一家都不列;富邦旗標關著 → 只剩永豐", ids(R(), "cloud", "win32") === "" && ids(R(), "local", "win32", false) === "sinopac");
+    ok("⓪ …主行程收的那幾家跟畫面列的同一份", J([...new Function(/^const ADD_BROKERS = .*$/m.exec(fs.readFileSync(path.join(SHELL, "daemon.js"), "utf8"))[0] + "\nreturn ADD_BROKERS;")()]) === J(new Function(one("CX_ADD_TW") + "\nreturn CX_ADD_TW;")()));
+  }
   // ── ① daemon 白名單 ──
   const { argsOk } = require(path.join(SHELL, "daemon.js"));
   const CC = require(path.join(SHELL, "cloudcmd.js"));

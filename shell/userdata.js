@@ -69,7 +69,7 @@ function isLate(r, tzOffsetMin) {
   const end = Date.parse(r.date + "T00:00:00Z") + 86400000 - tzOffsetMin * 60000;
   return Date.parse(r.known_at) - end >= 86400000;
 }
-/* 「什麼時候知道」那一欄的標記,一列最多一個,照這個順序取(設計補件 §11):補登 → 晚填 → 對話寫入 → 改過。
+/* 「收到時間」那一欄的標記,一列最多一個,照這個順序取(設計補件 §11):補登 → 晚填 → 對話寫入 → 改過。
    r = 那個日期現在的版本;first = 第一版(晚填看的是第一次填的時候,後來的改值不算晚填) */
 function rowTag(r, versions, tzOffsetMin, first) {
   if (r.assumed) return "assumed";

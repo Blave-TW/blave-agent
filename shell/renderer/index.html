@@ -109,16 +109,16 @@
   <div class="ws-bar"></div>
   <div class="ws">
     <aside class="pane-strategies">
-      <!-- 自動下單入口:位置照雲端 #pf_nav(策略清單上方)。不放圖示——這個側欄的列本來就沒有圖示 -->
+      <!-- 自動下單入口:位置照雲端 #pf_nav(策略清單上方)。固定入口各一個圖示、不上色(trade.css .nav-tile);策略列不放圖示 -->
       <!-- 雲端視角、沒有主機可看(沒主機 / 未登入 / 啟動中):入口與清單不畫,原位置放這一句(中欄的開通頁負責說明) -->
       <!-- 策略組合(配置／優化)在自動下單上面、圖示 chart-pie;自動下單換 zap(同網頁 #mg_nav / #pf_nav 的順序與圖示) -->
       <nav class="side-nav" id="side-nav">
         <!-- 靈感捕捉(inspiration.js):策略庫從這一頁進去,側欄不另放一顆 -->
-        <button class="strat-row" id="ins-nav" type="button"><svg class="side-nav-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg><span class="strat-name" data-i18n="ins.nav"></span></button>
-        <button class="strat-row" id="po-nav" type="button"><svg class="side-nav-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12c.552 0 1.005-.449.95-.998a10 10 0 0 0-8.953-8.951c-.55-.055-.998.398-.998.95v8a1 1 0 0 0 1 1z"/><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/></svg><span class="strat-name" data-i18n="po.nav"></span></button>
-        <button class="strat-row" id="tr-nav" type="button"><svg class="side-nav-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg><span class="strat-name" data-i18n="tr.nav"></span></button>
+        <button class="strat-row" id="ins-nav" type="button"><span class="nav-tile" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg></span><span class="strat-name" data-i18n="ins.nav"></span></button>
+        <button class="strat-row" id="po-nav" type="button"><span class="nav-tile" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 12c.552 0 1.005-.449.95-.998a10 10 0 0 0-8.953-8.951c-.55-.055-.998.398-.998.95v8a1 1 0 0 0 1 1z"/><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/></svg></span><span class="strat-name" data-i18n="po.nav"></span></button>
+        <button class="strat-row" id="tr-nav" type="button"><span class="nav-tile" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg></span><span class="strat-name" data-i18n="tr.nav"></span></button>
         <!-- 資料收集(userdata.js udNavPaint):總開關關著不出;有資料要處理時由它加上紅點 -->
-        <button class="strat-row" id="ud-nav" type="button" hidden><svg class="side-nav-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5a9 3 0 1 0 18 0a9 3 0 1 0-18 0"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg><span class="strat-name" data-i18n="ud.nav"></span></button></nav>
+        <button class="strat-row" id="ud-nav" type="button" hidden><span class="nav-tile" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 5a9 3 0 1 0 18 0a9 3 0 1 0-18 0"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg></span><span class="strat-name" data-i18n="ud.nav"></span></button></nav>
       <!-- 「策略」標題旁的 ＋:新增策略 modal(spec-desktop-0.1.6 §4;照雲端 #strat_add)。兩個視角都出;雲端沒主機時跟 #strat-head 一起被 envPaint 藏掉 -->
       <div class="strat-head" id="strat-head"><span class="label" data-i18n="ws.strategies"></span><button class="strat-add" id="strat-add" type="button" aria-haspopup="dialog" data-i18n-aria="ns.title"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button></div>
       <div class="strat-list" id="strat-list"><p class="pf-state" id="strat-empty" data-i18n="ws.noStrategies"></p></div>
@@ -285,7 +285,7 @@
       </div>
       <!-- 靈感捕捉(spec inspiration-page-2026-12-29):渠道格與歷史由 inspiration.js 畫;歷史是空的整塊不出現 -->
       <div class="ins" id="ins" role="region" aria-labelledby="ins-h" hidden>
-        <div class="ins-head"><h5 class="main-head-name" id="ins-h" tabindex="-1" data-i18n="ins.nav"></h5><button class="btn-fill" id="ins-find" type="button" aria-haspopup="dialog" data-i18n="ins.find" hidden></button></div>
+        <div class="ins-head"><h5 class="main-head-name" id="ins-h" tabindex="-1" data-i18n="ins.nav"></h5><button class="btn-fill" id="ins-find" type="button" aria-haspopup="dialog" data-i18n="ins.ask" hidden></button></div>
         <div class="hub"><div class="hub-g" id="ins-chs"></div><section class="hist" id="ins-hist" hidden></section></div>
       </div>
       <!-- 策略庫(spec-desktop-library):中欄第五個視圖,清單 → 詳情兩層都在 #lib-body 裡、由 library.js 建
@@ -294,7 +294,7 @@
         <div class="lib-head" id="lib-head">
           <div class="lib-head-list" id="lib-head-list">
             <div class="lib-top"><button class="lib-back" id="lib-hub" type="button"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><span data-i18n="ins.nav"></span></button><h5 class="main-head-name" id="lib-h" tabindex="-1" data-i18n="lib.nav"></h5></div>
-            <!-- 說明句由 library.js libPaintDesc 畫(〔找靈感〕能用時句尾接文字鈕;不用 data-i18n,換語言時 applyStatic 才不會把鈕洗掉) -->
+            <!-- 說明句由 library.js libPaintDesc 畫 -->
             <p class="lib-desc" id="lib-desc"></p>
             <div class="lib-tools">
               <!-- 市場選單(同網頁 #lib_mkt):觸發器 Outlined control、面板借 .ct-menu / .ct-mi＋列尾計數(library.js libPaintMkt) -->

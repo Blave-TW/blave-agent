@@ -1954,6 +1954,9 @@ msgstr "This computer rejected the command ({err})."
 msgid "tr.hostRetry"
 msgstr "The order engine stopped and is restarting; no orders meanwhile. If it then shows not started, press Start Trading."
 
+msgid "tr.hostRetryRows"
+msgstr "The order engine stopped and is restarting; no orders meanwhile."
+
 msgid "tr.hostShort"
 msgstr "Order engine not running"
 
@@ -2152,7 +2155,7 @@ msgid "tr.opt.catchHow.twap"
 msgstr "TWAP over {min} min"
 
 msgid "tr.opt.catchHow.chase"
-msgstr "limit chasing"
+msgstr "chase limit orders"
 
 msgid "tr.opt.catchHow.custom"
 msgstr "a custom method ({module})"
@@ -2165,6 +2168,9 @@ msgstr "Wait for new signals"
 
 msgid "tr.opt.waitDesc"
 msgstr "No orders now. After that, reduce only until the signal flips."
+
+msgid "tr.opt.named"
+msgstr "{name}: {desc}"
 
 msgid "tr.opt.waitStranded"
 msgstr "{n} positions are ones the strategies already want closed. With Wait for New Signals they stay open until the signal changes."
@@ -3438,6 +3444,9 @@ msgstr "Connected {venue}"
 
 msgid "tr.ov.evDisconnected"
 msgstr "Disconnected {venue}"
+
+msgid "tr.settled"
+msgstr "The {m} {prod} contract has settled. Nothing to close"
 
 msgid "tr.ov.events"
 msgstr "Events"
@@ -5629,8 +5638,14 @@ msgstr "This strategy wasn’t on the cloud machine, so nothing was deleted. The
 msgid "tr.cloud.restartStopped"
 msgstr "The machine restarted, so no orders are going out. Nothing is managing your positions, and stops won’t run. Press Start Trading to resume."
 
+msgid "tr.cloud.restartStoppedRows"
+msgstr "The machine restarted, so no orders are going out. Nothing is managing your positions, and stops won’t run."
+
 msgid "tr.cloud.restartStoppedFlat"
 msgstr "The machine restarted, so no orders are going out. Press Start Trading to resume."
+
+msgid "tr.cloud.restartStoppedFlatRows"
+msgstr "The machine restarted, so no orders are going out."
 
 msgid "tm.quitTurnTitle"
 msgstr "The agent is still replying"
@@ -5663,8 +5678,14 @@ msgstr "Picked strategies aren’t saved yet."
 msgid "tr.restartStoppedLocal"
 msgstr "Blave was restarted, so no orders are going out. Nothing is managing your positions, and stops won’t run. Press Start Trading to resume."
 
+msgid "tr.restartStoppedLocalRows"
+msgstr "Blave was restarted, so no orders are going out. Nothing is managing your positions, and stops won’t run."
+
 msgid "tr.restartStoppedLocalFlat"
 msgstr "Blave was restarted, so no orders are going out. Press Start Trading to resume."
+
+msgid "tr.restartStoppedLocalFlatRows"
+msgstr "Blave was restarted, so no orders are going out."
 
 msgid "tr.haltReason"
 msgstr "No new positions; exits and stops still run."
@@ -5707,6 +5728,9 @@ msgstr "press Pause Trading first, then Update Cloud Machine; the machine is out
 
 msgid "tr.haltReasonAll"
 msgstr "No orders are going out — exits and stops won’t run either. Fix it, then press Start Trading; unsure why? Ask the agent in chat."
+
+msgid "tr.haltReasonAllRows"
+msgstr "Nothing is being sent, including exits and stops. If you’re not sure why, ask the agent in chat."
 
 msgid "tr.cloud.closeAllWarn2Unconfirmed"
 msgstr "Amounts are kept: after you update the machine and press Start Trading, positions are rebuilt to them. To avoid that, zero the amounts first."
@@ -7662,6 +7686,16 @@ msgstr "Ideas"
 msgid "ins.find"
 msgstr "Find Ideas"
 
+# 靈感捕捉頁:右上那顆請 agent 去找(開找靈感框),下面的格子是用戶自己動手;渠道名照 lib.nav / tv.d.open,不跟著改
+msgid "ins.ask"
+msgstr "Ask Agent for Ideas"
+
+msgid "ins.t.lib"
+msgstr "Browse Strategy Library"
+
+msgid "ins.t.tv"
+msgstr "Browse TradingView Strategies"
+
 msgid "ins.web"
 msgstr "Web"
 
@@ -7682,9 +7716,6 @@ msgstr "This turn is billed by Blave AI usage from your balance."
 
 msgid "ins.acctHint"
 msgstr "The agent browses with your account. Some sites don't allow this and may suspend it."
-
-msgid "ins.hasPlan"
-msgstr "Plan active"
 
 msgid "ins.noPlan"
 msgstr "No plan"
@@ -7991,6 +8022,15 @@ msgstr "Cleared"
 
 msgid "br.set.busy"
 msgstr "A turn is running; clear it after it ends"
+
+msgid "br.clr.title"
+msgstr "Clear browsing data?"
+
+msgid "br.clr.body"
+msgstr "All tabs will close, and you’ll need to sign in to websites again."
+
+msgid "br.clr.ok"
+msgstr "Clear"
 
 msgid "br.ask.p.check"
 msgstr "Check it once more before you press."
@@ -10928,6 +10968,10 @@ msgstr "Save to route your strategies to the linked account."
 msgid "tr.needsRouting.rejected"
 msgstr "“{name}”{more} isn’t set to your current exchange yet. Check the amount in Portfolio, save once, then start trading."
 
+# 接上台灣期貨商後,那支的數字還是之前存的金額(runtime _refilled_lots,LOTS_REFILL):一次點名全部。繁中待 Wei 核
+msgid "tr.lotsRefill.rejected"
+msgstr "Replace the amount for “{name}”{more} with a number of lots, then save again."
+
 msgid "tr.needsRouting.rejectedAny"
 msgstr "A strategy isn’t set to your current exchange yet. Check the amounts in Portfolio, save once, then start trading."
 
@@ -12371,6 +12415,9 @@ msgstr "order program kept hanging"
 
 msgid "tr.haltHangWatch"
 msgstr "The order program hung three times in an hour. Exits and stops won’t run either; press Start Trading to try again."
+
+msgid "tr.haltHangWatchRows"
+msgstr "The order program hung three times in an hour. Exits and stops won’t run either."
 
 msgid "tr.ov.evWoke"
 msgstr "Computer woke; trading resumed"
@@ -15022,8 +15069,11 @@ msgstr "The .pfx or .p12 you get from 匯出 on the same page."
 msgid "fb.pfxPicked"
 msgstr "Certificate file chosen"
 
+msgid "fb.err.keyFormat"
+msgstr "That Secret Key doesn’t look right, so nothing was saved. Copy it from Fubon again, with no spaces before or after."
+
 msgid "fb.err.pfxFile"
-msgstr "This isn’t a certificate file. Choose the one ending in .pfx or .p12."
+msgstr "This certificate file can’t be read. Export it from Fubon again."
 
 msgid "fb.err.pfxExp"
 msgstr "This certificate expired on {date}. Apply for a new one on Fubon and export it."
@@ -15066,6 +15116,12 @@ msgstr "Check its status in the 富邦e點通 app: 交易功能 › 期權 › �
 
 msgid "fb.err.notSignedDo"
 msgstr "待審 means in review, so wait. Try again once it says 生效 (active). Haven’t signed? Sign on that page."
+
+msgid "fb.err.noKey"
+msgstr "Fubon can’t find this key."
+
+msgid "fb.err.tested"
+msgstr "Test passed. Fubon opens access the next day."
 
 msgid "fb.err.revoked"
 msgstr "This key was deleted or changed on Fubon."
@@ -15135,6 +15191,9 @@ msgstr "Blave can only view your Fubon Futures account for now. Close these posi
 
 msgid "fb.readOnly.rejected"
 msgstr "Blave can only view your Fubon Futures account for now, so it can’t trade “{name}”{more} there. Uncheck it in Pick Strategies, then save."
+
+msgid "fb.err.notClosable"
+msgstr "Stops and closes of {sym} can’t go out. Check the Fubon app and cancel any closing order left there."
 
 msgid "fb.ev.stopped"
 msgstr "Fubon login stopped"
@@ -15586,7 +15645,7 @@ msgstr "Date"
 
 # 表頭掛 tooltip ud.knownTip(機制收進 tooltip,文案密度 #9)
 msgid "ud.col.known"
-msgstr "Known From"
+msgstr "Received"
 
 msgid "ud.knownTip"
 msgstr "Backtests use this row only on bars after this time."
@@ -15605,11 +15664,11 @@ msgstr "Save"
 msgid "ud.cancel"
 msgstr "Cancel"
 
-# 改一列時「什麼時候知道」那格的佔位
+# 改一列時「收到時間」那格的佔位
 msgid "ud.whenSaved"
 msgstr "When saved"
 
-# 「什麼時候知道」的標記,括號接在時間後面,一列最多一個(設計補件 §11)
+# 「收到時間」的標記,括號接在時間後面,一列最多一個(設計補件 §11)
 msgid "ud.tag.assumed"
 msgstr "backfilled"
 
@@ -15798,7 +15857,7 @@ msgstr "{n} rows dated after today"
 
 # 稽核 P3:摘要固定寫出這些數字什麼時候才知道
 msgid "ud.h.knownK"
-msgstr "Known from"
+msgstr "Received"
 
 msgid "ud.h.known.next"
 msgstr "The day after each date"
@@ -15807,7 +15866,7 @@ msgid "ud.h.known.period"
 msgstr "{n} days after each period ends"
 
 msgid "ud.h.known.column"
-msgstr "The file's \"{col}\" column"
+msgstr "From the file's \"{col}\" column"
 
 # 差異展開鈕
 msgid "ud.h.look"
@@ -15940,7 +15999,7 @@ msgstr "Filled {start}–{end} anyway, {n} rows; dates that differed kept their 
 
 # 設定 › 隱私「用了哪些功能」第 17 行(接資料批 1 的 ud_* 與 ud_stale_shown;canon 登記表語意欄寫這個行號)
 msgid "priv.c.feat.17"
-msgstr "Data Collection page: adding data, filling history, adding keys and notices, never names, values or keys"
+msgstr "Data Collection page: adding data, filling history, adding keys, run results and notices, never names, values or keys"
 
 # 設定 › 隱私「用了哪些功能」第 18 行(agent 改這台電腦側欄資料夾的 sfolder_agent;canon 登記表語意欄寫這個行號)
 msgid "priv.c.feat.18"
@@ -15962,7 +16021,7 @@ msgstr "{date} changed from {from} to {to}"
 msgid "ud.savedSay"
 msgstr "Saved {date}"
 
-# 補歷史摘要「什麼時候知道」:有建立那天之後的日期時併進同一列(設計稽核 M9 定稿;{rule} 是三種規則句之一,{date} 是建立那天)
+# 補歷史摘要「收到時間」:有建立那天之後的日期時併進同一列(設計稽核 M9 定稿;{rule} 是三種規則句之一,{date} 是建立那天)
 msgid "ud.h.knownNow"
 msgstr "{rule}; the {n} rows after {date}: when saved"
 
@@ -16264,7 +16323,10 @@ msgid "sc.bad.blockedNo"
 msgstr "The script tried something you didn't confirm. Blocked."
 
 msgid "sc.bad.fail"
-msgstr "Failed 3 times in a row."
+msgstr "Failed on consecutive runs."
+
+msgid "sc.bad.failOnce"
+msgstr "The run failed."
 
 msgid "sc.bad.empty"
 msgstr "It ran but got no data."
@@ -17389,7 +17451,7 @@ msgstr "Paused · No new positions; {n} accounts aren’t running exits or stops
 
 # 整機啟動框「怎麼下」:混了台灣期貨券商、下單方式又不是市價時分開講(設計稽核 r3 §3;{how} 是 tr.opt.catchHow.*)
 msgid "macct.catchDescMix"
-msgstr "Catches up to the current signal now: {tw} with market orders, other accounts with {how}. You may join mid-trade."
+msgstr "Catches up to the current signal now, with market orders on {tw} and {how} on other accounts. You may join mid-trade."
 
 msgid "macct.allocPending"
 msgstr "“{name}” is still applying its amounts. Save once that’s done."

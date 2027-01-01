@@ -6,8 +6,9 @@
 .lib[hidden] { display: none; }
 .lib-head { flex: none; padding: var(--space-16) var(--space-24) var(--space-12); }
 .lib-head-list[hidden] { display: none; }
-/* 清單頁首:〔靈感捕捉〕返回鈕與標題同一列(inspiration.js) */
-.lib-top { display: flex; align-items: center; gap: var(--space-12); }
+/* 清單頁首:〔靈感捕捉〕返回鈕(inspiration.js)自成一列,在標題上面 */
+.lib-top { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-12); }
+.lib-top > .main-head-name { align-self: flex-start; }   /* trade.css 的 align-self: center 是給橫排頁首的,直排會變成水平置中 */
 .lib-desc { margin: var(--space-4) 0 0; font-size: 12px; line-height: 1.5; color: var(--ink-2); min-height: 18px; }
 .lib-tools { display: flex; align-items: center; gap: var(--space-12); flex-wrap: wrap; margin-top: var(--space-12); }
 /* segment(配方在 app.css;匯出檔案切換、歡迎頁資料清單、找靈感框共用) */
@@ -72,9 +73,6 @@
 .lib-grp .lib-gate { margin: 0 0 var(--space-12); }
 .lib-grp-empty { margin: 0; padding: var(--space-12) var(--space-8); font-size: 12px; line-height: 1.5; color: var(--ink-3); border-top: 1px solid var(--border-hairline); border-bottom: 1px solid var(--border-hairline); }
 .lib-grp-empty .btn-quiet { font-size: inherit; }
-/* 頁首說明句尾的〔找靈感〕(§2.7):跟句子同色、hover 變 ink */
-.lib-desc .btn-quiet { font-size: inherit; color: var(--ink-2); }
-.lib-desc .btn-quiet:hover { color: var(--ink); }
 /* 找靈感框(殼是 app.css 的表單 modal):市場分段不撐滿整列;「方向」後面的「(選填)」淡一階、不加粗 */
 .idea-seg { align-self: flex-start; }
 .fld-l .opt { font-weight: 400; color: var(--ink-3); }
@@ -91,11 +89,13 @@
   .sk-row { grid-template-columns: minmax(0, 1fr) 72px 12px; }
 }
 @keyframes lib-shimmer { 50% { opacity: .45; } }
-/* 詳情 */
-.lib-back { display: inline-flex; align-items: center; gap: var(--space-4); height: 32px; padding: 0 var(--space-8) 0 var(--space-4); margin-left: calc(-1 * var(--space-4)); font-size: 13px; color: var(--ink-3); transition: color var(--motion-fast) var(--ease-standard); }
+/* 返回鈕(清單頁首、詳情):往左 4 是自己的內距、6 是箭頭圖檔左邊的空白,筆畫才對齊標題左緣;外觀 32、熱區 44 */
+.lib-back { position: relative; display: inline-flex; align-items: center; gap: var(--space-4); height: 32px; padding: 0 var(--space-8) 0 var(--space-4); margin-left: calc(-1 * (var(--space-4) + var(--space-6))); font-size: 13px; color: var(--ink-3); transition: color var(--motion-fast) var(--ease-standard); }
 .lib-back:hover { color: var(--ink); }
 .lib-back[hidden] { display: none; }
+.lib-back::before { content: ""; position: absolute; inset: calc(-1 * var(--space-6)) 0; }
 .lib-back .ic { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+/* 詳情 */
 .lib-det { display: flex; flex-direction: column; gap: var(--space-16); padding-top: var(--space-4); }
 .lib-det[hidden] { display: none; }
 /* 頁頭:窄的時候單欄、鈕列接在摘要下靠左(designer library-detail-head 案 C)。鈕下句在鈕右邊,放不下整句掉到鈕下;結果句、錯誤句、自動儲值句各佔一整列 */

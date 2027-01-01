@@ -1939,7 +1939,7 @@ for (const lang of ["zh", "en"]) {
   // pfBound 照原文跑(讀帳未回那一案靠它判連著)。pfGoStartKey 前面那串畫面狀態(存檔中、草稿、讀不到設定、要確認帳戶…)與資金判斷給樁(同網頁 tests/check_multi_acct_hotfix.js):
   // 這裡只比狀態那一段;電腦版對應的 trCfgGoKey 守門也不在 trGoStartKey 裡
   const WEB_FN_STUB = { pfCfgUnread: false, pfDirty: false, pfAnyBad: false, pfRouteStaleAny: false, pfBookAsking: null, pfKeyRejected: false, pfNoVenueYet: false, pfTradableFunded: true };
-  const webWorld = (roots, WEB_FN_STUB, given) => { const WEB_STUB = Object.keys(WEB_FN_STUB).concat(Object.keys(given)); const seen = new Set(), fns = [], lets = []; const q = roots.slice();
+  const webWorld = (roots, WEB_FN_STUB, given0) => { const given = Object.assign({ stratDisplay: {} }, given0), WEB_STUB = Object.keys(WEB_FN_STUB).concat(Object.keys(given)); const seen = new Set(), fns = [], lets = []; const q = roots.slice();
     while (q.length) { const n = q.shift(); if (seen.has(n) || WEB_STUB.includes(n)) continue; seen.add(n);
       const f = cutW(n), c = f ? "" : constWAll(n), body = f || c; if (!body) { lets.push(n); continue; } fns.push(body);
       for (const m of body.matchAll(/\b(pf[A-Z]\w*|PF_[A-Z0-9_]+|hl[A-Z]\w*|ovHangKeys|isManualVenue|venuePaired|stampMs|sinoPc|presPc|capCc|sinoMode|SINO_STOP_WHY|PRES_LOGIN_MSG|PRES_TEL)\b/g)) q.push(m[1]); }
@@ -1966,7 +1966,7 @@ for (const lang of ["zh", "en"]) {
     err + offS.map((a) => JSON.stringify(a) + " 電腦版=" + (D && D.state({}, a)) + " 網頁=" + (W && W.state({}, a))).join(";"));
   ok("多帳戶:帳戶 id 規則與保留暫停來源兩邊同一份(TR_ACCT_* ↔ PF_ACCT_*)",
     ["SCOPED_RE", "ID_RE", "KEPT_SRC"].every((x) => constD("TR_ACCT_" + x).replace(/^const TR_ACCT_\w+ = /, "").replace(/\s*\/\/.*$/, "") === constW("PF_ACCT_" + x).replace(/^const PF_ACCT_\w+ = /, "")));
-  // 狀態詞:詞碼 → 兩邊的鍵(TR_ACCT_WORD_KEY ↔ PF_ACCT_WORD),unknown 兩邊都寫「—」
+  // 狀態詞:詞碼 → 兩邊的鍵(TR_ACCT_WORD_KEY ↔ PF_ACCT_WORD),表裡沒有的兩邊都寫「—」
   const mapOf = (src2, n) => (0, eval)("(" + (new RegExp("const " + n + " = (\\{[^\\n]*\\});").exec(src2) || [, "{}"])[1] + ")"), dMap = mapOf(desk, "TR_ACCT_WORD_KEY"), wMap = mapOf(web, "PF_ACCT_WORD");
   const poAll2 = (file) => { const o = {}; if (!fs.existsSync(file)) return o; for (const m of fs.readFileSync(file, "utf8").matchAll(/^msgid "((?:[^"\\]|\\.)+)"\nmsgstr ((?:"(?:[^"\\]|\\.)*"(?:\n|$))+)/gm)) o[JSON.parse('"' + m[1] + '"')] = m[2].trim().split("\n").map((x) => JSON.parse(x)).join(""); return o; };
   const DP2 = { zh: poAll2(path.join(__dirname, "..", "shell", "i18n", "zh.po")), en: poAll2(path.join(__dirname, "..", "shell", "i18n", "en.po")) };
@@ -1975,7 +1975,7 @@ for (const lang of ["zh", "en"]) {
   const states = Object.keys(dMap), bad = [];
   if (JSON.stringify(states.slice().sort()) !== JSON.stringify(Object.keys(wMap).sort())) bad.push("態不同 " + JSON.stringify([states, Object.keys(wMap)]));
   for (const s of states) for (const l of ["zh", "en"]) { const d = DP2[l][dMap[s]], w = wI[wMap[s]] && WP2[l][wI[wMap[s]]]; if (!d || d !== w) bad.push(l + " " + s + " " + dMap[s] + "=" + JSON.stringify(d) + " vs " + wMap[s] + "=" + JSON.stringify(w)); }
-  ok("多帳戶:帳戶狀態詞每一態 zh／en 逐字同網頁(" + states.length + " 個詞;unknown 兩邊都「—」)", states.length === 11 && !bad.length && /: "—"/.test(cutW("pfAcctWordText")) && /: "—"/.test(cutD("trAcctWord")), bad.join(" | "));
+  ok("多帳戶:帳戶狀態詞每一態 zh／en 逐字同網頁(" + states.length + " 個詞;表裡沒有的兩邊都「—」)", states.length === 13 && !bad.length && /: "—"/.test(cutW("pfAcctWordText")) && /: "—"/.test(cutD("trAcctWord")), bad.join(" | "));
   /* spec multi-account-manage §0 的對照表(H1-a～d、H3-a～h、H4-a～b,加稽核 N-1)。輸入照 runtime 1.1.200 portfolio_reporter 的形狀:
      trade_accounts[] 帶 heartbeat_at(從沒跑過是 null)、alive、starting;本機另帶 daemon.reconcilers。desk 列只在電腦版本機有(網頁沒有 reconcilers)。
      預期:lifts = *WholeLifts;state = 帳戶狀態(電腦版用 trAcctStateHere,含本機 down);view／fire／go = 這個帳戶的視圖上 *ExecState、*MayFire、去啟動那一格。
@@ -1997,15 +1997,15 @@ for (const lang of ["zh", "en"]) {
     ["H3-a", NEW(), null, { state: "starting", view: "running", fire: true, go: null }],
     ["H3-b", (() => { const a = NEW(); delete a.starting; return a; })(), null, { state: "starting", view: "running", fire: true, go: null }],
     ["H3-c", NEW({ starting: false }), null, { state: "nobeat", view: "running", fire: true, go: null }],
-    ["H3-d", NEW(), { reconciler: { alive: false, heartbeat_at: now - 30, stopped: STOP } }, { state: "unknown" }],
+    ["H3-d", NEW(), { reconciler: { alive: false, heartbeat_at: now - 30, stopped: STOP } }, { state: "paused" }],
     ["H3-e", NEW(), { reported_at: now - 16 * 60 }, { state: "unknown", view: { web: "stale", desk: "dead" }, deskAlive: false }],
     ["H3-f", NEW({ halt: { halted: true, source: "web" } }), null, { state: "paused" }],
     ["H3-g", (() => { const a = NEW(); delete a.starting; return a; })(), RECS(true), { state: "starting", view: "running", fire: true, go: null, desk: true }],
     ["H3-h", (() => { const a = NEW(); delete a.starting; return a; })(), RECS(false), { state: "down", view: "dead", fire: false, desk: true }],
     ["N-1", NEW(), RECS(false), { state: "starting", view: "running", fire: true, go: null, desk: true }],
     // 本機整台沒被要求跑(重開後等人按啟動):每一支 running:false、wanted:false,新增的那支不會被 spawn,不算窗口——照現行「還沒開始下單」(dead,去啟動那一格在)
-    ["N-1 整台停著", NEW({ starting: false }), { daemon: { reconcilers: { binance: { running: false, wanted: false }, okx__a2: { running: false, wanted: false } } } }, { state: "run", view: "dead", fire: false, desk: true }],
-    ["N-1 整台停著、runtime 仍說 starting", NEW(), { daemon: { reconcilers: { binance: { running: false, wanted: false }, okx__a2: { running: false, wanted: false } } } }, { state: "run", view: "dead", fire: false, desk: true }],
+    ["N-1 整台停著", NEW({ starting: false }), { daemon: { reconcilers: { binance: { running: false, wanted: false }, okx__a2: { running: false, wanted: false } } } }, { state: "paused", view: "dead", fire: false, desk: true }],
+    ["N-1 整台停著、runtime 仍說 starting", NEW(), { daemon: { reconcilers: { binance: { running: false, wanted: false }, okx__a2: { running: false, wanted: false } } } }, { state: "paused", view: "dead", fire: false, desk: true }],
     // 本機自己在跑、runtime 已把 starting 拿掉(300 秒上限到了還沒心跳):照 runtime 寫沒有在下單,照會下單算
     ["H3-g 超時", NEW({ starting: false }), RECS(true), { state: "nobeat", view: "running", fire: true, go: null, desk: true }],
     // S:新帳戶第一次讀帳回來之前(帳戶列 account null、讀帳結果沒有這一格)。只有 runtime 明說 starting === true 才當連著、會下單;沒帶或 false 照現行 noaccount(主 session 12-21 裁示)
@@ -2173,7 +2173,7 @@ for (const lang of ["zh", "en"]) {
     try { d = run(new Function("trMulti", ["trHaltUnconfirmedSym", "trLedgerFlat", "trMs", "trParkAcct", "trParkEnds", "trNoUnconfirmed", "trRestartFlat"].map(cutD).join("\n") + "\nreturn trRestartFlat;")((r) => !!r.trade_accounts)); } catch (e) { e4 += " 電腦版:" + e.message; }
     try { w = run(new Function("pfMultiRaw", ["pfHaltUnconfirmedSym", "pfHaltFillSym", "ovHangKeys", "stampMs", "pfParkAcct", "pfNoUnconfirmed", "pfRestartFlat"].map(cutW).join("\n") + "\nreturn pfRestartFlat;")((r) => !!r.trade_accounts)); } catch (e) { e4 += " 網頁:" + e.message; }
     ok("重開停住、沒有部位的判斷(" + CASES.length + " 案例)兩邊都對", !!d && !!w && !d.length && !w.length, e4 + JSON.stringify([d, w]));
-    ok("接線:三句都只在沒有部位時換", /trRestartFlat\(r\) \? "tr\.cloud\.restartStoppedFlat" : "tr\.cloud\.restartStopped"/.test(desk) && /trRestartFlat\(r\) \? "tr\.restartStoppedLocalFlat" : "tr\.restartStoppedLocal"/.test(desk) && /pfRestartFlat\(pfData\) \? I18N\.pfPausedRestartFlat : I18N\.pfPausedRestart\b/.test(web)); }
+    ok("接線:三句都只在沒有部位時換(看著全部帳戶、鈕在每一列的那組也是)", /trRestartFlat\(r\) \? \(rows \? "tr\.cloud\.restartStoppedFlatRows" : "tr\.cloud\.restartStoppedFlat"\) : rows \? "tr\.cloud\.restartStoppedRows" : "tr\.cloud\.restartStopped"/.test(desk) && /trRestartFlat\(r\) \? \(rows \? "tr\.restartStoppedLocalFlatRows" : "tr\.restartStoppedLocalFlat"\) : rows \? "tr\.restartStoppedLocalRows" : "tr\.restartStoppedLocal"/.test(desk) && /flat \? I18N\.pfPausedRestartFlatRows : I18N\.pfPausedRestartRows\) : flat \? I18N\.pfPausedRestartFlat : I18N\.pfPausedRestart\b/.test(web)); }
   // 出入金的帳戶名(圖上記號、hover、表、小框、blocked_by 都走 trFlVenue／ovFlVenue):帳戶清單的名字;沒取名的在清單那一層就補好(交易所名、接序號,跳過別人取走的);已經解除的寫「（已解除）」、不接序號;不露內部 id
   { const ta = (...a) => a.map(([id, name]) => ({ id, bound: true, ...(name ? { name } : {}) })), CASES = [
       ["加開帳戶有名字", { trade_accounts: ta(["sinopac"], ["sinopac__a5", "小台"]) }, ["sinopac", "sinopac__a5"], ["V-sinopac", "小台"]],
@@ -2213,7 +2213,8 @@ for (const lang of ["zh", "en"]) {
 { const ACCT_REFUSE_PAIRS = { SAME_ACCOUNT: ["macct.rej.same", "pfAcctSame"], ACCOUNT_ID_UNREADABLE: ["macct.rej.idUnreadable", "pfAcctIdUnreadable"], SINGLE_ONLY: ["macct.rej.unavailable", "pfAcctUnavailable"],
     MULTI_ACCOUNT_UNAVAILABLE: ["macct.rej.unavailable", "pfAcctUnavailable"], ACCOUNT_LIMIT: ["macct.rej.limit", "pfAcctLimit"], NO_ACCOUNT: ["macct.rej.gone", "pfAcctRejGone"], NOT_MULTI_ACCOUNT: ["macct.rej.notMulti", "pfAcctRejNotMulti"],
     MACHINE_HALTED: ["macct.rej.halted", "pfAcctRejHalted"], RESTART_STOPPED: ["macct.rej.restart", "pfAcctRejRestart"], ONE_PER_MACHINE: ["macct.rej.one", "pfAcctRejOne"], OS_UNSUPPORTED: ["macct.rej.os", "pfAcctRejOs"],
-    UNBIND_BUSY: ["macct.rej.unbindBusy", "pfAcctUnbindBusy"], ACCOUNT_MISMATCH: ["macct.rej.mismatch", "pfAcctRejMismatch"], UPDATE_APP: ["macct.rej.updateApp", "pfAcctRejUpdateApp"], BAD_NAME: ["macct.rej.badName", "pfAcctRejBadName"] };
+    UNBIND_BUSY: ["macct.rej.unbindBusy", "pfAcctUnbindBusy"], CLOSING: ["tr.ub.busy", "ubBusy"], ACCOUNT_SETUP: ["cap.pending", "spSetup"], WALLET_DEAD: ["tr.hl.haltGone", "hlHaltGone"],
+    NO_RECONCILER: ["tr.startRefused", "pfRejNotStarted"], ACCOUNTS_NOT_RUN: ["tr.startRefused", "pfRejNotStarted"], START_ONE_UNSUPPORTED: ["macct.changed", "pfAcctChanged"], ACCOUNT_MISMATCH: ["macct.rej.mismatch", "pfAcctRejMismatch"], UPDATE_APP: ["macct.rej.updateApp", "pfAcctRejUpdateApp"], BAD_NAME: ["macct.rej.badName", "pfAcctRejBadName"] };
   const ACCT_REFUSE_PAIRS_C = { SINGLE_ONLY: ["macct.rej.unavailableC", "pfAcctUnavailable"], MULTI_ACCOUNT_UNAVAILABLE: ["macct.rej.unavailableC", "pfAcctUnavailable"], ACCOUNT_LIMIT: ["macct.rej.limitC", "pfAcctLimit"],
     NO_ACCOUNT: ["macct.rej.goneC", "pfAcctRejGone"], NOT_MULTI_ACCOUNT: ["macct.rej.notMultiC", "pfAcctRejNotMulti"], MACHINE_HALTED: ["macct.rej.haltedC", "pfAcctRejHalted"], RESTART_STOPPED: ["macct.rej.restartC", "pfAcctRejRestart"],
     ONE_PER_MACHINE: ["macct.rej.oneC", "pfAcctRejOne"], OS_UNSUPPORTED: ["macct.rej.osC", "pfAcctRejOs"] };
@@ -2324,7 +2325,11 @@ for (const lang of ["zh", "en"]) {
   const codes = Object.keys(dKeyMap);
   ok("多帳戶(設計稽核 M9／程式稽核 r2 N5):帳戶類拒收句兩個視角一碼一句同網頁 pfAcctRefuse(zh／en;只放過撇號,其餘 " + Object.keys(ACCT_REFUSE_SUB).length + " 句逐句登記;雲端句不講這台電腦;電腦版獨有本機 "
     + ACCT_REFUSE_DESK_ONLY.length + "／雲端 " + ACCT_REFUSE_DESK_ONLY_C.length + " 碼)",
-    codes.length === 19 && Object.keys(dKeyMapC).length === 10 && !bad.length && Object.keys(ACCT_REFUSE_PAIRS).every((c) => codes.includes(c)) && Object.keys(ACCT_REFUSE_PAIRS_C).every((c) => c in dKeyMapC), bad.join(" | ")); }
+    codes.length === 25 && Object.keys(dKeyMapC).length === 10 && !bad.length && Object.keys(ACCT_REFUSE_PAIRS).every((c) => codes.includes(c)) && Object.keys(ACCT_REFUSE_PAIRS_C).every((c) => c in dKeyMapC), bad.join(" | ")); }
+
+/* 啟動前就被主機退回、什麼都沒改變的那幾碼:兩邊寫同一句,碼要一樣(UPDATE_RUNNING 是電腦版另一句) */
+{ const set = (x) => (x ? x[1].split("|").filter((c) => c !== "UPDATE_RUNNING").sort().join() : ""), d = set(/^const TR_UPDATE_RUNNING_RE = \/[^(]*\(\?:[^)]*\)\?\(([A-Z_|]+)\)/m.exec(desk)), w = set(/\(\?:(PAUSE_NOT_WRITTEN[A-Z_|]*)\)\\b\/\.test\([^\n]*return I18N\.pfRejNotStarted;/.exec(web)), one = /if \((\[[^\]]+\])\.indexOf\(rc\.code\) >= 0\) return t\("tr\.startRefused"\);/.exec(desk);
+  ok("啟動被主機退回、什麼都沒改變的代碼:兩邊同一組、同一句", !!d && d === w && !!one && JSON.parse(one[1]).sort().join() === d, [d, w, one && one[1]]); }
 
 /* 設計稽核 r3 R1:整機暫停、部分帳戶 holds_all 時頁首那句——電腦版 macct.head.pausedSome／N 是一整句,網頁拆成狀態詞 workspace_pf_halted ＋「 · 」＋後半句,zh／en 逐字同 */
 { const poR = (file) => { const o = {}; if (!fs.existsSync(file)) return o; for (const m of fs.readFileSync(file, "utf8").matchAll(/^msgid "((?:[^"\\]|\\.)+)"\nmsgstr ((?:"(?:[^"\\]|\\.)*"(?:\n|$))+)/gm)) o[JSON.parse('"' + m[1] + '"')] = m[2].trim().split("\n").map((x) => JSON.parse(x)).join(""); return o; };

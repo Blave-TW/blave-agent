@@ -327,7 +327,7 @@ app.whenReady().then(async () => {
   await js(`shrClose()`); await wait(100);
   await js(`window.__s.calls = []; window.__s.tracked = []; window.__s.copied = [];`);
   await openRead("res"); s = await st();
-  ok("④ research(未公開):頁首右側「分享」、動作群(分享 + 存成 PDF)右緣對齊內容欄右緣(返回鈕照舊外擠 4);問了一次 state(view=local)", s.btn && s.btnText === (await T("shr.btn")) && !s.well && Math.abs(s.edge) <= 1 && s.backEdge === -4 && (await js(`JSON.stringify(window.__s.calls.filter((c) => c[0] === "state"))`)).includes('["state","local","res"]'), JSON.stringify(s));
+  ok("④ research(未公開):頁首右側「分享」、動作群(分享 + 存成 PDF)右緣對齊內容欄右緣(返回鈕外擠 10:內距 4 加箭頭左邊的空白 6);問了一次 state(view=local)", s.btn && s.btnText === (await T("shr.btn")) && !s.well && Math.abs(s.edge) <= 1 && s.backEdge === -10 && (await js(`JSON.stringify(window.__s.calls.filter((c) => c[0] === "state"))`)).includes('["state","local","res"]'), JSON.stringify(s));
   // 引用圖(同一份報告)
   const im = await js(`(() => { const A = document.querySelector("#rpt-read article.rb-report"), W = [...A.querySelectorAll(".rb-image")];
     return W.map((x) => { const l = x.querySelector(".rb-image-src"), a = l && l.querySelector("a.rb-xlink"), img = x.querySelector("img"), cap = x.nextElementSibling;

@@ -101,8 +101,9 @@ const acctVenue = (id) => String(id).replace(/__a[0-9]{1,3}$/, "");
    其他家照帳戶代號找,同一家別的帳戶不算(= trade.js trAcctCred) */
 const TW_FUTURES = new Set(["president", "capital", "sinopac", "fubon"]);
 const acctCred = (v, id) => !!((v[id] && v[id].credentials) || (TW_FUTURES.has(acctVenue(id)) && v[acctVenue(id)] && v[acctVenue(id)].credentials));
-// 台灣券商換金鑰那一步:多帳戶時多一個 account(它自己的帳戶 id);其餘形狀照舊兩個鍵
-const ownAcctOk = (a, keys, bind, venue) => keys.length === 2 || (bind && keys.length === 3 && ACCT_ID_RE.test(String(a.account)) && acctVenue(a.account) === venue);
+// 台灣券商存金鑰那一步:多帳戶換金鑰多一個 account(它自己的帳戶 id),〔新增帳戶〕進來的是 "new"(只有 ADD_BROKERS 那幾家);其餘形狀照舊兩個鍵
+const ADD_BROKERS = new Set(["fubon", "sinopac"]);   // = renderer/trade.js CX_ADD_TW
+const ownAcctOk = (a, keys, bind, venue) => keys.length === 2 || (bind && keys.length === 3 && a.account === "new" && ADD_BROKERS.has(venue)) || (bind && keys.length === 3 && ACCT_ID_RE.test(String(a.account)) && acctVenue(a.account) === venue);
 /* 這台有好幾個交易所帳戶時,這家台灣券商自己的帳戶 id(runtime 沒帶就回 UPDATE_APP);一個帳戶 = null,照原本的形狀送。
    判準 = trade.js trMulti。只存過逐帳戶金額、沒有帳戶清單的機器:那家就是原本那個帳戶,id 是券商名 */
 function brokerAccount(r, venue) {
@@ -175,7 +176,9 @@ function argsOk(cmd, a, trusted) {
   if (cmd === "amounts") {
     const m = a.amounts, c = a.contracts;
     // if_idle:只收 true(配置頁連接後自動儲存才帶,runtime _cmd_amounts 對帳器活著就回 RECONCILER_ALIVE、什麼都不寫;spec connect-autosave R1)
-    if (!keys.every((k) => k === "amounts" || k === "contracts" || (k === "if_idle" && a.if_idle === true))) return false;
+    if (!keys.every((k) => k === "amounts" || k === "contracts" || (k === "if_idle" && a.if_idle === true) || k === "lots_ok")) return false;
+    // lots_ok:LOTS_REFILL 之後用戶在口數格重打過同一個數字的策略(runtime _refilled_lots),要是這次存的
+    if (a.lots_ok !== undefined && !(Array.isArray(a.lots_ok) && a.lots_ok.length >= 1 && a.lots_ok.length <= 200 && !!m && a.lots_ok.every((n) => typeof n === "string" && Object.prototype.hasOwnProperty.call(m, n)))) return false;
     if (!(m && typeof m === "object" && !Array.isArray(m) && Object.keys(m).length <= 200
       && Object.keys(m).every((k) => NAME_RE.test(k) && typeof m[k] === "number" && isFinite(m[k]) && m[k] >= 0 && m[k] <= 1e9))) return false;
     // 台指期換執行合約(契約 txf-contract-switch §1):選填、整份送;沒帶 = 機器保留已存的。名字規則 = api agent_command,
@@ -191,11 +194,11 @@ function argsOk(cmd, a, trusted) {
     return m === undefined || (!!m && typeof m === "object" && !Array.isArray(m) && Object.keys(m).length <= 200
       && Object.keys(m).every((k) => CONTRACT_NAME_RE.test(k) && JSON.stringify(m[k]) === JSON.stringify(a.execution_default)));
   }
-  // accounts(多帳戶):只啟動這幾個帳戶,1–ACCT_MAX_PER 個、不重複(= api _id_list_error)
-  if (cmd === "resume" || cmd === "resume_wait") return keys.every((k) => k === "strategies" || k === "accounts") && (a.strategies === undefined
+  // accounts(多帳戶):只啟動這幾個帳戶,1–ACCT_MAX_PER 個、不重複(= api _id_list_error)。alone:整台停著也只起這一個,其他帳戶留著停(剛好一個帳戶)
+  if (cmd === "resume" || cmd === "resume_wait") return keys.every((k) => k === "strategies" || k === "accounts" || k === "alone") && (a.strategies === undefined
     || (Array.isArray(a.strategies) && a.strategies.length > 0 && a.strategies.length <= 200 && a.strategies.every((n) => typeof n === "string" && NAME_RE.test(n))))
     && (a.accounts === undefined || (Array.isArray(a.accounts) && a.accounts.length >= 1 && a.accounts.length <= ACCT_MAX_PER && new Set(a.accounts).size === a.accounts.length
-      && a.accounts.every((x) => typeof x === "string" && ACCT_ID_RE.test(x))));
+      && a.accounts.every((x) => typeof x === "string" && ACCT_ID_RE.test(x)))) && (a.alone === undefined || (a.alone === true && a.strategies === undefined && Array.isArray(a.accounts) && a.accounts.length === 1));
   // 換金鑰後「還是同一個帳戶嗎」的回答:剛好 venue(或多帳戶的 account)+ same 兩個欄位,不帶任何祕密(同機器端 _cmd_book_account_confirm 的規則)
   if (cmd === "book_account_confirm") return keys.length === 2 && typeof a.same === "boolean"
     && ((typeof a.venue === "string" && /^[a-z0-9]{2,20}$/.test(a.venue)) || (typeof a.account === "string" && ACCT_ID_RE.test(a.account)));
@@ -667,7 +670,7 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
   function uiAccounts(cmd, args, result) {
     const a = args || {}, start = cmd === "resume" || cmd === "resume_wait", out = String(result || "");
     if (start && out.startsWith("held:")) return [];
-    if (start && Array.isArray(a.accounts)) { const m = / accounts=(\S*)/.exec(out), done = m && m[1].split(","); return a.accounts.filter((id) => !done || done.includes(id)); }
+    if (start && Array.isArray(a.accounts)) { const m = / accounts=([^\s;]*)/.exec(out), done = m && m[1].split(","); return a.accounts.filter((id) => !done || done.includes(id)); }
     return [cmd === "credentials" ? undefined : a.account];   // 綁定的 account 可以是 "new",還不是 id
   }
   // 帶帳戶的那筆,交易所照帳戶 id

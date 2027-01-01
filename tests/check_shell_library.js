@@ -113,8 +113,8 @@ if (!process.versions.electron) {
       ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp", "ArrowUp", "Home", "End"].forEach((key) => { ev.keydown({ key, preventDefault() {}, stopPropagation() {} }); seen.push(x.D.activeElement.dataset.mkt); });
       ok("① 方向鍵、Home、End 不停在藏著的市場(兩端照舊繞回)", seen.join() === "crypto,twstock,all,twstock,crypto,all,twstock", seen.join()); }
     { const asked = [], C = vm.createContext({ libBag: () => ({ mkt: "txf" }), LANG: "zh", t: (k) => k, libEl: () => ({ addEventListener(n, f) { this.go = f; } }), ideaGo: (b, from, m) => asked.push(from + ":" + m) });
-      vm.runInContext(block.replace(/^const /gm, "var ") + "\n" + cutFn(src, "libIdeaBtn"), C); C.libIdeaBtn("lib_head").go();
-      ok("① 顯示「全部」時,〔找靈感〕仍帶主要市場(台指期)", asked.join() === "lib_head:txf" && P.libMktShown(LIST, "txf") === "all", asked.join()); }
+      vm.runInContext(block.replace(/^const /gm, "var ") + "\n" + cutFn(src, "libIdeaBtn"), C); C.libIdeaBtn("lib_empty").go();
+      ok("① 顯示「全部」時,〔找靈感〕仍帶主要市場(台指期)", asked.join() === "lib_empty:txf" && P.libMktShown(LIST, "txf") === "all", asked.join()); }
   }
   ok("① 關卡數值的字:費率 0.0005 → 0.05%、0.001 → 0.10%、0.00125 → 0.125%、壞值 —;p 照範本三位小數(共用 strategy_versions.js fillP)、< 0.001 整段換成 p < 0.001、門檻邊界 0.0495 寫四位、門檻跟 api 的 mcpt_alpha 走、壞值 —;fail 計數", P.libRate(0.0005) === "0.05%" && P.libRate(0.001) === "0.10%" && P.libRate(0.00125) === "0.125%" && P.libRate(0) === "0.00%" && P.libRate(null) === "—" && P.libRate("x") === "—"
     && P.libP("p = {p}", 0.0012) === "p = 0.001" && P.libP("p = {p}", 0.0495) === "p = 0.0495" && P.libP("p = {p}", 0.0495, 0.1) === "p = 0.050" && P.libP("p = {p}", 0.0995, 0.1) === "p = 0.0995" && P.libP("p = {p}", 0.0004) === "p < 0.001" && P.libP("p = {p}", null) === "—" && P.libGateFails({ mcpt: "fail", robust: "pass", fee: "fail" }) === 2 && P.libGateFails({ mcpt: "na", robust: "pass", fee: "pass" }) === 0 && P.libGateFails(null) === 0);
@@ -491,7 +491,7 @@ if (!process.versions.electron) {
       && STR.zh["lib.note.aria"] === "成功筆記 {t}（在瀏覽器開啟）" && STR.en["lib.note.aria"] === "Success Note {t} (opens in browser)"); }
 
   // ── ③ 接線 ──
-  ok("③ index.html:側欄沒有「策略庫」了,換成第一項「靈感捕捉」#ins-nav(策略庫從那一頁進去,標題列左邊 #lib-hub 回去);首頁那顆 #wf-lib 一起拿掉;歡迎頁的「看現成策略」#chat-lib 早就退役;#lib 在 #rp 後、#main-empty 前;library.css;library.js 在 handoff.js 後(中間只許 export.js)、app.js 前",
+  ok("③ index.html:側欄沒有「策略庫」了,換成第一項「靈感捕捉」#ins-nav(策略庫從那一頁進去,標題上面那一列 #lib-hub 回去);首頁那顆 #wf-lib 一起拿掉;歡迎頁的「看現成策略」#chat-lib 早就退役;#lib 在 #rp 後、#main-empty 前;library.css;library.js 在 handoff.js 後(中間只許 export.js)、app.js 前",
     html.indexOf('id="ins-nav"') > html.indexOf('id="side-nav"') && html.indexOf('id="ins-nav"') < html.indexOf('id="po-nav"') && !html.includes('id="lib-nav"') && !html.includes('id="wf-lib"') && /<div class="lib-top"><button class="lib-back" id="lib-hub"[^>]*>[\s\S]*?data-i18n="ins\.nav"[\s\S]*?<h5 class="main-head-name" id="lib-h"/.test(html) && !html.includes('id="chat-lib"') && !/chat-lib/.test(src) && !html.includes('id="chat-eg"') && !html.includes('id="wc-reco"') && !html.includes('id="onb-lib"')
     && html.indexOf('id="lib"') > html.indexOf('id="rp"') && html.indexOf('id="lib"') < html.indexOf('id="main-empty"') && /<link rel="stylesheet" href="library\.css">/.test(html) && /<script src="handoff\.js"><\/script>\s*(?:<script src="export\.js"><\/script>\s*)?<script src="library\.js"><\/script>\s*<script src="inspiration\.js"><\/script>\s*<script src="app\.js">/.test(html));
   { const i = html.indexOf('id="lib-mkt-menu"'), menu = html.slice(html.lastIndexOf("<div", i), html.indexOf("</div>", i)), btns = menu.match(/<button[^>]*>/g) || [];
@@ -529,7 +529,7 @@ if (!process.versions.electron) {
     && /if \(trialGate\) \{\n\s*const act = libEl\("div", "act"\), more = libEl\("button", "btn-quiet", t\("data\.seePlan"\)\); more\.type = "button";\n\s*more\.addEventListener\("click", \(e\) => libSeePlan\(e\.currentTarget\)\);\n\s*act\.append\(libGateBtn\(g\), more\); gate\.appendChild\(act\);\n\s*\} else gate\.append\(libEl\("p", "", t\(LIB_GRP_KEYS\[g\]\[1\]\)\)/.test(src)
     && STR.zh["lib.grp.data"] === "要 Blave 資料" && STR.en["lib.grp.data"] === "Needs Blave Data" && /\.lib-gate \.act \{ display: flex; flex-wrap: wrap; align-items: center; gap: var\(--space-8\) var\(--space-16\); \}/.test(read(path.join(R, "library.css"))));
   { const brSrc = read(path.join(R, "browser.js"));
-    ok("③ 〔找靈感〕入口:首頁 #wf-idea 是籤列第一顆(〔加到策略組合〕之後、新增策略之前),一直都在——找靈感能用叫「找靈感」、不能用改叫「靈感捕捉」,libIdeaPaint 換它跟新增策略框的 #ns-lib;0.2.4 入門步驟①的 #chat-idea 拿掉;頁首說明句 #lib-desc 沒有 data-i18n(由 libPaintDesc 畫,換語言才不會洗掉文字鈕)",
+    ok("③ 〔找靈感〕入口:首頁 #wf-idea 是籤列第一顆(〔加到策略組合〕之後、新增策略之前),一直都在——找靈感能用叫「找靈感」、不能用改叫「靈感捕捉」,libIdeaPaint 換它跟新增策略框的 #ns-lib;0.2.4 入門步驟①的 #chat-idea 拿掉;頁首說明句 #lib-desc 由 libPaintDesc 畫,沒有 data-i18n",
       !html.includes('id="chat-idea"') && html.indexOf('id="wf-po"') < html.indexOf('id="wf-idea"') && html.indexOf('id="wf-idea"') < html.indexOf('id="wf-ns"')
       && /<button class="wc-chip" id="wf-idea" type="button" data-i18n="ins\.nav"><\/button>/.test(html) && /const on = libFindOn\(\), k = on \? "ins\.find" : "ins\.nav";\n  \["wf-idea", "ns-lib"\]/.test(cutFn(src, "libIdeaPaint"))
       && /<p class="lib-desc" id="lib-desc"><\/p>/.test(html) && !/data-i18n="lib\.desc"/.test(html));
@@ -537,7 +537,7 @@ if (!process.versions.electron) {
       /\n  libIdeaSync\(\);\n/.test(src.slice(src.indexOf("(function libWire()"))) && /envShowMain\(\);\n\s*libIdeaSync\(\);/.test(cutFn(src, "libOpen")) && /libIdeaPaint\(\);/.test(cutFn(src, "libShowMain"))
       && /if \(typeof libIdeaSync === "function"\) libIdeaSync\(\);/.test(cutFn(appSrc, "enterWorkspace")) && /if \(typeof libIdeaPaint === "function"\) libIdeaPaint\(\);/.test(cutFn(appSrc, "acctPaint"))
       && /tvPrefs\(\); if \(typeof libIdeaSync === "function"\) libIdeaSync\(\); \}\);/.test(brSrc) && (src.match(/libIdeaNow\(\)/g) || []).length === 2 && /return libEnv\(\) === "cloud" \|\| libIdeaNow\(\);/.test(cutFn(src, "libFindOn")) && !/libIdeaOn\(/.test(src.slice(src.indexOf("/* ── 純邏輯到此")).replace(/return libIdeaOn\(\{/, "")));
-    ok("③ 頁首說明句(§2.7):〔找靈感〕能用時句子後面接那顆文字鈕,沒有「沒有合適的」那句;拿掉「官方策略免費…」", /d\.append\(t\("lib\.desc"\) \+ " ", libIdeaBtn\("lib_head"\)\);/.test(cutFn(src, "libPaintDesc")) && !("idea.descLead" in STR.zh) && !("idea.link" in STR.en)
+    ok("③ 頁首說明句:只有回測那一句,後面不接〔找靈感〕(0.2.15;靈感捕捉右上固定有一顆),也沒有「沒有合適的」那句;拿掉「官方策略免費…」", cutFn(src, "libPaintDesc") === 'function libPaintDesc() { $("lib-desc").textContent = t("lib.desc"); }' && !/lib_head/.test(src) && !("idea.descLead" in STR.zh) && !("idea.link" in STR.en)
       && STR.zh["lib.desc"] === "報酬皆為回測。" && STR.en["lib.desc"] === "Returns are backtested.");
     {   // canon brand.md「數字必須真實或標注」:標注在頁首(卡上的字搬上去),所以真的把列與頁首畫出來,兩語、找點子開關都驗
       class N {
@@ -561,8 +561,8 @@ if (!process.versions.electron) {
         html.indexOf('id="lib-head-list"') < html.indexOf('id="lib-desc"') && html.indexOf('id="lib-desc"') < html.indexOf('id="lib-body"') && /\$\("lib-head-list"\)\.hidden = !!det;/.test(libPaintSrc)
         && /\blibPaintDesc\(\); libPaintList\(\);/.test(libPaintSrc) && /colA\.append\(libEl\("div", "gh", t\("lib\.kv\.bt"\)\)/.test(src) && /回測/.test(STR.zh["lib.kv.bt"]) && /backtest/i.test(STR.en["lib.kv.bt"]));
     }
-    ok("③ 〔找靈感〕開關切換時重畫清單:焦點在列上 → 回同一列;在被拿掉的文字鈕上 → 交給 #lib-h(不掉到 body)", /if \(r\) r\.focus\(\); else if \(inList && !a\.isConnected\) \$\("lib-h"\)\.focus\(\);/.test(cutFn(src, "libPaintListKeep")) && /libPaintDesc\(\); libPaintList\(\);/.test(cutFn(src, "libPaintListKeep")));
-  ok("③ 整份清單是空的(§2.5):一律 lib.empty(「這個市場還沒有策略」兩語都拿掉);〔找靈感〕能用 → 只有一行字(頁首已有連結,稽核 W4;idea.btn 兩語刪掉),否則描邊「新增策略」開 nsOpen;第一組空 → lib.grp.empty + 文字鈕(lib_empty)",
+    ok("③ 〔找靈感〕開關切換時重畫清單:焦點在列上 → 回同一列;在被拿掉的文字鈕上 → 交給 #lib-h(不掉到 body)", /if \(r\) r\.focus\(\); else if \(inList && !a\.isConnected\) \$\("lib-h"\)\.focus\(\);/.test(cutFn(src, "libPaintListKeep")) && /\n  libPaintList\(\);/.test(cutFn(src, "libPaintListKeep")) && /\n  LIB\.ideaShown = libFindOn\(\);/.test(cutFn(src, "libPaintList")));
+  ok("③ 整份清單是空的(§2.5):一律 lib.empty(「這個市場還沒有策略」兩語都拿掉);〔找靈感〕能用 → 只有一行字(出口是上面的〔‹ 靈感捕捉〕;idea.btn 兩語刪掉),否則描邊「新增策略」開 nsOpen;第一組空 → lib.grp.empty + 文字鈕(lib_empty)",
       /state\.append\(t\("lib\.empty"\)\);/.test(cutFn(src, "libPaintList")) && !/lib\.emptyMkt/.test(src) && !("lib.emptyMkt" in STR.zh) && !("lib.emptyMkt" in STR.en) && /if \(!libFindOn\(\)\) \{ const b = libEl\("button", "btn-out", t\("ns\.chip"\)\);/.test(cutFn(src, "libPaintList")) && !/idea\.btn/.test(src) && !("idea.btn" in STR.zh) && !("idea.btn" in STR.en) && /t\("ns\.chip"\)\); b\.type = "button"; b\.addEventListener\("click", \(\) => \{ if \(typeof nsOpen === "function"\) nsOpen\(b\); \}\);/.test(cutFn(src, "libPaintList"))
       && /libIdeaBtn\("lib_empty"\)/.test(cutFn(src, "libPaintList"))); }
   ok("③ 不導流:沒有 #lib-web、library.js 除了成功筆記卡(canon › 說明文章外連)不 openExternal / 不寫 blave.org、lib.web / lib.hiddenNote 兩語都刪了;lib.* 沒有任何一句提到網頁版(投稿腳注 lib.foot 也刪了)", !/lib-web|lib\.web/.test(html) && !/openExternal|blave\.org/.test(src.replace(cutFn(src, "libNoteLink"), "")) && ["lib.web", "lib.hiddenNote"].every((k) => !(k in STR.zh) && !(k in STR.en))
@@ -862,6 +862,14 @@ app.whenReady().then(async () => {
     window.__lib.list = { strategies: [], signedIn: true, dataAccess: "included" }; await libLoad(true); const st = document.getElementById("lib-state"), b = { state: st.hidden, text: st.firstChild && st.firstChild.textContent, btn: q("#lib-state button").map((x) => x.textContent + ":" + x.className).join(), n: q("#lib-rows .lib-row").length };
     B.mkt = "all"; window.__lib.list = keep; await libLoad(true); return { a, b, menuBack: !!document.getElementById("lib-mkt").offsetParent, back: q("#lib-rows .lib-row").length }; })()`);
   ok("④ 只有未驗證的社群策略時:兩支照列(新的先)、不出空狀態、市場選單不出;整份空 → lib.empty + 一顆描邊「新增策略」(內建瀏覽器關著,找點子不出;spec-0.1.13 §2.5)", r.a.state && r.a.ids === "12,8" && !r.a.menu && r.menuBack && !r.b.state && r.b.text === (await T("lib.empty")) && r.b.btn === (await T("ns.chip")) + ":btn-out" && r.b.n === 0 && r.back === 8, JSON.stringify(r));
+  // 頁首(0.2.15):返回自成一列;返回箭頭的筆畫、標題、說明句、市場選單框同一條左緣;返回鈕看起來 32、按得到 44;窄到 336 也一樣
+  r = await js(`(async () => { const g = (x) => document.getElementById(x), R = (e) => e.getBoundingClientRect(), lib = g("lib"), keep = lib.style.cssText, out = [];
+    for (const w of ["", "336px"]) { if (w) { lib.style.flex = "none"; lib.style.width = w; } await new Promise((r) => requestAnimationFrame(r));
+      const b = g("lib-hub"), x0 = R(g("lib-h")).left, c = R(b), hit = (y) => { const e = document.elementFromPoint(c.left + 20, y); return !!e && !!e.closest("#lib-hub"); };
+      out.push({ left: [b.querySelector("path"), g("lib-desc"), g("lib-mkt-trig")].map((e) => Math.round(R(e).left - x0)).join(), rows: Math.round(R(g("lib-h")).top - c.bottom), h: c.height, hit: [c.top - 5, c.bottom + 5].map(hit).join(), over: g("lib-head").scrollWidth - g("lib-head").clientWidth }); }
+    lib.style.cssText = keep; return out; })()`);
+  ok("④ 頁首:返回在標題上面一列(相隔 12);箭頭、說明句、市場選單框的左緣都跟標題同一條;返回鈕高 32、上下各 5 外面也按得到;沒有橫捲(實寬與 336)",
+    r.every((x) => x.left === "0,0,0" && x.rows === 12 && x.h === 32 && x.hit === "true,true" && x.over <= 0), JSON.stringify(r));
   // 詳情
   const gatesOf = `q("#lib-det .gates li").map((li) => li.querySelector(".gn").textContent + "=" + li.querySelector(".gr .gv").textContent + "[" + [...li.querySelectorAll(".gr .gx")].map((x) => x.textContent).join(";") + "]").join("|")`;
   r = await js(`(async () => { const q = (x) => [...document.querySelectorAll(x)]; window.__lib.reportCalls = []; q('#lib-rows .lib-row[data-id="101"]')[0].click(); const c0 = LIB.chart;
@@ -1002,13 +1010,14 @@ app.whenReady().then(async () => {
   ok("④ 標了 #101 / #86 免資料:第一組 101,86(照推薦排序)、第二組其餘 6 支;沒登入 → 平鋪不分組、不預告登入;雲端不分組;登入但查不到 → 「帳號狀態確認後能用」;有卡平鋪 8 列",
     r.b2.now === "101,86" && r.b2.later === "74,72,5,9,12,8" && r.c.n === 0 && r.c.flat === 8 && r.c.gateIn2 === false
     && r.d.lib && r.d.n === 0 && r.d.flat === 8 && r.f.heads.includes((await T("lib.grp.check")) + "6@") && r.f.text === (await T("lib.grp.gate.unknown")) && r.e.n === 0 && r.e.flat === 8, JSON.stringify([r.b2, r.c, r.d, r.e, r.f]));
-  // 〔找靈感〕開關切換:頁首文字鈕即時出現 / 消失、首頁那顆換字;焦點在被拿掉的頁首文字鈕上 → 交給 #lib-h,在列上 → 留在那一列
-  r = await js(`(async () => { const q = (x) => [...document.querySelectorAll(x)]; document.getElementById("lib-back").click(); cur = "claude"; LIB.brOn = true; libIdeaPaint();
-    const on = { link: q("#lib-desc .btn-quiet").length, chip: document.getElementById("wf-idea").textContent }; q("#lib-desc .btn-quiet")[0].focus();
-    LIB.brOn = false; libIdeaPaint(); const off = { link: q("#lib-desc .btn-quiet").length, chip: document.getElementById("wf-idea").textContent, focus: document.activeElement && document.activeElement.id };
+  // 〔找靈感〕開關切換:第一組空的那一行的文字鈕即時出現 / 消失、首頁那顆換字;焦點在被拿掉的文字鈕上 → 交給 #lib-h,在列上 → 留在那一列。頁首兩種都沒有鈕
+  r = await js(`(async () => { const q = (x) => [...document.querySelectorAll(x)]; document.getElementById("lib-back").click(); const keep = [LIB.data.dataAccess, LIB.data.why]; LIB.data.dataAccess = "none"; LIB.data.why = "no_balance"; cur = "claude"; LIB.brOn = true; libIdeaPaint(); libPaint();
+    const on = { link: q("#lib-grps .lib-grp-empty .btn-quiet").length, head: q("#lib-desc button").length, chip: document.getElementById("wf-idea").textContent }; q("#lib-grps .lib-grp-empty .btn-quiet")[0].focus();
+    LIB.brOn = false; libIdeaPaint(); const off = { link: q("#lib-grps .lib-grp-empty .btn-quiet").length, head: q("#lib-desc button").length, chip: document.getElementById("wf-idea").textContent, focus: document.activeElement && document.activeElement.id };
     LIB.brOn = true; libIdeaPaint(); q('#lib-body .lib-row[data-id="72"]')[0].focus(); LIB.brOn = false; libIdeaPaint(); const row = document.activeElement && document.activeElement.dataset.id;
-    q('#lib-body .lib-row[data-id="101"]')[0].click(); return { on, off, row }; })()`);
-  ok("④ 〔找靈感〕開關切換:開 → 頁首文字鈕出現、首頁那顆叫「找靈感」;關 → 文字鈕不見、首頁那顆改叫「靈感捕捉」、焦點從被拿掉的文字鈕交給 #lib-h;焦點在列上 → 留在那一列", r.on.link === 1 && r.on.chip === (await T("ins.find")) && r.off.link === 0 && r.off.chip === (await T("ins.nav")) && r.off.focus === "lib-h" && r.row === "72", JSON.stringify(r));
+    LIB.brOn = true; libPaint(); LIB.brOn = false; libIdeaPaint(); const again = q("#lib-grps .lib-grp-empty .btn-quiet").length;   // 中間整頁重畫過(libPaint)也要跟得上
+    [LIB.data.dataAccess, LIB.data.why] = keep; libPaintList(); q('#lib-body .lib-row[data-id="101"]')[0].click(); return { on, off, row, again }; })()`);
+  ok("④ 〔找靈感〕開關切換:頁首兩種都沒有鈕;開 → 第一組空的那一行有文字鈕、首頁那顆叫「找靈感」;關 → 文字鈕不見、首頁那顆改叫「靈感捕捉」、焦點從被拿掉的文字鈕交給 #lib-h;焦點在列上 → 留在那一列", r.on.head === 0 && r.off.head === 0 && r.again === 0 && r.on.link === 1 && r.on.chip === (await T("ins.find")) && r.off.link === 0 && r.off.chip === (await T("ins.nav")) && r.off.focus === "lib-h" && r.row === "72", JSON.stringify(r));
   await js(`LIB.data.dataAccess = "billed"; libSync();`); r = await cta();
   let a = await js(`(async () => { const q = (x) => [...document.querySelectorAll(x)]; q("#lib-cta .btn-fill")[0].click(); const o = { lines: q("#del-body p").map((p) => p.textContent), where: document.getElementById("del-where").hidden }; document.getElementById("del-cancel").click(); await new Promise((r) => setTimeout(r, 40)); return o; })()`);
   ok("④ 按小時付資料費的帳號:鈕下沒有說明句;lib.note.billed 在確認框第二行(lib.cf.l2 已刪,Wei 11-09)、本機不出腳的目的地句", r.btn === (await T("lib.use")) && r.note === "" && a.lines.length === 2 && a.lines[1] === (await T("lib.note.billed")) && a.where, JSON.stringify([r, a]));
@@ -1211,7 +1220,7 @@ app.whenReady().then(async () => {
   ok("④ 互斥:開自動下單 → 策略庫收(入口 aria-current 拿掉);再開策略庫 → 自動下單收", r.a.lib && !r.a.tr && r.a.cur === null && r.a.open === false && !r.b.lib && r.b.tr && r.b.trOpen === false, JSON.stringify(r));
   r = await js(`(() => { document.getElementById("lib-hub").click(); return { sent: window.__lib.sent.length, opened: window.__lib.opened, tools: [...document.querySelectorAll("#lib-head-list .lib-tools > *")].map((x) => x.id || x.className).join() }; })()`);
   await wait(30);
-  ok("④ 標題列〔‹ 靈感捕捉〕(#lib-hub)不送訊息;整個流程沒有開過外部瀏覽器;工具列是市場與排序兩個選單", r.opened === undefined && r.sent === (await js("window.__lib.sent.length")) && r.tools === "lib-mkt,lib-sort", JSON.stringify(r));
+  ok("④ 頁首〔‹ 靈感捕捉〕(#lib-hub)不送訊息;整個流程沒有開過外部瀏覽器;工具列是市場與排序兩個選單", r.opened === undefined && r.sent === (await js("window.__lib.sent.length")) && r.tools === "lib-mkt,lib-sort", JSON.stringify(r));
 
   console.log(red ? `\n④ ${red} 紅` : "\n④ ALL PASS");
   app.exit(red ? 1 : 0);

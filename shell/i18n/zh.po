@@ -1971,6 +1971,9 @@ msgstr "這台電腦沒有接受這個指令（{err}）。"
 msgid "tr.hostRetry"
 msgstr "下單機停了，正在重新啟動，這段時間不會下單。起來後若顯示尚未啟動，再按「啟動下單」。"
 
+msgid "tr.hostRetryRows"
+msgstr "下單機停了，正在重新啟動，這段時間不會下單。"
+
 msgid "tr.hostShort"
 msgstr "下單機沒有在跑"
 
@@ -2182,6 +2185,9 @@ msgstr "等新訊號"
 
 msgid "tr.opt.waitDesc"
 msgstr "現在不下單。之後只減不加，訊號換方向才恢復。"
+
+msgid "tr.opt.named"
+msgstr "{name}：{desc}"
 
 msgid "tr.opt.waitStranded"
 msgstr "有 {n} 筆部位策略已經想平。選「等新訊號」會留著，直到訊號再改變。"
@@ -3465,6 +3471,9 @@ msgstr "已連接 {venue}"
 
 msgid "tr.ov.evDisconnected"
 msgstr "已解除 {venue}"
+
+msgid "tr.settled"
+msgstr "{m} 月{prod}已經結算，不用平倉"
 
 msgid "tr.ov.events"
 msgstr "事件"
@@ -5663,8 +5672,14 @@ msgstr "雲端主機上本來就沒有這支策略，沒有刪除任何東西。
 msgid "tr.cloud.restartStopped"
 msgstr "主機重開過，什麼單都不下。部位現在沒有人在管，停損也不會執行。按「啟動下單」繼續。"
 
+msgid "tr.cloud.restartStoppedRows"
+msgstr "主機重開過，什麼單都不下。部位現在沒有人在管，停損也不會執行。"
+
 msgid "tr.cloud.restartStoppedFlat"
 msgstr "主機重開過，現在不下單。按「啟動下單」繼續。"
+
+msgid "tr.cloud.restartStoppedFlatRows"
+msgstr "主機重開過，現在不下單。"
 
 msgid "tm.quitTurnTitle"
 msgstr "agent 還在回覆"
@@ -5697,8 +5712,14 @@ msgstr "勾好的策略還沒儲存。"
 msgid "tr.restartStoppedLocal"
 msgstr "Blave 重開過，什麼單都不下。部位現在沒有人在管，停損也不會執行。按「啟動下單」繼續。"
 
+msgid "tr.restartStoppedLocalRows"
+msgstr "Blave 重開過，什麼單都不下。部位現在沒有人在管，停損也不會執行。"
+
 msgid "tr.restartStoppedLocalFlat"
 msgstr "Blave 重開過，現在不下單。按「啟動下單」繼續。"
+
+msgid "tr.restartStoppedLocalFlatRows"
+msgstr "Blave 重開過，現在不下單。"
 
 msgid "tr.haltReason"
 msgstr "不開新倉，平倉與停損停利照常執行。"
@@ -5741,6 +5762,9 @@ msgstr "主機還是舊版，先按「暫停下單」，再按「更新雲端主
 
 msgid "tr.haltReasonAll"
 msgstr "什麼單都不下，平倉與停損也不執行。處理好後按「啟動下單」，不確定原因就在聊天請 agent 查。"
+
+msgid "tr.haltReasonAllRows"
+msgstr "什麼單都不下，平倉與停損也不執行。不確定原因就在聊天請 agent 查。"
 
 msgid "tr.cloud.closeAllWarn2Unconfirmed"
 msgstr "策略金額會保留：更新主機後按「啟動下單」，會照金額重建部位。不想重建，先把金額歸零。"
@@ -7699,6 +7723,16 @@ msgstr "靈感捕捉"
 msgid "ins.find"
 msgstr "找靈感"
 
+# 靈感捕捉頁:右上那顆請 agent 去找(開找靈感框),下面的格子是用戶自己動手;渠道名照 lib.nav / tv.d.open,不跟著改
+msgid "ins.ask"
+msgstr "請 agent 找靈感"
+
+msgid "ins.t.lib"
+msgstr "逛策略庫"
+
+msgid "ins.t.tv"
+msgstr "逛 TradingView 策略"
+
 msgid "ins.web"
 msgstr "網頁"
 
@@ -7722,9 +7756,6 @@ msgstr "這一輪按 Blave AI 的用量從餘額扣。"
 
 msgid "ins.acctHint"
 msgstr "agent 會用你的帳號翻頁找內容。有些網站不允許，帳號可能被停用。"
-
-msgid "ins.hasPlan"
-msgstr "有方案"
 
 msgid "ins.noPlan"
 msgstr "沒方案"
@@ -7754,7 +7785,7 @@ msgstr "歷史這次讀不到。"
 msgid "ins.bt"
 msgstr "回測 {name}"
 
-# 名字接動作或結果:「刪除：…」「TradingView：畫線回測」「DOGE 急跌反彈：下載不到…」
+# 名字接動作或結果:「刪除：…」「策略庫：看方案」「DOGE 急跌反彈：下載不到…」
 msgid "ins.pair"
 msgstr "{a}：{b}"
 
@@ -8032,6 +8063,15 @@ msgstr "已清除"
 
 msgid "br.set.busy"
 msgstr "對話進行中，結束後再清"
+
+msgid "br.clr.title"
+msgstr "清除瀏覽資料？"
+
+msgid "br.clr.body"
+msgstr "分頁會全部關掉，登入過的網站要重新登入。"
+
+msgid "br.clr.ok"
+msgstr "清除"
 
 msgid "br.ask.p.check"
 msgstr "按之前再看一次。"
@@ -11004,6 +11044,10 @@ msgstr "按儲存，策略就下到目前連接的帳戶。"
 msgid "tr.needsRouting.rejected"
 msgstr "「{name}」{more}還沒對應到現在的交易所。到策略組合確認金額，存一次再啟動下單。"
 
+# 接上台灣期貨商後,那支的數字還是之前存的金額(runtime _refilled_lots,LOTS_REFILL):一次點名全部。繁中待 Wei 核
+msgid "tr.lotsRefill.rejected"
+msgstr "把「{name}」{more}的金額改成口數，再存一次。"
+
 msgid "tr.needsRouting.rejectedAny"
 msgstr "有策略還沒對應到現在的交易所。到策略組合確認金額，存一次再啟動下單。"
 
@@ -12488,6 +12532,9 @@ msgstr "下單程式反覆卡住"
 
 msgid "tr.haltHangWatch"
 msgstr "下單程式一小時內卡住三次。平倉與停損也不執行，按「啟動下單」再試。"
+
+msgid "tr.haltHangWatchRows"
+msgstr "下單程式一小時內卡住三次。平倉與停損也不執行。"
 
 msgid "tr.ov.evWoke"
 msgstr "電腦睡醒，恢復下單"
@@ -15145,8 +15192,11 @@ msgstr "同一頁按「匯出」下載的 .pfx 或 .p12。"
 msgid "fb.pfxPicked"
 msgstr "已選憑證檔"
 
+msgid "fb.err.keyFormat"
+msgstr "Secret Key 的格式不對，沒有儲存。從富邦重新複製一次，前後不要帶空白。"
+
 msgid "fb.err.pfxFile"
-msgstr "這不是憑證檔。選 .pfx 或 .p12 結尾的那個。"
+msgstr "這個憑證檔讀不了。到富邦重新匯出一次。"
 
 msgid "fb.err.pfxExp"
 msgstr "這張憑證已在 {date} 到期。到富邦重新申請再匯出。"
@@ -15189,6 +15239,12 @@ msgstr "到富邦e點通「交易功能 › 期權 › 線上簽署 › API 下�
 
 msgid "fb.err.notSignedDo"
 msgstr "「待審」就等富邦審完，「生效」再試一次。還沒簽過，就在那一頁簽。"
+
+msgid "fb.err.noKey"
+msgstr "富邦查不到這把金鑰。"
+
+msgid "fb.err.tested"
+msgstr "測試過了，富邦隔天開通。"
 
 msgid "fb.err.revoked"
 msgstr "這把金鑰在富邦被刪除或改過。"
@@ -15259,6 +15315,9 @@ msgstr "Blave 現在只能看富邦期貨的帳戶。部位要在富邦 app 自�
 
 msgid "fb.readOnly.rejected"
 msgstr "Blave 現在只能看富邦期貨的帳戶，還不能替「{name}」{more}下單。到「選擇策略」取消勾選後再儲存。"
+
+msgid "fb.err.notClosable"
+msgstr "{sym}的停損、平倉送不出去。請到富邦 app 看看，有掛著的平倉單就撤掉。"
 
 msgid "fb.ev.stopped"
 msgstr "富邦登入已停止"
@@ -15743,7 +15802,7 @@ msgstr "日期"
 
 # 表頭掛 tooltip ud.knownTip(機制收進 tooltip,文案密度 #9)
 msgid "ud.col.known"
-msgstr "什麼時候知道"
+msgstr "收到時間"
 
 msgid "ud.knownTip"
 msgstr "回測從這個時間之後的 K 棒才用得到這一筆。"
@@ -15762,11 +15821,11 @@ msgstr "存"
 msgid "ud.cancel"
 msgstr "取消"
 
-# 改一列時「什麼時候知道」那格的佔位
+# 改一列時「收到時間」那格的佔位
 msgid "ud.whenSaved"
 msgstr "存的那一刻"
 
-# 「什麼時候知道」的標記,括號接在時間後面,一列最多一個(設計補件 §11)
+# 「收到時間」的標記,括號接在時間後面,一列最多一個(設計補件 §11)
 msgid "ud.tag.assumed"
 msgstr "補登"
 
@@ -15955,7 +16014,7 @@ msgstr "{n} 筆日期在今天之後"
 
 # 稽核 P3:摘要固定寫出這些數字什麼時候才知道
 msgid "ud.h.knownK"
-msgstr "什麼時候知道"
+msgstr "收到時間"
 
 msgid "ud.h.known.next"
 msgstr "日期的隔天"
@@ -16097,7 +16156,7 @@ msgstr "照樣補了 {start}–{end}，共 {n} 筆，不同的日期留原本的
 
 # 設定 › 隱私「用了哪些功能」第 17 行(接資料批 1 的 ud_* 與 ud_stale_shown;canon 登記表語意欄寫這個行號)
 msgid "priv.c.feat.17"
-msgstr "資料收集頁：新增、補歷史、加金鑰與提示，不含名稱、數值與金鑰"
+msgstr "資料收集：新增、補歷史、加金鑰、結果與提示，不含名稱、數值、金鑰"
 
 # 設定 › 隱私「用了哪些功能」第 18 行(agent 改這台電腦側欄資料夾的 sfolder_agent;canon 登記表語意欄寫這個行號)
 msgid "priv.c.feat.18"
@@ -16119,7 +16178,7 @@ msgstr "{date} 從 {from} 改成 {to}"
 msgid "ud.savedSay"
 msgstr "{date} 存了"
 
-# 補歷史摘要「什麼時候知道」:有建立那天之後的日期時併進同一列(設計稽核 M9 定稿;{rule} 是三種規則句之一,{date} 是建立那天)
+# 補歷史摘要「收到時間」:有建立那天之後的日期時併進同一列(設計稽核 M9 定稿;{rule} 是三種規則句之一,{date} 是建立那天)
 msgid "ud.h.knownNow"
 msgstr "{rule}，{date} 之後的 {n} 筆算存的那一刻"
 
@@ -16420,7 +16479,10 @@ msgid "sc.bad.blockedNo"
 msgstr "腳本要做沒確認過的事，已擋下。"
 
 msgid "sc.bad.fail"
-msgstr "連續 3 次沒跑成功。"
+msgstr "連續沒跑成功。"
+
+msgid "sc.bad.failOnce"
+msgstr "沒跑成功。"
 
 msgid "sc.bad.empty"
 msgstr "跑完了，沒抓到資料。"
@@ -17552,7 +17614,7 @@ msgstr "已暫停 · 不開新倉，{n} 個帳戶連平倉停損也停"
 
 # 整機啟動框「怎麼下」:混了台灣期貨券商、下單方式又不是市價時分開講(設計稽核 r3 §3;{how} 是 tr.opt.catchHow.*)
 msgid "macct.catchDescMix"
-msgstr "現在補到目前訊號：{tw}用市價，其他帳戶{how}。可能中途上車。"
+msgstr "現在補到目前訊號。{tw}用市價，其他帳戶{how}。可能中途上車。"
 
 msgid "macct.allocPending"
 msgstr "「{name}」的金額還在套用，套用完再存。"

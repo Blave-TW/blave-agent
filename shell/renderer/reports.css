@@ -7,6 +7,7 @@
 .rpt[hidden] { display: none; }
 .rpt-head { flex: none; padding: var(--space-16) var(--space-24) var(--space-12); }
 .rpt-head-list[hidden] { display: none; }
+.rpt-head-list > .main-head-name { line-height: 32px; }   /* 標題列 32 高,同其他頁:換頁時頁名不跳 */
 /* 工具列(同 web .rp-toolbar 的 min-height 32):左份數、右「新增報告」;說明句另起一行,不塞進工具列(會把份數擠成直排) */
 .rpt-tools { display: flex; align-items: center; gap: var(--space-12); min-height: 32px; margin-top: var(--space-12); }
 .rpt-count { flex: 1; min-width: 0; font-size: 12px; color: var(--ink-3); }
@@ -45,9 +46,10 @@
 /* skeleton(canon Loader:200ms 內回來不畫、畫了至少留 300ms;條子與微光沿用 library.css 的 .sk) */
 .rpt-sk { min-height: 52px; display: flex; flex-direction: column; justify-content: center; padding: var(--space-8) 0; }
 /* 閱讀層:頁首只剩返回鈕(同 .lib-back);內容 = report-blocks.css 的 article.rb-report */
-.rpt-back { display: inline-flex; align-items: center; gap: var(--space-4); height: 32px; padding: 0 var(--space-8) 0 var(--space-4); margin-left: calc(-1 * var(--space-4)); font-size: 13px; color: var(--ink-3); transition: color var(--motion-fast) var(--ease-standard); }
+.rpt-back { position: relative; display: inline-flex; align-items: center; gap: var(--space-4); height: 32px; padding: 0 var(--space-8) 0 var(--space-4); margin-left: calc(-1 * (var(--space-4) + var(--space-6))); font-size: 13px; color: var(--ink-3); transition: color var(--motion-fast) var(--ease-standard); }
 .rpt-back:hover { color: var(--ink); }
 .rpt-back[hidden] { display: none; }
+.rpt-back::before { content: ""; position: absolute; inset: calc(-1 * var(--space-6)) 0; }
 .rpt-back .ic { stroke-width: 1.75; }
 /* 存成 PDF 之後的狀態句(設計 D1):跟動作群同一列、靠右貼著它;長資料夾名只截那一段,文字鈕不縮;中欄 ≤ 560 換短句(en 截成「Saved to D…」比不講還糟) */
 .rpt-rhead .rpt-back { flex: none; }

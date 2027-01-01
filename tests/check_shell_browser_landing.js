@@ -1,7 +1,26 @@
 // 送出一下真輸入的整條路:送出前最後判一次、認得哪一下是自己的、沒進到頁面不說做了、守門留多久、做完收尾。
 // 不開視窗:真的 index.js 加真的 cdp.js,接一個假的頁面(按鈕的字、焦點、回話的快慢會在半路變)。
 // 跑法:node tests/check_shell_browser_landing.js [只跑名稱含這段字的組]
+// 時間是假的:這支驗的是先後,不真的等。
 const path = require("path"), fs = require("fs"), os = require("os"), { EventEmitter } = require("events");
+// 假時鐘:微任務與 setImmediate 都跑完了才跳到下一個計時器,一次只跑一個。要在載入 index.js、cdp.js 之前裝。
+// 送進頁面的程式讀的 performance 也是這一個(見 js())。撥過頭、或沒有計時器了還沒跑完 = 有東西永遠等不到,當作失敗
+const performance = (() => {
+  const immediate = setImmediate, start = Date.now(), timers = new Map(); let now = start, id = 0, busy = 0, reads = 0, driving = false;
+  const step = () => {
+    if (busy) return immediate(step);
+    let key = null; for (const [k, x] of timers) if (key === null || x.at < timers.get(key).at) key = k;
+    if (key === null) { console.log("FAIL  沒有計時器了,還有東西等不到"); process.exit(1); }
+    const x = timers.get(key); timers.delete(key); now = Math.max(now, x.at); reads = 0; if (x.every) timers.set(key, Object.assign(x, { at: now + x.every }));
+    if (now - start > 6e5) { console.log("FAIL  假時鐘走了十分鐘還沒跑完"); process.exit(1); }
+    immediate(step); x.f();
+  };
+  const add = (f, ms, every) => { timers.set(++id, { f, at: now + ms, every: every && ms }); if (!driving) { driving = true; immediate(step); } return id; }, len = (ms) => Math.max(1, Math.trunc(ms) || 1);
+  Date.now = () => now; globalThis.setTimeout = (f, ms, ...a) => add(() => f(...a), len(ms)); globalThis.setInterval = (f, ms, ...a) => add(() => f(...a), len(ms), true);
+  globalThis.clearTimeout = globalThis.clearInterval = (k) => { timers.delete(k); };
+  globalThis.setImmediate = (f, ...a) => { busy++; return immediate(() => { busy--; f(...a); }); };
+  return { now: () => now - start + ++reads / 1000 };   // 真的時鐘兩次讀到的一定不同,頁內靠這個分先後
+})();
 const BT = require("./_browser_turn"), B = path.join(__dirname, "..", "shell", "browser");
 const IP = require(path.join(B, "inpage")), gate = require(path.join(B, "gate"));
 let red = 0; const ok = (n, c, d) => { console.log((c ? "PASS  " : "FAIL  ") + n + (c ? "" : "  " + JSON.stringify(d === undefined ? null : d).slice(0, 700))); if (!c) red++; };
@@ -13,7 +32,7 @@ class Page {
   constructor(wc) { this.wc = wc; this.reset(); this.fetch = false; }
   reset() {
     this.label = { 7: "More", 8: "Other", 9: "Banner" }; this.focus = 1; this.vis = "visible"; this.visMs = 0; this.slowMs = 0; this.swallow = false; this.lost = false; this.lateMs = 0; this.frameAt = false; this.covered = false; this.gone = {}; this.disabled = false; this.href = ""; this.title = ""; this.hidden = false; this.rows = 0; this.pressedNow = null; this.eye = false;
-    this.midMs = 0; this.mute = null; this.atArm = null; this.atSend = null; this.atDown = null;   // 按下的回應多久才回;送出那一刻、按下那一刻頁面做的事
+    this.midMs = 0; this.moveMs = 0; this.mute = null; this.atArm = null; this.atSend = null; this.atDown = null;   // 按下、移動的回應多久才回;送出那一刻、按下那一刻頁面做的事
     this.got = []; this.downs = 0; this.ups = 0; this.noMouse = false;   // noMouse:按下被取消預設之後,瀏覽器不再送 mousedown、mouseup
      this.ran = []; this.load(true);
   }
@@ -60,7 +79,7 @@ class Page {
     const val = (value) => ({ result: { value } });
     if (x.includes(IP.treeEyes.toString())) return { result: { objectId: "list" } };
     if (/visibilityState/.test(x)) { if (this.visMs) await sleep(this.visMs); return val(this.vis); }
-    if (this.mute && x.endsWith(`["${this.mute}"])`)) { await sleep(2300); return val(null); }
+    if (this.mute && x.endsWith(`["${this.mute}"])`)) { await sleep(9000); return val(null); }
     if (/__blaveSeen/.test(x) || /KeyboardEvent/.test(x)) { if (/KeyboardEvent/.test(x) && this.atSend && !/"(watch|state|off)"/.test(x)) this.atSend(); if (this.slowMs) await sleep(this.slowMs); return val(JSON.parse(JSON.stringify(this.js(x) ?? null))); }
     if (/activeElement; for/.test(x) && !/__blaveHit/.test(x)) return { result: { objectId: "o" + this.focus } };
     for (const n of ["dropFocus", "mark"]) if (x.includes(IP[n].toString())) this.ran.push(n + (n === "mark" ? ":" + (/apply\(null, \["(\w+)"/.exec(x) || [])[1] : ""));
@@ -88,14 +107,14 @@ class Page {
         if (f === IP.describe.toString()) return val(this.desc(id));
         if (/pointerdown|__blaveHit|KeyboardEvent/.test(f)) {
           const v = (a.arguments || []).map((x) => x.value); if (v[0] !== "arm" && /"pointerdown", Object/.test(f) && this.atSend) this.atSend(); if (/KeyboardEvent/.test(f) && this.atSend) this.atSend();
-          if (v[0] === "arm" && this.mute === "arm") { await sleep(2300); return val(null); }
+          if (v[0] === "arm" && this.mute === "arm") { await sleep(9000); return val(null); }
           if (v[0] === "arm" && this.atArm) this.atArm();
           return val(this.js("(" + f + ")").apply(this.el(id), v));
         }
         return val(false);
       }
       case "Input.dispatchMouseEvent": case "Input.dispatchKeyEvent": {
-        if (a.type === "mouseMoved") { if (a.x < 0) this.ran.push("away"); else this.hear("pointermove", 7, { clientX: a.x, clientY: a.y }); return {}; }
+        if (a.type === "mouseMoved") { if (a.x < 0) this.ran.push("away"); else { if (this.moveMs) await sleep(this.moveMs); this.hear("pointermove", 7, { clientX: a.x, clientY: a.y }); } return {}; }
         const down = a.type === "mousePressed", at = { clientX: a.x, clientY: a.y, key: a.key, timeStamp: performance.now() };
         if (a.type === "keyUp" || this.lost) return {};   // lost:連外殼自己都沒看到這一下
         const go = (f) => { if (this.lateMs) setTimeout(f, this.lateMs); else if (!this.swallow) f(); };
@@ -165,6 +184,7 @@ class View {
         await turn(); later(9000); press(); r = await click(); const during = P.wc.ask(IDP); P.wc.ask("https://docs.example.org/c"); await sleep(50);
         ok("用戶的分頁,agent 剛動手:頁面要開的不開,也不多分頁", r.ok === true && during === "deny" && tabs() === was, [r, during, tabs(), was]);
         later(3100); ok("…agent 動手之前用戶按的那一下已經作廢,時間窗過了也不開", P.wc.ask(IDP) === "deny");
+        await turn(); later(9000); P.atSend = press; r = await click(); P.atSend = null; press(); later(3100); const own1 = P.wc.ask(IDP); press(); ok("agent 自己按下的、剛按完的,都不算用戶按的;之後用戶真的按 → 開", r.ok === true && own1 === "deny" && P.wc.ask(IDP) === "allow", [r, own1]);
       } finally { Date.now = real; }
     });
 
@@ -186,8 +206,8 @@ class View {
 
     await group("頁面問不到", async () => {
       for (const [n, m] of [["第一次問就不回", "watch"], ["要送之前不回", "arm"]]) {
-        await turn(); P.sent = 0; P.mute = m; r = await click(); ok(n + " → 不按", r.error === "not_landed" && P.sent === 0 && P.got.length === 0, [r, P.sent]); ok("…守門收掉,沒有東西會晚到", await until(() => !P.fetch, 500)); P.mute = null; r = await click(); ok("…頁面回神之後按得到", r.ok === true && P.got.length === 1, [r, on()]);
-        await turn(); P.sent = 0; P.mute = m; P.focus = 5; r = await enter(); ok(n + " → Enter 不送", r.error === "not_landed" && P.sent === 0 && P.got.length === 0, [r, P.sent]);
+        await turn(); P.sent = 0; P.mute = m; let t0 = Date.now(); r = await click(); ok(n + ":約 2 秒就回,不等到頁面回話", Date.now() - t0 < 4000, Date.now() - t0); ok(n + " → 不按", r.error === "not_landed" && P.sent === 0 && P.got.length === 0, [r, P.sent]); ok("…守門收掉,沒有東西會晚到", await until(() => !P.fetch, 500)); P.mute = null; r = await click(); ok("…頁面回神之後按得到", r.ok === true && P.got.length === 1, [r, on()]);
+        await turn(); P.sent = 0; P.mute = m; P.focus = 5; t0 = Date.now(); r = await enter(); ok(n + ":Enter 也是約 2 秒就回", Date.now() - t0 < 4000, Date.now() - t0); ok(n + " → Enter 不送", r.error === "not_landed" && P.sent === 0 && P.got.length === 0, [r, P.sent]);
       }
     });
     await group("按完換了一份文件", async () => {
@@ -324,6 +344,7 @@ class View {
       await sleep(1600); await click(); await sleep(1600); P.user("down", { x: 400, y: 300 }); ok("用戶接手 → 守門收掉", await until(() => !P.fetch, 300));
       await turn(false); r = await click(); const t0 = Date.now(); ok("下一句馬上再按 → 守門開著", r.ok === true && P.fetch === true, r);
       let min = 9e9; while (Date.now() - t0 < 2000) { if (!P.fetch) { min = Date.now() - t0; break; } await sleep(20); } ok("…整段時間都開著", min === 9e9, min);
+      await turn(); P.moveMs = 3500; r = await click(); ok("滑過去就超過 3 秒 → 按下去那一刻守門還開著", r.ok === true && P.got.length === 1 && P.got[0].guard === true, [r, P.got]);
     });
 
     // ── 收尾 ──
@@ -356,6 +377,7 @@ class View {
       Q.slowMs = 500; setTimeout(() => { Q.label[7] = "Buy"; }, 200); r = await go(); ok("agent 分頁:頁面變了 → 不按", r.ok === false && Q.got.length === 1, r);
       Q.label[7] = "More"; t.userTyped = false; setTimeout(() => Q.user("key", ""), 200); r = await go(); ok("agent 分頁:等的時候用戶打了字 → 不按,記得他打過字", r.error === "user_in_control" && t.userTyped === true && Q.got.length === 1, [r, t.userTyped]); await turn(); Br.expand(t.id, BOX); Br.handback(t.id);
       setTimeout(() => Q.user("down", { x: 400, y: 300 }), 200); r = await go(); ok("agent 分頁:等的時候用戶點了 → 算他接手,不按", r.error === "user_in_control" && Q.got.length === 1, r);
+      await turn(); Br.expand(t.id, BOX); Br.handback(t.id); Q.slowMs = 0; Q.wc.navigationHistory = { canGoBack: () => true, goBack() {} }; r = await call("browser_back", { tab: o.tab }); ok("agent 分頁:回上一頁 → 守門開著", r.ok === true && Q.fetch === true, r); ok("…時間到守門自己收", await until(() => !Q.fetch, 4000));
     }
     BT.end(Br);
 

@@ -32,7 +32,7 @@ var t = (k) => k, LANG = "en", TR = { st: { alive: true, report: null } };
 eval(cut("/* ── 純邏輯(", "/* ── 純邏輯到此").replace(/^const /gm, "var ") + "\n" + cut("/* ── 視角純邏輯(", "/* ── 視角純邏輯到此").replace(/^const /gm, "var ") + "\n"
   + cut("/* 下單方式沒做完(", "// 交給主行程的字").replace(/^const /gm, "var ") + "\n" + ["trOrderErrText", "trHaltedNow", "trPosWaitSay", "trPosLagId", "trStartAny", "trWholeEach"].map(fnSrc).join("\n") + "\n"
   + ["trEl", "trSec", "trHead", "trTipLabel", "trMoneyInto", "trFmt", "trFmt2", "trFmtPrice", "trLotsFmt", "trLotsTgtFmt", "trUnit", "trCcy", "trReport", "trContracts", "trVenueId", "trQuoteMap", "trZoneLabel", "trZoneUnit",
-    "trLivePositions", "trCfBookBad", "trTwBroker", "trBook", "trTwClosedKeys", "trGatedKeys", "trRowUnrouted", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trTwNamesWant", "trTwName", "trTwNameEl", "trPosDetail", "trManualPart", "trStored", "trEquity", "trTxfPrice", "trNoSignalYet", "trVenueLabel", "trFundedHere", "trStopCaseAsk", "trCloseShut", "trCloseFactSay", "trCloseSelf", "trOverdueKey", "trCloseWaitsSay", "trCloseSome", "trEntryStreak", "trCloseNotFilled", "trCloseRowGone", "trWholeReport", "trWholeSt", "trEvStrat"].map(fnSrc).join("\n"));
+    "trLivePositions", "trCfBookBad", "trTwBroker", "trBook", "trTwHeldKeys", "trTwClosedKeys", "trGatedKeys", "trRowUnrouted", "trWaitReduceKeys", "trAwaitKeys", "trHoldKeys", "poPartStates", "poSigTable", "trTwNamesWant", "trTwName", "trTwNameEl", "trPosDetail", "trManualPart", "trStored", "trEquity", "trTxfPrice", "trNoSignalYet", "trVenueLabel", "trFundedHere", "trStopCaseAsk", "trCloseShut", "trCloseFactSay", "trCloseSelf", "trOverdueKey", "trCloseWaitsSay", "trCloseSome", "trEntryStreak", "trCloseNotFilled", "trCloseRowGone", "trWholeReport", "trWholeSt", "trEvStrat"].map(fnSrc).join("\n"));
 var trTipSeq = 0;
 var trVenueKind = (id) => (id === "binance" ? "crypto" : id === "capital" ? "tw" : null);
 TR.list = []; TR.just = null; TR.env = "local";
@@ -257,6 +257,16 @@ ok("字串表有兩個 key(策略外小標、表底說明)", /"tr\.unmanagedTag"
   ok("停損剩 5、翻向到 −3:兩邊都不到門檻,平倉那張機器照送", sells(one(480, 5, 3, -1, {}, G), 8), one(480, 5, 3, -1, {}, G));
   const near = one(480, 300, 450, 1, { gated: true }, G);
   ok("差整本 30、不到減倉門檻 50 → 不動", hold(near) && mark(near), near); }
+/* 策略還沒用新的 K 算過(快照列帶 wake_hold):加倉不送,差額灰、掛「還沒算出最新訊號」;減倉照送 */
+{ const go = (book, pos, row, more) => { const st = { txf_a: { symbol: "TXF", position: pos, market: "tw" }, txf_b: { symbol: "TXF", position: 1, market: "tw" } }, r = report(true, book ? { TXF: { side: "long", size: book } } : {}, {}, Object.assign({ txf_a: 2 }, more));
+    r.states = st; r.venues = { capital: V.binance }; r.account.venues = { capital: { ok: true, equity: 1, currency: "TWD", positions: book ? { TX2702: { side: "long", size: book } } : {} } };
+    r.last_reconcile.target = { TXF: Object.assign({ side: "long", size: 2, contributors: ["txf_a"].concat(Object.keys(more || {})).map((strategy) => ({ strategy, contribution: 2 })) }, row) };
+    TR.st.report = r; const box = new N("div"); box.appendChild(poSigTable(r, r.config.amounts, st, "trade")); const c = box.tags("tr").map((x) => x.tags("td")).find((x) => x.length === 4)[3]; return { cls: c.className, text: c.textContent, tip: c.title }; };
+  const H = { wake_hold: ["txf_a"], stale_target: ["txf_a"] }, waits = (x, n) => /\bhold\b/.test(x.cls) && x.text === n && x.tip === "tr.sigNotYet", buys = (x) => /\bbuy\b/.test(x.cls) && x.tip !== "tr.sigNotYet";
+  ok("新倉、加倉在等:差額灰,掛「還沒算出最新訊號」", waits(go(0, 1, H), "+2") && waits(go(1, 1, H), "+1"), [go(0, 1, H), go(1, 1, H)]);
+  ok("減倉、平倉照送:照舊上賣色,不掛", [go(2, 0.5, H), go(2, 0, H)].every((x) => /\bsell\b/.test(x.cls) && x.tip !== "tr.sigNotYet"), [go(2, 0.5, H), go(2, 0, H)]);
+  ok("沒有在等、或同標的另一支照常下單:照舊上買色", buys(go(0, 1, {})) && buys(go(0, 1, H, { txf_b: 1 })), [go(0, 1, {}), go(0, 1, H, { txf_b: 1 })]);
+}
 /* 台灣期貨商的「策略外」:讀帳與對帳誰較新都畫一樣、讀不到留列寫「—」、Blave 的單在等回報時不出(designer tw-outside-display)。跟網頁吃同一份 fixture */
 { const FX = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "outside_lots_view.json"), "utf8")), keep = t, kind = trVenueKind; trVenueKind = () => null;
   t = (k, v) => k + (v && v.n !== undefined ? "(" + v.n + ")" : v && v.v !== undefined ? "(" + v.v + ")" : "");

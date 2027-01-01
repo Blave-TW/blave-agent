@@ -4,8 +4,8 @@
 .ud { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
 .ud[hidden] { display: none; }
 .ud > * { flex-shrink: 0; }   /* 捲動的是 .ud 本身:子層不准被壓扁(壓扁了內容被裁掉、整頁捲不動) */
-.ud-head { padding: var(--space-24) var(--space-24) var(--space-16); max-width: 808px; }   /* 格線與動作槽照 trade.css .main-head */
-.ud-dhead { padding-top: 0; }
+.ud-head { padding: var(--space-16) var(--space-24) var(--space-16); max-width: 808px; }   /* 格線與動作槽照 trade.css .main-head */
+.ud-dhead { padding-top: 0; grid-template-rows: auto; }
 .ud-head .sub { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-12); margin-top: var(--space-4); font-size: 12px; color: var(--ink-2); }
 .ud-head .note { grid-column: 1 / -1; margin: var(--space-8) 0 0; font-size: 12px; line-height: 1.6; color: var(--ink); }   /* 副標到狀態句 8(collect-detail-redesign §1) */
 .ud-rhead { flex: none; display: flex; align-items: center; gap: var(--space-12); padding: var(--space-16) var(--space-24) var(--space-12); max-width: 808px; }
@@ -22,7 +22,7 @@
 .ud-tbl td.mono { font-size: 12px; }
 .ud-tbl td.u { color: var(--ink-3); }
 .ud-tbl td.end { text-align: right; }
-.ud-dtbl td:nth-last-child(2) { white-space: normal; }   /* 「什麼時候知道」的標記可以換行:最窄中欄時「改」不被擠出捲動區 */
+.ud-dtbl td:nth-last-child(2) { white-space: normal; }   /* 「收到時間」的標記可以換行:最窄中欄時「改」不被擠出捲動區 */
 .ud-dtbl .nw { white-space: nowrap; }
 .ud-tip { cursor: help; text-decoration: underline dotted var(--color-greyLightMedium); text-underline-offset: 3px; }   /* 同 .rp-status.has-tip */
 [data-theme="dark"] .ud-tip { text-decoration-color: var(--ink-3); }

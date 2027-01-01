@@ -40,22 +40,25 @@ const conn = rd("runtime", "fubon_connect.py"), worker = rd("lib", "fubon_worker
 const states = [...conn.slice(conn.indexOf("LOGIN_STATES = {"), conn.indexOf("}", conn.indexOf("LOGIN_STATES = {"))).matchAll(/: "([a-z_]+)"/g)].map((m) => m[1])
   .concat([...conn.slice(conn.indexOf("def probe_state("), conn.indexOf("def run_probe(")).matchAll(/return "([a-z_]+)"/g)].map((m) => m[1]));
 const why = [...new Set([...worker.matchAll(/raise LoginError\([^\n]*(?:\n[^\n]*)?"([A-Z_]+)"\)/g)].map((m) => m[1]).concat([...worker.matchAll(/_login_stopped\([^\n]*, "([A-Z_]+)"\)/g)].map((m) => m[1]), ["UNKNOWN"]))];
-ok("probe.state 的每一個值都有自己的一態(no_credentials 回表單、ok 不是失敗)", new Set(states).size === 12 && states.every((s) => s === "ok" || s === "no_credentials" || s in ctx.FB_PROBE_VIEW), states);
+ok("probe.state 的每一個值都有自己的一態(no_credentials 回表單、ok 不是失敗)", new Set(states).size === 14 && states.every((s) => s === "ok" || s === "no_credentials" || s in ctx.FB_PROBE_VIEW), states);
 ok("probe.state → 對的態;沒見過的當原因不明", JSON.stringify(["no_futures", "multi_account", "not_signed", "sdk_log", "version", "timeout", "read", "disk", "not_open", "unknown", "weird"].map((s) => view(failed(s))))
   === JSON.stringify(["r-nofut", "r-multi", "r-sign", "r-log", "r-setup-fail", "r-net", "r-net", "r-disk", "r-old", "r-unknown", "r-unknown"]));
-{ const row = (view0, relogin) => { const el = (tag, cls, txt) => ({ tag, cls, txt, kids: [] }), x = vm.createContext({ FB: { relogin, msg: null }, t: (k, a) => k + (a ? JSON.stringify(a) : ""), capErr: (s, calm) => el("err", calm ? "calm" : "", s), spP: el,
+{ const row = (view0, relogin) => { const el = (tag, cls, txt) => ({ tag, cls, txt, kids: [] }), x = vm.createContext({ FB: { relogin, msg: null }, t: (k, a) => k + (a ? JSON.stringify(a) : ""), capErr: (s, calm) => el("err", calm ? "calm" : "", s), spP: el, capDo: (s) => Object.assign(el("do", "", s), { setAttribute() {} }),
     capBtn: (cls, txt, _f, id) => el("btn", cls, id), capActs: (...a) => ({ kids: a.filter(Boolean) }), capFrag: (...a) => ({ kids: a.filter(Boolean) }), fbOff: () => false, fbNotSent: () => null, FB_CALM: ctx.FB_CALM, FB_ERR_KEY: ctx.FB_ERR_KEY, Date, JSON });
     vm.runInContext('const fbRetry = (s, off) => capBtn("btn-out", "", null, "fb-retry", off);' + cut(src, "fbLoginBody"), x);
     const flat = (n) => (n.kids && n.kids.length ? n.kids.flatMap(flat) : n.tag ? [n] : []); x.v = view0; x.c = failed("not_signed", { at: Date.UTC(2026, 11, 25, 2) / 1000 }); return flat(vm.runInContext("fbLoginBody(v, c)", x)).map((n) => [n.tag, n.cls, n.txt].join("|")); };
   ok("r-sign:一句灰的加兩行,只有一顆主鈕(〔重新登入〕進來是〔確認登入〕)", JSON.stringify(row("r-sign", false)) === JSON.stringify(["err|calm|fb.err.notSigned", "cx-hint|fb.err.notSignedWhere|", "cx-hint|fb.err.notSignedDo|", "btn|btn-out|fb-retry"])
     && row("r-sign", true).filter((s) => s.startsWith("btn")).join() === "btn|btn-fill|fb-confirm", row("r-sign", false));
+  ok("r-nokey:紅的一句、沒有第二行,一顆〔換金鑰〕(〔重新登入〕進來多〔確認登入〕);r-tested:一般句(不是失敗)、沒有第二行,只有〔確認登入〕",
+    row("r-nokey", false).join() === "err||fb.err.noKey,btn|btn-out|fb-fix-key" && row("r-nokey", true).join() === "err||fb.err.noKey,btn|btn-fill|fb-confirm,btn|btn-quiet|fb-fix-key"
+    && row("r-tested", false).join() === "do||fb.err.tested,btn|btn-out|fb-confirm" && row("r-tested", true).join() === "do||fb.err.tested,btn|btn-fill|fb-confirm" && ctx.FB_CALM.includes("r-tested"), [row("r-nokey", false), row("r-nokey", true), row("r-tested", false)]);
   ok("別的拒絕訊息照舊:紅的〔富邦不接受這次登入〕加三顆鈕", row("r-unknown", false)[0] === "err||fb.err.unknown" && row("r-unknown", false).filter((s) => s.startsWith("btn")).length === 3 && !row("r-unknown", false).join().includes("notSigned"), row("r-unknown", false)); }
 ok("步驟中斷(只有 error、沒有 state)→ r-int", view(sc({ probe: { status: "failed", error: "INTERRUPTED", at: S } })) === "r-int");
-ok("登入停住的每一個原因都有自己的一態", why.length === 7 && why.every((k) => k in ctx.FB_STOP_VIEW) && Object.keys(ctx.FB_STOP_VIEW).length === why.length, why);
+ok("登入停住的每一個原因都有自己的一態", why.length === 9 && why.every((k) => k in ctx.FB_STOP_VIEW) && Object.keys(ctx.FB_STOP_VIEW).length === why.length, why);
 ok("登入那一列的每一態都有錯誤句(r-setup-fail 那一列自己有)", Object.values(ctx.FB_PROBE_VIEW).concat(Object.values(ctx.FB_STOP_VIEW)).every((v) => v === "r-setup-fail" || ctx.FB_ERR_KEY[v]));
 
 { const a = new Function("return " + /^const TR_FB_REASON = (\{[^}]*\});/m.exec(trade)[1])(), i = trade.indexOf('["NO_FUTURES", "fb.err.noFut"]'), b = Object.fromEntries([...trade.slice(i, trade.indexOf("].map(", i)).matchAll(/\["([A-Z_]+)", "([a-zA-Z.]+)"\]/g)].map((m) => [m[1], m[2]]));
-  ok("原因 → 句子:帳戶列與交給通知的那份逐一相同,七類都在", why.every((k) => a[k]) && Object.keys(a).length === why.length && JSON.stringify(a) === JSON.stringify(Object.assign({}, a, b)) && Object.keys(b).length === why.length, [a, b]); }
+  ok("原因 → 句子:帳戶列與交給通知的那份逐一相同,每一類都在", why.every((k) => a[k]) && Object.keys(a).length === why.length && JSON.stringify(a) === JSON.stringify(Object.assign({}, a, b)) && Object.keys(b).length === why.length, [a, b]); }
 
 // ── 兩個失敗來源:比較晚的那個說了算 ──
 const stop = (reason, at, o) => sc(Object.assign({ probe: { status: "ok", state: "ok", at: S - 5000 }, worker: { status: "ok", at: S - 4990 }, login_stop: { reason, at } }, o || {}));
@@ -97,6 +100,8 @@ ok("〔換金鑰〕沿用機器上那張憑證、不問身分證;〔換憑證〕
   const acct = (a, readAt) => ({ account: { read_at: readAt, venues: { fubon: a } } }), w = sc({ worker: { status: "ok", at: S - 20 } });
   ok("完成頁權益:有數字寫數字(0 也是)、還沒輪到就等、等過頭寫「—」", fbEqView(acct({ equity: 0 }, S), w, NOW).v === 0 && fbEqView(acct({}, S - 60), w, NOW).wait === true && JSON.stringify(fbEqView(acct({}, S), w, NOW)) === "{}"
     && JSON.stringify(fbEqView(null, w, NOW + ctx.FB_EQ_WAIT_MS)) === "{}");
+  const add = (id, a) => ({ account: { read_at: S, venues: { okx: { equity: 9 }, [id]: a } } });
+  ok("完成頁權益:加開的富邦照它的帳戶 id 找,別家的數字不拿", fbEqView(add("fubon__a2", { equity: 5 }), w, NOW).v === 5 && fbEqView(add("fubon__x", { equity: 5 }), w, NOW).v === undefined && fbEqView(add("okx__a3", { equity: 5 }), w, NOW).v === undefined);
   const x = vm.createContext({ spSec: ctx.spSec });
   vm.runInContext("const FUBON = 'fubon';" + /^const fbEntry = .*$/m.exec(src)[0] + "\n" + /^const fbConn = .*$/m.exec(src)[0] + "\n" + ["fbWip", "fbLoginStopped", "fbRetryAt"].map((n) => cut(src, n)).join("\n") + "\nthis.o = { fbWip, fbLoginStopped, fbRetryAt };", x);
   const rep = (c, a) => ({ fubon_connect: c, account: { venues: { fubon: a || {} } } }), on = sc({ worker: { status: "ok", at: S } }), o = x.o;

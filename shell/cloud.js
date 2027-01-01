@@ -583,7 +583,9 @@ function createCloudHost(opts) {
     // 信封的 currency 換了(網頁設定改了偏好)也推
     s.currency].join("|");
   // up_at:看到這台主機從停機、開機中變成運行的時刻(0 = 沒看到)。剛開機時手上那份回報還是停機前的,不能拿它說主機沒回應
-  const publicSnapshot = () => ({ ...snap, fetched_at: fetchedAt, last_ok_at: lastOkAt, up_at: upAt, epoch });
+  // 哪一次登入(重開 App 不變,epoch 每次開都從頭數):畫面拿它分開存「選了哪個帳戶」。只有 getCreds 給的雜湊才給,取前 12 碼
+  const loginKey = (who) => (typeof who === "string" && /^[0-9a-f]{32}$/.test(who) ? who.slice(0, 12) : null);
+  const publicSnapshot = () => ({ ...snap, fetched_at: fetchedAt, last_ok_at: lastOkAt, up_at: upAt, epoch, login_key: loginKey(owner) });
   function emit() { const key = summaryKey(snap); if (key === lastKey) return; lastKey = key; if (opts.onChange) try { opts.onChange(publicSnapshot()); } catch (_) { /* 畫面壞掉不影響輪詢 */ } }
   function drop(next) { gen++; epoch++; stratPrefsOff = null; groupsPrefsOff = null; owner = null; snap = next || EMPTY(); fetchedAt = now(); lastOkAt = 0; upAt = 0; emit(); }
 

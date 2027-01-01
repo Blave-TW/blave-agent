@@ -12,7 +12,7 @@ const pure = src.slice(src.indexOf("/* ── 純邏輯"), src.indexOf("/* ─�
 const P = new Function(pure + "; return { udDay, udFull, udStamp, udNum, udMissing, udPer, udFileCheck, udRejectKey, udNames, udGroup };")();
 
 ok("日期:今年 MM/DD、別年 YYYY/MM/DD;區間一律 YYYY/MM/DD", P.udDay("2026-12-01", "2026-12-03") === "12/01" && P.udDay("2025-12-01", "2026-12-03") === "2025/12/01" && P.udFull("2015-01-05") === "2015/01/05");
-ok("什麼時候知道:known_at 切成 MM/DD HH:MM(資料時區寫的位移)", P.udStamp("2026-12-03T08:50:00+08:00", "2026-12-03") === "12/03 08:50");
+ok("收到時間:known_at 切成 MM/DD HH:MM(資料時區寫的位移)", P.udStamp("2026-12-03T08:50:00+08:00", "2026-12-03") === "12/03 08:50");
 ok("數字原樣;太長的小數截到 10 位有效數字", P.udNum(123) === "123" && P.udNum(0.1 + 0.2) === "0.3" && P.udNum(NaN) === "");
 ok("還沒填:三個以內列日期,超過寫起日加天數", P.udMissing(["a", "b"]).list.length === 2 && P.udMissing(["a", "b", "c", "d"]).n === 4 && P.udMissing([]) === null);
 ok("檔案間距 → 每天／每週／每月／每季一筆", P.udPer(1) === "day" && P.udPer(7) === "week" && P.udPer(31) === "month" && P.udPer(91) === "quarter" && P.udPer(null) === null);
@@ -81,7 +81,7 @@ const scCardP = (async () => {   // 收集腳本〔啟用〕卡只在寫出草�
 const chat = read("chattabs.js"), mainSrc = fs.readFileSync(path.join(R, "..", "main.js"), "utf8"), pre = fs.readFileSync(path.join(R, "..", "preload.js"), "utf8");
 ok("設計稽核 M1:詳情表固定欄寬(colgroup 136／96×欄／剩下／88,min-width 照算),真的溢出才可聚焦橫捲", /col\(136\); D\.fields\.forEach\(\(\) => col\(96\)\); col\(0\); col\(88\);/.test(src) && /\.ud-dtbl \{ table-layout: fixed; \}/.test(css)
   && /tbl\.style\.minWidth = \(136 \+ 96 \* D\.fields\.length \+ 88 \+ 112\) \+ "px"/.test(src) && /wrap\.setAttribute\("role", "region"\)/.test(src));
-{ // 詳情表「什麼時候知道」:標記跟時間之間要有地方斷行(英文的空白不能包在不換行的 span 裡),不然整段不拆、後半被格子切掉
+{ // 詳情表「收到時間」:標記跟時間之間要有地方斷行(英文的空白不能包在不換行的 span 裡),不然整段不拆、後半被格子切掉
   const el = (tag, cls, text) => ({ cls, kids: text == null ? [] : [text], appendChild(c) { this.kids.push(c); }, append(...c) { this.kids.push(...c); }, setAttribute() {}, dataset: {} });
   const from = src.indexOf("function udViewRow("), row = (lang) => new Function("udEl", "udBtn", "t", "LANG", "udDay", "udNum", "udStamp", src.slice(from, src.indexOf("\nfunction udEditRow(", from)) + "\nreturn udViewRow;")(el, () => el(), (k) => ({ "ud.tag.assumed": "TAG" }[k] || k), lang, String, String, () => "12/27 00:00")({ fields: [] }, { date: "d", values: {}, known_at: "k", tag: "assumed" }, "d").kids[1].kids;
   const en = row("en"), zh = row("zh");
@@ -96,7 +96,7 @@ ok("設計稽核 M7:tooltip 是可聚焦 span＋sr-only＋aria-describedby,th �
 ok("設計稽核 M8:檢查那一輪不標未讀、不播報;通知標題用固定觸發句的對話標題、這條送空摘錄;主行程只收合格標題", /CS_QUIET\.add\(T\.sid\)/.test(src)
   && /const quiet = CS_QUIET\.delete\(r\.sid\);\n\s*if \(T !== CS\.cur && !\(res && res\.stopped\) && !quiet\)/.test(chat) && /const title = csTitle \? fixedLabel\(csTitle, "title"\) : null;/.test(app)
   && /CS_QUIET\.has\(sessionId\)\) snip = "";/.test(app) && /title: replyTitleFrom\(cue\.title\) \|\| replyTitle\(p\.sid\)/.test(mainSrc) && /\.\.\.\(typeof title === "string" && title \? \{ title \} : \{\}\)/.test(pre));
-ok("設計稽核 M9:B1 例外併進「什麼時候知道」那一列(拿得到建立日／拿不到兩種)", /t\("ud\.h\.knownNow", \{ rule, date: udDay\(born, today\), n: nf\(P\.now_count\) \}\)/.test(src) && /t\("ud\.h\.knownNowAny"/.test(src) && !/ud\.h\.nowK/.test(src));
+ok("設計稽核 M9:B1 例外併進「收到時間」那一列(拿得到建立日／拿不到兩種)", /t\("ud\.h\.knownNow", \{ rule, date: udDay\(born, today\), n: nf\(P\.now_count\) \}\)/.test(src) && /t\("ud\.h\.knownNowAny"/.test(src) && !/ud\.h\.nowK/.test(src));
 ok("P2:筆數千分位、框裡 mono、修改時間拆開、欄名格四邊虛線", P.udGroup(2516, "zh") === "2,516" && P.udGroup(2516, "en") === "2,516" && /\.ud-modal \.mono \{/.test(css)
   && /udEl\("span", "at mono", udStamp\(r\.at, today\)\)/.test(src) && /\.ud-grid \.h input \{ width: 100%; height: 26px; border: 1px dashed/.test(css) && /n: nf\(P\.add\.count\)/.test(src));
 const zhPo = fs.readFileSync(path.join(R, "..", "i18n", "zh.po"), "utf8"), enPo = fs.readFileSync(path.join(R, "..", "i18n", "en.po"), "utf8");

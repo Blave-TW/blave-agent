@@ -148,7 +148,14 @@ const LATE = [];
   const F = (lang, env, rep, o) => new Function("DICT", "LANG", "TR", "const t = (k) => { const s = DICT[LANG][k]; if (s === undefined) throw new Error('沒有這個字串 ' + k); return s; }, trAcctNameClean = (x) => x, trMs = () => null, envCloudKind = (st) => st.kind, trEvPayload = (ev) => ev.data;\n"
     + cutC("const TR_ACCT_SCOPED_RE", "\n") + "\n" + cutC("const TR_ACCT_ID_RE", "\n") + "\n" + ["trAcctVenue", "trAcctSeq", "trAcctFillNames", "trMulti", "trAcctList", "trAllAcctsPaused", "trHaltUnexplained", "trAnyUnx", "trHaltPark", "trDeaf", "trWholeSt", "trWholeReport", "trStopCut", "trStopUnx"].map(cutF).join("")
     + cutC("const TR_EXP_CMD", "function trExpired(") + cutF("trExpired") + cutC("const trExpiredAccts", "\n") + "\n" + cutF("trRestartStopped") + cutF("trExpiredScope") + cutF("trExpiredPaused") + cutF("trCloseAgain") + cutF("trUnsureNote")
-    + "return { note: (d) => trUnsureNote('close_all_unsure', d || {}, " + NOW * 1000 + "), say: trStopUnx };")(DICT, lang, { env, st: { report: rep, kind: (o && o.kind) || "running" }, ov: { ui: [] } });
+    + "return { note: (d, type) => trUnsureNote(type || 'close_all_unsure', d || {}, " + NOW * 1000 + "), say: trStopUnx };")(DICT, lang, { env, st: { report: rep, kind: (o && o.kind) || "running" }, ov: { ui: (o && o.ui) || [] } });
+  // 之後啟動過:整台的平倉,任何一個帳戶啟動過就只留標題;帳戶自己的只看自己(和整台的)。整台的暫停照舊只看整台啟動
+  { const bad = [], go = (type, account, at) => [{ type, ts: NOW + (at || 60), data: account ? { account } : {} }];
+    for (const env of ["cloud", "local"]) for (const rep of [REP(OK, B), REP(A, B)]) for (const type of ["resume", "resume_wait"]) for (const [d, by, gone] of [[{}, null, true], [{}, "okx", true], [{}, "capital", true], [{ account: "okx" }, "okx", true], [{ account: "okx" }, null, true], [{ account: "okx" }, "capital", false]]) {
+      const got = F("zh", env, rep, { ui: go(type, by) }).note(d); if (gone ? got !== null : !got) bad.push([env, type, d, by, got]);
+      if (F("zh", env, rep, { ui: go(type, by, -60) }).note(d) === null) bad.push([env, type, d, by, "這列之前的也算了"]); }
+    if (F("zh", "cloud", REP(OK, B), { ui: go("resume", "okx") }).note({}, "halt_unsure") === null) bad.push("整台的暫停也收了");
+    t("⑦ 平倉沒確認:之後任何一個帳戶啟動過,整台那則只留標題;帳戶自己那則只看自己", !bad.length, JSON.stringify(bad.slice(0, 4))); }
   const off = [];
   for (const lang of ["zh", "en"]) { const D = DICT[lang], q = lang === "zh" ? "「" + D["tr.stopFlat"] + "」" : D["tr.stopFlat"], K = (s) => D["tr.ov.evCloseUnsure" + s], P = D["tr.ov.evExpPausedNote"], DEAF = { command_listener: { alive: false } };
     const note = (rep, d, o) => F(lang, "cloud", rep, o).note(d), is = (what, got, want) => { if (got !== want) off.push([lang, what, got]); };

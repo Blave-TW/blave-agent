@@ -145,16 +145,16 @@
 
 /* ── 中欄展開層 ── */
 .bw { position: absolute; left: 0; right: 0; bottom: 0; top: 52px; z-index: 6; display: flex; flex-direction: column; min-height: 0; background: var(--bg-body); }
-/* 標題列一列:「瀏覽器」後面接狀態句,右端 ✕。.txt 寫死高度、用 center 對齊——用 baseline 時標題區高度會隨狀態句裡有沒有 icon 跳 1px,頁面跟著跳 */
+/* 標題列一列:「瀏覽器」後面接狀態句,右端 ✕。.txt 寫死高度(32 同其他頁的標題列,換頁時頁名不跳)、用 center 對齊——用 baseline 時標題區高度會隨狀態句裡有沒有 icon 跳 1px,頁面跟著跳 */
 .bw-head { flex: none; display: flex; align-items: center; gap: var(--space-12); padding: var(--space-16) var(--space-24) var(--space-12); }
-.bw-head .txt { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-12); height: 21px; }
+.bw-head .txt { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-12); height: 32px; }
 .bw-head h5 { flex: none; margin: 0; font-size: 16px; font-weight: 600; line-height: 1.3; color: var(--ink); }
 .bw-stat { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: var(--space-8); height: 18px; min-height: 0; margin-top: 0; font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow-x: clip; }
 .bw-stat > * { flex: none; }
 .bw-stat .t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* 狀態句太長只截文字那一段;icon、進度格、鈕不縮 */
 .bw-stat b { font-weight: 600; color: var(--ink); }
 .bw-stat .ic { width: 14px; height: 14px; }
-/* 32 的鈕對齊 20.8 高的 h5 那一行;✕ 的筆畫(不是盒子)對齊內容右緣。熱區 44,下緣仍在標題列內、不伸進頁面框 */
+/* 32 的鈕跟標題同一條中線;✕ 的筆畫(不是盒子)對齊內容右緣。熱區 44,下緣仍在標題列內、不伸進頁面框 */
 .bw-close { position: relative; margin: calc(var(--space-6) * -1) calc(var(--space-8) * -1) calc(var(--space-6) * -1) 0; }
 .bw-close::before { content: ""; position: absolute; inset: -6px; }
 .bw-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--space-24) var(--space-24); display: flex; flex-direction: column; }

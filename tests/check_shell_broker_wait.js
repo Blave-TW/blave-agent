@@ -36,7 +36,7 @@ function world() {
   const DateF = function (...a) { return a.length ? new Date(...a) : new Date(clock.now); }; DateF.now = () => clock.now; DateF.parse = Date.parse;
   const reply = (name) => (...args) => { ipc.push(name); const r = replies[name] || { code: "OK", ms: 0 }; const it = Array.isArray(r) ? r.shift() : r; return new Promise((res) => clock.setTimeout(() => res(it.v !== undefined ? it.v : { code: it.code }), it.ms)); };
   const blave = new Proxy({ platform: "win32" }, { get: (o, k) => (k in o ? o[k] : reply(k)) });
-  const el = () => ({ dataset: {}, disabled: false, hidden: false, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, classList: { toggle() {}, contains: () => false, add() {}, remove() {} }, querySelectorAll: () => [], appendChild() {}, append() {}, focus() {} });
+  const el = () => ({ dataset: {}, disabled: false, hidden: false, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; }, removeAttribute(k) { delete this.attrs[k]; }, classList: { toggle() {}, contains: () => false, add() {}, remove() {} }, querySelectorAll: () => [], appendChild() {}, append() {}, focus() {} });
   const nodes = {};
   const ctx = { console, Map, Set, Math, JSON, Promise, Object, Array, String, Number, Intl, Date: DateF, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, setInterval: () => 1, clearInterval: () => {},
     window: { blave }, LANG: "zh", t: (k) => k, trackFeature: () => {}, ENV: { burst: null }, trBurstBump: () => null, TR_BURST_MS: 30000, TR_BURST_MAX_MS: 90000, trPollSoon: () => {},
@@ -438,6 +438,26 @@ async function runButton(label, o) {
       ok(`${L[0]}:登入交出去了 → 丟一次,而且只丟${L[2] === "cloud" ? "雲端" : "這台電腦"}那一份;回來之前不丟`, good.every((g) => g.sent === 1 && g.early === 0 && g.drops === L[2]), good);
       ok(`${L[0]}:等的時候關了框、改開另一邊的 → 照樣丟對的那一份`, shut.sent === 1 && shut.drops === L[2], shut);
       ok(`${L[0]}:被擋下 → 不丟`, bad.sent === 1 && bad.drops === "", bad);
+    }
+    for (const [who, v, X, ipc, form, go, prim] of [["富邦", "fubon", "FB", "fubonBind", `FB.phase = "form"; FB.apiKey = 'AK'; FB.id = ${id}; FB.info = { picked: true };`, "fbGo()", "fbPrimary()"],
+      ["永豐", "sinopac", "SP", "sinopacBind", `SP.phase = "form"; ${sp}`, "spcGo()", "spPrimary()"]]) { // 〔新增帳戶〕走期貨商:存好那一刻就算加了一個(框關了也算),同一個框換金鑰不再算;完成頁按下去跳策略組合,其他帳戶的總覽不丟
+      const add = (o) => { const w = world(), c = w.ctx, log = []; c.CXF.env = "local"; c.CXF.venue = v; c.CXF.acct = o.acct === undefined ? { kind: "add" } : o.acct; c.$("cx-scrim").hidden = false;
+        Object.assign(c, { trackEvent: (n, p) => log.push([n, p]), cxAcctKind: (e, v) => e + ":" + v, trOvDrop: () => log.push(["drop"]), cxModalClose: (x) => log.push(["close", x]), cxAcctGo: (b, id) => log.push(["go", b === c.TR_BAGS.local, id]), trOpen: () => log.push(["open"]), TR: {},
+          trAcctRefuse: (x) => (/ONE_PER_MACHINE/.test(x) ? { code: x } : null), trAcctRefuseText: (r, k) => "SAY:" + r.error + ":" + k, trAcctRefuseTrack: (r) => log.push(["refused", r.error]) });
+        const args = []; c.window.blave = { platform: "darwin", [v + "Info"]: async () => null, [v + "Close"]: async () => {}, [ipc]: (a) => { args.push(a); return new Promise((res) => w.clock.setTimeout(() => res(o.reply), 1000)); } };
+        const press = async (during) => { vm.runInContext(form + go, c); await w.clock.advance(300); if (during) vm.runInContext(during, c); await w.clock.advance(1200); };
+        return { c, log, args, press, S: () => vm.runInContext(X, c), primary: () => vm.runInContext(X + ".view = 'done'; " + prim, c) }; };
+      const OK2 = { code: "OK", account: v + "__a2" }, added = JSON.stringify(["macct_added", { kind: "local:" + v }]), has = (l, n) => l.filter((x) => x[0] === n).length;
+      const a = add({ reply: OK2 }); await a.press(); const first = JSON.stringify(a.log); await a.press();
+      ok(who + "(新增帳戶):送出帶 add;存好記一次 macct_added,同一個框換金鑰不再記;不丟別的帳戶的總覽", a.args.every((x) => x.add === true) && first === "[" + added + "]" && has(a.log, "macct_added") === 1 && has(a.log, "drop") === 0, a.log);
+      a.log.length = 0; a.primary();
+      ok(who + "(新增帳戶):完成頁按下去 → 關框、跳到它的策略組合,不是回自動下單頁", JSON.stringify(a.log) === JSON.stringify([["close", true], ["go", true, v + "__a2"]]), a.log);
+      const shut = add({ reply: OK2 }); await shut.press(X === "FB" ? "fbForget()" : "spForget()"); ok(who + "(新增帳戶):等的時候關了框 → 照樣算加了一個", JSON.stringify(shut.log) === "[" + added + "]", shut.log);
+      const no = add({ reply: { code: "ONE_PER_MACHINE" } }); await no.press(); const m = no.S().msg;
+      ok(who + "(新增帳戶):被拒收 → 帳戶那組句子、點名那一家、記一次;不算加了", m.text === "SAY:ONE_PER_MACHINE: " + v + ":add" && m.code === "ONE_PER_MACHINE" && JSON.stringify(no.log) === JSON.stringify([["refused", "ONE_PER_MACHINE: " + v]]), [m, no.log]);
+      const bad = add({ reply: { code: "PFX_PASSWORD" } }); await bad.press(); ok(who + "(新增帳戶):憑證密碼不對照舊寫在欄位下,不算帳戶類拒收", bad.S().msg.text === undefined && bad.log.length === 0, [bad.S().msg, bad.log]);
+      for (const acct of [null, { kind: "rekey", a: { id: "okx__a2" } }]) { const o = add({ reply: OK2, acct }); await o.press(); const l = has(o.log, "drop"); o.log.length = 0; o.primary();
+        ok(`${who}(${acct ? "帳戶模式是換金鑰" : "一般連接"}):不帶 add、不記、照舊丟總覽與回自動下單頁`, o.args[0].add === false && l === 1 && has(o.log, "go") === 0 && has(o.log, "open") === 1, o.log); }
     }
     { // 等的時候關了框、又開一個:前一個沒存成的結果不寫進後來那個
       const w = world(); w.ctx.CXF.env = "cloud"; w.replies.capitalCreds = { code: "NO_ANSWER", ms: 60000 };

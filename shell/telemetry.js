@@ -586,7 +586,7 @@ const EVENTS = {
     "hd_first_bind",
     // 0.2.13 選擇策略框裡的〔新增策略〕按下(renderer/trade.js,api 白名單先上):帳戶只能下台指期、手上的策略都不是台指期時才有這顆
     "pick_new",
-    // 0.2.14 靈感捕捉(spec inspiration-page-2026-12-29 §9;renderer/inspiration.js,api 白名單先上):開那一頁、點三個渠道格、從歷史點來源、刪一筆。不帶網址、作者、點子
+    // 0.2.14 靈感捕捉(spec inspiration-page-2026-12-29 §9;renderer/inspiration.js,api 白名單先上):開那一頁、點格子(「網頁」那格 0.2.15 拿掉,ins_web 沒有送出點,留給舊版)、從歷史點來源、刪一筆。不帶網址、作者、點子
     "ins_open", "ins_lib", "ins_tv", "ins_web", "ins_src", "ins_del"] },
   // 用戶要的標的或週期 Blave 沒有資料(同一份 spec §6.2;lib/drawings.py 寫檔、datagaps.js 讀、主行程送,api 先上):只有分類,不帶標的代號。
   // market 要在第一格:api 的表只有一欄,其餘三格進去重鍵
@@ -612,7 +612,7 @@ const EVENTS = {
   // 送上雲端被用戶資料擋下、那一句畫出來
   ud_sc_card_shown: null,
   ud_sc_bad_shown: { why: ["fail", "empty", "blocked", "changed", "gate", "nokey"] },   // gate = 過不了新版檢查(設計定稿 M5,跟 changed 分開);nokey = 只因缺金鑰沒抓到(0.1.71)
-  ud_sc_run: { st: ["ok", "empty", "failed", "timeout", "blocked", "changed", "gate"], t: ["sched", "catchup", "first", "now"] },
+  ud_sc_run: { st: ["ok", "empty", "failed", "timeout", "blocked", "changed", "gate"], t: ["sched", "catchup", "first", "now", "retry", "giveup"] },
   ud_xfer_blocked: null,
   // 加金鑰框存成功(主行程回 ok 之後 renderer 送;設計 data-keys-in-data-page-2026-12-04 §8;api 先上)。from = 從哪個入口:
   // page = 資料頁〔新增金鑰〕、miss = 金鑰區缺金鑰列、edit = 〔修改〕(含腳本詳情 kv)、script = 收集腳本的卡／設定卡／詳情缺金鑰句、
@@ -873,7 +873,7 @@ const FEATURE_EXTRA = { chat_sent: { src: ["input", "button", "form", "resend", 
   clarify_shown: { n: ["1", "2", "3", "4", "5"] },
   clarify_click: { own: ["yes", "no"], n: ["1", "2", "3", "4", "5"], chg: ["kept", "changed"] },
   clarify_bad: { why: ["count", "len", "char", "dup", "shape", "act", "gone", "again"] },
-  fubf_probe_fail: { why: ["no_futures", "multi_account", "not_signed", "sdk_log", "version", "timeout", "read", "unknown"] },   // = runtime fubon_connect.LOGIN_STATES 的值;不帶券商訊息
+  fubf_probe_fail: { why: ["no_futures", "multi_account", "not_signed", "no_key", "tested", "sdk_log", "version", "timeout", "read", "unknown"] },   // = runtime fubon_connect.LOGIN_STATES 的值;不帶券商訊息
   tv_draw_sent: { src: ["paste"] } };
 const SID_RE = /^[0-9a-f]{16}$/;
 const SID_KEY_RE = /^[0-9a-f]{64}$/;

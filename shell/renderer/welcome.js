@@ -215,7 +215,7 @@ function wcAlert(cloud) {
   const m = wdEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true");
   p.append(m, wdEl("span", "", t(kind === "stopped" ? "wc.stopped" : "tr.cloud.unknown")));
   if (kind !== "stopped") return;
-  const a = wdEl("button", "ln-arrow"), ar = wdEl("span", "ar", "→");
+  const a = wdEl("button", "ln-arrow"), ar = wdEl("span", "", "→");
   a.type = "button"; ar.setAttribute("aria-hidden", "true"); a.append(wdEl("span", "lbl", t("wc.goTrade")), ar);
   a.addEventListener("click", () => { trackFeature("wc_stopped_go"); trOpen(); });
   p.appendChild(a);

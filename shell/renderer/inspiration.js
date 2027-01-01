@@ -4,20 +4,16 @@
    接在 library.js 之後載入;用到的 app.js / trade.js / browser.js / answers.js 都在呼叫時才取。 */
 
 /* ── 純邏輯(tests/check_shell_inspiration.js 從原文切出來跑;這一段不准碰 DOM / i18n)── */
-// 渠道表:渠道格、找靈感框、送出的句子都只讀這一張。acct = 會帶著用戶在內建瀏覽器登入的帳號(第一次要提醒)
+// 渠道表(agent 去哪裡找):找靈感框、送出的句子都只讀這一張。acct = 會帶著用戶在內建瀏覽器登入的帳號(第一次要提醒)
 const INS_CH = [
-  { id: "lib", name: "lib.nav", icon: null },
-  { id: "tv", name: "tv.d.open", icon: ["M3 3v16a2 2 0 0 0 2 2h16", "m19 9-5 5-4-4-3 3"], acct: true },
-  { id: "web", name: "ins.web", icon: ["M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z", "M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20", "M2 12h20"] },
+  { id: "lib", name: "lib.nav" },
+  { id: "tv", name: "tv.d.open", acct: true },
+  { id: "web", name: "ins.web" },
 ];
 const INS_N = 3;     // 一次找幾個
 const INS_MAX = 7;   // 一輪最多存幾個(主行程同一個數):鈕最多這麼多顆
-// 策略庫那格的第二行:"yes" 有方案、"no" 沒方案、null 不寫。g = libGrouping 的回傳
-function insPlan(g, access, env) {
-  if (env === "cloud") return null;
-  if (g === null) return access === "included" ? "yes" : null;
-  return g === "no_plan" || g === "no_card" || g === "no_balance" ? "no" : null;
-}
+// 策略庫那格要不要寫「沒方案」;有方案、查不到、沒登入、雲端都不寫。g = libGrouping 的回傳
+function insNoPlan(g, env) { return env !== "cloud" && (g === "no_plan" || g === "no_card" || g === "no_balance"); }
 // 記住的勾選 → 這次的勾選:沒記過 = 全勾;不認得的丟掉;記的是空的就照空的
 function insPicked(raw) {
   let v = null;
@@ -45,8 +41,14 @@ function insRows(items, del, order) {
 function insFindWeb(find) { return !!(find && Array.isArray(find.ch) && find.ch.some((c) => c !== "lib")); }
 /* ── 純邏輯到此 ── */
 
+// 格子 = 用戶自己動手的地方(跟渠道表分開:請 agent 找的那顆在右上)。名稱是動作,不是渠道名
+const INS_TILES = [
+  { id: "lib", name: "ins.t.lib", icon: null },
+  { id: "tv", name: "ins.t.tv", icon: ["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z", "M14 2v6h6", "m10 12-2 2.5 2 2.5", "m14 12 2 2.5-2 2.5"] },
+  { id: "draw", name: "wf.draw", icon: ["M12 20h9", "M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"] },   // 畫線入口關著就不出這格
+];
 const INS_MARK = "M0 108.973 A90 90 0 0 1 76.668 108.182 A20 20 0 0 0 105 90 A45 45 0 0 1 180 56.459 L180 180 L0 180 Z";   // Blave 記號(同首頁淡化那顆)
-const INS_FEATURE = { lib: "ins_lib", tv: "ins_tv", web: "ins_web" };
+const INS_FEATURE = { lib: "ins_lib", tv: "ins_tv" };
 const INS_MON = ["M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z", "M8 21h8", "M12 17v4"];
 const INS = { bags: { local: { open: false }, cloud: { open: false } }, sig: null, items: null, failed: false, err: null, del: new Map(), seen: null, seq: 0, run: new Map() };
 const insBag = (env) => INS.bags[(env || libEnv()) === "cloud" ? "cloud" : "local"];
@@ -95,41 +97,34 @@ function insNavGo() {
 }
 function insRepaint() { INS.sig = null; if (insShown()) { insSync(); insHistPaint(); } insFailSync(); }
 
-/* ── 渠道格 ── */
+/* ── 格子 ── */
 // 指紋沒變就不碰 DOM(焦點與 hover 留著);變了整排重建,焦點還給同一顆
 function insSync() {
   if (!insShown()) return;
-  const env = libEnv(), c = libCtx(), plan = insPlan(libGrouping(c), c.dataAccess, env), draw = typeof TV !== "undefined" && TV.draw === true;
-  const key = JSON.stringify([LANG, env, plan, draw, libFindOn()]);
+  const env = libEnv(), c = libCtx(), no = insNoPlan(libGrouping(c), env), draw = typeof TV !== "undefined" && TV.draw === true;
+  const key = JSON.stringify([LANG, env, no, draw, libFindOn()]);
   if (key === INS.sig) return;
   INS.sig = key;
   $("ins-find").hidden = !libFindOn();
   const g = $("ins-chs"), a = document.activeElement, back = g.contains(a) ? a.dataset.f : null;
-  g.replaceChildren(...INS_CH.map((ch) => insCell(ch, env, plan, draw)));
+  g.replaceChildren(...INS_TILES.filter((x) => x.id !== "draw" || draw).map((x) => insCell(x, env, no)));
   if (back) { const n = g.querySelector('[data-f="' + back + '"]'); if (n) n.focus({ preventScroll: true }); }
 }
-function insCell(ch, env, plan, draw) {
+function insCell(ch, env, no) {
   const row = libEl("div", "hub-r"), b = libEl("button", "hub-i"), mark = libEl("span", "mark"), tt = libEl("span", "tt", t(ch.name));
   b.type = "button"; b.dataset.f = "ch-" + ch.id;
   mark.setAttribute("aria-hidden", "true");
   mark.append(ch.icon ? insSvg(ch.icon, "ic") : insSvg([INS_MARK], "logo", "0 0 180 180"));
   b.append(mark, tt); row.append(b);
-  b.addEventListener("click", () => insGo(ch.id));
-  const act = (key, on) => {
-    const x = libEl("button", "btn-out", t(key)); x.type = "button"; x.dataset.f = "act-" + ch.id;
-    x.setAttribute("aria-label", t("ins.pair", { a: t(ch.name), b: t(key) }));
-    x.addEventListener("click", () => on(x)); row.append(x);
-  };
-  if (ch.id === "lib") {
-    if (plan) tt.append(libEl("small", plan === "no" ? "no" : "", t(plan === "yes" ? "ins.hasPlan" : "ins.noPlan")));
-    if (plan === "no") act("data.seePlan", (x) => libSeePlan(x));
+  b.addEventListener("click", () => (ch.id === "draw" ? insDraw() : insGo(ch.id)));
+  if (ch.id === "lib") {   // 〔看方案〕在策略庫裡
+    if (no) tt.append(libEl("small", "", t("ins.noPlan")));
     return row;
   }
-  if (env === "cloud") {   // 這兩格在這台電腦上開
+  if (env === "cloud") {   // 其餘幾格在這台電腦上開
     const m = libEl("span", "mon"); m.title = t("env.local"); m.append(insSvg(INS_MON, "ic")); row.append(m);
     b.setAttribute("aria-label", t(ch.name) + insSep() + t("env.local"));
   }
-  if (ch.id === "tv" && draw) act("wf.draw", () => insDraw());
   return row;
 }
 function insGo(id) {
@@ -203,6 +198,14 @@ async function insHistLoad(err) {
   if (INS.err && (INS.failed || !(INS.err.key === "cs.delFail" ? INS.items.some((x) => x.id === INS.err.id) : INS.del.has(INS.err.id)))) INS.err = null;
   insHistPaint();
 }
+// 〔重試〕:整塊重畫,那顆鈕會換掉。還是讀不到就念一次、焦點回到鈕;讀到了鈕就沒了,焦點交給這一頁的標題
+async function insRetry() {
+  await insHistLoad();
+  if (!insShown()) return;
+  if (INS.failed) srSay(t("ins.histErr"));
+  const a = document.activeElement;
+  if (!a || a === document.body) { if (INS.failed) insHistFocus("retry"); else $("ins-h").focus({ preventScroll: true }); }
+}
 function insHistPaint() {
   const box = $("ins-hist"), local = libEnv() === "local", rows = local && !INS.failed && INS.items ? insRows(INS.items, INS.del, [...(INS.seen || [])]) : [];
   const a = document.activeElement, back = box.contains(a) ? a.dataset.f : null;
@@ -210,7 +213,10 @@ function insHistPaint() {
   box.replaceChildren();
   if (box.hidden) return;
   box.append(libEl("h6", "", t("ud.sec.hist")));
-  if (INS.failed) { box.append(libEl("p", "hist-err", t("ins.histErr"))); return; }
+  if (INS.failed) {
+    const re = libEl("button", "btn-out", t("lib.retry")); re.type = "button"; re.dataset.f = "retry"; re.addEventListener("click", insRetry);
+    box.append(libEl("p", "hist-err", t("ins.histErr")), re); return;
+  }
   if (INS.err) { const p = libEl("p", "hist-err", t(INS.err.key)); p.setAttribute("role", "status"); box.append(p); }
   const tbl = libEl("table", "pf-tbl ud-tbl"), head = libEl("thead", "sr-only"), hr = libEl("tr"), body = libEl("tbody");
   tbl.setAttribute("aria-label", t("ud.sec.hist"));

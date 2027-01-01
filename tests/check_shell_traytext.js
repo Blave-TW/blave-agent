@@ -237,11 +237,11 @@ t("preload:renderer 待接的三個入口都在", /minVersionState:/.test(pre) &
   const S = vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8") + ";STRINGS");
   const src = (a, b) => tr.slice(tr.indexOf(a), tr.indexOf(b, tr.indexOf(a)) + b.length);
   let got = null;
-  vm.runInNewContext(src("function trPushLabels()", "\n}\n") + src("const TR_MENU_KEYS = [", "];") + src("const TR_WORD_KEYS = [", "\nconst trOrderWordLabels = ") + src(" () => TR_WORD_KEYS.reduce(", ";\n") + ";trPushLabels();",
+  vm.runInNewContext(src("function trPushLabels()", "\n}\n") + src("function trAcctAskSay(", "\n}\n") + src("const TR_FB_REASON = ", "\n") + src("const trFbReason = ", "\n") + src("function trFbStopNote(", "\n") + src("function trPadName(", "\n") + "const trVenueLabel = (v) => v;" + src("const TR_MENU_KEYS = [", "];") + src("const TR_WORD_KEYS = [", "\nconst trOrderWordLabels = ") + src(" () => TR_WORD_KEYS.reduce(", ";\n") + ";trPushLabels();",
     { window: { blave: { platform: "darwin", tradeLabels: (o) => { got = o; } } }, LANG: "zh", t: (k) => S.zh[k] || S.en[k] || k });
-  const i = mainSrc.indexOf("let tmLabels = {"), defs = [...mainSrc.slice(i, mainSrc.indexOf("};", i)).matchAll(/((?:ev|xw)_\w+): /g)].map((m) => m[1]);
+  const i = mainSrc.indexOf("let tmLabels = {"), defs = [...mainSrc.slice(i, mainSrc.indexOf("};", i)).matchAll(/((?:ev|xw|fb)_\w+): /g)].map((m) => m[1]);
   const bad = defs.filter((k) => !got || typeof got[k] !== "string" || !/[\u4e00-\u9fff]/.test(got[k]));
-  t("T2 中文本機的 P1 通知:主行程每一個 ev_*、xw_* 字 trPushLabels 都交了中文" + (bad.length ? ":缺 " + bad.join() : ""), defs.length >= 10 && bad.length === 0
+  t("T2 中文本機的 P1 通知:主行程每一個 ev_*、xw_*、fb_* 字 trPushLabels 都交了中文" + (bad.length ? ":缺 " + bad.join() : ""), defs.length >= 10 && bad.length === 0
     && got.ev_order_error === "下單失敗" && got.ev_order_error_n === S.zh["tm.evOrderErrNote"]); }
 // ── 0.1.71 留存 P1 §5:選單列狀態行尾併上當日損益與成交筆數(本機、雲端都加;Wei 12-04)。當日損益 = 總覽同一份 today;成交 = 交易歷史同一份 orders,台北日、模擬也算
 { const TT = require("../shell/traytext.js"), D = TT.dayTail, LB = { stDayPnl: "當日損益 {v}", stFills: "成交 {n} 筆", stFill: "成交 1 筆" };
@@ -287,6 +287,17 @@ t("preload:renderer 待接的三個入口都在", /minVersionState:/.test(pre) &
       t("§5 雲端那份是整台加總(不帶 venue):真錢與模擬都連著就不寫,只有一種照舊", one(undefined, { binance: V, paper: V }) === "" && one(undefined, { paper: V }, [{ id: "paper" }, { id: "okx__a2" }]) === "" && one(undefined, { paper: V }) === ALL && one(undefined, { binance: V, okx: V }) === ALL); }
     { const long = [d("binance", "USDT", -1234567.89), d("capital", "TWD", 12345678), d("hyperliquid", "USDC", 1234567.89), d("okx__a2", "USDT", null)], ta = long.map((a) => ({ id: a.id, name: "名字很長很長很長很長很長很長很長的帳戶" })), all = " · 當日損益 −1,234,567.89 USDT · +12,345,678 TWD · +1,234,567.89 USDC（不含「名字很長很長很長很長很長很長很長的帳戶」）";
       t("§5 多帳戶:放不下就整欄不出(不切一半),成交照寫;提示用的全文照寫", say(long, ta) === "" && say(long, ta, true) === all && D({ accts: long, report: { ...rep([o(NOW - 60e3, { account: "binance" })]), trade_accounts: ta } }, M, NOW) === " · 成交 1 筆", [say(long, ta), say(long, ta, true)]); } }
+  /* 加開的期貨商帳戶登入停了:帳戶代號是 fubon__a4,回報 venues 裡還是交易所名(runtime portfolio_reporter.venues,鍵名固定),照樣認得是哪一家。
+     venues 每一列的形狀 = 加開加密帳戶(order、account 都是 false)與期貨商(都是 true)各一 */
+  { const W = { venueFubon: "富邦", venueCapital: "群益", venuePresident: "統一", venueSinopac: "永豐" }, L4 = { ...LB, ...W, moneyPaper: "模擬", moneyReal: "真錢", stOn: "執行中", stLoginStopped: "登入已停止" }, RAW = { credentials: true, pair: true, order: false, account: false }, at = { at: 1 };
+    const STOP = { fubon: { fubon_connect: { login_stop: at } }, capital: { capital_connect: { login_stop: at, probe: { state: "ok" }, worker: { status: "ok" } } }, president: { president_connect: { login_stop: at } }, sinopac: { sinopac_connect: { login_stop: at } } }, bad = [];
+    for (const v of Object.keys(STOP)) for (const other of ["okx__a2", "paper", null]) for (const stop of [true, false]) {
+      const ids = [other, v + "__a4"].filter(Boolean), venues = { [v]: V, ...(other ? { [other]: other === "paper" ? V : RAW } : {}) };
+      const st = { running: true, alive: true, report: { venues, halt: { halted: false }, reconciler: { alive: true, heartbeat_at: 1 }, config: { amounts: { a: 1 } }, orders: [], ...(stop ? STOP[v] : {}), trade_accounts: ids.map((id) => ({ id, name: id, bound: true })), daemon: { reconciler: { running: true }, reconcilers: Object.fromEntries(ids.map((id) => [id, { running: true, wanted: true }])) } } };
+      const top = TT.localLine(st), day = { report: st.report, accts: ids.map((id) => ({ id, currency: "USDT", today: { pnl: 1 } })) }, got = [TT.statusLine("{money} · {state}", TT.dayLine(TT.trayAcct(st, top), day, L4, NOW), L4), TT.localAlert(st, top)];
+      const name = W[({ fubon: "venueFubon", capital: "venueCapital", president: "venuePresident", sinopac: "venueSinopac" })[v]], want = stop ? [name + " · 登入已停止", true] : [(other === "okx__a2" ? "真錢" : name) + " · 執行中", false];
+      if (JSON.stringify(got) !== JSON.stringify(want)) bad.push([v, other, stop, got]); }
+    t("加開的期貨商帳戶登入停了:四家都寫停的那一家「登入已停止」並掛提醒點;沒停照寫執行中", bad.length === 0, bad); }
   // 原本接模擬、後來加開真錢帳戶:前綴、狀態、當日損益講的是同一組帳戶(整行組起來比)
   { const RAW = { credentials: true, pair: true, order: false, account: false }, L3 = { ...LB, stDayExcl: "（不含「{name}」）", stDayExclN: "（不含 {n} 個帳戶）", moneyPaper: "模擬", moneyReal: "真錢", stOn: "執行中", stPaused: "已暫停", stNotStarted: "尚未啟動下單", stReadFailing: "沒有在下單 · 讀不到帳戶", stLoginStopped: "登入已停止", stUnknown: "讀不到狀態", stMayTrade: "可能仍在下單", runningZ: "還沒有策略設定金額", venuePresident: "統一" };
     const long = { long: true, minutes: 40, venue: "x" }, off = { halt: { halted: true, source: "account_added" } }, NAMES = { binance__a2: "Binance", okx__a3: "OKX", president: "統一" };

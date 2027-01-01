@@ -335,7 +335,7 @@ function udRestoreFocus(D) {
 function udVals(D, vals) { const f = D.fields; return f.length === 1 ? udNum(vals[f[0].key]) : f.filter((x) => vals[x.key] != null).map((x) => x.label + " " + udNum(vals[x.key])).join(LANG === "zh" ? "、" : ", "); }
 function udTable(D, today, readonly) {
   const wrap = udEl("div", "ud-wrap"), tbl = udEl("table", "pf-tbl ud-tbl ud-dtbl"), thead = udEl("thead"), hr = udEl("tr");
-  // 固定欄寬(稽核 M1):日期 136、每個數值欄 96、什麼時候知道吃剩下的(最少 112)、動作欄 88;改一列時欄寬不變
+  // 固定欄寬(稽核 M1):日期 136、每個數值欄 96、收到時間吃剩下的(最少 112)、動作欄 88;改一列時欄寬不變
   const cg = udEl("colgroup"), col = (w) => { const c = udEl("col"); if (w) c.style.width = w + "px"; cg.appendChild(c); };
   col(136); D.fields.forEach(() => col(96)); col(0); col(88);
   tbl.appendChild(cg); tbl.style.minWidth = (136 + 96 * D.fields.length + 88 + 112) + "px";
@@ -356,7 +356,7 @@ function udTable(D, today, readonly) {
   const vIns = D.fields.map((f) => { const i = udEl("input", "f-input mono"); i.inputMode = "decimal"; i.setAttribute("aria-label", f.label); return i; });
   const tdD = udEl("td"); tdD.appendChild(dIn); inRow.appendChild(tdD);
   vIns.forEach((i) => { const td = udEl("td"); td.appendChild(i); inRow.appendChild(td); });
-  // 錯誤格本身一直在(空的時候也佔住「什麼時候知道」那一欄);字放在裡面的 span,.ud-err:empty 只藏 span(設計複審 N1)
+  // 錯誤格本身一直在(空的時候也佔住「收到時間」那一欄);字放在裡面的 span,.ud-err:empty 只藏 span(設計複審 N1)
   const errTd = udEl("td"), err = udEl("span", "ud-err"); err.setAttribute("role", "alert"); errTd.appendChild(err);
   const addTd = udEl("td", "end"), addB = udBtn("btn-out", t("ud.addRow"), () => udAddRow(dIn, vIns, err, pubSel));
   addTd.appendChild(addB); inRow.append(errTd, addTd); tb.appendChild(inRow);
@@ -1237,7 +1237,7 @@ function scChoice(m) {
 
 /* 詳情(d-sc;設計 collect-detail-redesign §3):副標下的狀態句與鈕;kv;現在跑一次｜暫停｜補歷史……刪除;唯讀表。
    有 agent 改好、還沒確認的新版本(collect.status 的 pending):狀態句換成「新版本還沒確認。」〔重新確認〕(設計 data-page-pending-draft §4) */
-function scBadKey(S) { return S.why === "blocked" ? (S.host ? "sc.bad.blocked" : "sc.bad.blockedNo") : "sc.bad." + S.why; }
+function scBadKey(S) { return S.why === "blocked" ? (S.host ? "sc.bad.blocked" : "sc.bad.blockedNo") : S.once ? "sc.bad.failOnce" : "sc.bad." + S.why; }
 // 這支腳本的金鑰 → 「只會送到」那句的 host(job.json 的 keys,用戶確認過的)
 const scKeyHosts = (S, names) => [...new Set((S.keys || []).filter((k) => names.includes(k.name)).flatMap((k) => k.hosts || []))];
 // 剛啟用、第一次正在跑(還沒有任何一次跑完):不寫「正常」,寫圓環＋正在跑

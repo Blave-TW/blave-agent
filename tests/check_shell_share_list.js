@@ -101,16 +101,18 @@ if (!process.versions.electron) {
 // ── ④ Electron(看不見的視窗)──
 const { app, BrowserWindow } = require("electron");
 app.setPath("userData", fs.mkdtempSync(path.join(os.tmpdir(), "blave-shl-e-")));
-const NOW = Math.floor(Date.now() / 1000);
+// 假資料與頁面共用一個固定的現在(2026-09-28 10:00 本機時間,照常往前走):「一小時前」不會因為幾點跑、哪天跑而落到去年
+const NOW = Math.floor(new Date(2026, 8, 28, 10, 0).getTime() / 1000);
 const doc = (id, type) => ({ report: { schema_version: "1.6", id, type, title: "T-" + id, created_at: NOW - 3600, blocks: [{ type: "meta", title: "標題 " + id, origin: "chat" }, { type: "text", variant: "lead", markdown: "第一句。" }] }, images: {} });
 const LIST = [{ id: "res", title: "R", type: "research", created_at: NOW - 100, mtime: (NOW - 100) * 1000 }, { id: "perf", title: "P", type: "performance", created_at: NOW - 200, mtime: (NOW - 200) * 1000 }, { id: "odd", title: "O", type: "journal", created_at: NOW - 250, mtime: (NOW - 250) * 1000 }, { id: "pub", title: "Pub", type: "morning", created_at: NOW - 300, mtime: (NOW - 300) * 1000 }];
 const SHARE = { code: "Pubb1234", published_at: NOW - 3600, byline: null, source_stored_at: null, report_stored_at: null };
 const ROWS = [
-  { code: "Old11111", origin: "cloud", local: false, reportId: "c-gone", title: "BTC 週報", type: "morning", published_at: NOW - 86400 * 400, byline: null, sourceExists: false },
+  { code: "Old11111", origin: "cloud", local: false, reportId: "c-gone", title: "BTC 週報", type: "morning", published_at: Math.floor(new Date(2025, 7, 24, 10, 0).getTime() / 1000), byline: null, sourceExists: false },
   { code: "Pubb1234", origin: "desktop", local: true, reportId: "pub", title: "台股晨報 <b>x</b> " + "長".repeat(80), type: "morning", published_at: NOW - 3600, byline: null, sourceExists: null },
   { code: "Away2222", origin: "desktop", local: false, reportId: "away", title: "加密收盤報", type: null, published_at: NOW - 7200, byline: "Wei", sourceExists: null },
   { code: "Cld33333", origin: "cloud", local: false, reportId: "c-1", title: "融資研究", type: "research", published_at: NOW - 9000, byline: null, sourceExists: true }];
-const STUB = `window.__s = { calls: [], tracked: [], copied: [], list: { code: "OK", shares: ${JSON.stringify(ROWS)}, limits: { liveCount: 4, liveLimit: 50, todayCount: 1, dailyLimit: 20 } }, listDelay: 0, revoke: { code: "OK" }, pdf: { code: "OK" }, pdfHold: null, saving: null,
+const STUB = `{ const R = Date, off = ${NOW * 1000} - R.now(); window.Date = class extends R { constructor(...a) { if (a.length) super(...a); else super(R.now() + off); } static now() { return R.now() + off; } }; }
+window.__s = { calls: [], tracked: [], copied: [], list: { code: "OK", shares: ${JSON.stringify(ROWS)}, limits: { liveCount: 4, liveLimit: 50, todayCount: 1, dailyLimit: 20 } }, listDelay: 0, revoke: { code: "OK" }, pdf: { code: "OK" }, pdfHold: null, saving: null,
   state: { res: { code: "OK", share: null, displayName: null, limits: { liveCount: 50, liveLimit: 50, todayCount: 1, dailyLimit: 20 } }, pub: { code: "OK", share: ${JSON.stringify(SHARE)}, displayName: null, limits: { liveCount: 4, liveLimit: 50, todayCount: 20, dailyLimit: 20 } } } };
 const __fixed = {
   getLocale: async () => "zh-TW", loadConnection: async () => ({ kind: "claude" }), detectAgents: async () => ({ claude: { installed: true, loggedIn: true }, codex: { installed: false } }),
@@ -163,10 +165,9 @@ app.whenReady().then(async () => {
   const skH = p.skh;
   await wait(700); p = await pane();
   await js(`window.__s.listDelay = 0`);
-  const yr = new Date((NOW - 86400 * 400) * 1000).getFullYear();
   ok("④ 有資料:四列、公開時間新到舊;份數「4／50」、可及名稱是整句", p.sk === 0 && p.rows.length === 4 && p.rows.map((r) => r.name.slice(0, 4)).join() === "台股晨報,加密收盤,融資研究,BTC " && p.count === "4／50" && p.aria === (await T("shl.countAria", { n: "4", max: "50" })), JSON.stringify(p));
   ok("④ 標題:這台找得到 = 鈕;電腦版找不到 / 雲端(主機沒在跑、原報告不在)= 純文字;不可信字串當字畫、單行截斷", p.rows.map((r) => r.tag).join() === "BUTTON,SPAN,SPAN,SPAN" && p.rows[0].html === 0 && p.rows[0].name.includes("<b>x</b>") && p.rows[0].clip, JSON.stringify(p.rows.map((r) => [r.tag, r.html, r.clip])));
-  ok("④ meta 行:類型 · 來源 · 公開時間 · 署名;類型缺就不出;不是今年的加年份;匿名用既有那個字", p.rows[0].sub === "市場報告 · 這台電腦 · " + p.rows[0].mono + " · 匿名" && /^\d\d\/\d\d \d\d:\d\d$/.test(p.rows[0].mono) && p.rows[1].sub === "電腦版 · " + p.rows[1].mono + " · Wei" && p.rows[2].sub.startsWith("研究報告 · 雲端 · ") && p.rows[3].mono.startsWith(yr + "/"), JSON.stringify(p.rows.map((r) => r.sub)));
+  ok("④ meta 行:類型 · 來源 · 公開時間 · 署名;類型缺就不出;不是今年的加年份;匿名用既有那個字", p.rows[0].sub === "市場報告 · 這台電腦 · " + p.rows[0].mono + " · 匿名" && p.rows.map((r) => r.mono).join() === "09/28 09:00,09/28 08:00,09/28 07:30,2025/08/24 10:00" && p.rows[1].sub === "電腦版 · " + p.rows[1].mono + " · Wei" && p.rows[2].sub.startsWith("研究報告 · 雲端 · "), JSON.stringify(p.rows.map((r) => r.sub)));
   ok("④ 原因行:電腦版找不到原檔、雲端原報告被移除;雲端只是現在開不了不加", p.rows[0].gone === null && p.rows[1].gone === (await T("shl.gone")) && p.rows[2].gone === null && p.rows[3].gone === (await T("shl.goneCloud")), JSON.stringify(p.rows.map((r) => r.gone)));
   ok("④ S19 列與列之間不畫線(靠 12＋12 的列距分組);骨架列跟真列同高", p.rows.every((r) => r.bt === "0px") && skH.length === 3 && p.rows.filter((r) => !r.gone).every((r) => skH.every((h) => Math.abs(h - r.rh) <= 1)), JSON.stringify({ sk: skH, rows: p.rows.map((r) => [r.rh, r.bt, !!r.gone]) }));
   ok("④ 動作:複製連結(btn-out 32 高)+ 取消分享(btn-quiet);列不超出內容欄", p.rows.every((r) => r.acts === "btn-out:複製連結|btn-quiet:取消分享" && r.h === 32 && r.w <= 440), JSON.stringify(p.rows.map((r) => [r.acts, r.h, r.w])));

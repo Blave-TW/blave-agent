@@ -26,8 +26,7 @@ if (!process.versions.electron) {
   ok("① 方向清洗:控制字元換空白、合併、去頭尾、截 40;方向裡打 {mkt} 不再被代換", M("en", "  a\n\tb\u0000  ", "Web", "").includes('"a b"') && M("en", "x".repeat(60), "Web", "").includes("x".repeat(40)) && !M("en", "x".repeat(60), "Web", "").includes("x".repeat(41)) && M("en", "{mkt}", "Web", "crypto ").includes('"{mkt}"'));
   ok("① 範本壞掉、一個渠道都沒有 → null(寧可不送)", [P.insMsg("", null), P.insMsg("", { msg: "{ch}{n}{mkt}", topicTpl: "{t}", ch: "a", mkt: "" }), P.insMsg("", { msg: "{ch}{ch}{n}{mkt}{topic}", topicTpl: "{t}", ch: "a", mkt: "" }), M("zh", "", "", "")].every((x) => x === null));
   ok("① 勾選:沒記過 = 全勾;記過照記的、順序照表、不認得的丟掉;記的是空的就是空的", P.insPicked(null).join() === "lib,tv,web" && P.insPicked("壞").join() === "lib,tv,web" && P.insPicked('["web","x","lib"]').join() === "lib,web" && P.insPicked("[]").length === 0);
-  ok("① 策略庫那格:有方案 / 沒方案;雲端、查不到、沒登入不寫", P.insPlan(null, "included", "local") === "yes" && P.insPlan(null, null, "local") === null && ["no_plan", "no_card", "no_balance"].every((g) => P.insPlan(g, "blocked", "local") === "no")
-    && P.insPlan("signin", null, "local") === null && P.insPlan(null, "included", "cloud") === null);
+  ok("① 策略庫那格:沒方案才寫;有方案或查不到、沒登入、雲端都不寫", ["no_plan", "no_card", "no_balance"].every((g) => P.insNoPlan(g, "local") && !P.insNoPlan(g, "cloud")) && !P.insNoPlan(null, "local") && !P.insNoPlan("signin", "local"));
   { const it = ["n", "a", "d"].map((id) => ({ id, date: 1 })), r = P.insRows(it, new Map([["b", { id: "b", date: 1 }], ["a", { id: "a", date: 1 }]]), ["a", "b", "d"]), f = P.insRows(it, new Map(), []);
     ok("① 歷史:剛刪的留在原位(同一輪幾筆時間一樣也是)、沒畫過的在最前面、已經回到清單的不重複;第一次照清單順序", r.map((x) => x.id + (x.deleted ? "!" : "")).join() === "n,a,b!,d" && f.map((x) => x.id).join() === "n,a,d", r); }
   ok("① 只勾策略庫的那一輪不開分頁牆", !P.insFindWeb({ ch: ["lib"] }) && P.insFindWeb({ ch: ["lib", "tv"] }) && P.insFindWeb({ ch: ["web"] }) && !P.insFindWeb(null) && !P.insFindWeb({}));
@@ -36,6 +35,12 @@ if (!process.versions.electron) {
   ok("② 送出帶 note idea_find 與勾的渠道、市場;成功才記、才關框", /csSendAway\(msg, \{ src: "form", note: "idea_find", find \}\)/.test(ns) && /const find = \{ ch: IDEA\.ch\.slice\(\), mkt: IDEA\.mkt \}/.test(ns));
   ok("② 結果鈕:停掉或失敗的回合不畫(turnEndPost 帶的條件跟答案鈕同一個)", /insTurnEnd\(!stopped && !faulted, r\.ideas\);/.test(app) && /if \(!ok \|\| !Array\.isArray\(ideas\) \|\| !ideas\.length\) return;/.test(src));
   ok("② 點子名、來源、作者一律 textContent,不進 innerHTML", !/innerHTML|insertAdjacentHTML|outerHTML/.test(src));
+
+  { const T = vm.runInNewContext("[" + src.slice(src.indexOf("const INS_TILES = ["), src.indexOf("const INS_MARK")).replace("const INS_TILES = [", "").replace(/\];\s*$/, "") + "]"), F = vm.runInNewContext("(" + src.match(/const INS_FEATURE = (\{[^}]+\})/)[1] + ")"), z = (L) => T.map((x) => STR[L][x.name]).join("|");
+    ok("② 格子:策略庫、TradingView、畫線,名稱是動作;渠道名沒跟著改(找靈感框與歷史來源用);前兩格的使用事件照舊", T.map((x) => x.id).join() === "lib,tv,draw" && z("zh") === "逛策略庫|逛 TradingView 策略|畫線回測" && z("en") === "Browse Strategy Library|Browse TradingView Strategies|Draw a Line to Backtest"
+      && P.INS_CH.map((c) => STR.zh[c.name]).join() === "策略庫,TradingView,網頁" && JSON.stringify(F) === '{"lib":"ins_lib","tv":"ins_tv"}', [z("zh"), z("en"), F]); }
+  ok("② 右上那顆是「請 agent 找靈感」,開的還是找靈感框;格子裡沒有第二顆鈕", /id="ins-find" type="button" aria-haspopup="dialog" data-i18n="ins\.ask"/.test(read("index.html")) && STR.zh["ins.ask"] === "請 agent 找靈感" && STR.en["ins.ask"] === "Ask Agent for Ideas" && STR.zh["ins.find"] === "找靈感"
+    && /g\("ins-find"\)\.addEventListener\("click", \(e\) => ideaGo\(e\.currentTarget, "ins"\)\)/.test(src) && (src.slice(src.indexOf("function insCell("), src.indexOf("function insGo(")).match(/libEl\("button"/g) || []).length === 1);
 
   const bin = GATE.bin(SHELL, "③");
   if (!bin) { console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0); }
@@ -57,6 +62,7 @@ const W = window.__i, __fixed = {
   sendMessage: async (p) => { W.sent.push(p); return { started: true }; }, trackFeature: (n) => { W.feat.push(n); }, trackEvent: (e, p) => { W.ev.push(e + ":" + Object.values(p).join()); },
   ideaList: async () => ({ ok: true, items: W.items }), ideaDelete: async (id) => { W.del.push(W.items.find((x) => x.id === id)); W.items = W.items.filter((x) => x.id !== id); return { ok: true }; },
   ideaUndo: async (id) => { W.items = [...W.items, ...W.del.filter((x) => x.id === id)]; return { ok: true }; }, ideaUndoClear: () => { W.calls.push("undoClear"); },
+  udList: async () => ({ ok: true, sets: [] }), scDrafts: async () => [],
   tvSigned: async () => W.tv, hubOpen: async (k) => { W.calls.push("hub:" + k); return null; }, ideaOpen: async (id) => { W.calls.push("open:" + id); return null; }, ideaOpenLink: async () => ({ state: "none" }), openExternal: (u) => { W.calls.push("ext:" + u); },
 };
 window.blave = new Proxy(__fixed, { get: (o, k) => (k in o ? o[k] : typeof k !== "string" ? undefined : k.startsWith("on") ? () => {} : k === "tradeLabels" ? () => {} : async () => { if (/buy|purchase|topup|bind|checkout|charge/i.test(k)) W.calls.push("$" + k); return undefined; }) });`;
@@ -74,11 +80,37 @@ eapp.whenReady().then(async () => {
   let v;
 
   // ── 頁面與入口三態 ──
-  v = await js(`(async () => { $("ins-nav").click(); await nap(120); return { shown: shown(), cur: $("ins-nav").getAttribute("aria-current"), focus: document.activeElement.id, cells: q("#ins-chs .hub-i .tt").map((x) => x.firstChild.textContent).join(), plan: q("#ins-chs small").map((x) => x.textContent).join(), see: q("#ins-chs .btn-out").map((x) => x.dataset.f).join(), hist: $("ins-hist").hidden, find: $("ins-find").hidden, chip: $("wf-idea").textContent, feat: __i.feat.includes("ins_open") }; })()`);
-  ok("③ 側欄第一項開靈感捕捉:三格、有方案那句、歷史是空的整塊不出、沒有別的說明句", v.shown === "ins" && v.cur === "page" && v.focus === "ins-h" && v.cells === "策略庫,TradingView,網頁" && v.plan === "有方案" && v.hist && !v.find && v.chip === "找靈感" && v.feat && !v.see.includes("act-lib"), v);
+  v = await js(`(async () => { $("ins-nav").click(); await nap(120); return { shown: shown(), cur: $("ins-nav").getAttribute("aria-current"), focus: document.activeElement.id, cells: q("#ins-chs .hub-i .tt").map((x) => x.textContent).join(), btns: q("#ins-chs button").length, ask: $("ins-find").textContent, hist: $("ins-hist").hidden, find: $("ins-find").hidden, chip: $("wf-idea").textContent, feat: __i.feat.includes("ins_open") }; })()`);
+  ok("③ 側欄第一項開靈感捕捉:畫線入口關著是兩格、有方案不寫、歷史是空的整塊不出、沒有別的說明句;右上是「請 agent 找靈感」", v.shown === "ins" && v.cur === "page" && v.focus === "ins-h" && v.cells === "逛策略庫,逛 TradingView 策略" && v.btns === 2 && v.ask === "請 agent 找靈感" && v.hist && !v.find && v.chip === "找靈感" && v.feat, v);
+  v = await js(`(async () => { const kg = libGrouping, o = {}; libGrouping = () => "no_plan"; INS.sig = null; insSync(); o.no = q("#ins-chs .hub-i .tt").map((x) => x.textContent).join(); o.btns = q("#ins-chs button").length; __i.feat.length = 0; q('[data-f="ch-lib"]')[0].click(); await nap(120); o.to = shown(); libGrouping = kg; await insOpen({ silent: true }); INS.sig = null; insSync(); q('[data-f="ch-tv"]')[0].click(); await nap(120); o.feat = __i.feat.filter((x) => x.startsWith("ins_")).join(); __i.calls.length = 0; return o; })()`);
+  ok("③ 沒方案:策略庫那格只多一行「沒方案」、沒有鈕,按了照樣進策略庫;兩格各記自己的使用事件", v.no === "逛策略庫沒方案,逛 TradingView 策略" && v.btns === 2 && v.to === "lib" && v.feat === "ins_lib,ins_tv", v);
+  { const lay = []; for (const L of ["zh", "en"]) for (const draw of [true, false]) for (const env of ["local", "cloud"]) for (const W of [752, 740, 739, 480]) {
+      v = await js(`(async () => { const s = $("ins").style, kl = LANG, k = TV.draw; s.flex = "none"; s.width = "${W}px"; s.alignSelf = "flex-start"; LANG = "${L}"; document.documentElement.lang = "${L === "en" ? "en" : "zh-Hant"}"; TV.draw = ${draw}; ENV.cur = "${env}"; INS.sig = null; insSync(); await nap();
+        const c = q("#ins-chs .hub-r").map((x) => x.getBoundingClientRect()), g = $("ins-chs").getBoundingClientRect(), o = { n: c.length, cols: new Set(c.map((r) => Math.round(r.left))).size, w: new Set(c.map((r) => Math.round(r.width))).size, h: Math.min(...q("#ins-chs .hub-i").map((x) => x.getBoundingClientRect().height)), end: Math.round(g.right - c[c.length - 1].right), over: q("#ins-chs .tt").some((x) => x.scrollWidth > x.clientWidth + 1), ln: Math.max(...q("#ins-chs .tt").map((x) => { const g = document.createRange(); g.selectNode(x.firstChild); return new Set([...g.getClientRects()].map((y) => Math.round(y.top))).size; })) };
+        LANG = kl; document.documentElement.lang = "zh-Hant"; TV.draw = k; ENV.cur = "local"; s.flex = s.width = s.alignSelf = ""; INS.sig = null; insSync(); return o; })()`);
+      lay.push({ L, draw, env, W, ...v }); }
+    ok("③ 排法:中欄 740 起一排等寬、不到就一欄;少一格也排滿不留洞;每格至少 44 高、字不溢出、名稱最多兩行(繁英、畫線開關、雲端視角)", lay.every((x) => x.n === (x.draw ? 3 : 2) && x.cols === (x.W >= 740 ? x.n : 1) && x.w === 1 && x.end === 0 && x.h >= 44 && !x.over && x.ln <= 2), lay); }
+  { v = await js(`(async () => { const o = {}, mid = (h) => { const g = document.createRange(); g.selectNodeContents(h); const r = g.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2); };
+      const on = UD.on, probe = document.createElement("button"); probe.className = "btn-out"; probe.textContent = "x"; UD.on = true; udNavPaint();
+      for (const [page, nav] of [["ins", "ins-nav"], ["po", "po-nav"], ["tr", "tr-nav"], ["ud", "ud-nav"]]) { $(nav).click(); await nap(300); const h = document.querySelector("#" + page + " .main-head-name"), head = h.closest(".main-head, .ins-head"), btns = [...head.querySelectorAll("button")], was = btns.map((b) => b.style.display);
+        btns.forEach((b) => { b.style.display = "none"; }); const bare = mid(h); btns.forEach((b, i) => { b.style.display = was[i]; });
+        let act = head.querySelector(".act"), own = false; if (!act && page !== "ins") { act = document.createElement("div"); act.className = "act"; head.appendChild(act); own = true; } (act || head).appendChild(probe); const withBtn = mid(h); probe.remove(); if (own) act.remove(); o[page] = [mid(h), bare, withBtn]; }
+      await rptOpen(); await nap(300); o.rpt = [$("rpt").hidden ? 0 : mid($("rpt-h"))];
+      $("ins-nav").click(); await nap(200); UD.on = on; udNavPaint(); return o; })()`);
+    const all = Object.values(v).flat(); ok("③ 換頁時頁名不跳:靈感捕捉、策略組合、自動下單、資料收集、報告的頁名在同一個高度,右邊有沒有鈕都一樣", all.length === 13 && all.every((y) => y > 52 && Math.abs(y - all[0]) <= 1), v); }
+  { const edge = []; for (const W of [592, 940, 1108]) {   // 視窗 1280、1680、1920 的中欄
+      v = await js(`(async () => { const s = $("ins").style, k = TV.draw; s.flex = "none"; s.width = "${W}px"; s.alignSelf = "flex-start"; TV.draw = true; INS.sig = null; insSync(); await nap();
+        const r = (n) => n.getBoundingClientRect(), c = q("#ins-chs .hub-r").map(r), o = { find: Math.round(r($("ins-find")).right), tiles: Math.round(Math.max(...c.map((x) => x.right))), title: Math.round(r($("ins-h")).left), first: Math.round(Math.min(...c.map((x) => x.left))) };
+        TV.draw = k; s.flex = s.width = s.alignSelf = ""; INS.sig = null; insSync(); return o; })()`);
+      edge.push({ W, ...v }); }
+    ok("③ 視窗多寬都一樣:右上那顆鈕的右緣 = 格子的右緣,標題的左緣 = 格子的左緣", edge.every((x) => x.find === x.tiles && x.title === x.first && x.tiles > x.first), edge); }
+  v = await js(`(async () => { const k = TV.draw, kd = insDraw, o = { off: q("#ins-chs .hub-i").length }; let n = 0; insDraw = () => { n++; }; TV.draw = true; insSync(); __i.calls.length = 0;
+    o.cells = q("#ins-chs .hub-i .tt").map((x) => x.textContent).slice(1).join(); o.in = q("#ins-chs button").length; o.tab = q("#ins-chs button").every((b) => b.tabIndex === 0 && !b.disabled); { const f = q('[data-f="ch-draw"]')[0]; f.focus(); INS.sig = null; insSync(); o.kept = document.activeElement !== f && document.activeElement.dataset.f; } q('[data-f="ch-draw"]')[0].click(); await nap(); o.n = n; o.hub = __i.calls.filter((c) => c.startsWith("hub")).length;
+    q('[data-f="ch-tv"]')[0].click(); await nap(120); o.tv = __i.calls.includes("hub:tv") && n === 1; $("ins-find").click(); await nap(120); o.box = !$("idea-scrim").hidden; o.chs = q("#idea-chs input").length; ideaClose(); __i.calls.length = 0; insDraw = kd; TV.draw = k; insSync(); o.back = q("#ins-chs .hub-i").length; return o; })()`);
+  ok("③ 畫線入口開著:〔畫線回測〕自己一格、按了走 insDraw,整格就一顆鈕、都走得到,重畫焦點留在同一格;找靈感框還是三個渠道;入口關著是兩格", v.off === 2 && v.cells === "逛 TradingView 策略,畫線回測" && v.in === 3 && v.tab && v.kept === "ch-draw" && v.n === 1 && v.hub === 0 && v.tv && v.box && v.chs === 3 && v.back === 2, v);
   v = await js(`(async () => { __i.br = false; await libIdeaSync(); const o = { find: $("ins-find").hidden, chip: $("wf-idea").textContent, ns: $("ns-lib").textContent, cells: q("#ins-chs .hub-i").length }; insLeave(); envShowMain(); $("wf-idea").click(); await nap(120); o.chipTo = shown(); o.box = $("idea-scrim").hidden;
     q('[data-f="ch-tv"]')[0].click(); await nap(200); o.set = !$("set-scrim").hidden; o.hub = __i.calls.filter((c) => c.startsWith("hub")).length; setClose(); __i.br = true; await libIdeaSync(); return o; })()`);
-  ok("③ 內建瀏覽器關著:〔找靈感〕收掉、首頁與新增策略框那兩顆改叫「靈感捕捉」並開這一頁;按 TradingView 去設定、不開頁", v.find && v.chip === "靈感捕捉" && v.ns === "靈感捕捉" && v.cells === 3 && v.chipTo === "ins" && v.box && v.set && v.hub === 0, v);
+  ok("③ 內建瀏覽器關著:〔找靈感〕收掉、首頁與新增策略框那兩顆改叫「靈感捕捉」並開這一頁;按 TradingView 去設定、不開頁", v.find && v.chip === "靈感捕捉" && v.ns === "靈感捕捉" && v.cells === 2 && v.chipTo === "ins" && v.box && v.set && v.hub === 0, v);
   v = await js(`(async () => { const k = cur; cur = null; libIdeaPaint(); const o = { find: $("ins-find").hidden, chip: $("wf-idea").textContent }; cur = k; libIdeaPaint(); o.back = !$("ins-find").hidden; return o; })()`);
   ok("③ 沒連引擎:同上,接回來就恢復", v.find && v.chip === "靈感捕捉" && v.back, v);
   v = await js(`(async () => { __i.items = [{ id: "a1", date: Date.UTC(2026, 11, 28, 4), idea: "量縮後突破", ch: "tv", author: "someone" }, { id: "a2", date: Date.UTC(2026, 11, 27, 4), idea: "<b>x</b>", ch: "web", host: "example.com", gone: true }]; await insHistLoad();
@@ -86,12 +118,15 @@ eapp.whenReady().then(async () => {
     TR_BAGS.cloud.st = { cloud: { code: "OK", machine: { state: "running" } } }; ENV.cur = "cloud"; insBag("cloud").open = true; document.getElementById("cv-empty").hidden = true; envShowMain();
     o.cloud = { shown: shown(), hist: $("ins-hist").hidden, plan: q("#ins-chs small").length, mon: q("#ins-chs .mon").length, aria: q('[data-f="ch-tv"]')[0].getAttribute("aria-label"), find: !$("ins-find").hidden, chip: $("wf-idea").textContent }; ENV.cur = "local"; envShowMain(); return o; })()`);
   ok("③ 歷史一列:點子、來源(TradingView 帶作者、網頁寫網域)、日期;原文已不在;標籤當字印", v.rows[0] === "量縮後突破|TradingView someone|12/28|✕" && v.rows[1] === "<b>x</b>|example.com原文已不在|12/27|✕" && v.b === 0, v.rows);
-  ok("③ 雲端視角:沒有歷史、不寫方案;兩格帶「這台電腦」;〔找靈感〕照樣出", v.cloud.shown === "ins" && v.cloud.hist && v.cloud.plan === 0 && v.cloud.mon === 2 && v.cloud.aria === "TradingView，這台電腦" && v.cloud.find && v.cloud.chip === "找靈感", v.cloud);
+  ok("③ 雲端視角:沒有歷史、不寫方案;TradingView 那格帶「這台電腦」;〔找靈感〕照樣出", v.cloud.shown === "ins" && v.cloud.hist && v.cloud.plan === 0 && v.cloud.mon === 1 && v.cloud.aria === "逛 TradingView 策略，這台電腦" && v.cloud.find && v.cloud.chip === "找靈感", v.cloud);
   v = await js(`(async () => { q('[data-f="del-a1"]')[0].click(); await nap(); const a = { rows: q("#ins-hist tbody tr").map((r) => r.textContent), f: document.activeElement.dataset.f }; document.activeElement.click(); await nap(); const b = { rows: q("#ins-hist tbody tr").length, f: document.activeElement.dataset.f };
     q('[data-f="del-a1"]')[0].click(); await nap(); __i.calls.length = 0; $("lib-hub"); await libOpen(); const c = { sh: shown(), clear: __i.calls.includes("undoClear") }; $("lib-hub").click(); await nap(120); return { a, b, c, d: { sh: shown(), rows: q("#ins-hist tbody tr").length } }; })()`);
   ok("③ 刪除:那一列原地換成「已刪除」＋〔復原〕、焦點在復原;復原回來;離開這一頁就不能復原了", v.a.rows[0] === "已刪除復原" && v.a.f === "undo-a1" && v.b.rows === 2 && v.b.f === "src-a1" && v.c.sh === "lib" && v.c.clear && v.d.sh === "ins" && v.d.rows === 1, v);
-  v = await js(`(async () => { const k = window.blave.ideaList; window.blave.ideaList = async () => ({ ok: false }); await insHistLoad(); const o = $("ins-hist").textContent; window.blave.ideaList = k; await insHistLoad(); return o; })()`);
-  ok("③ 歷史讀不到:寫一句,不當成空的", v === "歷史歷史這次讀不到。", v);
+  v = await js(`(async () => { const k = window.blave.ideaList; window.blave.ideaList = async () => ({ ok: false }); await insHistLoad(); const r = { o: $("ins-hist").textContent }, press = async () => { const b = q('[data-f="retry"]')[0]; b.focus(); b.click(); await nap(); };
+    let n = 0; window.blave.ideaList = async () => { n++; return { ok: false }; }; await press(); r.n1 = n; r.o1 = $("ins-hist").textContent; r.f1 = document.activeElement.textContent;
+    window.blave.ideaList = async () => { n++; return k(); }; await press(); r.n2 = n; r.o2 = $("ins-hist").textContent; r.rows = q("#ins-hist tbody tr").length; r.f2 = document.activeElement.id; window.blave.ideaList = k; return r; })()`);
+  ok("③ 歷史讀不到:寫一句,不當成空的", v.o === "歷史歷史這次讀不到。重試", v);
+  ok("③ 〔重試〕按下去再讀一次:還是讀不到就留著、焦點在鈕上;讀到了換成清單,焦點在標題", v.n1 === 1 && v.o1 === v.o && v.f1 === "重試" && v.n2 === 2 && v.rows > 0 && !v.o2.includes("讀不到") && v.f2 === "ins-h", v);
   v = await js(`(async () => { const B = window.blave, kd = B.ideaDelete, ku = B.ideaUndo, kl = B.ideaList, err = () => { const p = $("ins-hist").querySelector(".hist-err"); return p ? [p.textContent, p.getAttribute("role"), p.previousElementSibling.tagName, p.nextElementSibling ? p.nextElementSibling.tagName : ""].join("|") : ""; }, o = {};
     const items = __i.items, row = (id, idea) => ({ id, date: Date.UTC(2026, 11, 26, 4), idea, ch: "web", host: "example.com" }), press = async (f) => { const b = q('[data-f="' + f + '"]')[0]; b.focus(); b.click(); await nap(); };
     __i.items = [row("e1", "x"), row("e2", "y")]; await insHistLoad();
@@ -106,7 +141,7 @@ eapp.whenReady().then(async () => {
     B.ideaDelete = kd; __i.items = items; INS.del.clear(); await insHistLoad(); return o; })()`);
   ok("③ 刪除／復原沒成:標題與表格之間一句(role=status),列與焦點都在;下一次成功或離開頁就收掉;那一列其實不在了不講;整份讀不到只留讀不到那句",
     v.del === "沒有刪成，再試一次。|status|H6|TABLE" && v.focus === "del-e1" && v.rows === 2 && v.delOk === "" && v.undo === "沒有存成功，再試一次。|status|H6|TABLE" && v.still === 1 && v.undoOk === ""
-    && v.again && v.back === "" && v.gone === "" && v.unread === "歷史歷史這次讀不到。" && v.after === "" && v.late === "", v);
+    && v.again && v.back === "" && v.gone === "" && v.unread === "歷史歷史這次讀不到。重試" && v.after === "" && v.late === "", v);
 
   // ── 找靈感框 ──
   const boxS = `(() => ({ open: !$("idea-scrim").hidden, ch: q("#idea-chs input").map((i) => (i.checked ? "1" : "0")).join(""), names: q("#idea-chs label").map((l) => l.textContent).join(), dis: $("idea-submit").disabled, msg: $("idea-msg").textContent, acct: !$("idea-acct").hidden, send: ideaMsg(), mkt: IDEA.mkt }))()`;

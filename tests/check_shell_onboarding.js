@@ -181,12 +181,12 @@ let mkHome;
 function rest() {
 let signupLate = null;
 // ── ② 連接框(0.1.52 案一,spec connect-account-plan1)──
-{ const open = (venue, bound, env = "local") => {
+{ const open = (venue, bound, env = "local", keyed = []) => {
     const log = [], el = () => ({ hidden: true, classList: { add() {}, remove() {}, toggle() {} }, focus() { log.push("focus"); }, querySelector: () => null });
     const els = { "cx-scrim": el(), "view-ws": el(), "cx-body": el(), "cx-close": el(), "cx-cancel": el() };
-    const C = { ENV: { cur: env }, TR: { env }, TR_BAGS: { local: { sig: {} }, cloud: {} }, trOwnerEp: () => null, PAPER: "paper", CAPITAL: "capital", CX_VENUES: { binance: {}, okx: {} },
+    const C = { ENV: { cur: env }, TR: { env }, TR_BAGS: { local: { sig: {} }, cloud: {} }, trAcctCred: (r, id) => keyed.includes(id), trOwnerEp: () => null, PAPER: "paper", CAPITAL: "capital", CX_VENUES: { binance: {}, okx: {} },
       CXF: { env: "local", venue: null, ip: "1.2.3.4" }, cxForget() {}, cxBag: () => C.TR_BAGS.local, trVenueIds: () => (Array.isArray(bound) ? bound : bound ? [bound] : []), trSetupOnly: () => false, envCloudKind: () => "running",
-      trackFeature: (n) => log.push(n), $: (id) => els[id] || null, requestAnimationFrame: (f) => f(), cxModalPaint() {}, capResume() {}, cxIpLookup() {}, cxFocusStart: () => log.push("focusStart"), cxOpener: null, CXW: { cb: null }, trTwFutVenue: (id) => ["capital", "president", "sinopac"].includes(id), SINOPAC_LOCAL_ON: true, cxAcctMode: (a) => a || null, trAcctVenue: (id) => id, HYPERLIQUID: "hyperliquid", cxSignupLoad: () => log.push("signup") };
+      trackFeature: (n) => log.push(n), $: (id) => els[id] || null, requestAnimationFrame: (f) => f(), cxModalPaint() {}, capResume() {}, cxIpLookup() {}, cxFocusStart: () => log.push("focusStart"), cxOpener: null, CXW: { cb: null }, trTwFutVenue: (id) => ["capital", "president", "sinopac", "fubon"].includes(id), SINOPAC_LOCAL_ON: true, FUBON_LOCAL_ON: true, cxAcctMode: (a) => a || null, trAcctVenue: (id) => id, HYPERLIQUID: "hyperliquid", cxSignupLoad: () => log.push("signup") };
     C.t = (k) => k;
     vm.createContext(C); vm.runInContext(cutFn(trade, "cxModalOpen").replace("function cxModalOpen", "var cxModalOpen = function"), C);
     C.cxModalOpen(null, venue); return { venue: C.CXF.venue, bound: C.CXF.bound, paperBound: C.CXF.paperBound, log: log.join() }; };
@@ -202,6 +202,8 @@ let signupLate = null;
     ok("③ 雲端視角、第一家不是它:從那一列開的永豐、群益是它自己的框;統一在這裡沒有框,照舊停在第一家", JSON.stringify(got) === JSON.stringify(["sinopac", "capital", "binance"]), JSON.stringify(got)); }
   { const got = ["sinopac", "president", "capital"].map((v) => [open(v, ["binance", "capital", "president", "sinopac"]), open(v, ["binance"])]);
     ok("③ 多帳戶、第一家不是它:從那一列按的〔繼續〕〔重新登入〕〔換金鑰〕開在那一家,不是第一家(Binance)的框;那一家沒綁就照舊停在綁著的", got.every(([a, b], i) => a.venue === ["sinopac", "president", "capital"][i] && a.bound === true && b.venue === "binance"), JSON.stringify(got)); }
+  { const got = ["fubon", "sinopac"].map((v) => [open(v, ["coinw"], "local", [v]), open(v, ["coinw"], "local", []), open(v, ["coinw"], "cloud", [v])].map((x) => x.venue));
+    ok("③ 新增的富邦、永豐開通到一半(還不能下單,不在清單裡):〔繼續〕照樣回到那一家;金鑰沒存就停在綁著的,雲端不變", JSON.stringify(got) === JSON.stringify([["fubon", "coinw", "coinw"], ["sinopac", "coinw", "coinw"]]), JSON.stringify(got)); }
   { const paint = cutFn(trade, "cxModalPaint"), conn = cutFn(trade, "cxConnect"), pg = cutFn(trade, "cxPaperGo"), vf = cutFn(trade, "cxVenueField");
     ok("③ 磚那一態沒有主鈕、Enter 不送;框腳模擬綁著任何一種都不出、驗證碼那一步不出、送出中停用;綁著真實帳戶主鈕寫「換金鑰」、沒有「換一家」;帳戶模式(新增帳戶)框腳沒有模擬、主鈕寫「連接帳戶」",
       /go\.hidden = kc \? kc\.view\.dead : !picked;/.test(paint) && /^function cxConnect\(\) \{\n  if \(!CXF\.venue\) return;/.test(conn)

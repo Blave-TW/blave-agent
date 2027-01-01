@@ -1,40 +1,32 @@
-/* 靈感捕捉(renderer/inspiration.js;值抄 designer inspiration-page-2026-12-29 mockup)。只引 tokens.css,不寫 hex、不寫裸 ms */
+/* 靈感捕捉(renderer/inspiration.js;版面照 canon › agent-workspace/inspiration.md)。只引 tokens.css,不寫 hex、不寫裸 ms */
 .ins { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .ins[hidden] { display: none; }
-.ins-head { flex: none; display: flex; align-items: center; gap: var(--space-12); padding: var(--space-16) var(--space-24) var(--space-12); }
+.ins-head { flex: none; display: flex; align-items: center; gap: var(--space-12); width: 100%; max-width: 872px; padding: var(--space-16) var(--space-24) var(--space-12); }   /* 最寬與左右內距同 .hub:右上那顆鈕對齊格子的右緣 */
 .ins-head .main-head-name { line-height: 32px; }
 .ins-head .btn-fill { flex: none; margin-left: auto; }
 .hub { flex: 1; min-height: 0; overflow-y: auto; width: 100%; max-width: 872px; padding: var(--space-8) var(--space-24) var(--space-32); container-type: inline-size; }
 
-/* 渠道格:一格一塊磚,兩欄等寬,窄了一欄;加渠道 = 多一格 */
-.hub-g { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-8); }
+/* 格子:一格一塊磚,寬的時候排成一列等寬,窄的時候一欄;少一格也不留洞 */
+.hub-g { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--space-8); }
+@container (max-width: 691px) { .hub-g { grid-auto-flow: row; } }   /* 中欄不到 740 就一欄:再窄,英文三格會折成三行 */
 .hub-r { position: relative; display: flex; align-items: center; border-radius: var(--radius-md); background: var(--surface-card); box-shadow: var(--shadow-sm); transition: background-color var(--motion-fast) var(--ease-standard); }
 .hub-i { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-8); min-height: 56px; padding: var(--space-8) var(--space-12); border-radius: var(--radius-md); text-align: left; color: var(--ink); }
 .hub-i:not(:last-child) { padding-right: var(--space-8); }
 .hub-i:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .hub-i .tt { min-width: 0; font-size: 14px; font-weight: 500; line-height: 1.4; }
-.hub-i .tt small { display: block; font-size: 12px; font-weight: 400; color: var(--ink-3); }
-.hub-i .tt small.no { color: var(--ink); }
-.hub-r > .btn-out { position: relative; flex: none; height: 28px; margin: 0 var(--space-12) 0 var(--space-4); padding: 0 var(--space-8); font-size: 12px; white-space: nowrap; }
-.hub-r > .btn-out::before { content: ""; position: absolute; inset: -9px 0; }
+.hub-i .tt small { display: block; font-size: 12px; font-weight: 400; color: var(--ink); }
 .hub-r > .mon { flex: none; display: flex; margin-right: var(--space-12); color: var(--ink-3); }
 .hub-i .mark { flex: none; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius-sm); background: var(--bg-body); color: var(--ink-2); }
 .hub-r .ic { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .hub-i .logo { display: block; width: 20px; height: 20px; fill: var(--ink); }
-/* 滑過:整塊變灰;停在裡面那顆鈕上時只有鈕變,看得出是兩個目標。灰底吃掉鈕的框,鈕補回卡面底 */
-@media (hover: hover) {
-  .hub-r:not(:has(> .btn-out:hover)):hover { background: var(--surface-muted); }
-  .hub-r:not(:has(> .btn-out:hover)):hover > .btn-out { background: var(--surface-card); }
-  .hub-r:not(:has(> .btn-out:hover)):hover .tt small:not(.no) { color: var(--ink-2); }
-}
-@container (max-width: 511px) { .hub-g { grid-template-columns: minmax(0, 1fr); } }
-@container (max-width: 687px) { :lang(en) .hub-g { grid-template-columns: minmax(0, 1fr); } }   /* 英文的鈕字長一倍 */
+@media (hover: hover) { .hub-r:hover { background: var(--surface-muted); } }   /* 滑過:整塊變灰 */
 
 /* 歷史:一列一個點子;沒有狀態、沒有框線。刪除鈕停在列上或鍵盤焦點到了才看得到 */
 .hist { margin-top: var(--space-24); }
 .hist[hidden] { display: none; }
 .hist h6 { margin: 0 0 var(--space-4); font-size: 14px; font-weight: 600; line-height: 1.5; color: var(--ink); }
 .hist-err { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
+.hist-err + .btn-out { margin-top: var(--space-12); }
 .hist .ud-tbl { table-layout: auto; width: calc(100% + 24px); }
 .hist td { border: 0; }
 .hist td:first-child { width: 100%; padding-top: var(--space-6); padding-bottom: var(--space-6); font-weight: 400; line-height: 1.5; overflow-wrap: anywhere; }

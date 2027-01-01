@@ -96,6 +96,6 @@ const T = (o) => Object.assign({ id: "p1", url: "https://www.tradingview.com/cha
   ok("渲染端知道分頁是誰開的:page_open 事件與展開的回傳都帶 by", /if \(ev\.by === "user" \|\| ev\.by === "agent"\) x\.by = ev\.by;/.test(br) && /brTab\(id\)\.by = res\.by;/.test(br)
     && (idxSrc.match(/return \{ id: t\.id, live: (true|false), by: t\.by,/g) || []).length === 2);
   ok("標題列一列:h5 後面接狀態句、右端 ✕;.txt 寫死高度(標題區高度不隨狀態變);狀態句太長只截文字那一段", css.includes(".bw-head { flex: none; display: flex; align-items: center;")
-    && css.includes(".bw-head .txt { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-12); height: 21px; }") && css.includes(".bw-stat .t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }")
+    && css.includes(".bw-head .txt { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-12); height: 32px; }") && css.includes(".bw-stat .t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }")
     && /txt\.append\(brEl\("h5", "", t\("br\.h"\)\), stat\); head\.append\(txt, x0\);/.test(br)); }
 console.log(red ? `\n${red} FAILED` : "\nALL PASS"); process.exit(red ? 1 : 0);

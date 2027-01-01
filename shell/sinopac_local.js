@@ -82,7 +82,8 @@ function createSinopac({ userData, seal, host, pickFile, now = () => Date.now() 
   const bundleOf = (d) => ({ api_key: d.api_key, secret_key: d.secret_key, person_id: d.person_id, ca_password: d.ca_password, live: true });
 
   /* 表單送出:欄位(null = 沿用存著的那組:〔改金鑰〕只清金鑰兩格、〔換憑證〕只清憑證檔)+ 這次選的檔 → bind。
-     機器端先用憑證密碼(空 = 身分證字號)打開憑證,打不開就不寫任何東西、不登入永豐。成功才存 */
+     機器端先用憑證密碼(空 = 身分證字號)打開憑證,打不開就不寫任何東西、不登入永豐。成功才存。
+     add:從〔新增帳戶〕進來;已經有永豐(上一次的回條沒等到)就照它自己的帳戶 id 送,不再加一個 */
   async function bind(a) {
     const o = a || {}, old = load();
     const apiKey = typeof o.apiKey === "string" ? o.apiKey.trim() : old ? old.api_key : "";
@@ -99,12 +100,13 @@ function createSinopac({ userData, seal, host, pickFile, now = () => Date.now() 
     const d = { api_key: apiKey, secret_key: secretKey, person_id: personId, ca_password: caPw };
     const sealed = h.sealSinopac(Object.assign(bundleOf(d), picked ? { src: picked } : {}));
     if (!sealed) return { code: "DAEMON_DOWN" };
-    const own = typeof h.brokerAccount === "function" ? h.brokerAccount("sinopac") : null;   // 多帳戶才有:它自己的帳戶 id
+    const own = (typeof h.brokerAccount === "function" ? h.brokerAccount("sinopac") : null) || (o.add === true ? "new" : null);   // 多帳戶才有:它自己的帳戶 id
     const r = await send("bind", own ? { sealed, account: own } : { sealed }, 30000);
     if (r.code !== "OK") return r;
     if (!write(d)) return { code: "NO_SEAL" };
     const na = r.result && r.result.cert && typeof r.result.cert.not_after === "string" ? r.result.cert.not_after : null;
-    return { code: "OK", notAfter: na };
+    const acct = r.result && typeof r.result.account === "string" ? r.result.account : null;
+    return Object.assign({ code: "OK", notAfter: na }, acct ? { account: acct } : {});
   }
   async function step(name) {
     if (STEP_OPS.indexOf(name) < 0) return { code: "BAD_ARGS" };

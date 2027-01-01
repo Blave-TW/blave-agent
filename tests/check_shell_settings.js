@@ -819,6 +819,21 @@ ok("隱私:分類排最後、開關是 role=switch + aria-checked、即時生效
     && /await Promise\.all\(\[mvLoad\(\), phStateLoad\(\)\]\); connectCatSync\(\);/.test(src) && /Promise\.all\(\[mvLoad\(\), phLoad\(\)\]\)/.test(fnSrc("setCat")) && !/phLoad|phBlock/.test(fnSrc("setCat").split("\n").filter((l) => /cat === "priv"/.test(l)).join("")) && !/brPrivPaint/.test(src + br + rules)
     && /const box = \$\("set-connect"\)/.test(fnSrc("connectPaint")) && /connectPaint\(\); const sw = \$\("mv-sw"\)/.test(fnSrc("mvToggle"))
     && /go\.addEventListener\("click", \(\) => setCat\("plan"\)\)/.test(fnSrc("connectOutLead")) && !/leadOut/.test(fnSrc("mvBlock") + fnSrc("phBlock")));
+  // 清除瀏覽資料先問一次:真的跑 brSetPaint,按那顆鈕看開了什麼框、什麼時候才叫主行程清
+  (async () => {
+    const mk = (tag, cls, text) => { const n = { tag, cls, textContent: text || "", isConnected: true, kids: [], on: {}, classList: { toggle() {} }, setAttribute() {}, getAttribute: () => "true", append(...k) { n.kids.push(...k); }, querySelector: () => null, addEventListener(e, f) { n.on[e] = f; } }; return n; };
+    const go = async (busy, reply) => { const L = { boxes: [], cleared: 0, favs: 0, said: [], timers: [] }, box = mk("div"), w = { blave: { browserPrefs: async () => ({ enabled: true }), browserClear: async () => { L.cleared++; return reply; } } };
+      await new Function("window", "brEl", "t", "srSay", "BR_FAVS", "busyOn", "confirmBox", "setTimeout", brFn + "; return brSetPaint;")(w, mk, (k) => k, (x) => L.said.push(x), { clear() { L.favs++; } }, () => busy, (o) => L.boxes.push(o), (f) => L.timers.push(f))(box);
+      const b = box.kids[box.kids.length - 1]; L.btn = b; await b.on.click(); return L; };
+    const idle = await go(false, true), o = idle.boxes[0] || {}, before = [idle.boxes.length, idle.cleared, idle.favs, idle.btn.textContent];
+    if (o.onOk) await o.onOk(); const after = [idle.cleared, idle.favs, idle.btn.textContent, idle.said.join()]; idle.timers.forEach((f) => f());
+    ok("清除瀏覽資料:按了先開確認框、還沒清;按主鈕才清,鈕上寫「已清除」再變回來", JSON.stringify(before) === '[1,0,0,"br.set.clear"]' && JSON.stringify([o.title, o.lines, o.ok]) === '["br.clr.title",["br.clr.body"],"br.clr.ok"]' && o.opener === idle.btn && !o.stay
+      && JSON.stringify(after) === '[1,1,"br.set.cleared","br.set.cleared"]' && idle.btn.textContent === "br.set.clear");
+    const run = await go(true, true); ok("…對話進行中:不開框、不清,鈕上寫「對話進行中,結束後再清」", run.boxes.length === 0 && run.cleared === 0 && run.btn.textContent === "br.set.busy" && run.said.join() === "br.set.busy");
+    const late = await go(false, false); await (late.boxes[0] || { onOk() {} }).onOk(); ok("…框開著時才開始的對話:主行程沒清 → 寫同一句,圖示快取不動", late.cleared === 1 && late.favs === 0 && late.btn.textContent === "br.set.busy");
+    const S3 = eval(fs.readFileSync(path.join(R, "strings.js"), "utf8") + ";STRINGS"), T3 = (l) => ["title", "body", "ok"].map((k) => S3[l]["br.clr." + k]).join("|");
+    ok("…框上的字逐字", T3("zh") === "清除瀏覽資料？|分頁會全部關掉，登入過的網站要重新登入。|清除" && T3("en") === "Clear browsing data?|All tabs will close, and you’ll need to sign in to websites again.|Clear");
+  })().catch((e) => ok("清除瀏覽資料的確認框:" + (e && e.message), false));
   ok("S2 內建瀏覽器是 Agent 那一頁的最後一組:rulesPaint 在常駐規則之後給一格 .br-set;那一格不畫線、只隔組間距 32", /rulesPaintList\(grp\);\n[^\n]*\n  if \(typeof brSetPaint === "function"\) \{ const br = rsEl\("div", "br-set"\); br\.id = "rules-br"; box\.append\(br\); brSetPaint\(br\); \}/.test(rulesFn)
     && /\.br-set \{ margin-top: var\(--space-32\); \}/.test(fs.readFileSync(path.join(R, "browser.css"), "utf8")) && !/\.br-set[^{]*\{[^}]*border/.test(fs.readFileSync(path.join(R, "browser.css"), "utf8")));
 }
@@ -897,7 +912,7 @@ ok("隱私:會收分 7 組(0.1.39 設計稽核 §C,Wei 核准;0.1.45 拿掉策�
 const PRIV_ZH = {
   step: ["做到哪一步", "首次開啟、每日開啟、登入", "app 開著的每一天，含本機自動下單在跑、暫停還是沒在跑", "完成連接，記哪一種 AI", "第一次回測、啟動下單（模擬或真錢）、上雲端運行", "首次開啟時，記開始流程分到哪一版", "啟動真錢下單時，記接哪一家交易所或期貨商，不含帳戶、金額"],
   strat: ["每支策略", "新建、第一次回測、第一次配了金額時各記一次", "只記型別（A／B／C）與市場類別，例如加密貨幣、台指期", "不記策略名稱或標的", "三步記同一組代碼，代碼只有這台電腦算得出", "Blave 推不回策略名稱"],
-  feat: ["用了哪些功能", "分頁與按鈕的名稱，每天每項記一次", "不含分頁與按鈕裡的內容", "從策略庫用一支策略時，記它要不要 Blave 資料", "找靈感：記入口、勾的渠道、存到幾個點子、按了哪種鈕", "找靈感：不含點子內容、網址與你填的方向", "換策略庫排序時，記選了哪一種", "在策略庫購買時，記走到哪一步與結果類別", "回覆好了的系統通知：有沒有跳出、有沒有被點開", "不含對話標題與內容", "選主要市場時，記選了哪一個", "開方案或主機的框時，記從哪開、選了哪一階、週期與結果類別", "自動調整策略時，記額度類別、為何停下與輪數，不含績效", "答案鈕出現幾顆、按了第幾顆或改自己打，不含選項文字", "策略庫與資料清單切到哪個市場、裝的策略屬哪個市場", "回測時，記價格是不是用 Blave 的資料函式取得，不含策略與標的", "方案提示：有沒有出現、按下或關閉，只記狀態類別，不含金額", "資料收集頁：新增、補歷史、加金鑰與提示，不含名稱、數值與金鑰", "側欄資料夾：AI 幫你分資料夾時，記結果類別，不含名稱", "達錢行情：連接檢查的結果類別、連上與解除，不含報價", "團隊：建立、同意、移除等操作類別，不含人名與金額", "送出訊息時，記怎麼送出的類別，例如打字、按鈕或自動"],
+  feat: ["用了哪些功能", "分頁與按鈕的名稱，每天每項記一次", "不含分頁與按鈕裡的內容", "從策略庫用一支策略時，記它要不要 Blave 資料", "找靈感：記入口、勾的渠道、存到幾個點子、按了哪種鈕", "找靈感：不含點子內容、網址與你填的方向", "換策略庫排序時，記選了哪一種", "在策略庫購買時，記走到哪一步與結果類別", "回覆好了的系統通知：有沒有跳出、有沒有被點開", "不含對話標題與內容", "選主要市場時，記選了哪一個", "開方案或主機的框時，記從哪開、選了哪一階、週期與結果類別", "自動調整策略時，記額度類別、為何停下與輪數，不含績效", "答案鈕出現幾顆、按了第幾顆或改自己打，不含選項文字", "策略庫與資料清單切到哪個市場、裝的策略屬哪個市場", "回測時，記價格是不是用 Blave 的資料函式取得，不含策略與標的", "方案提示：有沒有出現、按下或關閉，只記狀態類別，不含金額", "資料收集：新增、補歷史、加金鑰、結果與提示，不含名稱、數值、金鑰", "側欄資料夾：AI 幫你分資料夾時，記結果類別，不含名稱", "達錢行情：連接檢查的結果類別、連上與解除，不含報價", "團隊：建立、同意、移除等操作類別，不含人名與金額", "送出訊息時，記怎麼送出的類別，例如打字、按鈕或自動"],
   stuck: ["卡在哪一步", "回合失敗或到時間上限、連不上 AI、策略庫用不了的原因類別", "綁卡／儲值提示有沒有出現與按下、回來後能不能用", "啟動雲端方案的結果、更新卡在哪一步", "第一次收到 AI 回覆", "第一次安裝或更新後補裝引擎與策略套件，有沒有裝好", "沒裝好是哪一類原因", "關掉 app 時停在哪個畫面", "app 當掉或沒正常結束時，記是哪一類", "只記類別，不含內容", "回合失敗的提示上按了什麼、之後那一輪有沒有成功", "更新失敗時，記 app 位置與錯誤的類別，不含路徑與原文", "自動下單停下來時，記原因類別、模擬或真錢、跑了多久"],
   auth: ["登入與金鑰", "本機 AI 的登入方式，例如訂閱或 API 金鑰", "不含帳號與金鑰", "登入失敗的類別，以及當下是否判定為已登入", "改金鑰時驗證碼框的出現、通過與鎖住", "不含驗證碼"],
   meta: ["每筆紀錄都帶", "發生的時間", "app 版本、作業系統與版本、系統語言", "電腦類型：筆電或桌機", "安裝識別碼：這份安裝隨機產生的編號", "登入後，安裝識別碼會跟你的帳號對上"],

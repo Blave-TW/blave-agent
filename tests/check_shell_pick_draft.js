@@ -29,12 +29,12 @@ const ctx = vm.createContext({ document: { createElement: node, createElementNS:
 ctx.psMode = "amounts";
 vm.runInContext("function trUnit() { return 'USDT'; } function trCcy() { return 'USDT'; } function trEquity() { return 10000; }", ctx);
 const pure = block("/* ── 純邏輯(", "/* ── 純邏輯到此") + block("/* ── 視角純邏輯(", "/* ── 視角純邏輯到此");
-vm.runInContext("var delCtx = null;\n" + (src.match(/^const TR_CF = [^\n]*\n/m) || [""])[0].replace(/^const /, "var "), ctx);
-vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0, psMode = 'amounts', psToAmt = false, psFromWhy = false;\n" + ["trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trHead", "trFmt", "trFmt2", "trFmtPrice", "trMoneyInto", "trReport", "trContracts", "trStored", "trBase", "trBaseMoved", "trAcctColHere", "trColHere", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames",
+vm.runInContext("var delCtx = null, TR_CHANGED_ARM_MS = 0;\n" + (src.match(/^const TR_CF = [^\n]*\n/m) || [""])[0].replace(/^const /, "var "), ctx);
+vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0, psMode = 'amounts', psToAmt = false, psFromWhy = false;\n" + ["trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trHead", "trAmtCol", "trFmt", "trFmt2", "trFmtPrice", "trMoneyInto", "trReport", "trContracts", "trStored", "trBase", "trBaseMoved", "trAcctColHere", "trColHere", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames",
   "trListNames", "trDisplay", "trPickOff", "trPickBtn", "trVenueId", "trVenueLabel", "trVenueKind", "trTwBroker", "trStratName", "trTwNamesWant", "trTwName", "trTwNameEl", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty", "trCtRollTag",
   "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trLotsInto", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trZoneLabel", "trZoneUnit", "trFxView", "trZoneSum", "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy",
-  "trPaintPosCell", "trAmountTable", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trNoVenueYet", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trUnrouted", "trRouteDirty", "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trCtCloseTag", "trNotOwner", "trPoElsewhere", "trPoSameAcct", "trCfOpen", "trCfBookBad", "trCfStates", "trCfHolds", "trCfWaitReduce", "trCfWaitTarget", "trMarks", "trCfQty", "trCfRows", "trCfTick", "trPvRequest", "trLivePositions", "trBook", "trTwClosedKeys", "trGatedKeys", "trRowUnrouted", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trPosDetail", "trManualPart",
-  "trPlanTotal", "trTxfPrice", "trNetRows", "trWithUnit", "trGateSide", "trTradesSym", "trAppRestartQuiet", "trAmountsEdited", "trSentBeforeOf", "trSentRepOf", "trSentPrior", "psApply", "trCtReported", "trSentCheck", "trWith", "trUnsavedAny", "trUnsaved", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map(cutF).join("\n"), ctx);
+  "trPaintPosCell", "trAmountTable", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trNoVenueYet", "trGoStartKey", "trCfgGoKey", "trGoAcctKey", "trWholeReport", "trWholeSt", "trCfgCxDraft", "trTradableFunded", "trUnrouted", "trRouteDirty", "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trCtCloseTag", "trNotOwner", "trPoElsewhere", "trPoSameAcct", "trCfOpen", "trCfBookBad", "trCfStates", "trCfHolds", "trCfWaitReduce", "trCfWaitTarget", "trMarks", "trCfQty", "trCfRows", "trCfTick", "trPvRequest", "trLivePositions", "trBook", "trTwClosedKeys", "trGatedKeys", "trRowUnrouted", "trWaitReduceKeys", "trAwaitKeys", "trHoldKeys", "poPartStates", "poSigTable", "trPosDetail", "trManualPart",
+  "trPlanTotal", "trTxfPrice", "trNetRows", "trWithUnit", "trGateSide", "trTradesSym", "trAppRestartQuiet", "trAmountsEdited", "trSentBeforeOf", "trSentRepOf", "trSentPrior", "psApply", "trCtReported", "trSentCheck", "trWith", "trUnsavedAny", "trUnsaved", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums", "trCfField"].map(cutF).join("\n"), ctx);
 
 // 這台電腦、綁著模擬交易(沒連帳戶時有草稿的儲存列換成〔連接帳戶〕,spec connect-autosave §2-1,那一條在 check_shell_connect_autosave／check_shell_portfolio 測);已存:a 有錢、z 金額 0。new1 是回測過、還沒進組合的
 const report = () => ({ venues: { paper: { credentials: true, pair: true, order: true, account: true } }, config: { amounts: { a: 500, z: 0 } }, scheduled: ["a", "z"], quote_ccy: { a: "USDT", z: "USDT", new1: "USDT" },
@@ -102,6 +102,36 @@ const save = async (f) => { ctx.BOX = null; btn(f, "save").on.click(); if (ctx.B
   // 空列換合約不算有東西可存(稽核 P2-1)
   { const S = fresh(); pick(["a", "z", "new1"]); S.list[2].symbol = "TXF"; S.ct.edits.new1 = "MXF";
     ok("空的台指期新列換合約:〔儲存〕照舊停用", btn(table(), "save").disabled === true); }
+  /* 換到台灣期貨商、存著的還是金額(runtime LOTS_REFILL):〔儲存〕被點名 → 儲存列那句＋〔還原〕〔儲存〕;
+     同一個數字原樣再按還是沒確認,在那一格重打過才帶 lots_ok */
+  { const S = fresh(), type = (v) => { const i = table().find((n) => n.className === "amt-in" && n.dataset.amt === "a"); i.value = v; i.on.input(); };
+    Object.assign(S.st.report, { venues: { fubon: { credentials: true, pair: true, order: true, account: true } }, config: { amounts: { a: 3, z: 0 }, exchanges: { a: "", z: "" } } });
+    S.list[0].symbol = S.st.report.states.a.symbol = "TMF";
+    const real = S.api.tradeSend, says = "LOTS_REFILL";
+    S.api.tradeSend = async (cmd, a) => { if (cmd === "amounts" && a.amounts.a === 3 && !(a.lots_ok || []).includes("a")) { sends.push({ cmd, args: JSON.parse(J(a)) }); return { ok: false, kind: "rejected", error: "ValueError: LOTS_REFILL: 「a」的金額要改成口數，再存一次。" }; } return real(cmd, a); };
+    ctx.trErrText = (_S, _a, r) => String(r.error);
+    await save(table()); const f1 = table(), t1 = bar(f1).textContent;
+    ok("LOTS_REFILL:儲存列出那句,〔還原〕〔儲存〕都在", S.save === "failed" && t1.includes(says) && !!btn(f1, "revert") && btn(f1, "save").disabled === false, t1);
+    await save(table());
+    ok("LOTS_REFILL:沒重打再按一次,一樣被點名、不帶 lots_ok", sends.length === 2 && !("lots_ok" in sends[1].args) && S.save === "failed", J(sends));
+    type(""); type("3"); const f2 = table();
+    ok("LOTS_REFILL:重打同一個數字後那句收掉、還存得了", !bar(f2).hidden && !bar(f2).textContent.includes(says) && !!btn(f2, "save") && !btn(f2, "save").disabled, bar(f2).textContent);
+    await save(f2);
+    ok("LOTS_REFILL:重打過就存得進去", sends.length === 3 && J(sends[2].args.lots_ok) === J(["a"]) && sends[2].args.amounts.a === 3 && S.save === "saved", J(sends.slice(2)));
+    type("5"); await save(table());
+    ok("LOTS_REFILL:之後照一般存", sends.length === 4 && !("lots_ok" in sends[3].args) && sends[3].args.amounts.a === 5, J(sends.slice(3))); }
+  /* 同一件事、策略頁的框(有輸入格;跟存的一樣時主鈕本來就停用,所以被點名的是別支):同一個框重開、那句在框底、輸入留著 */
+  { const S = fresh();
+    Object.assign(S.st.report, { venues: { fubon: { credentials: true, pair: true, order: true, account: true } }, config: { amounts: { a: 3 }, exchanges: { a: "" } } });
+    S.list[0].symbol = S.st.report.states.a.symbol = S.list[2].symbol = S.st.report.states.new1.symbol = "TMF";
+    S.api.tradeSend = async (cmd, a) => { sends.push({ cmd, args: JSON.parse(J(a)) }); return { ok: false, kind: "rejected", error: "ValueError: LOTS_REFILL: 「a」的金額要改成口數，再存一次。" }; };
+    const hid = ctx.$; ctx.$ = (id) => (/-scrim$/.test(id) ? { hidden: true } : hid(id));
+    vm.runInContext('trCfOpen({ names: trNames(), stored: trBase(), from: "sp", input: { name: "new1", initial: "", kind: "lots" } })', ctx);
+    const b1 = ctx.BOX, field = (b) => flat(b.extra).find((n) => n.id === "cf-in"), i = field(b1); i.value = "2"; i.on.input(); ctx.BOX = null;
+    await b1.onOk(); for (let k = 0; k < 5; k++) await new Promise((r) => setImmediate(r));
+    const b2 = ctx.BOX; ctx.$ = hid;
+    ok("LOTS_REFILL(策略頁的框):框重開、那句在框底、輸入留著", J(sends.map((x) => x.args)) === J([{ amounts: { a: 3, new1: 2 } }]) && !!b2 && field(b2).value === "2" && flat(b2.extra).some((n) => /LOTS_REFILL/.test(n.textContent)), J([sends, !!b2]));
+    ok("LOTS_REFILL(策略頁的框):點名的那支到策略組合重打才算", J(S.lotsAsk) === J({ a: 3 }) && !(S.lotsOk || {}).a, J([S.lotsAsk, S.lotsOk])); }
   // ③ 還原丟掉草稿
   { const S = fresh();
     pick(["a", "z", "new1"]); S.edits.new1 = 300;

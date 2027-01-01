@@ -17,9 +17,11 @@
 
 /* ---- 側欄入口(策略清單上方)---- */
 .side-nav { margin-top: var(--space-12); padding-bottom: var(--space-8); }   /* 不畫分隔線(Wei):靠間距與「策略」小標分開 */
-/* 入口的圖示:同雲端工作頁那一顆(lucide chart-pie、16px、線寬 1.75)——有圖示才讀得出這是一顆按鈕,不是清單的標題(Wei) */
+/* 入口有圖示才讀得出這是一顆按鈕,不是清單的標題(Wei) */
 .side-nav .strat-row { display: flex; align-items: center; gap: var(--space-8); }
-.side-nav-ic { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+/* 圖示不上色,跟列的字同色(hover、目前頁一起變):外觀 20、佔位 16 */
+.nav-tile { flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin: -2px; }
+.nav-tile svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .side-nav .strat-row[hidden] { display: none; }
 .side-nav .nav-dot { flex: none; width: 6px; height: 6px; border-radius: var(--radius-pill); background: var(--color-red); }   /* 資料收集:有資料要處理(不寫數量) */
 html.ws-sc .side-nav { display: none; }
@@ -192,10 +194,10 @@ html[data-env="cloud"] .cs-tabs .tab:not([aria-selected="true"]):has(+ .tab:not(
    舊版是 flex + `.act { flex: none }`:1024 最小視窗、三欄全開時中欄只有 336,兩顆英文鈕吃掉固定寬度,
    文字欄只剩 60 px(約八個英文字母一行)→ 最長的狀態 36 行。`.txt` 走 display: contents,
    讓標題、狀態句、原因行直接變成 grid item;`.act` 缺席時收掉第二欄與欄距 */
-.main-head { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-16); align-items: start; padding: var(--space-16) var(--space-24) var(--space-12); }
+.main-head { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(32px, auto); column-gap: var(--space-16); align-items: start; padding: var(--space-16) var(--space-24) var(--space-12); }
 .main-head:not(:has(.act)) { grid-template-columns: minmax(0, 1fr); column-gap: 0; }
 .main-head > .txt { display: contents; }
-.main-head-name { grid-column: 1; grid-row: 1; align-self: center; }   /* 標題與 32 高的主鈕共用一條中線;沒有鈕的標頭列高就是標題,無影響 */
+.main-head-name { grid-column: 1; grid-row: 1; align-self: center; }   /* 標題那一列至少 32 高,跟主鈕共用一條中線;沒有鈕也一樣高,換頁時頁名不跳 */
 /* 策略組合頁首:標題右邊常駐「自動下單中・模擬／真錢」(存金額會送單時;spec F4) */
 .po-title { grid-column: 1; grid-row: 1; align-self: center; display: flex; align-items: center; gap: var(--space-8); min-width: 0; }
 .po-title .mode { flex: none; }
@@ -424,7 +426,8 @@ html[data-env="cloud"] .cs-tabs .tab:not([aria-selected="true"]):has(+ .tab:not(
 .pf-savebar { display: flex; align-items: center; gap: var(--space-12); margin-top: var(--space-12); }
 /* 自動開的啟動框取消後,焦點帶到〔到自動下單啟動〕(portfolio.js cfgAutoOpener):同全域 :focus-visible 那一圈;失焦就拿掉記號 */
 .pf-savebar .is-auto-focus:focus { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-#tr-go.is-auto-focus:focus { outline: 2px solid var(--focus-ring); outline-offset: 2px; }   /* 點開機提醒開的啟動框取消後(trade.js trBootOpener) */
+#tr-go.is-auto-focus:focus { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.at-go.is-auto-focus:focus { outline: 2px solid var(--focus-ring); outline-offset: 2px; }   /* 點開機提醒開的啟動框取消後(trade.js trBootOpener) */
 .pf-savebar[hidden] { display: none; }
 .pf-savebar .txt { margin-right: auto; min-width: 0; font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
 .pf-savebar .txt.ok { color: var(--color-greenText); }
@@ -749,6 +752,14 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
   .ov-stats .stat.half { border-radius: 0 0 0 var(--radius-lg); }
   .ov-stats .stat.half:last-child { border-radius: 0 0 var(--radius-lg) 0; }
 }
+@container (max-width: 760px) {
+  /* 交易歷史「全部帳戶」(同網頁 ≤768):1280 的視窗中欄是 592,六欄放不下;帳戶名留在第一行最右,金額與價格折到第二行 */
+  .pf-log.has-acct { grid-template-columns: max-content max-content minmax(0, 1fr) max-content; justify-content: stretch; }
+  .pf-log.has-acct .pf-log-row { row-gap: var(--space-2); }
+  .pf-log.has-acct .pf-log-row > .ex { grid-row: 1; grid-column: 4; justify-self: end; }
+  .pf-log.has-acct .pf-log-row > .amt { grid-row: 2; grid-column: 2 / 4; justify-self: start; }
+  .pf-log.has-acct .pf-log-row > .px { grid-row: 2; grid-column: 4; text-align: right; }
+}
 @container (max-width: 520px) {
   .ov-more-grid { padding-left: 0; padding-right: 0; }   /* 「更多指標」展開區:≤520 左右內距歸零(C-4) */
   .bt-stats.ov-stats.perf-stats { grid-template-columns: repeat(2, 1fr); }
@@ -776,16 +787,10 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
   .pf-log-row .ts { width: 84px; }
   /* 一次只能連一個交易所,狀態帶已經寫了是哪一家:窄欄時這一欄是多餘的;單位同部位表收到表下一行 */
   .pf-log-row .ex, .pf-log-row .ccy:not(.lots) { display: none; }   /* 「口」不收:沒有單位的口數會被讀成錢 */
-  .pf-log.multi-ccy .pf-log-row .ccy { display: inline; }   /* 不只一種幣:表下那一行寫不下,留在列內 */
+  .pf-log.multi-ccy .pf-log-row .ccy { display: inline; }   /* 不只一種幣,或跟口數單混在一起:留在列內 */
   .ex.is-acct { max-width: 96px; }
   .pf-log-row .ex.is-acct { display: block; }
   .pf-log { grid-template-columns: max-content max-content max-content max-content max-content; }   /* .ex 收起來,少一欄 */
-  /* 全部帳戶(同網頁 ≤768):一列放不下六欄,帳戶名留在第一行最右,金額與價格折到第二行 */
-  .pf-log.has-acct { grid-template-columns: max-content max-content minmax(0, 1fr) max-content; justify-content: stretch; }
-  .pf-log.has-acct .pf-log-row { row-gap: var(--space-2); }
-  .pf-log.has-acct .pf-log-row > .ex { grid-row: 1; grid-column: 4; justify-self: end; }
-  .pf-log.has-acct .pf-log-row > .amt { grid-row: 2; grid-column: 2 / 4; justify-self: start; }
-  .pf-log.has-acct .pf-log-row > .px { grid-row: 2; grid-column: 4; text-align: right; }
 }
 /* app.js 的 MAIN_MIN = 480:現行設定下這一段不會觸發,留著當保險(哪天中欄下限調低才用得到) */
 @container (max-width: 400px) {
@@ -1340,7 +1345,7 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 #tr-set { container: tr-set / inline-size; }
 .pfs { max-width: 640px; }
 .pfs-grp + .pfs-grp { margin-top: var(--space-32); }
-.pfs-head { display: flex; align-items: center; gap: var(--space-12); min-height: 32px; margin-bottom: var(--space-8); }
+.pfs-head { display: flex; align-items: center; gap: var(--space-12); min-height: 32px; margin-bottom: var(--space-12); }
 .pfs-head h6 { margin: 0; font-size: 12px; font-weight: 400; line-height: 1.5; color: var(--ink-3); }
 .pfs-head .pf-act { margin-left: auto; }
 .pfs-card { margin: 0; padding: 0 var(--space-16); list-style: none; background: var(--surface-card); border-radius: var(--radius-lg); }
@@ -1527,7 +1532,7 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
   .ar:not(:lang(zh), :lang(cn)) .c-eq .k { position: static; width: auto; height: auto; clip-path: none; font-size: var(--text-12); color: var(--ink-3); }
 }
 /* 320 寬的手機、三欄都開著的平板,清單只剩兩百多:放不下左右兩邊,金額與鈕各自換到下一行 */
-@container acct-tbl (max-width: 319px) {
+@container acct-tbl (max-width: 349px) {
   .at .at-t { grid-template-columns: 24px minmax(0, 1fr); }
   .at .at-h .h-eq { display: none; }
   .at .ar .money { grid-area: 3 / 2; padding-top: var(--space-2); text-align: left; }
@@ -1536,7 +1541,7 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
   .at .ar .c-act { grid-area: 5 / 2; justify-self: start; padding-top: var(--space-8); }
   .at .ar .c-eq .k { white-space: normal; position: static; width: auto; height: auto; clip-path: none; font-size: var(--text-12); color: var(--ink-3); }
 }
-@container acct-tbl (min-width: 528px) {
+@container acct-tbl (min-width: 544px) {
   .at-t:is(:lang(zh), :lang(cn)) { grid-template-columns: minmax(104px, 1.3fr) minmax(104px, 1.5fr) minmax(min-content, max-content) max-content minmax(80px, max-content); column-gap: var(--space-12); }
   .at-h:is(:lang(zh), :lang(cn)) .h-nm { grid-column: 1; }
   .at-h:is(:lang(zh), :lang(cn)) :is(.h-st, .h-amt) { display: block; }
@@ -1581,8 +1586,20 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 }
 .at-go[aria-disabled="true"] { border-color: var(--border-hairline); background: transparent; color: var(--ink-disabled); cursor: not-allowed; }
 .at-go .spin16 { width: 13px; height: 13px; border-width: 2px; }
+/* 〔啟動下單〕〔暫停下單〕前面的圖示(trade.js trGoFace):盒 16;▶ 綠、⏸ 中性,實心鈕的底跟主題相反,▶ 另走 --control-fill-go、⏸ 跟字同色;停用與送出中都跟字同色 */
+.go-ic { flex: none; width: 16px; height: 16px; fill: currentColor; }
+.go-ic.is-start { color: var(--color-greenText); }
+.go-ic.is-pause { color: var(--ink-2); }
+.btn-fill > .go-ic.is-start { color: var(--control-fill-go); }
+.btn-fill > .go-ic.is-pause, :is(:disabled, [aria-disabled="true"], .is-busy) > .go-ic { color: inherit; }
+.has-ic:is(.btn-fill, .btn-out, .btn-quiet) { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-6); }
+.has-ic:is(.btn-fill, .btn-out) { padding-left: var(--space-8); }
+.at-go > .spin16 { color: var(--ink-3); }
 /* 整張表共用欄寬:轉圈時環與間距從左右內距扣,鈕寬跟平常一樣,別列不跟著跳 */
 .at-go:has(> .spin16) { gap: var(--space-4); padding: 0 calc(var(--space-12) - (13px + var(--space-4)) / 2); }
+/* 帶圖示的靠左:英文兩顆字寬不同,圖示才會上下對齊。轉圈放進圖示那一格 */
+.at-go.has-ic { justify-content: flex-start; gap: var(--space-6); padding: 0 var(--space-12) 0 var(--space-8); }
+.at-go.has-ic > .spin16 { margin: 0 1.5px; }
 /* 頂列帳戶觸發器(設計稽核 M7;同網頁 .acct-trig:canon Dropdown menu › 安靜觸發器,外觀 32 高、熱區上下撐到 44、最寬 220 截斷,全名在 title)。
    頂列是拖曳區,觸發器 no-drag。選單借換合約那組 .ct-menu／.ct-mi;列尾「交易所 · 狀態」次要字,紅點同清單 */
 .acct-trig {

@@ -5184,7 +5184,7 @@ app.whenReady().then(() => {
     // 欄位送進來一次、拿不回去;null = 沿用存著的那一格(〔改金鑰〕〔換憑證〕只清那一類)
     handle("sinopac-bind", (_e, a) => {
       const s = (k) => (a && typeof a[k] === "string" ? a[k] : null);
-      return sinopac().bind({ apiKey: s("apiKey"), secret: s("secret"), personId: s("personId"), caPassword: s("caPassword") });
+      return sinopac().bind({ apiKey: s("apiKey"), secret: s("secret"), personId: s("personId"), caPassword: s("caPassword"), add: !!a && a.add === true });
     }, spDenied);
     handle("sinopac-step", (_e, name) => sinopac().step(String(name || "")), spDenied);
     handle("sinopac-close", () => { if (_spCloud) _spCloud.forget(); return _sinopac ? _sinopac.closeBox() : true; }, false);
@@ -5222,7 +5222,7 @@ app.whenReady().then(() => {
     handle("fubon-pick", () => fubon().pick(), fbDenied);
     handle("fubon-bind", (_e, a) => {
       const s = (k) => (a && typeof a[k] === "string" ? a[k] : null);
-      return fubon().bind({ apiKey: s("apiKey"), personId: s("personId"), caPassword: s("caPassword") });
+      return fubon().bind({ apiKey: s("apiKey"), personId: s("personId"), caPassword: s("caPassword"), add: !!a && a.add === true });
     }, fbDenied);
     handle("fubon-step", (_e, name) => fubon().step(String(name || "")), fbDenied);
     handle("fubon-close", () => (_fubon ? _fubon.closeBox() : true), false);
@@ -5887,10 +5887,12 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_venue_login_blocked: "President login stopped", ev_venue_login_blocked_n: "New orders and closes can’t go out. Press Sign In Again on the auto-trading page.",
   ev_venue_login_blocked_capital: "Capital login stopped", ev_venue_login_blocked_capital_n: "New orders and closes can’t go out. Enter the trading password again on the auto-trading page.",
   ev_venue_login_blocked_capital_locked_n: "New orders and closes can’t go out. Unlock it with Capital, then press Sign In Again on the auto-trading page.",
-  ev_venue_login_blocked_fubon: "Fubon login stopped",   // 內文照原因;畫面交過來的字只收這張表上有的鍵,七種都要列
+  ev_venue_login_blocked_fubon: "Fubon login stopped",   // 內文照原因;畫面交過來的字只收這張表上有的鍵,每一種都要列
   ev_venue_login_blocked_fubon_n_NO_FUTURES: "This key doesn’t include the futures account. New orders and closes can’t go out. Press Sign In Again on the auto-trading page.",
   ev_venue_login_blocked_fubon_n_MULTI_ACCOUNT: "This key includes more than one futures account. New orders and closes can’t go out. Press Sign In Again on the auto-trading page.",
   ev_venue_login_blocked_fubon_n_NOT_SIGNED: "Fubon says your API agreement isn’t active yet. New orders and closes can’t go out. Press Sign In Again on the auto-trading page.",
+  ev_venue_login_blocked_fubon_n_NO_KEY: "Fubon can’t find this key. New orders and closes can’t go out. Press Sign In Again on the auto-trading page.",
+  ev_venue_login_blocked_fubon_n_TESTED: "Test passed. Fubon opens access the next day. New orders and closes can’t go out. Press Sign In Again on the auto-trading page.",
   ev_venue_login_blocked_fubon_n_KEY_REVOKED: "This key was deleted or changed on Fubon. New orders and closes can’t go out. Press Sign In Again on the auto-trading page.",
   ev_venue_login_blocked_fubon_n_SDK_LOG: "Fubon log files in the workspace must be deleted before sign-in. New orders and closes can’t go out. Press Sign In Again on the auto-trading page.",
   ev_venue_login_blocked_fubon_n_VERSION: "The Fubon component version is wrong. New orders and closes can’t go out. Press Sign In Again on the auto-trading page.",
@@ -5972,6 +5974,8 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   xw_chase: "", xw_twap: "", xw_custom: "", xw_filled: "", xw_filledOff: "", xw_noneN: "", xw_noneNOff: "", xw_customMore: "", xw_twapCut: "", xw_twapCutWhat: "", xw_twapCutDo: "", xw_booked: "", xw_skipped: "", xw_refused: "", xw_again: "", xw_out: "", xw_spot: "", xw_occupied: "", xw_occupiedDo: "", xw_occupiedOff: "", xw_settling: "", xw_settlingDo: "", xw_region: "", xw_regionOut: "", xw_regionOutAll: "", xw_regionAgain: "", xw_held: "", xw_heldWhy: "",   // p1Words
   xw_reduced: "", xw_wcKey: "", xw_wcKeyDo: "", xw_wcHl: "", xw_wcSymbol: "", xw_wcSymbolOut: "", xw_wcReduce: "", xw_wcReduceDo: "", xw_wcOkxDo: "", xw_wcMode: "", xw_wcBitgetDo: "", xw_wcCustom: "", xw_wcCustomDo: "", xw_wcCustomDoOff: "",
   fb_TXF: "Full-size TAIEX", fb_MXF: "Mini TAIEX", fb_TMF: "Micro TAIEX",
+  fb_notClosable: "Stops and closes of {sym} can’t go out. Check the Fubon app and cancel any closing order left there.",
+  fb_acctUnsure: "After the key change, Blave can’t tell if this is the same Fubon Futures account. Until you answer, nothing trades — not even exits or stops.",
   rh_all: "", rh_some: "", rh_entry: "", rh_left: "", rh_bare: "", rh_unread: "", rh_broken: "", rh_same: "", rh_brokenEntry: "", rh_gone: "", rh_both: "", rh_use: "", rh_not: "", rh_notBoth: "", rh_doUnread: "", rh_doAsk: "", rh_doLeft: "", rh_doSave: "", rh_doWalk: "", rh_xButton: "", rh_xOld: "", rh_xSpot: "", rh_xNow: "", rh_xAny: "", rh_of: "", rh_ofMany: "", rh_name: "", rh_and: "", rh_symMore: "", rh_stratMore: "", rh_other: "", rh_paper: "", rh_app: "", rh_appOther: "", rh_apps: "", rh_appsOther: "", rh_split: "", rh_splitWhy: "", rh_doSplit: "", rh_doSplitOff: "", rh_doneEntry: "",   // p1RouteSay
   // 有了雲端視角之後的字(字串表 tm.*)。**預設是空的 = renderer 還沒交**:空的時候相關的那一行 / 那一句 / 那個前綴整個不出現,
   // 行為跟以前一樣——不拿英文退路硬塞進中文的選單列。app 選單(menu*)例外:退路是 MENU_EN。
@@ -7120,6 +7124,13 @@ function p1RouteHeld(e) {
     paper: now === "paper" && (!old || old === "paper" || (!!left && !left.length)) };
 }
 // 富邦的通知寫商品名,不寫代號;別家照舊(同 renderer trFbSyms)。字還沒交過來就寫代號
+/* 富邦的下單失敗,內文用事件列同一句的兩種(同 renderer trOrderErrText):富邦說可平的量不夠、換了金鑰還認不出帳戶。其他 null */
+function p1OwnSay(e) {
+  if (!e || e.kind != null || p1Str(e.exchange).replace(/__a\d{1,3}$/, "") !== "fubon") return null;
+  const s = String(e.error || "");
+  if (/the bound key's exchange account is not confirmed as the one/.test(s)) return "acctUnsure";
+  return /^(?:close-all:\s*)?\[order_reject:reduce_only_rejected\]/.test(s) && p1Str(e.symbol) && e.symbol !== "*" ? "notClosable" : null;
+}
 const p1FbProd = (sym) => { const m = /^(TXF|MXF|TMF)(?:[A-L]\d)?$/.exec(sym); return (m && tmLabels["fb_" + m[1]]) || sym; };
 const p1Prod = (p, sym) => ([p.exchange, p.venue, p.broker, p.account].some((v) => String(v || "").replace(/__a\d{1,3}$/, "") === "fubon") ? String(sym || "").split(",").map((x) => p1FbProd(x.trim())).join(uiLang === "zh" ? "、" : ", ") : sym);
 const p1RouteVenue = (v) => (v === "paper" ? tmLabels.rh_paper : ["capital", "president", "sinopac", "fubon"].indexOf(v) >= 0 ? remVenue(v) : Object.prototype.hasOwnProperty.call(TT.VENUE_LABELS, v) ? TT.VENUE_LABELS[v] : { bitget: "Bitget", hyperliquid: "Hyperliquid" }[v] || null);
@@ -7392,7 +7403,7 @@ function p1FromState(r, mark, nowS) {   // 純函式:halt / 拒單從狀態檔�
           ...(p1LedgerUnread(type, e) ? { unread: true } : {}), ...(p1Spot(e) ? { spot: p1Spot(e) } : {}),
           ...(P1_HELD_KINDS.indexOf(type) >= 0 ? { side: p1Str(e.side), own_qty: e.own_qty, own_contracts: e.own_contracts } : {}),
           ...(P1_SAY_KINDS.concat(P1_HELD_KINDS).indexOf(type) >= 0 || P1_UNSURE_TYPES.indexOf(type) >= 0 ? { account: p1Str(e.account) || p1Str(e.exchange) } : {}),   // 60 秒節流照帳戶分:兩個帳戶同一分鐘都讀不到,各叫一則
-          ...(mc || {}), ...(type !== "order_error" ? {} : p1CloseStar(e) ? { star: true } : { ...(typeof e.leg === "string" ? { leg: p1Str(e.leg) } : {}), ...(e.unseen === true ? { unseen: true } : {}), ...(word ? { word, style: p1Str(e.exec_style), ...(p1WontClear(e) ? { wont: e.wont_clear, closes: p1Str(e.closes) } : {}), ...(word === "region" && e.whole === true ? { whole: true } : {}), ...(word === "occupied" && P1_CLOSE_STAR_RE.test(p1Str(e.error)) ? { closing: true } : {}), ...(p1HaltedNow(r, e) ? { halted: true } : {}) } : {}), account: p1Str(e.account) || p1Str(e.exchange) }),
+          ...(mc || {}), ...(type !== "order_error" ? {} : p1CloseStar(e) ? { star: true } : { ...(p1OwnSay(e) ? { own: p1OwnSay(e) } : {}), ...(typeof e.leg === "string" ? { leg: p1Str(e.leg) } : {}), ...(e.unseen === true ? { unseen: true } : {}), ...(word ? { word, style: p1Str(e.exec_style), ...(p1WontClear(e) ? { wont: e.wont_clear, closes: p1Str(e.closes) } : {}), ...(word === "region" && e.whole === true ? { whole: true } : {}), ...(word === "occupied" && P1_CLOSE_STAR_RE.test(p1Str(e.error)) ? { closing: true } : {}), ...(p1HaltedNow(r, e) ? { halted: true } : {}) } : {}), account: p1Str(e.account) || p1Str(e.exchange) }),
           ...((mc || p1CloseStar(e)) && typeof e.account === "string" && e.account ? { account: e.account } : {}),
           ...(unx ? { unxAt: String(e.exchange || "").replace(/^\*$|__a\d{1,3}$/, "") } : {}),
           ...(type === "tw_clock_unchecked" && P1_CLOCK_CASES.indexOf(e.clock) >= 0 ? { clock: e.clock } : {}) } });
@@ -7680,6 +7691,7 @@ function p1Sync() {
     const note = unexplained ? e.payload.reason
       : spot ? spot[1]
       : words ? words.note
+      : e.payload && e.payload.own && tmLabels["fb_" + e.payload.own] ? tmLabels["fb_" + e.payload.own].replace("{sym}", () => p1Prod(e.payload, e.payload.symbol.replace(/@spot$/, "")))
       : quota !== null ? p1QuotaNote(e.payload, quota)
       : stopHeld ? p1HeldFill(tmLabels["ev_" + e.type + "_n"], e.payload)
       : ask ? ask[1]

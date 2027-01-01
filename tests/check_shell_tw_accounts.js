@@ -37,9 +37,11 @@ const J = JSON.stringify, T = { trusted: true };
       && J(single.args) === J({ op, sealed: "QUJD" }), [many, single]);
     delete host.brokerAccount; const old = await one(null); host.brokerAccount = (x) => D.brokerAccount(report, x);
     ok(`1 ${v}:沒有這個函式的宿主照原本的形狀`, J(old.args) === J({ op, sealed: "QUJD" }), old);
-    const g = (a) => D.argsOk(v + "_local", a, true), s = "QUJD";
-    ok(`1 ${v}:daemon 那道閘——換金鑰多收自己的帳戶,別家的、new、別的步驟、多的鍵都擋`, g({ op, sealed: s }) && g({ op, sealed: s, account: v }) && g({ op, sealed: s, account: v + "__a2" })
-      && !g({ op, sealed: s, account: "okx" }) && !g({ op, sealed: s, account: "new" }) && !g({ op, sealed: s, account: v, x: 1 }) && !g({ op, sealed: s, x: 1 }) && !g({ op, account: v })
+    const g = (a) => D.argsOk(v + "_local", a, true), s = "QUJD", adds = v === "sinopac" || v === "fubon";   // 〔新增帳戶〕從這個框進來的只有永豐、富邦
+    ok(`1 ${v}:daemon 那道閘——換金鑰多收自己的帳戶${adds ? ",新增收 new" : ",new 擋"},別家的、別的步驟、多的鍵都擋`, g({ op, sealed: s }) && g({ op, sealed: s, account: v }) && g({ op, sealed: s, account: v + "__a2" })
+      && g({ op, sealed: s, account: "new" }) === adds && !g({ op, sealed: s, account: "new", x: 1 }) && !g({ op, account: "new" })
+      && !["bind", "cert", "secrets", "setup", "probe", "host", "sim_test", "test_order", "start", "stop", "clear_log"].some((o) => o !== op && (g({ op: o, sealed: s, account: "new" }) || g({ op: o, account: "new" }) || g({ op: o, expect: "x", account: "new" })))
+      && !g({ op, sealed: s, account: "okx" }) && !g({ op, sealed: s, account: v, x: 1 }) && !g({ op, sealed: s, x: 1 }) && !g({ op, account: v })
       && !g({ op: "secrets", sealed: s, account: v }) && g({ op: "secrets", sealed: s }));
   }
   fs.rmSync(dir, { recursive: true, force: true });

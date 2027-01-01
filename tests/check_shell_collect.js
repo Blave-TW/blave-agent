@@ -21,11 +21,11 @@ ok("設定卡選項 → cron:每天／每個交易日／每小時／每週", C.p
 const R = (...sts) => sts.map((s, i) => ({ status: s, started_at: i, err: s === "blocked" ? "evil.example.com is not a confirmed domain" : "" }));
 ok("B13:三次 failed → 失敗(fail)", JSON.stringify(C.scState(R("failed", "timeout", "failed"), true, false)) === '{"state":"fail","why":"fail"}');
 ok("B13:只失敗兩次 → 還是正常(前面有成功的、或總共只跑過兩次)", C.scState(R("ok", "failed", "failed"), true, false).state === "ok" && C.scState(R("failed", "timeout"), true, false).state === "ok");
-ok("B13:一次 empty → 失敗(empty)", C.scState(R("ok", "empty"), true, false).why === "empty");
+ok("B13:空一次不算失敗、連續兩次 → 失敗(empty)", C.scState(R("ok", "empty"), true, false).state === "ok" && C.scState(R("ok", "empty", "empty"), true, false).why === "empty");
 ok("B13:一次 blocked → 失敗(blocked),拿得到網域", (() => { const s = C.scState(R("ok", "blocked"), true, false); return s.why === "blocked" && s.host === "evil.example.com"; })());
 ok("B13:changed／gate 一次就失敗", C.scState(R("ok", "changed"), true, false).why === "changed" && C.scState(R("ok", "gate"), true, false).why === "gate");
 ok("B13:下一次 ok → 回正常", C.scState(R("failed", "failed", "failed", "ok"), true, false).state === "ok");
-ok("順序:失敗 → 過期 → 暫停 → 正常", C.scState(R("empty"), false, true).state === "fail" && C.scState(R("ok"), false, true).state === "stale" && C.scState(R("ok"), false, false).state === "paused");
+ok("順序:失敗 → 過期 → 暫停 → 正常(只空一次又過期 → 過期)", C.scState(R("empty", "empty"), false, true).state === "fail" && C.scState(R("ok", "empty"), true, true).state === "stale" && C.scState(R("ok"), false, true).state === "stale" && C.scState(R("ok"), false, false).state === "paused");
 // 0.1.71 缺金鑰(lib 只差金鑰時在 runs.jsonl 記 missing_keys,只有名稱;設計 data-keys-in-data-page §4.5)
 const RK = (keys, st) => [{ status: "ok", started_at: 1 }, { status: st || "failed", started_at: 2, missing_keys: keys }];
 ok("0.1.71:最後一次只因缺金鑰失敗 → 一次就算失敗(nokey),帶缺的名稱", JSON.stringify(C.scState(RK(["DATA_FINMIND_KEY"]), true, false)) === '{"state":"fail","why":"nokey","missing":["DATA_FINMIND_KEY"]}');
@@ -297,7 +297,7 @@ ok("§10.4:腳本抓不到也出舊資料句(failed 標記),手動資料照舊",
   rj("ud_script01", [{ started_at: nowS - 100, status: "ok", trigger: "sched" }, { started_at: nowS + 10, status: "blocked", trigger: "catchup" }, { started_at: nowS + 70, status: "ok", trigger: "now" }]);
   ok("B17:重開之後的新一行照送(不漏)", JSON.stringify(colR.runEvents(CUR)) === '[{"st":"ok","t":"now"}]');
   const tm = require("../shell/telemetry.js");
-  ok("B17:ud_sc_run 的屬性值都在白名單上", JSON.stringify(tm.EVENTS.ud_sc_run) === JSON.stringify({ st: ["ok", "empty", "failed", "timeout", "blocked", "changed", "gate"], t: ["sched", "catchup", "first", "now"] })
+  ok("B17:ud_sc_run 的屬性值都在白名單上", JSON.stringify(tm.EVENTS.ud_sc_run) === JSON.stringify({ st: ["ok", "empty", "failed", "timeout", "blocked", "changed", "gate"], t: ["sched", "catchup", "first", "now", "retry", "giveup"] })
     && JSON.stringify(tm.EVENTS.ud_stale_shown) === JSON.stringify({ at: ["rpt", "trade"], k: ["man", "sc"] }));
 
   // ── 畫面(renderer/userdata.js;設計定稿 M1–M7,從原文切出函式真的跑)──
@@ -310,7 +310,7 @@ ok("§10.4:腳本抓不到也出舊資料句(failed 標記),手動資料照舊",
     const cls = (st) => cell(false, st).kids[0].className;
     ok("M1:暫停、失敗、過期同一個樣式(old),只有正常不是", cls("paused").includes("old") && cls("fail").includes("old") && cls("stale").includes("old") && !cls("ok").includes("old")); }
   { const key = new Function(cut("scBadKey") + "; return scBadKey;")();
-    ok("M5:gate 用自己那一句,不套 changed;blocked 有沒有網域分兩句", key({ why: "gate" }) === "sc.bad.gate" && key({ why: "changed" }) === "sc.bad.changed"
+    ok("M5:gate 用自己那一句,不套 changed;blocked 有沒有網域分兩句", key({ why: "gate" }) === "sc.bad.gate" && key({ why: "changed" }) === "sc.bad.changed" && key({ why: "fail" }) === "sc.bad.fail" && key({ why: "fail", once: true }) === "sc.bad.failOnce"
       && key({ why: "blocked", host: "a.b" }) === "sc.bad.blocked" && key({ why: "blocked" }) === "sc.bad.blockedNo"); }
   { const kind = new Function(cut("scCronKind") + "; return scCronKind;")();
     ok("排程下拉:畫面的 scCronKind 跟主行程 cronKind 每一條都一樣", ["30 15 * * 1-5", "0 9 * * *", "5 * * * *", "0 8 * * 3", "0 8 1 * *", "0 8 * * 1,3", "*/5 * * * *", "0 24 * * *"]

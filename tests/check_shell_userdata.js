@@ -93,7 +93,7 @@ const udOff = U.createUserData({ ws: WS, python: PY, spawnFn: clockSpawn, strate
   const a2 = await ud.add({ id: c.id, rows: [{ date: "2026-12-01", values: { f1: "11" } }] });
   t("改一筆:新增一個版本", a2.ok);
   const D = ud.detail(c.id);
-  t("詳情 M9:回傳建立那天(補歷史框「什麼時候知道」併 B1 例外要用)", D.born === "2026-12-03");
+  t("詳情 M9:回傳建立那天(補歷史框「收到時間」併 B1 例外要用)", D.born === "2026-12-03");
   t("詳情:最新在上、12/01 標改過、修改紀錄一列 10 → 11", D.ok && D.rows[0].date === "2026-12-02" && D.rows[1].tag === "revised" && D.revisions.length === 1
     && D.revisions[0].from.f1 === 10 && D.revisions[0].to.f1 === 11 && !D.stale);
 

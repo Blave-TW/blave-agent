@@ -109,6 +109,20 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
   ok("3 過期:回條的日期帶回畫面", JSON.stringify(await sp.bind({ apiKey: K, personId: null, caPassword: null })) === JSON.stringify({ code: "PFX_EXPIRED", notAfter: "2026-01-31T15:59:59Z" }));
   reply = { ok: true, result: { cert: { not_after: "2028-10-15T15:59:59Z" } } };
 
+  // 3b. 〔新增帳戶〕
+  { const ud2 = path.join(tmp, "ud-add"), at = { own: null }, h2 = Object.assign({ brokerAccount: () => at.own }, host), s2 = S.createFubon({ userData: ud2, seal: fakeSeal, host: () => h2, pickFile: async () => pfx });
+    const go = async (o) => { sent.length = 0; await s2.pick(); const r = await s2.bind(Object.assign({ apiKey: K, personId: ID, caPassword: "" }, o)); return [r, sent[0].args.account]; };
+    reply = { ok: true, result: { cert: { not_after: "2028-10-15T15:59:59Z" }, account: "fubon__a2" } };
+    const [r1, a1] = await go({ add: true });
+    ok("3 〔新增帳戶〕:帶 account \"new\",回條的帳戶 id 帶回畫面", a1 === "new" && r1.code === "OK" && r1.account === "fubon__a2" && Object.keys(sent[0].args).sort().join() === "account,op,sealed", [r1, a1]);
+    ok("3 一般連接、add 不是 true:不帶 account", (await go({}))[1] === undefined && (await go({ add: "new" }))[1] === undefined && (await go({ add: 1 }))[1] === undefined);
+    at.own = "fubon__a2"; const [, a2] = await go({ add: true });
+    ok("3 上一次其實加好了(回條沒等到)再按一次:照它自己的帳戶送,不再加一個", a2 === "fubon__a2", a2);
+    at.own = null; reply = { ok: false, error: "Refused: ONE_PER_MACHINE: fubon__a2" };
+    ok("3 被拒收:只回代號", JSON.stringify((await go({ add: true }))[0]) === JSON.stringify({ code: "ONE_PER_MACHINE" }));
+    reply = { ok: true, result: { cert: { not_after: "2028-10-15T15:59:59Z" } } };
+    ok("3 主行程只認 true", /add: !!a && a\.add === true \}\)/.test(mainSrc.slice(mainSrc.indexOf('handle("fubon-bind"'), mainSrc.indexOf('handle("fubon-step"')))); }
+
   // 4. 步驟與補交
   sent.length = 0; reply = { ok: false, error: "UNKNOWN_RESULT" };
   ok("4 長步驟回條等不到 = SENT;會登入的步驟帶 expect = 存著的那組", (await sp.step("probe")).code === "SENT" && sent[0].args.op === "probe"
@@ -177,6 +191,13 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
       && D.argsOk("fubon_local", { op, expect: "not base64!" }, true) === false)
     && D.argsOk("fubon_local", { op: "bind" }, true) === false && D.argsOk("fubon_local", { op: "probe", x: 1 }, true) === false
     && D.argsOk("fubon_local", { op: "nope" }, true) === false && D.argsOk("fubon_local", { op: "bind", sealed: "not base64!" }, true) === false);
+  { const b = (account, op) => D.argsOk("fubon_local", { op: op || "bind", sealed, account }, true);
+    ok("5 存金鑰那一步帶帳戶:只收 \"new\" 與富邦自己的 id,一個字不差", b("new") === true && b("fubon") === true && b("fubon__a2") === true
+      && ["New", "NEW", "new ", " new", "", "new__a2", "okx", "okx__a2", "fubon__A2", "../x", ["new"], { a: 1 }, null, true, 1].every((x) => b(x) === false));
+    ok("5 …別的步驟、多一個鍵、不是主行程送的:不收", b("new", "secrets") === false && D.argsOk("fubon_local", { op: "start", expect: sealed, account: "new" }, true) === false && D.argsOk("fubon_local", { op: "setup", account: "new" }, true) === false
+      && D.argsOk("fubon_local", { op: "bind", sealed, account: "new", name: "x" }, true) === false && !D.UI_COMMANDS.has("fubon_local"));
+    const other = (cmd, op) => ["new", cmd.split("_")[0]].map((account) => D.argsOk(cmd, { op, sealed, account }, true)).join();
+    ok("5 …還不能從〔新增帳戶〕加的券商(群益、統一):換金鑰照收,\"new\" 不收", other("capital_local", "bind") === "false,true" && other("president_local", "cert") === "false,true", [other("capital_local", "bind"), other("president_local", "cert")]); }
   ok("5 解除連接:機器寫的四行都拿得掉", D.argsOk("credentials_remove", { env: D.FUBON_ENV.map((k) => k.toLowerCase()) }) === true && D.FUBON_ENV.length === 4);
   const svc = fs.readFileSync(path.join(RT, "fubon_service.py"), "utf8"), be = /def bound_env[\s\S]*?return \{([\s\S]*?)\}\n/.exec(svc);
   const names = be ? [...be[1].matchAll(/"(fubon_[a-z_]+)"/g)].map((m) => m[1].toUpperCase()).sort() : [];
@@ -207,10 +228,10 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
   { const src = (n) => fs.readFileSync(path.join(__dirname, "..", "lib", n), "utf8"), w = src("fubon_worker.py");
     const why = new Set([...w.matchAll(/raise LoginError\([^\n]*(?:\n[^\n]*)?"([A-Z_]+)"\)/g)].map((m) => m[1]).concat([...w.matchAll(/_login_stopped\([^\n]*, "([A-Z_]+)"\)/g)].map((m) => m[1]), ["UNKNOWN"]));
     const a = mainSrc.indexOf("let tmLabels = {"), lab = new Function("MENU_EN", "WIN", mainSrc.slice(a, mainSrc.indexOf(" };\n", a) + 3) + " return tmLabels;")({}, false), N = "ev_venue_login_blocked_fubon_n_";
-    ok("7 worker 停住的每一種原因都在 tmLabels 裡(畫面交來的字只收表上有的鍵,少一個那句就到不了通知)", why.size === 7 && [...why].every((k) => lab[N + k])
+    ok("7 worker 停住的每一種原因都在 tmLabels 裡(畫面交來的字只收表上有的鍵,少一個那句就到不了通知)", why.size === 9 && [...why].every((k) => lab[N + k])
       && Object.keys(lab).filter((k) => k.indexOf(N) === 0).length === why.size, [...why]);
     const said = [...why].map((k) => lab[N + k]);
-    ok("7 內文七種都不同、都不是通用句、不提別家", new Set(said).size === 7 && said.every((x) => x !== lab.ev_venue_login_blocked_n && /Press Sign In Again on the auto-trading page\.$/.test(x) && !/President|SinoPac|Capital/.test(x)));
+    ok("7 內文每一種都不同、都不是通用句、不提別家", new Set(said).size === why.size && said.every((x) => x !== lab.ev_venue_login_blocked_n && /Press Sign In Again on the auto-trading page\.$/.test(x) && !/President|SinoPac|Capital/.test(x)));
     const pick = /\n      : fubon \? (tmLabels\[[^\n]+)\n/.exec(mainSrc), note = pick && new Function("tmLabels", "e", "return " + pick[1]);
     ok("7 照事件的 reason 取內文;沒帶、沒列到的當原因不明", !!note && [...why].every((k) => note(lab, { payload: { reason: k } }) === lab[N + k]) && note(lab, { payload: {} }) === lab[N + "UNKNOWN"] && note(lab, { payload: { reason: "X" } }) === lab[N + "UNKNOWN"]);
     ok("7 標題", /^Fubon/.test(lab.ev_venue_login_blocked_fubon) && /: capital \? "_capital" : fubon \? "_fubon"/.test(mainSrc));

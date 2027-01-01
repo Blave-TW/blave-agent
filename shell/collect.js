@@ -46,23 +46,24 @@ function parseCron(expr) {
   }
   return { m: sets[0], h: sets[1], dom: sets[2], mon: sets[3], dow: sets[4], domAny: f[2].startsWith("*"), dowAny: f[4].startsWith("*") };
 }
-// 下一個格子(ms),台北牆上時間;同 runtime/report_runner.cron_next 的規則(兩個日欄都有限制時任一符合即可)
-function cronNext(expr, nowMs) {
+// 從 fromMs 那一分鐘(含)起,往後(dir 1)或往前(dir -1)找第一個格子(ms),台北牆上時間;同 runtime/report_runner.cron_next 的規則(兩個日欄都有限制時任一符合即可)
+function cronSeek(expr, fromMs, dir) {
   const c = parseCron(expr); if (!c) return null;
-  const start = Math.floor((nowMs + TPE_MS) / 60000) * 60000 + 60000;   // 台北牆上時間的下一分鐘(以 UTC 欄位表示)
-  const day0 = Math.floor(start / 86400000) * 86400000;
+  const from = Math.floor((fromMs + TPE_MS) / 60000) * 60000, day0 = Math.floor(from / 86400000) * 86400000;   // 以 UTC 欄位表示
+  const order = (s) => [...s].sort((a, b) => (a - b) * dir);
   for (let k = 0; k <= 366; k++) {
-    const d = new Date(day0 + k * 86400000);
+    const day = day0 + dir * k * 86400000, d = new Date(day);
     if (!c.mon.has(d.getUTCMonth() + 1)) continue;
     const domOk = c.dom.has(d.getUTCDate()), dowOk = c.dow.has(d.getUTCDay());
     if (!((c.domAny || c.dowAny) ? (domOk && dowOk) : (domOk || dowOk))) continue;
-    for (const h of [...c.h].sort((a, b) => a - b)) for (const m of [...c.m].sort((a, b) => a - b)) {
-      const t = day0 + k * 86400000 + h * 3600000 + m * 60000;
-      if (t >= start) return t - TPE_MS;
+    for (const h of order(c.h)) for (const m of order(c.m)) {
+      const t = day + h * 3600000 + m * 60000;
+      if ((t - from) * dir >= 0) return t - TPE_MS;
     }
   }
   return null;
 }
+const cronNext = (expr, nowMs) => cronSeek(expr, nowMs + 60000, 1);   // 下一格(不含現在這一分鐘)
 // 設定卡的排程選項 → cron(外殼產生;分鐘欄一律單一數字 = 最密每小時)
 function presetCron(p) {
   const o = p && typeof p === "object" ? p : {};
@@ -98,24 +99,55 @@ function cleanRuns(text) {
     if (!r || typeof r !== "object" || !STATUSES.includes(r.status) || !Number.isInteger(r.started_at)) continue;
     out.push({ started_at: r.started_at, finished_at: Number.isInteger(r.finished_at) ? r.finished_at : r.started_at, status: r.status,
       trigger: TRIGGERS.includes(r.trigger) ? r.trigger : "sched", rows: Number.isInteger(r.rows) ? r.rows : 0,
+      ...(Number.isInteger(r.slot) && r.slot <= r.started_at ? { slot: r.slot } : {}), ...(Number.isInteger(r.next_at) ? { next_at: r.next_at } : {}), ...(r.tries > 0 ? { again: r.why ? "giveup" : "retry" } : {}), ...(r.shut === true ? { shut: true } : {}),
       added: Number.isInteger(r.added) ? r.added : 0, err: typeof r.err === "string" ? r.err.slice(0, 200) : "",
       ...(Array.isArray(r.missing_keys) ? { missing_keys: r.missing_keys.filter((k) => typeof k === "string" && KEY_SHAPE.test(k)).slice(0, 8) } : {}) });
   }
   return out;
 }
+/* 當天會自己再試的那一筆:next_at(秒)是 lib 寫的,只信「今天之內(台北)、早於下一格」的;其他當沒有。
+   時間到了、那次還沒跑完寫回來之前(runtime 一分鐘看一次)仍算在等,不然會閃一下紅:多給 5 分鐘 */
+const RETRY_GRACE_MS = 5 * 60 * 1000;
+const tpeDay = (ms) => Math.floor((ms + TPE_MS) / 86400000);
+function retryAt(r, nowMs, slotMs) {
+  const t = r && r.next_at ? r.next_at * 1000 : 0;
+  return t > nowMs - RETRY_GRACE_MS && tpeDay(t) === tpeDay(nowMs) && r.finished_at * 1000 <= nowMs && (!slotMs || t < slotMs) ? t : null;
+}
+// 休市那天(lib 記的)抓空:本來就不會有資料,紅點、圓點、埋點都不算
+const shutEmpty = (r) => r.shut === true && r.status === "empty";
 const HOST_RE = /\b((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})\b/;
+/* 失敗幾格才亮:看排定的時間隔多久,不看排法的名字(不照紀錄算:電腦沒開、休市都會把紀錄拉遠)。
+   下一格在 7 天以後 1 格;前後兩格都隔 20 小時以上 2 格;其他 3 格。改時間之前、照舊時間跑的那一次不套新的門檻 */
+const HOUR_MS = 3600000;
+function failNeed(cron, r, upd) {
+  const at = (r.slot || r.started_at) * 1000, cur = cronSeek(cron, at, -1);
+  if (cur === null || (r.trigger === "sched" && at < upd && at - cur >= 10 * 60000)) return 3;
+  const next = cronNext(cron, cur), prev = cronSeek(cron, cur - 60000, -1);
+  const after = next === null ? Infinity : next - cur, before = prev === null ? Infinity : cur - prev;
+  return after >= 7 * 24 * HOUR_MS ? 1 : Math.min(after, before) >= 20 * HOUR_MS ? 2 : 3;
+}
+// 算哪一天:排定的那次排隊拖過午夜(一小時內)照原本那格;補抓、睡醒才跑的照真的跑的那天
+const slotDay = (r) => tpeDay((r.trigger === "sched" && r.started_at - r.slot < 3600 ? r.slot : r.started_at) * 1000);
 /* 清單狀態與詳情頁那一句(spec §10.2,先中先停):changed／gate 一次、blocked 一次、只因缺金鑰失敗一次(nokey)、
-   failed／timeout 連續 3 次、empty 一次 → 失敗;過期 → stale;暫停 → paused;其他 → ok。stale 由呼叫端照 meta.freq 算好交進來。
+   empty 連續兩格(下一格在 7 天以後的,一格就算)、failed／timeout／與 empty 交錯照 failNeed 的格數 → 失敗;過期 → stale;暫停 → paused;其他 → ok。
+   格照台北日期算(同一天的補抓和排定是一格;門檻 3 格的照舊數次數);用戶自己按的那次沒成功不算,成功就重新起算。once = 只失敗一格就亮的。
+   stale 由呼叫端照 meta.freq 算好交進來;upd = job.json 最後一次改動(ms)。
    has(名稱) = 這台電腦現在有沒有那把(.env 的變數名);缺的那把已經補上就不再講缺金鑰,照其他規則判 */
-function scState(runs, enabled, stale, has) {
+function scState(runs, enabled, stale, has, cron, upd) {
   const last = runs[runs.length - 1];
   if (last && (last.status === "changed" || last.status === "gate")) return { state: "fail", why: last.status };
   if (last && last.status === "blocked") { const m = HOST_RE.exec(last.err); return { state: "fail", why: "blocked", host: m ? m[1] : null }; }
   const missing = last && (last.status === "failed" || last.status === "timeout") && Array.isArray(last.missing_keys) ? last.missing_keys.filter((k) => !(has && has(k))) : [];
   if (missing.length) return { state: "fail", why: "nokey", missing };
-  const tail = runs.slice(-3);
-  if (tail.length === 3 && tail.every((r) => r.status === "failed" || r.status === "timeout")) return { state: "fail", why: "fail" };
-  if (last && last.status === "empty") return { state: "fail", why: "empty" };
+  const slots = runs.filter((r) => r.status === "ok" || r.trigger !== "now"), tail = slots.slice(-2);
+  if (tail.length > 1 && tail.every((r) => r.status === "empty")) return { state: "fail", why: "empty" };
+  const end = tail[tail.length - 1];
+  if (end && end.status === "empty" && cronNext(cron, end.started_at * 1000) - end.started_at * 1000 > 7 * 86400000) return { state: "fail", why: "empty" };
+  const bad = slots.slice(slots.findLastIndex((r) => !["failed", "timeout", "empty"].includes(r.status)) + 1);
+  if (bad.some((r) => r.status !== "empty")) {
+    const days = new Set(bad.map(slotDay)).size, need = failNeed(cron, end, upd);
+    if ((need === 3 ? bad.length : days) >= need) return { state: "fail", why: "fail", ...(need === 1 && days === 1 ? { once: true } : {}) };
+  }
   if (stale) return { state: "stale" };
   if (!enabled) return { state: "paused" };
   return { state: "ok" };
@@ -130,7 +162,7 @@ function cleanJob(doc) {
     ? Object.entries(doc.keys).filter(([k, v]) => /^DATA_[A-Z0-9]{1,24}_[A-Z][A-Z0-9_]{0,31}$/.test(k) && Array.isArray(v)).slice(0, 16)
       .map(([k, v]) => ({ name: k, hosts: v.filter((h) => typeof h === "string" && doms.includes(h)) })) : [];
   return { enabled: doc.enabled, cron: s.cron, tw: s.tw_days === true, human: typeof s.human === "string" ? s.human.slice(0, HUMAN_MAX) : "",
-    what: typeof doc.what === "string" ? doc.what.slice(0, 200) : "", domains: doms, keys };
+    what: typeof doc.what === "string" ? doc.what.slice(0, 200) : "", domains: doms, keys, upd: Date.parse(doc.updated_at) };
 }
 // DATA_<來源>_<欄位> → { src, field }(資料頁金鑰區顯示的名字是來源);形狀不對回 null
 const KEY_SHAPE = /^DATA_([A-Z0-9]{1,24})_([A-Z][A-Z0-9_]{0,31})$/;
@@ -224,11 +256,13 @@ function createCollect(opts) {
     const j = job(id), runs = readRuns(id);
     if (!j) return { broken: true, state: "fail", why: "changed", runs: [] };
     let have = null; try { have = opts.keyNames ? opts.keyNames() : null; } catch (_) { have = null; }
-    const st = scState(runs, j.enabled, stale, Array.isArray(have) ? (k) => have.includes(k) : null);
+    const slot = j.enabled ? cronNext(j.cron, now()) : null, wait = (r) => (j.enabled && !(r.started_at * 1000 < j.upd) ? retryAt(r, now(), slot) : null);   // 開始跑之後暫停過、改過時間、重新確認過:那個等作廢
+    const over = runs.filter((r) => !shutEmpty(r) && (r.status === "ok" || !wait(r)));   // 還會再試的那一格先不算
+    const st = scState(over, j.enabled, stale, Array.isArray(have) ? (k) => have.includes(k) : null, j.cron, j.upd);
     const okRun = [...runs].reverse().find((r) => r.status === "ok");
     return { ...st, enabled: j.enabled, human: j.human, cron: j.cron, tw: j.tw, what: j.what, domains: j.domains, keys: j.keys,
-      lastOk: okRun ? okRun.finished_at : null, next: j.enabled ? cronNext(j.cron, now()) : null,
-      recent: runs.slice(-7).map((r) => (r.status === "ok" ? "ok" : "bad")), running: running.has(id) };
+      lastOk: okRun ? okRun.finished_at : null, next: runs.map(wait).find((t) => t > now()) || slot,
+      recent: over.slice(-7).map((r) => (r.status === "ok" ? "ok" : "bad")), running: running.has(id) };
   }
 
   function draftDir(cd) {
@@ -416,10 +450,11 @@ function createCollect(opts) {
     let ids = [];
     try { ids = fs.readdirSync(path.join(opts.ws, "userdata")).filter((n) => ID_RE.test(n)); } catch (_) { ids = []; }
     for (const id of ids) {
-      const runs = readRuns(id), last = runs.length ? runs[runs.length - 1].started_at : 0;
+      const all = readRuns(id), k = all.findIndex((r) => r.next_at && tpeDay(r.next_at * 1000) === tpeDay(now()));   // 今天還會再試:等它寫回來或過了今天,一格只送一次
+      const runs = k < 0 ? all : all.slice(0, k), last = runs.length ? runs[runs.length - 1].started_at : 0;
       // 第一次看到:游標設成現在(還沒跑過的那一支也設,剛啟用的第一次才送得出去;稽核 P2-2),不回送歷史
       if (!Number.isInteger(cur[id])) { next[id] = Math.max(last, Math.floor(now() / 1000)); continue; }
-      for (const r of runs) if (r.started_at > cur[id]) events.push({ st: r.status, t: r.trigger });
+      for (const r of runs) if (r.started_at > cur[id] && !shutEmpty(r)) events.push({ st: r.status, t: r.again || r.trigger });
       next[id] = Math.max(cur[id], last);
     }
     try { fs.mkdirSync(path.dirname(cursorFile), { recursive: true }); fs.writeFileSync(cursorFile + ".tmp", JSON.stringify(next)); fs.renameSync(cursorFile + ".tmp", cursorFile); } catch (_) { /* 下一輪再寫 */ }
@@ -435,4 +470,4 @@ function createCollect(opts) {
   };
 }
 
-module.exports = { createCollect, keyGroups, keyParts, parseCron, cronNext, cronKind, presetCron, cleanRuns, cleanJob, scState, PY_COLLECT, ID_RE, DRAFT_RE, LOG_MAX };
+module.exports = { createCollect, keyGroups, keyParts, parseCron, cronNext, cronKind, presetCron, cleanRuns, cleanJob, scState, retryAt, PY_COLLECT, ID_RE, DRAFT_RE, LOG_MAX };

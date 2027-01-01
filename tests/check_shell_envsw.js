@@ -345,9 +345,9 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
       && /p\.unknown \? t\("tr\.cmdUnknown"\) : p\.want === "halted" \? t\("tr\.cmdNotDelivered"\) : t\("tr\.cmdFailed"\)/.test(timeout)); }
   /* 雲端啟動**不順帶送 restart_reconciler**(規格 §4.2-2):那份報告可能是一分鐘前的,照它判等於瞎猜——
      多吃一格速率桶、多一筆稽核。本機那條不動。 */
-  ok("啟動(trSaveStart):雲端只送 resume / resume_wait;這台電腦照舊視 trRecAll(單帳戶 = trRecRunning;多帳戶 = 每一支都在跑)補 restart_reconciler",
-    /const args = o\.acct \? \{ accounts: \[o\.acct\] \} : \{\};\n\s*res = cloud \? await trSend\(S, o\.cmd, args, null, undefined, owner\) : await trSend\(S, o\.cmd, args, o\.how, stops\);/.test(fn("trSaveStart"))
-    && /if \(!cloud && res && res\.ok && !trHeldVenue\(res\) && !trHeldAccts\(res\) && slot\(\) === mine && !\(o\.acct \? trRecRunningAcct\(S\.st, o\.acct\) : trRecAll\(S\.st\)\)\) res = await trSend\(S, "restart_reconciler", trRestartArgs\(S\.st, o\.acct\)\);/.test(fn("trSaveStart")));
+  ok("啟動(trSaveStart):雲端只送 resume / resume_wait;這台電腦照舊視 trRecAll(單帳戶 = trRecRunning;多帳戶 = 每一支都在跑)補 restart_reconciler(alone 的由機器自己起,不補;主機換成一次啟動一個帳戶也不補)",
+    /const w0 = \(trWholeSt\(S\) \|\| \{\}\)\.report, args = acct \? Object\.assign\(\{ accounts: \[acct\] \}, trStartOne\(w0\) && trAllDown\(w0\) \? \{ alone: true \} : \{\}\) : \{\};/.test(fn("trSaveStart")) && /\n\s*res = cloud \? await trSend\(S, o\.cmd, args, null, undefined, owner\) : await trSend\(S, o\.cmd, args, o\.how, stops\);/.test(fn("trSaveStart"))
+    && /if \(!cloud && !args\.alone && !trWholeBarred\(S, acct\) && res && res\.ok && !trHeldVenue\(res\) && !trHeldAccts\(res\) && slot\(\) === mine && !\(o\.acct \? trRecRunningAcct\(S\.st, o\.acct\) : trRecAll\(S\.st\)\)\) res = await trSend\(S, "restart_reconciler", trRestartArgs\(S\.st, o\.acct\)\);/.test(fn("trSaveStart")));
   /* 緊急停止不可以被自己的過場態鎖住(規格 §1.3,Wei 拍板):前一個指令還在路上不是「不能停」的理由。
      重複送 halt 是安全的(api 有自己的速率桶、本機 daemon 沒跑時照樣排隊 daemon.js:149,而且重試沿用同一顆 request_id)。
      啟動方向照舊鎖住——那個重複送就是真的多開一次倉。 */
@@ -515,7 +515,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   ok("S5 雲端連接走主行程的 cloudConnect,不叫本機的 binanceConnect / binanceIp", /window\.blave\.cloudConnect\(/.test(fn("cxConnectCloud")) && !/binanceConnect|binanceIp|binanceRecheck/.test(fn("cxConnectCloud"))
     && /if \(CXF\.env === "cloud"\) return;/.test(fn("cxIpLookup")));
   ok("S5 雲端的「重新測試」「解除綁定」按得動,走雲端指令、失敗文案帶 S.env", !/is-ro/.test(fn("trPaintSet")) && /rt\.addEventListener\("click", cxRetest\)/.test(fn("trPaintSet"))
-    && /cloud \? await trSend\(S, "retest_accounts", \{\}\)/.test(fn("cxRetest")) && /trErrText\(S, multi && id, res, "unbind"\)/.test(fn("trUbKeep")) && /cloud \? await trSend\(S, "close_then_unbind", args\)/.test(fn("trUbClose")) && /t\(cloud \? "tr\.ub\.x0Cloud" : "tr\.ub\.x0"\)/.test(fn("trUnbind")));
+    && /cloud \? await trSend\(S, "retest_accounts", \{\}\)/.test(fn("cxRetest")) && /trErrText\(S, multi && id, res, "unbind"\)/.test(fn("trUbKeep")) && /cloud \? await trSend\(S, "close_then_unbind", args, null, undefined, own\)/.test(fn("trUbClose")) && /t\(cloud \? "tr\.ub\.x0Cloud" : "tr\.ub\.x0"\)/.test(fn("trUnbind")));
   { const ob = fn("trPaintOnboard"), S = fs.readFileSync(path.join(R, "strings.js"), "utf8");
     ok("S5 雲端 noaccount:主鈕換回「連接交易所」(同一顆 #tr-connect);送出之後換成「已存到、等回報」那一態、沒有鈕",
       !/plan\.openWs/.test(ob) && /b\.id = "tr-connect"/.test(ob) && /const saved = TR\.env === "cloud" \? TR\.cxSaved : null, savedStale = trCxSavedStale\(saved, Date\.now\(\)\);/.test(ob) && /tr\.cloud\.cxSavedBn/.test(ob));
@@ -698,6 +698,32 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
       && envRunDot("a", { report: held }, Date.now(), null) === true && envStratWord("a", { report: held, alive: true }) === null, J([e1, e0, ch]));
     ok("原文:沒有停單那一套(trHoldOf / trHoldWhole / trHeldNames、hold-mk、env.st.held、market_gate)", !/trHold(Of|Whole|R5|SymText)\b|trHeldNames|hold-mk|env\.st\.held|market_gate/.test(src)); }
 
+  // ── 分頁列(底線、tabindex)與面板:兩個視角共用一份,看到的一律是這一邊記住的那個分頁 ──
+  { const vm = require("vm"), fn = (n) => { const m = new RegExp("\\n(async )?function " + n + "\\(").exec(src), i = m.index + 1; return src.slice(i, src.indexOf("\n}\n", i) + 2); };
+    const TABS = ["over", "pos", "assets", "hist", "set"], el = () => ({ hidden: false, scrollTop: 0, focus() {}, contains: () => false, removeAttribute() {}, setAttribute() {}, classList: { add() {}, remove() {} } }), ids = { "del-scrim": { hidden: true }, "set-scrim": { hidden: true } };
+    const btns = TABS.map((k) => ({ dataset: { tab: k }, sel: null, tabIndex: null, setAttribute(a, v) { if (a === "aria-selected") this.sel = v; }, focus() {} }));
+    const $ = (id) => ids[id] || (ids[id] = Object.assign(el(), id === "tr-tabs" ? { querySelectorAll: () => btns } : {})), bag = (env) => ({ env, open: false, view: "tr", tab: null, landed: false, st: "running", sig: {}, ov: {} });
+    const ctx = { $, TR_TABS: TABS, TR_TAB_FEATURE: {}, TR_BAGS: { local: bag("local"), cloud: bag("cloud") }, ENV: { cur: "local", sig: {} }, console, trExecState: (x) => x, envPaint: () => true, srSay() {}, envName: (e) => e,
+      document: { activeElement: null, documentElement: { dataset: {} }, querySelectorAll: () => [] } };
+    ["brYield", "trackFeature", "trFlPopOpen", "trPoLeft", "trUbTick", "trStartReadRefresh", "trStopBoxCut", "trPaintHead", "trPaintTab", "trPaintOnboard", "trAlertShow", "rpRepaint", "chatSwitched", "trPollSoon", "envNavMark", "envShowMain", "stratSelect", "rpCloudSelect", "trOnbReset"].forEach((k) => { ctx[k] = () => {}; });
+    vm.createContext(ctx); vm.runInContext("var TR = TR_BAGS.local;" + ["trOpen", "trLeave", "trTabMark", "trSetTab", "trPaint", "envSwitch"].map(fn).join("\n"), ctx);
+    const seen = () => [btns.filter((b) => b.sel === "true").map((b) => b.dataset.tab).join(), btns.filter((b) => b.tabIndex === 0).map((b) => b.dataset.tab).join(), TABS.filter((k) => !$("tr-" + k).hidden).join()].join("|");
+    const bad = []; let n = 0;
+    const look = (want, how) => { n++; if (seen() !== [want, want, want].join("|")) bad.push([how, "要 " + want, "看到 " + seen()]); };
+    for (const [a, b] of [["local", "cloud"], ["cloud", "local"]]) for (const x of TABS) for (const y of TABS) for (const way of ["兩頁都開著", "中間去了別頁", "另一邊的狀態晚到"]) {
+      const how = [a + "→" + b + "→" + a, x, y, way].join(" "), T = ctx.TR_BAGS, away = way === "中間去了別頁";
+      Object.assign(T, { local: bag("local"), cloud: bag("cloud") }); ctx.ENV.cur = a; ctx.TR = T[a];
+      await ctx.trOpen(); look("over", how + ":第一次進來"); ctx.trSetTab(x); look(x, how + ":點分頁");
+      if (away) ctx.trLeave(a);
+      if (way === "另一邊的狀態晚到") T[b].st = "loading";
+      ctx.envSwitch(b); await ctx.trOpen(); if (T[b].st === "loading") { T[b].st = "running"; ctx.trPaint(); }
+      look("over", how + ":另一邊第一次進來"); ctx.trSetTab(y); look(y, how + ":另一邊點分頁");
+      if (away) ctx.trLeave(b);
+      ctx.envSwitch(a); if (away) await ctx.trOpen(); look(x, how + ":切回來");
+      if (away) ctx.trLeave(a);
+      if (way === "另一邊的狀態晚到") T[b].st = "loading";
+      ctx.envSwitch(b); if (away) await ctx.trOpen(); if (T[b].st === "loading") { T[b].st = "running"; ctx.trPaint(); } look(y, how + ":再過去"); }
+    ok("雲端與這台電腦來回切:底線、tabindex、面板都是那一邊記住的分頁(兩個方向、五個分頁兩兩一組、三種走法)", n === 2 * 25 * 3 * 6 && !bad.length, [n, bad.length, bad.slice(0, 3)]); }
   process.removeAllListeners("beforeExit");
   console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0);
 })();
